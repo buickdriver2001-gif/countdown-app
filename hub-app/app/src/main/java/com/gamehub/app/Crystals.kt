@@ -27,21 +27,28 @@ class Crystals(context: Context) {
     private val d = context.resources.displayMetrics.density
     private var t = 0f
 
-    private class Cr(val a0: Float, val y: Float, val size: Float, val spin: Float, val tilt: Float, val bob: Float)
+    private class Cr(val a0: Float, val y: Float, val size: Float, val spin: Float, val tilt: Float, val bob: Float,
+                     /** For drifting: how fast and from where it wanders across and up and down. */ val wx: Float, val wy: Float, val px: Float, val py: Float)
     private var crystals: Array<Cr> = make(7)
     private fun make(n: Int) = Array(n) { i ->
         val r = java.util.Random(31L + i)
         Cr(i * 6.2832f / n, (r.nextFloat() - 0.5f) * 1.4f, 0.85f + r.nextFloat() * 0.4f,
-            (0.35f + r.nextFloat() * 0.35f) * (if (i % 2 == 0) 1f else -1f), (r.nextFloat() - 0.5f) * 0.5f, r.nextFloat() * 6.28f)
+            (0.35f + r.nextFloat() * 0.35f) * (if (i % 2 == 0) 1f else -1f), (r.nextFloat() - 0.5f) * 0.5f, r.nextFloat() * 6.28f,
+            0.07f + r.nextFloat() * 0.08f, 0.05f + r.nextFloat() * 0.07f, r.nextFloat() * 6.28f, r.nextFloat() * 6.28f)
     }
 
     // The design, built into shapes (again whenever it changes)
     private var built = -1
     private var meshes: Array<MeshBank.Mesh> = arrayOf(MeshBank.build("crystal", null, 16))
     private var orders: Array<IntArray> = arrayOf(IntArray(24) { it })
-    private var mat: Material = Material.GLASS
+    private var mats: Array<Material> = arrayOf(Material.GLASS)
+    private var glowFilters: Array<PorterDuffColorFilter> = arrayOf(PorterDuffColorFilter(Material.GLASS.glow, PorterDuff.Mode.MULTIPLY))
     private var sizeK = 1f
     private var speedK = 1f
+    private var layout = "ring"
+    private var glowK = 1f
+    private var sparkle = true
+    private var bobK = 1f
 
     private fun refresh() {
         val v = ObjectDesign.version
@@ -49,16 +56,18 @@ class Crystals(context: Context) {
         built = v
         val dsn = ObjectDesign.current
         if (crystals.size != dsn.count) crystals = make(dsn.count)
+        val shapes = dsn.shapes(); val matIds = dsn.materials()
         val cache = HashMap<String, MeshBank.Mesh>()
         meshes = Array(dsn.count) { i ->
-            val id = if (dsn.mix) MeshBank.MIX[i % MeshBank.MIX.size] else dsn.shape
-            cache.getOrPut(id) { MeshBank.build(id, dsn.profile, dsn.sides) }
+            val id = shapes[i % shapes.size]
+            cache.getOrPut(id) { MeshBank.build(id, dsn.profile, dsn.sides, dsn.twist, dsn.stretch) }
         }
         orders = Array(dsn.count) { i -> IntArray(meshes[i].faces()) { it } }
-        mat = Material.byId(dsn.material).tinted(dsn.hue)
-        sizeK = dsn.size; speedK = dsn.speed
+        val mcache = HashMap<String, Material>()
+        mats = Array(dsn.count) { i -> val id = matIds[i % matIds.size]; mcache.getOrPut(id) { Material.byId(id).tinted(dsn.hue) } }
+        glowFilters = Array(dsn.count) { i -> PorterDuffColorFilter(mats[i].glow, PorterDuff.Mode.MULTIPLY) }
+        sizeK = dsn.size; speedK = dsn.speed; layout = dsn.layout; glowK = dsn.glow; sparkle = dsn.sparkle; bobK = dsn.bob
         meshes.forEach { room(it) }
-        glowPaint.colorFilter = PorterDuffColorFilter(mat.glow, PorterDuff.Mode.MULTIPLY)
     }
 
     // Per frame, reused (grown to fit the biggest shape)
@@ -95,8 +104,9 @@ class Crystals(context: Context) {
     private val decoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; additive() }
     private val twinkle = Paint(Paint.FILTER_BITMAP_FLAG).apply { additive() }
 
-    private var ox = FloatArray(9); private var oy = FloatArray(9)
-    private var near = FloatArray(9)
+    private var ox = FloatArray(12); private var oy = FloatArray(12)
+    private var near = FloatArray(12)
+    private var big = FloatArray(12)
 
     /** Light from the upper left, a little in front (the viewer looks along +z). */
     private val lx = -0.45f; private val ly = 0.72f; private val lz = -0.53f
@@ -115,13 +125,46 @@ class Crystals(context: Context) {
         if (ox.size < n) { ox = FloatArray(n); oy = FloatArray(n); near = FloatArray(n) }
         if (order.size != n) order = IntArray(n) { it }
         val turn = t * 0.11f
-        // (Fewer objects: each a little bigger, so a lone one still fills its space)
-        val countK = if (n < 7) 1f + (7 - n) * 0.07f else 1f
+        // (Fewer objects: each a little bigger, so a lone one still fills its space; more: a little smaller)
+        val countK = if (n < 7) 1f + (7 - n) * 0.07f else 1f - (n - 7) * 0.03f
         val unit0 = min(w, h) * 0.085f * scale * sizeK * countK
+        if (big.size < n) big = FloatArray(n)
         for (i in 0 until n) {
-            val a = crystals[i].a0 + turn
-            ox[i] = cx + cos(a) * rx; oy[i] = cy + sin(a) * ry
-            near[i] = 0.5f + 0.5f * sin(a) // the bottom of the oval is the near side
+            val cr = crystals[i]
+            big[i] = 1f
+            when (layout) {
+                "double" -> {
+                    // Two rings, the inner one smaller and turning the other way
+                    val inner = i % 2 == 1
+                    val a = if (inner) cr.a0 + 0.4f - turn * 1.3f else cr.a0 + turn
+                    val k = if (inner) 0.52f else 1f
+                    ox[i] = cx + cos(a) * rx * k; oy[i] = cy + sin(a) * ry * k
+                    near[i] = 0.5f + 0.5f * sin(a); if (inner) big[i] = 0.8f
+                }
+                "spiral" -> {
+                    // Rising round in a spiral (from near the middle at the bottom, out wide at the top)
+                    val f = if (n > 1) i / (n - 1f) else 0.5f
+                    val a = turn * 1.4f + f * 7.5f
+                    val k = 0.35f + 0.65f * f
+                    ox[i] = cx + cos(a) * rx * k; oy[i] = cy + ry * (0.8f - 1.6f * f) + sin(a) * ry * 0.12f
+                    near[i] = 0.5f + 0.5f * sin(a)
+                }
+                "drift" -> {
+                    // Each on its own slow way about the screen
+                    ox[i] = cx + rx * 0.95f * sin(t * cr.wx + cr.px); oy[i] = cy + ry * 0.9f * sin(t * cr.wy + cr.py)
+                    near[i] = 0.5f + 0.5f * sin(t * 0.06f + cr.px * 2f)
+                }
+                "center" -> {
+                    // The first big in the middle, the rest round it
+                    if (i == 0) { ox[i] = cx; oy[i] = cy; near[i] = 0.9f; big[i] = if (n == 1) 2.2f else 1.9f }
+                    else { val a = (i - 1) * 6.2832f / max(1, n - 1) + turn; ox[i] = cx + cos(a) * rx; oy[i] = cy + sin(a) * ry; near[i] = 0.5f + 0.5f * sin(a) }
+                }
+                else -> {
+                    val a = cr.a0 + turn
+                    ox[i] = cx + cos(a) * rx; oy[i] = cy + sin(a) * ry
+                    near[i] = 0.5f + 0.5f * sin(a) // the bottom of the oval is the near side
+                }
+            }
         }
         // Far ones first
         for (i in 1 until n) { val v = order[i]; var j = i - 1; while (j >= 0 && near[order[j]] > near[v]) { order[j + 1] = order[j]; j-- }; order[j + 1] = v }
@@ -129,10 +172,11 @@ class Crystals(context: Context) {
             val idx = order[oi]
             val cr = crystals[idx]
             val nk = near[idx]
-            val unit = unit0 * cr.size * (0.7f + 0.45f * nk) * (0.92f + 0.08f * k)
-            val bob = sin(t * 0.8f + cr.bob) * unit * 0.25f
-            drawObject(c, meshes[idx], orders[idx], mat, ox[idx], oy[idx] + bob, unit, t * cr.spin + cr.bob, cr.tilt,
-                (0.55f + 0.45f * nk) * k, cr.bob)
+            val unit = unit0 * cr.size * big[idx] * (0.7f + 0.45f * nk) * (0.92f + 0.08f * k)
+            val bob = sin(t * 0.8f + cr.bob) * unit * 0.25f * bobK
+            glowPaint.colorFilter = glowFilters[idx % glowFilters.size]
+            drawObject(c, meshes[idx], orders[idx], mats[idx % mats.size], ox[idx], oy[idx] + bob, unit, t * cr.spin + cr.bob, cr.tilt,
+                (0.55f + 0.45f * nk) * k, cr.bob, glowK, sparkle)
         }
     }
 
@@ -140,19 +184,40 @@ class Crystals(context: Context) {
      * One object on its own (Object Studio's preview): [mesh] in [m], centred on ([cx], [cy]), [unit] pixels to a
      * unit of its size, turned [spin] radians about its upright and leaning [tilt].
      */
-    fun drawOne(c: Canvas, mesh: MeshBank.Mesh, m: Material, cx: Float, cy: Float, unit: Float, spin: Float, tilt: Float, dt: Float) {
+    fun drawOne(c: Canvas, mesh: MeshBank.Mesh, m: Material, cx: Float, cy: Float, unit: Float, spin: Float, tilt: Float, dt: Float,
+                glow: Float = 1f, twinkle: Boolean = true) {
         t += dt
         room(mesh)
         if (soloMesh !== mesh) { soloMesh = mesh; soloOrder = IntArray(mesh.faces()) { it } }
-        if (soloMat !== m) { soloMat = m; glowPaint.colorFilter = PorterDuffColorFilter(m.glow, PorterDuff.Mode.MULTIPLY) }
-        drawObject(c, mesh, soloOrder, m, cx, cy, unit, spin, tilt, 1f, 0.4f)
+        if (soloMat !== m) { soloMat = m; soloFilter = PorterDuffColorFilter(m.glow, PorterDuff.Mode.MULTIPLY) }
+        glowPaint.colorFilter = soloFilter
+        drawObject(c, mesh, soloOrder, m, cx, cy, unit, spin, tilt, 1f, 0.4f, glow, twinkle)
+    }
+    private var soloFilter: PorterDuffColorFilter? = null
+
+    /** A small still picture of [mesh] in [m], [px] square (Object Studio's tiles). */
+    fun thumb(mesh: MeshBank.Mesh, m: Material, px: Int): Bitmap {
+        val b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        // (Its widest point fits the square, whatever the shape)
+        var far = 0.1f
+        for (i in 0 until mesh.vertices()) far = max(far, sqrt(mesh.x[i] * mesh.x[i] + mesh.y[i] * mesh.y[i] + mesh.z[i] * mesh.z[i]))
+        val unit = px * 0.36f / far
+        room(mesh)
+        val ord = IntArray(mesh.faces()) { it }
+        glowPaint.colorFilter = PorterDuffColorFilter(m.glow, PorterDuff.Mode.MULTIPLY)
+        // (Drawn twice: the first sorts the faces, the second is the one kept)
+        drawObject(c, mesh, ord, m, px / 2f, px / 2f, unit, 0.6f, 0.22f, 1f, 0f, 0.6f, false)
+        c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+        drawObject(c, mesh, ord, m, px / 2f, px / 2f, unit, 0.6f, 0.22f, 1f, 0f, 0.6f, false)
+        return b
     }
     private var soloMesh: MeshBank.Mesh? = null
     private var soloOrder = IntArray(0)
     private var soloMat: Material? = null
 
     private fun drawObject(c: Canvas, mesh: MeshBank.Mesh, ord: IntArray, m: Material, px0: Float, py0: Float, unit: Float,
-                           rs: Float, tilt: Float, bright: Float, phase: Float) {
+                           rs: Float, tilt: Float, bright: Float, phase: Float, glowK: Float = 1f, sparkleOn: Boolean = true) {
         val cs = cos(rs); val sn = sin(rs); val ct = cos(tilt); val st = sin(tilt)
         val nv = mesh.vertices(); val nf = mesh.faces()
         var topV = 0; var topY = -1e9f
@@ -189,8 +254,8 @@ class Crystals(context: Context) {
         for (i in 1 until nf) { val v = ord[i]; var j = i - 1; while (j >= 0 && fz[ord[j]] < fz[v]) { ord[j + 1] = ord[j]; j-- }; ord[j + 1] = v }
         // Its glow
         val gr = unit * 2.4f
-        if (m.glowA > 0) {
-            glowPaint.alpha = (m.glowA * bright).toInt().coerceIn(0, 255)
+        if (m.glowA > 0 && glowK > 0.01f) {
+            glowPaint.alpha = (m.glowA * bright * glowK).toInt().coerceIn(0, 255)
             glowDst.set(px0 - gr, py0 - gr * 1.35f, px0 + gr, py0 + gr * 1.35f)
             c.drawBitmap(glowBmp, null, glowDst, glowPaint)
         }
@@ -227,9 +292,9 @@ class Crystals(context: Context) {
         }
         if (ln > 0) {
             // A soft glow along the edges first, then the sharp edges
-            if (Color.alpha(m.edgeGlow) > 0) {
+            if (Color.alpha(m.edgeGlow) > 0 && glowK > 0.01f) {
                 edgeGlow.strokeWidth = max(2f, unit * 0.09f)
-                edgeGlow.color = scaleA(m.edgeGlow, bright)
+                edgeGlow.color = scaleA(m.edgeGlow, bright * min(1.6f, glowK))
                 c.drawLines(lines, 0, ln, edgeGlow)
             }
             edge.strokeWidth = max(0.7f, unit * 0.022f)
@@ -250,7 +315,7 @@ class Crystals(context: Context) {
             c.drawLines(deco, 0, dn, decoPaint)
         }
         // Now and then the light glints off its top: a small four-point flash
-        if (m.twinkle) {
+        if (m.twinkle && sparkleOn) {
             val tw = max(0f, sin(t * 0.9f + phase * 3f)).let { val q2 = it * it; val q4 = q2 * q2; q4 * q4 * q2 }
             if (tw > 0.03f) {
                 twinkle.alpha = (230 * tw * bright).toInt().coerceIn(0, 255)

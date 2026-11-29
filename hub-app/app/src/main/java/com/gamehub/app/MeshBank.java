@@ -14,8 +14,36 @@ import java.util.ArrayList;
 public final class MeshBank {
     private MeshBank() {}
 
-    public static final String[] SHAPE_IDS = {"crystal", "gem", "shard", "orb", "cube", "star", "rune", "potion", "ring", "coin", "sword", "custom"};
-    public static final String[] SHAPE_NAMES = {"Crystal", "Gem", "Shard", "Orb", "Cube", "Star", "Rune stone", "Potion", "Ring", "Coin", "Sword", "Your own"};
+    public static final String[] SHAPE_IDS = {
+        "crystal", "gem", "diamond", "shard", "pyramid",
+        "orb", "rune", "potion", "star", "moon", "heart", "egg", "hourglass",
+        "ring", "coin", "crown", "key", "chalice",
+        "sword", "shield", "bolt",
+        "cube", "d8", "d12", "d20", "king", "top",
+        "mushroom", "planet",
+        "custom", "cutout"};
+    public static final String[] SHAPE_NAMES = {
+        "Crystal", "Gem", "Diamond", "Shard", "Pyramid",
+        "Orb", "Rune stone", "Potion", "Star", "Moon", "Heart", "Dragon egg", "Hourglass",
+        "Ring", "Coin", "Crown", "Key", "Chalice",
+        "Sword", "Shield", "Lightning",
+        "Cube", "D8 die", "D12 die", "D20 die", "Chess king", "Spinning top",
+        "Mushroom", "Planet",
+        "Your own (round)", "Your own (cut-out)"};
+    /** Each shape's group in Object Studio (parallel to [SHAPE_IDS]). */
+    public static final String[] SHAPE_GROUPS = {
+        "crystals", "crystals", "crystals", "crystals", "crystals",
+        "magic", "magic", "magic", "magic", "magic", "magic", "magic", "magic",
+        "treasure", "treasure", "treasure", "treasure", "treasure",
+        "battle", "battle", "battle",
+        "games", "games", "games", "games", "games", "games",
+        "nature", "nature",
+        "own", "own"};
+    public static final String[] GROUP_IDS = {"crystals", "magic", "treasure", "battle", "games", "nature", "own"};
+    public static final String[] GROUP_NAMES = {"Crystals", "Magic", "Treasure", "Battle", "Games", "Nature & space", "Your own"};
+
+    /** Is [id] one of the person's own drawn shapes? */
+    public static boolean own(String id) { return "custom".equals(id) || "cutout".equals(id); }
     /** The shapes taken in turn when the objects are mixed (Settings → Spinning objects → Mix shapes). */
     public static final String[] MIX = {"crystal", "gem", "star", "orb", "potion", "shard", "ring", "coin", "sword", "rune", "cube"};
 
@@ -68,24 +96,64 @@ public final class MeshBank {
     }
 
     /** The shape [id] (the person's own outline for "custom": [profile] radii from top to bottom, [sides] round). */
-    public static Mesh build(String id, float[] profile, int sides) {
+    public static Mesh build(String id, float[] profile, int sides) { return build(id, profile, sides, 0, 1); }
+
+    /**
+     * The shape [id], twisted [twistDeg] degrees from its bottom to its top and stretched [stretch] times as tall
+     * (1: as it comes). The person's own: [profile] radii from top to bottom, turned [sides] times round
+     * ("custom"), or cut out flat ("cutout").
+     */
+    public static Mesh build(String id, float[] profile, int sides, float twistDeg, float stretch) {
+        if (Math.abs(twistDeg) < 0.5f && Math.abs(stretch - 1f) < 0.01f) return shape(id, profile, sides, null);
+        return shape(id, profile, sides, new float[]{twistDeg, stretch});
+    }
+
+    private static Mesh shape(String id, float[] profile, int sides, float[] form) {
+        Object[] r = parts(id, profile, sides);
+        B b = (B) r[0];
+        if (form != null) twistStretch(b, form[0], form[1]);
+        double[] f = (double[]) r[1];
+        return finish(b, f[0] == 0 && form != null ? 2.1 : f[0], f[1], f[2] != 0);
+    }
+
+    /** The shape's parts, and how to finish it: {reach, crease, smooth (1/0)}. */
+    private static Object[] parts(String id, float[] profile, int sides) {
+        float[] p = profile != null && profile.length >= 3 ? profile : VASE;
         switch (id) {
-            case "gem": return finish(gem(), 1.6, 25, false);
-            case "shard": return finish(shard(), 1.75, 25, false);
-            case "orb": return finish(orb(), 1.3, 50, true);
-            case "cube": return finish(cube(), 1.45, 25, false);
-            case "star": return finish(star(), 1.6, 25, false);
-            case "rune": return finish(rune(), 1.6, 25, false);
-            case "potion": return finish(lathe(POTION, 16, 1.0), 1.6, 40, true);
-            case "ring": return finish(ring(), 1.5, 55, true);
-            case "coin": return finish(coin(), 1.4, 40, true);
-            case "sword": return finish(sword(), 1.85, 25, false);
+            case "gem": return new Object[]{gem(), new double[]{1.6, 25, 0}};
+            case "diamond": return new Object[]{diamond(), new double[]{1.55, 20, 0}};
+            case "shard": return new Object[]{shard(), new double[]{1.75, 25, 0}};
+            case "pyramid": return new Object[]{pyramid(), new double[]{1.5, 25, 0}};
+            case "orb": return new Object[]{orb(), new double[]{1.3, 50, 1}};
+            case "cube": return new Object[]{cube(), new double[]{1.45, 25, 0}};
+            case "star": return new Object[]{star(), new double[]{1.6, 25, 0}};
+            case "rune": return new Object[]{rune(), new double[]{1.6, 25, 0}};
+            case "potion": return new Object[]{lathe(POTION, 16, 1.0), new double[]{1.6, 40, 1}};
+            case "moon": return new Object[]{moon(), new double[]{1.5, 40, 1}};
+            case "heart": return new Object[]{heart(), new double[]{1.45, 40, 1}};
+            case "egg": return new Object[]{lathe(EGG, 18, 1.2), new double[]{1.5, 50, 1}};
+            case "hourglass": return new Object[]{hourglass(), new double[]{1.65, 40, 1}};
+            case "ring": return new Object[]{ring(), new double[]{1.5, 55, 1}};
+            case "coin": return new Object[]{coin(), new double[]{1.4, 40, 1}};
+            case "crown": return new Object[]{crown(), new double[]{1.5, 25, 0}};
+            case "key": return new Object[]{key(), new double[]{1.75, 40, 1}};
+            case "chalice": return new Object[]{lathe(GOBLET, 20, 1.0), new double[]{1.6, 40, 1}};
+            case "sword": return new Object[]{sword(), new double[]{1.85, 25, 0}};
+            case "shield": return new Object[]{shield(), new double[]{1.55, 40, 1}};
+            case "bolt": return new Object[]{bolt(), new double[]{1.7, 25, 0}};
+            case "d8": return new Object[]{d8(), new double[]{1.5, 20, 0}};
+            case "d12": return new Object[]{d12(), new double[]{1.4, 20, 0}};
+            case "d20": return new Object[]{d20(), new double[]{1.4, 20, 0}};
+            case "king": return new Object[]{king(), new double[]{1.8, 40, 1}};
+            case "top": return new Object[]{lathe(TOP, 18, 1.0), new double[]{1.55, 40, 1}};
+            case "mushroom": return new Object[]{mushroom(), new double[]{1.55, 45, 1}};
+            case "planet": return new Object[]{planet(), new double[]{1.85, 50, 1}};
             case "custom": {
-                float[] p = profile != null && profile.length >= 3 ? profile : VASE;
                 int s = Math.max(3, Math.min(24, sides));
-                return finish(lathe(p, s, 1.15), 1.6, s >= 10 ? 40 : 25, s >= 10);
+                return new Object[]{lathe(p, s, 1.15), new double[]{1.6, s >= 10 ? 40 : 25, s >= 10 ? 1 : 0}};
             }
-            default: return finish(crystal(), 0, 25, false);
+            case "cutout": return new Object[]{cutout(p), new double[]{1.6, 40, 1}};
+            default: return new Object[]{crystal(), new double[]{0, 25, 0}};
         }
     }
 
@@ -365,6 +433,462 @@ public final class MeshBank {
         if (vol < 0) for (int[] f : b.t) { int s = f[1]; f[1] = f[2]; f[2] = s; }
     }
 
+    // ------------------------------------------------------------------ more shapes (Object Studio)
+
+    /** A brilliant-cut diamond: an eight-sided table, a sloping crown, a thin girdle and a deep pavilion to a point. */
+    private static B diamond() {
+        ArrayList<double[]> p = new ArrayList<>();
+        for (int i = 0; i < 8; i++) { double a = i * Math.PI / 4; p.add(new double[]{Math.cos(a) * 0.52, 0.36, Math.sin(a) * 0.52}); }
+        for (int i = 0; i < 16; i++) { double a = (i + 0.5) * Math.PI / 8; p.add(new double[]{Math.cos(a), 0.1, Math.sin(a)}); p.add(new double[]{Math.cos(a), 0.02, Math.sin(a)}); }
+        p.add(new double[]{0, -0.95, 0});
+        B b = new B(); hull(b, p.toArray(new double[0][])); return b;
+    }
+
+    /** A square pyramid. */
+    private static B pyramid() {
+        B b = new B();
+        hull(b, new double[][]{{-0.85, -0.6, -0.85}, {0.85, -0.6, -0.85}, {0.85, -0.6, 0.85}, {-0.85, -0.6, 0.85}, {0, 1.0, 0}});
+        return b;
+    }
+
+    /** An eight-sided die (two pyramids base to base). */
+    private static B d8() {
+        B b = new B();
+        hull(b, new double[][]{{1, 0, 0}, {-1, 0, 0}, {0, 1.15, 0}, {0, -1.15, 0}, {0, 0, 1}, {0, 0, -1}});
+        return b;
+    }
+
+    private static final double PHI = (1 + Math.sqrt(5)) / 2;
+
+    /** A twelve-sided die (a dodecahedron: twelve pentagons). */
+    private static B d12() {
+        ArrayList<double[]> p = new ArrayList<>();
+        for (int i = 0; i < 8; i++) p.add(new double[]{(i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1});
+        double a = 1 / PHI, c = PHI;
+        for (int s1 = -1; s1 <= 1; s1 += 2) for (int s2 = -1; s2 <= 1; s2 += 2) {
+            p.add(new double[]{0, s1 * a, s2 * c});
+            p.add(new double[]{s1 * a, s2 * c, 0});
+            p.add(new double[]{s1 * c, 0, s2 * a});
+        }
+        B b = new B(); hull(b, p.toArray(new double[0][])); return b;
+    }
+
+    /** A twenty-sided die (an icosahedron: twenty triangles). */
+    private static B d20() {
+        ArrayList<double[]> p = new ArrayList<>();
+        for (int s1 = -1; s1 <= 1; s1 += 2) for (int s2 = -1; s2 <= 1; s2 += 2) {
+            p.add(new double[]{0, s1, s2 * PHI});
+            p.add(new double[]{s1, s2 * PHI, 0});
+            p.add(new double[]{s1 * PHI, 0, s2});
+        }
+        B b = new B(); hull(b, p.toArray(new double[0][])); return b;
+    }
+
+    /** A heart, thick, with rounded edges. */
+    private static B heart() {
+        int n = 44;
+        double[][] o = new double[n][];
+        for (int i = 0; i < n; i++) {
+            double t = i * 2 * Math.PI / n;
+            double x = 16 * Math.pow(Math.sin(t), 3), y = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+            o[i] = new double[]{x / 17, y / 17 + 0.1};
+        }
+        B b = new B(); extrude(b, o, 0.5, 0.08); return b;
+    }
+
+    /** A crescent moon, thick, with rounded edges. */
+    private static B moon() {
+        double r1 = 1.0, cx2 = 0.52, cy2 = 0.16, r2 = 0.78;
+        double d = Math.hypot(cx2, cy2), a = (r1 * r1 - r2 * r2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, r1 * r1 - a * a));
+        double px = a * cx2 / d, py = a * cy2 / d;
+        double p1x = px - h * cy2 / d, p1y = py + h * cx2 / d; // upper
+        double p2x = px + h * cy2 / d, p2y = py - h * cx2 / d; // lower
+        ArrayList<double[]> o = new ArrayList<>();
+        double a1 = Math.atan2(p1y, p1x), a2 = Math.atan2(p2y, p2x);
+        if (a2 < a1) a2 += 2 * Math.PI;
+        int n = 30;
+        for (int i = 0; i <= n; i++) { double t = a1 + (a2 - a1) * i / n; o.add(new double[]{Math.cos(t) * r1, Math.sin(t) * r1}); }
+        double b1 = Math.atan2(p1y - cy2, p1x - cx2), b2 = Math.atan2(p2y - cy2, p2x - cx2);
+        // Back along the inner circle, round its left side (through π)
+        if (b1 < 0) b1 += 2 * Math.PI;
+        if (b2 < 0) b2 += 2 * Math.PI;
+        if (b2 < b1) { double s = b1; b1 = b2; b2 = s; }
+        for (int i = n - 1; i >= 1; i--) { double t = b1 + (b2 - b1) * i / n; o.add(new double[]{cx2 + Math.cos(t) * r2, cy2 + Math.sin(t) * r2}); }
+        B b = new B(); extrude(b, o.toArray(new double[0][]), 0.42, 0.06); return b;
+    }
+
+    /** A lightning bolt. */
+    private static B bolt() {
+        double[][] o = {{-0.05, 1.0}, {0.45, 1.0}, {0.12, 0.2}, {0.5, 0.2}, {-0.28, -1.08}, {0.0, -0.12}, {-0.42, -0.12}};
+        B b = new B(); extrude(b, o, 0.3, 0.06); return b;
+    }
+
+    /** A knight's shield (a heater shield): flat top, straight sides curving to a point. */
+    private static B shield() {
+        ArrayList<double[]> o = new ArrayList<>();
+        int n = 10;
+        for (int i = 0; i <= n; i++) { double x = -0.8 + 1.6 * i / n; o.add(new double[]{x, 1.0 + 0.07 * (1 - (x / 0.8) * (x / 0.8))}); }
+        o.add(new double[]{0.82, 0.2});
+        for (int i = 1; i < 14; i++) {
+            double t = i / 14.0, u = 1 - t;
+            o.add(new double[]{u * u * 0.82 + 2 * u * t * 0.8 + t * t * 0.0, u * u * 0.2 + 2 * u * t * (-0.7) + t * t * (-1.15)});
+        }
+        o.add(new double[]{0, -1.15});
+        for (int i = 13; i >= 1; i--) {
+            double t = i / 14.0, u = 1 - t;
+            o.add(new double[]{-(u * u * 0.82 + 2 * u * t * 0.8), u * u * 0.2 + 2 * u * t * (-0.7) + t * t * (-1.15)});
+        }
+        o.add(new double[]{-0.82, 0.2});
+        // (the top edge was added left to right; the rest goes right, down, round and up the left: reverse the top)
+        ArrayList<double[]> ordered = new ArrayList<>();
+        for (int i = 0; i <= n; i++) ordered.add(o.get(n - i));
+        for (int i = o.size() - 1; i > n; i--) ordered.add(o.get(i));
+        B b = new B(); extrude(b, ordered.toArray(new double[0][]), 0.26, 0.08); return b;
+    }
+
+    /** An old key: a ring to hold, a collar, a long shaft and two teeth. */
+    private static B key() {
+        B b = new B();
+        torusXY(b, 0, 0.78, 0.36, 0.1, 20, 8);
+        box(b, 0, 0.36, 0, 0.13, 0.05, 0.11, 0.02);
+        box(b, 0, -0.2, 0, 0.065, 0.62, 0.065, 0.015);
+        box(b, 0.15, -0.72, 0, 0.11, 0.06, 0.055, 0.015);
+        box(b, 0.12, -0.5, 0, 0.08, 0.045, 0.055, 0.015);
+        return b;
+    }
+
+    /** A crown: a band with five points, a little jewel on each and three set into the band. */
+    private static B crown() {
+        B b = new B();
+        B band = lathe(new float[]{0.86f, 0.86f, 0.86f}, 24, 0.25);
+        merge(b, band, 0, -0.2, 0);
+        for (int i = 0; i < 5; i++) {
+            double a = i * 2 * Math.PI / 5 + Math.PI / 2;
+            double[][] spike = new double[5][];
+            for (int q = 0; q < 2; q++) {
+                double aa = a + (q == 0 ? -0.3 : 0.3);
+                spike[q * 2] = new double[]{Math.cos(aa) * 0.86, 0.03, Math.sin(aa) * 0.86};
+                spike[q * 2 + 1] = new double[]{Math.cos(aa) * 0.7, 0.03, Math.sin(aa) * 0.7};
+            }
+            spike[4] = new double[]{Math.cos(a) * 0.8, 0.72, Math.sin(a) * 0.8};
+            hull(b, spike);
+            jewel(b, Math.cos(a) * 0.8, 0.8, Math.sin(a) * 0.8, 0.09);
+        }
+        for (int i = 0; i < 3; i++) { double a = Math.PI / 2 + (i - 1) * 0.75; jewel(b, Math.cos(a) * 0.88, -0.2, Math.sin(a) * 0.88, 0.1); }
+        return b;
+    }
+
+    /** A small eight-sided jewel at (x, y, z). */
+    private static void jewel(B b, double x, double y, double z, double r) {
+        hull(b, new double[][]{{x + r, y, z}, {x - r, y, z}, {x, y + r * 1.3, z}, {x, y - r * 1.3, z}, {x, y, z + r}, {x, y, z - r}});
+    }
+
+    /** An hourglass: two glass bulbs between round wooden ends, with three posts. */
+    private static B hourglass() {
+        B b = new B();
+        merge(b, lathe(new float[]{0.42f, 0.55f, 0.56f, 0.46f, 0.26f, 0.09f, 0.26f, 0.46f, 0.56f, 0.55f, 0.42f}, 18, 0.82), 0, 0, 0);
+        merge(b, lathe(new float[]{0.78f, 0.8f, 0.78f}, 20, 0.07), 0, 0.9, 0);
+        merge(b, lathe(new float[]{0.78f, 0.8f, 0.78f}, 20, 0.07), 0, -0.9, 0);
+        for (int i = 0; i < 3; i++) { double a = i * 2 * Math.PI / 3 + 0.5; box(b, Math.cos(a) * 0.66, 0, Math.sin(a) * 0.66, 0.045, 0.84, 0.045, 0.012); }
+        return b;
+    }
+
+    /** A chess king: a turned body with a cross on top. */
+    private static B king() {
+        B b = new B();
+        merge(b, lathe(KING, 18, 0.95), 0, -0.2, 0);
+        box(b, 0, 0.97, 0, 0.055, 0.2, 0.055, 0.012);
+        box(b, 0, 1.02, 0, 0.17, 0.05, 0.055, 0.012);
+        return b;
+    }
+
+    /** A mushroom: a stem under a round cap. */
+    private static B mushroom() {
+        B b = new B();
+        merge(b, lathe(new float[]{0.2f, 0.21f, 0.23f, 0.27f, 0.33f}, 16, 0.5), 0, -0.5, 0);
+        merge(b, lathe(new float[]{0.12f, 0.5f, 0.72f, 0.86f, 0.95f, 1.0f, 0.96f, 0.6f}, 22, 0.36), 0, 0.3, 0);
+        return b;
+    }
+
+    /** A planet with a flat ring round it, tilted. */
+    private static B planet() {
+        B b = orb();
+        int from = b.v.size();
+        B ringPart = new B();
+        washer(ringPart, 1.3, 1.9, 0.035, 36);
+        merge(b, ringPart, 0, 0, 0);
+        double c = Math.cos(0.42), s = Math.sin(0.42);
+        for (int i = from; i < b.v.size(); i++) {
+            float[] v = b.v.get(i);
+            double y = v[1] * c - v[2] * s, z = v[1] * s + v[2] * c;
+            v[1] = (float) y; v[2] = (float) z;
+        }
+        return b;
+    }
+
+    /** The person's own cut-out: their outline ([radii], top to bottom), mirrored into a flat shape, thick, with rounded edges. */
+    private static B cutout(float[] radii) {
+        int rows = radii.length;
+        double half = 1.15;
+        double[][] o = new double[rows * 2][];
+        for (int r = 0; r < rows; r++) {
+            double y = half - 2 * half * r / (rows - 1);
+            double w = Math.max(0.05, Math.min(1.0, radii[r]));
+            o[r] = new double[]{w, y};
+            o[rows * 2 - 1 - r] = new double[]{-w, y};
+        }
+        B b = new B(); extrude(b, o, 0.42, 0.09); return b;
+    }
+
+    public static final float[] EGG = eggProfile();
+    private static float[] eggProfile() {
+        int rows = 16;
+        float[] p = new float[rows];
+        for (int i = 0; i < rows; i++) {
+            double y = 1 - 2.0 * i / (rows - 1);
+            double th = Math.acos(Math.max(-1, Math.min(1, y)));
+            p[i] = (float) Math.max(0.03, Math.sin(th) * (0.8 - 0.13 * Math.cos(th)));
+        }
+        return p;
+    }
+    public static final float[] KING = {0.16f, 0.3f, 0.26f, 0.2f, 0.19f, 0.2f, 0.23f, 0.26f, 0.3f, 0.36f, 0.5f, 0.58f, 0.6f};
+    public static final float[] TOP = {0.05f, 0.07f, 0.07f, 0.09f, 0.5f, 0.82f, 0.95f, 0.88f, 0.66f, 0.4f, 0.18f, 0.03f};
+
+    // ------------------------------------------------------------------ building helpers (Object Studio's shapes)
+
+    /** Adds [part]'s corners and triangles to [b], moved by (dx, dy, dz), each part kept facing outwards. */
+    private static void merge(B b, B part, double dx, double dy, double dz) {
+        int off = b.v.size();
+        for (float[] v : part.v) b.add(v[0] + dx, v[1] + dy, v[2] + dz);
+        for (int[] t : part.t) b.tri(t[0] + off, t[1] + off, t[2] + off);
+        for (int[] q : part.deco) b.deco.add(new int[]{q[0] + off, q[1] + off, q[2] + b.t.size() - part.t.size()});
+    }
+
+    /** The convex hull of [pts] (x, y, z each): the smallest convex solid round them, its triangles facing outwards. */
+    private static void hull(B b, double[][] pts) {
+        int n = pts.length;
+        int base = b.v.size();
+        for (double[] q : pts) b.add(q[0], q[1], q[2]);
+        double scale = 1e-12;
+        for (double[] q : pts) scale = Math.max(scale, Math.abs(q[0]) + Math.abs(q[1]) + Math.abs(q[2]));
+        double eps = 1e-9 * scale;
+        int i0 = 0, i1 = -1, i2 = -1, i3 = -1;
+        for (int i = 1; i < n && i1 < 0; i++) if (dist(pts[i], pts[i0]) > eps) i1 = i;
+        for (int i = 0; i < n && i2 < 0; i++) if (i != i0 && i != i1 && len(crossD(sub(pts[i1], pts[i0]), sub(pts[i], pts[i0]))) > eps) i2 = i;
+        if (i1 < 0 || i2 < 0) return;
+        double[] n0 = crossD(sub(pts[i1], pts[i0]), sub(pts[i2], pts[i0]));
+        for (int i = 0; i < n && i3 < 0; i++) if (i != i0 && i != i1 && i != i2 && Math.abs(dotD(n0, sub(pts[i], pts[i0]))) > eps * len(n0)) i3 = i;
+        if (i3 < 0) return;
+        double[] c = {(pts[i0][0] + pts[i1][0] + pts[i2][0] + pts[i3][0]) / 4, (pts[i0][1] + pts[i1][1] + pts[i2][1] + pts[i3][1]) / 4, (pts[i0][2] + pts[i1][2] + pts[i2][2] + pts[i3][2]) / 4};
+        ArrayList<int[]> faces = new ArrayList<>();
+        int[][] start = {{i0, i1, i2}, {i0, i3, i1}, {i1, i3, i2}, {i2, i3, i0}};
+        for (int[] f : start) {
+            double[] nn = crossD(sub(pts[f[1]], pts[f[0]]), sub(pts[f[2]], pts[f[0]]));
+            if (dotD(nn, sub(c, pts[f[0]])) > 0) { int t = f[1]; f[1] = f[2]; f[2] = t; }
+            faces.add(f);
+        }
+        for (int p = 0; p < n; p++) {
+            if (p == i0 || p == i1 || p == i2 || p == i3) continue;
+            boolean[] vis = new boolean[faces.size()];
+            boolean any = false;
+            for (int k = 0; k < faces.size(); k++) {
+                int[] f = faces.get(k);
+                double[] nn = crossD(sub(pts[f[1]], pts[f[0]]), sub(pts[f[2]], pts[f[0]]));
+                double l = len(nn);
+                if (l < 1e-15) continue;
+                if (dotD(nn, sub(pts[p], pts[f[0]])) / l > eps) { vis[k] = true; any = true; }
+            }
+            if (!any) continue;
+            java.util.HashSet<Long> visEdges = new java.util.HashSet<>();
+            for (int k = 0; k < faces.size(); k++) if (vis[k]) { int[] f = faces.get(k); for (int q = 0; q < 3; q++) visEdges.add(edgeKey(f[q], f[(q + 1) % 3])); }
+            ArrayList<int[]> next = new ArrayList<>();
+            for (int k = 0; k < faces.size(); k++) {
+                int[] f = faces.get(k);
+                if (!vis[k]) { next.add(f); continue; }
+                for (int q = 0; q < 3; q++) {
+                    int a = f[q], cc = f[(q + 1) % 3];
+                    if (!visEdges.contains(edgeKey(cc, a))) next.add(new int[]{a, cc, p});
+                }
+            }
+            faces = next;
+        }
+        for (int[] f : faces) b.tri(base + f[0], base + f[1], base + f[2]);
+    }
+
+    private static long edgeKey(int a, int b) { return ((long) a << 32) | (b & 0xffffffffL); }
+    private static double[] sub(double[] a, double[] b) { return new double[]{a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
+    private static double[] crossD(double[] a, double[] b) { return new double[]{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
+    private static double dotD(double[] a, double[] b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+    private static double len(double[] a) { return Math.sqrt(dotD(a, a)); }
+    private static double dist(double[] a, double[] b) { return len(sub(a, b)); }
+
+    /**
+     * A flat shape: [outline] (x, y points of a simple polygon, either way round), [thick] deep, its edges rounded
+     * off by [bev]. The front and back have corners of their own, so they shade flat while the sides shade round.
+     */
+    private static void extrude(B b, double[][] outline, double thick, double bev) {
+        int n = outline.length;
+        double area = 0;
+        for (int i = 0; i < n; i++) { double[] p = outline[i], q = outline[(i + 1) % n]; area += p[0] * q[1] - q[0] * p[1]; }
+        double[][] o = new double[n][];
+        for (int i = 0; i < n; i++) o[i] = area >= 0 ? outline[i] : outline[n - 1 - i];
+        double[][] in = bev > 0 ? inset(o, bev) : o;
+        // (Where moving the edges in would fold the outline over itself, at a very sharp point, the edges stay square)
+        if (bev > 0 && !simple(in)) { bev = 0; in = o; }
+        double h = thick / 2;
+        int[] fi = new int[n], fo = new int[n], bo = new int[n], bi = new int[n], fc = new int[n], bc = new int[n];
+        for (int i = 0; i < n; i++) {
+            fi[i] = b.add(in[i][0], in[i][1], h);
+            if (bev > 0) { fo[i] = b.add(o[i][0], o[i][1], h - bev); bo[i] = b.add(o[i][0], o[i][1], -h + bev); }
+            bi[i] = b.add(in[i][0], in[i][1], -h);
+            fc[i] = b.add(in[i][0], in[i][1], h);
+            bc[i] = b.add(in[i][0], in[i][1], -h);
+        }
+        int from = b.t.size();
+        for (int[] t : earClip(in)) { b.tri(fc[t[0]], fc[t[1]], fc[t[2]]); b.tri(bc[t[0]], bc[t[2]], bc[t[1]]); }
+        for (int i = 0; i < n; i++) {
+            int j = (i + 1) % n;
+            if (bev > 0) {
+                b.quad(fi[j], fi[i], fo[i], fo[j]);
+                b.quad(fo[j], fo[i], bo[i], bo[j]);
+                b.quad(bo[j], bo[i], bi[i], bi[j]);
+            } else b.quad(fi[j], fi[i], bi[i], bi[j]);
+        }
+        orientFrom(b, from);
+    }
+
+    /** True if no two edges of [poly] cross (it doesn't fold over itself). */
+    private static boolean simple(double[][] poly) {
+        int n = poly.length;
+        for (int i = 0; i < n; i++) {
+            double[] a = poly[i], b = poly[(i + 1) % n];
+            for (int j = i + 2; j < n; j++) {
+                if (i == 0 && j == n - 1) continue;
+                double[] c = poly[j], d = poly[(j + 1) % n];
+                double d1 = cross2(c, d, a), d2 = cross2(c, d, b), d3 = cross2(a, b, c), d4 = cross2(a, b, d);
+                if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return false;
+            }
+        }
+        // ...and it still goes round the same way (a fold can also turn it inside out)
+        double area = 0;
+        for (int i = 0; i < n; i++) { double[] p = poly[i], q = poly[(i + 1) % n]; area += p[0] * q[1] - q[0] * p[1]; }
+        return area > 0;
+    }
+
+    /** [poly] (anticlockwise) moved in by [d] all round (corners along their bisectors, never more than 3 × [d]). */
+    private static double[][] inset(double[][] poly, double d) {
+        int n = poly.length;
+        double[][] out = new double[n][];
+        for (int i = 0; i < n; i++) {
+            double[] a = poly[(i + n - 1) % n], p = poly[i], c = poly[(i + 1) % n];
+            double e1x = p[0] - a[0], e1y = p[1] - a[1], l1 = Math.hypot(e1x, e1y) + 1e-12;
+            double e2x = c[0] - p[0], e2y = c[1] - p[1], l2 = Math.hypot(e2x, e2y) + 1e-12;
+            // inward normals of an anticlockwise polygon: the edge turned left
+            double n1x = -e1y / l1, n1y = e1x / l1, n2x = -e2y / l2, n2y = e2x / l2;
+            double bx = n1x + n2x, by = n1y + n2y, bl = Math.hypot(bx, by);
+            if (bl < 1e-9) { bx = n1x; by = n1y; bl = 1; }
+            bx /= bl; by /= bl;
+            double cosHalf = Math.max(0.34, bx * n1x + by * n1y);
+            double k = Math.min(3 * d, d / cosHalf);
+            out[i] = new double[]{p[0] + bx * k, p[1] + by * k};
+        }
+        return out;
+    }
+
+    /** Cuts a simple polygon (anticlockwise) into triangles, by snipping off its "ears" one at a time. */
+    private static ArrayList<int[]> earClip(double[][] poly) {
+        ArrayList<int[]> out = new ArrayList<>();
+        ArrayList<Integer> idx = new ArrayList<>();
+        for (int i = 0; i < poly.length; i++) idx.add(i);
+        int guard = 0;
+        while (idx.size() > 3 && guard++ < 10000) {
+            int m = idx.size();
+            boolean cut = false;
+            for (int k = 0; k < m; k++) {
+                int a = idx.get((k + m - 1) % m), p = idx.get(k), c = idx.get((k + 1) % m);
+                if (cross2(poly[a], poly[p], poly[c]) <= 1e-12) continue; // not a convex corner
+                boolean inside = false;
+                for (int q = 0; q < m && !inside; q++) {
+                    int v = idx.get(q);
+                    if (v == a || v == p || v == c) continue;
+                    if (inTri(poly[v], poly[a], poly[p], poly[c])) inside = true;
+                }
+                if (inside) continue;
+                out.add(new int[]{a, p, c});
+                idx.remove(k);
+                cut = true;
+                break;
+            }
+            if (!cut) { out.add(new int[]{idx.get(m - 1), idx.get(0), idx.get(1)}); idx.remove(0); }
+        }
+        if (idx.size() == 3) out.add(new int[]{idx.get(0), idx.get(1), idx.get(2)});
+        return out;
+    }
+
+    private static double cross2(double[] a, double[] b, double[] c) { return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); }
+    private static boolean inTri(double[] p, double[] a, double[] b, double[] c) {
+        return cross2(a, b, p) >= 0 && cross2(b, c, p) >= 0 && cross2(c, a, p) >= 0;
+    }
+
+    /** A ring standing up (in the x–y plane) round (cx, cy): [big] across the middle of its tube, the tube [small] thick. */
+    private static void torusXY(B b, double cx, double cy, double big, double small, int nu, int nv) {
+        int from = b.t.size();
+        int[][] g = new int[nu][nv];
+        for (int u = 0; u < nu; u++) for (int v = 0; v < nv; v++) {
+            double a = u * 2 * Math.PI / nu, c = v * 2 * Math.PI / nv;
+            double rr = big + small * Math.cos(c);
+            g[u][v] = b.add(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, small * Math.sin(c));
+        }
+        for (int u = 0; u < nu; u++) for (int v = 0; v < nv; v++) {
+            int u1 = (u + 1) % nu, v1 = (v + 1) % nv;
+            b.quad(g[u][v], g[u1][v], g[u1][v1], g[u][v1]);
+        }
+        orientFrom(b, from);
+    }
+
+    /** A flat ring lying down (a washer): from [rIn] to [rOut] round the upright, [half] each side of the middle. */
+    private static void washer(B b, double rIn, double rOut, double half, int sides) {
+        int from = b.t.size();
+        // (each side has corners of its own, so the flat faces shade flat)
+        double[][] sec = {{rIn, half}, {rOut, half}, {rOut, -half}, {rIn, -half}};
+        for (int e = 0; e < 4; e++) {
+            double[] p = sec[e], q = sec[(e + 1) % 4];
+            int[] a = new int[sides], c = new int[sides];
+            for (int s = 0; s < sides; s++) {
+                double ang = s * 2 * Math.PI / sides;
+                a[s] = b.add(Math.cos(ang) * p[0], p[1], Math.sin(ang) * p[0]);
+                c[s] = b.add(Math.cos(ang) * q[0], q[1], Math.sin(ang) * q[0]);
+            }
+            for (int s = 0; s < sides; s++) { int s1 = (s + 1) % sides; b.quad(a[s], a[s1], c[s1], c[s]); }
+        }
+        orientFrom(b, from);
+    }
+
+    /** Turns the triangles added since [from] (one closed part) round if they face inwards. */
+    private static void orientFrom(B b, int from) {
+        double vol = 0;
+        for (int i = from; i < b.t.size(); i++) {
+            int[] f = b.t.get(i);
+            float[] a = b.v.get(f[0]), bb = b.v.get(f[1]), c = b.v.get(f[2]);
+            double[] n = cross(a, bb, c);
+            vol += a[0] * n[0] + a[1] * n[1] + a[2] * n[2];
+        }
+        if (vol < 0) for (int i = from; i < b.t.size(); i++) { int[] f = b.t.get(i); int s = f[1]; f[1] = f[2]; f[2] = s; }
+    }
+
+    /** Stretches the shape [stretch] times as tall, then twists it [twistDeg] degrees from its bottom to its top. */
+    private static void twistStretch(B b, float twistDeg, float stretch) {
+        double miny = 1e9, maxy = -1e9;
+        for (float[] v : b.v) { miny = Math.min(miny, v[1]); maxy = Math.max(maxy, v[1]); }
+        double span = Math.max(1e-6, maxy - miny), tw = Math.toRadians(twistDeg);
+        for (float[] v : b.v) {
+            double t = (v[1] - miny) / span - 0.5;
+            double a = tw * t, ca = Math.cos(a), sa = Math.sin(a);
+            double x = v[0] * ca - v[2] * sa, z = v[0] * sa + v[2] * ca;
+            v[0] = (float) x; v[1] = (float) (v[1] * stretch); v[2] = (float) z;
+        }
+    }
+
     // ------------------------------------------------------------------ finishing
 
     /**
@@ -409,10 +933,16 @@ public final class MeshBank {
         }
         double cosC = Math.cos(Math.toRadians(crease));
         ArrayList<int[]> keep = new ArrayList<>();
+        // (Where a part has corners of its own along an edge, like a flat face's outline beside a round side, the
+        // same edge turns up twice: it's drawn once)
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
         for (int[] e : edges.values()) {
-            if (e[3] < 0) { keep.add(e); continue; }
-            double[] p = fn[e[2]], q = fn[e[3]];
-            if (p[0] * q[0] + p[1] * q[1] + p[2] * q[2] < cosC) keep.add(e);
+            boolean worth = e[3] < 0;
+            if (!worth) { double[] p = fn[e[2]], q = fn[e[3]]; worth = p[0] * q[0] + p[1] * q[1] + p[2] * q[2] < cosC; }
+            if (!worth) continue;
+            String ka = Math.round(m.x[e[0]] * 2e4) + "," + Math.round(m.y[e[0]] * 2e4) + "," + Math.round(m.z[e[0]] * 2e4);
+            String kb = Math.round(m.x[e[1]] * 2e4) + "," + Math.round(m.y[e[1]] * 2e4) + "," + Math.round(m.z[e[1]] * 2e4);
+            if (seen.add(ka.compareTo(kb) < 0 ? ka + "|" + kb : kb + "|" + ka)) keep.add(e);
         }
         m.edgeA = new int[keep.size()]; m.edgeB = new int[keep.size()]; m.edgeF1 = new int[keep.size()]; m.edgeF2 = new int[keep.size()];
         for (int i = 0; i < keep.size(); i++) { int[] e = keep.get(i); m.edgeA[i] = e[0]; m.edgeB[i] = e[1]; m.edgeF1[i] = e[2]; m.edgeF2[i] = e[3]; }

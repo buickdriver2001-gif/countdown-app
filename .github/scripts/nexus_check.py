@@ -373,56 +373,45 @@ def main():
     close_panels(); open_settings(); tap("Spinning objects", 1.5)
     if tap("Open Object Studio", 3):
         shot("studio")
-        sh(f"dumpsys gfxinfo {PKG} reset")
-        crystal = find("Crystal")
-        row = crystal["y"] if crystal else int(H * 0.5)
-        for s in ["Gem", "Shard", "Orb", "Cube", "Star", "Rune stone", "Potion", "Ring", "Coin", "Sword"]:
-            if tap(s, 1.6, row=row):
-                shot(f"shape-{s.lower().replace(' ', '-')}")
-            alive(f"shape {s}")
-        # A drag to spin it
-        sh(f"input swipe {int(W * 0.2)} {int(H * 0.3)} {int(W * 0.9)} {int(H * 0.3)} 200"); time.sleep(0.6)
-        shot("after-a-spin")
-        # Materials (on the sword)
-        n = tap("Glass", 1.2, scroll=True)
-        mrow = n["y"] if n else int(H * 0.6)
-        for mat in ["Ice", "Amethyst", "Emerald", "Ruby", "Gold", "Silver", "Bronze", "Obsidian", "Lava", "Neon", "Pearl"]:
-            if tap(mat, 1.6, row=mrow):
-                shot(f"material-{mat.lower()}")
-            alive(f"material {mat}")
-        # A colour
-        tap("Glass", 1.0, row=mrow, scroll=True)
-        if tap("Purple", 1.6, exact=False, scroll=True):
-            shot("colour-purple")
-        tap("As it comes", 1.0, exact=False, scroll=True)
-        # Your own shape: scroll back up to the shapes
-        for _ in range(4):
-            sh(f"input swipe {W // 2} {int(H * 0.5)} {W // 2} {int(H * 0.95)} 400"); time.sleep(0.6)
-        crystal = find("Crystal") or find("Gem")
-        row = crystal["y"] if crystal else row
-        if tap("Your own", 2, row=row):
-            shot("your-own")
-            box = find("YOUR OWN OUTLINE")
-            if box:
-                # Draw an outline: wide at the bottom, a narrow neck at the top
-                y0 = box["y"] + int(80 * D)
-                y1 = y0 + int(150 * D)
-                sh(f"input swipe {int(W * 0.56)} {y0} {int(W * 0.9)} {y1} 900"); time.sleep(1.5)
-                shot("your-own-drawn")
-            tap("Spindle", 1.5, exact=True, scroll=True); shot("your-own-spindle")
-            tap("6", 1.5, exact=True, scroll=False); shot("your-own-6-sides")
-        alive("your own shape")
-        gfx = sh(f"dumpsys gfxinfo {PKG} | grep -E 'Total frames|Janky|90th|95th|99th' | head -8")
-        log("  Drawing speed in Object Studio (emulator, software drawing, so slower than a phone):\n  " + gfx.strip().replace("\n", "\n  "))
-        # Many of them: a mix of nine
-        tap("A mix of shapes", 1.5, row=row)
-        tap("9", 1.2, scroll=True)
-        shot("studio-mix")
-        tap("‹  Back", 2) or key("BACK", 2)
+        cat = find("Crystals")
+        crow = cat["y"] if cat else int(H * 0.55)
+        for g in ["Magic", "Treasure", "Battle", "Games", "Nature"]:
+            if tap(g, 2, exact=(g != "Nature"), row=crow):
+                shot(f"studio-shapes-{g.lower()}")
+            alive(f"shapes {g}")
+        tap("All", 1.5, row=crow)
+        tap("Crown", 2, scroll=True) and shot("studio-crown")
+        for _ in range(3):
+            sh(f"input swipe {W // 2} {int(H * 0.6)} {W // 2} {int(H * 0.95)} 300"); time.sleep(0.5)
+        tap("A mix of shapes", 2) and shot("studio-mix")
+        alive("shapes")
+        tabs = find("SHAPES")
+        trow = tabs["y"] if tabs else int(H * 0.5)
+        if tap("MATERIAL", 2, row=trow):
+            tap("Gold", 2.5); shot("studio-gold")
+        if tap("TOOLS", 2, exact=False, row=trow) or tap("SHAPE TOOLS", 2, row=trow):
+            tap("A lot", 2.5); shot("studio-twisted")
+            tap("None", 1.5)
+            tap("Flat, cut out", 2.5, exact=False); shot("studio-cut-out")
+        alive("tools")
+        if tap("SCENE", 2.5, row=trow):
+            shot("studio-scene-ring")
+            for lay in ["Spiral", "Drifting", "Centerpiece", "Double ring"]:
+                if tap(lay, 3):
+                    shot(f"studio-scene-{lay.lower().replace(' ', '-')}")
+            alive("scene")
+        if tap("THEMES", 2.5, row=trow):
+            for th in ["Royal treasure", "Dragon forge", "Deep space", "Neon arcade"]:
+                if tap(th, 3, scroll=True):
+                    shot(f"studio-theme-{th.lower().replace(' ', '-')}")
+            alive("themes")
+        if tap("SAVED", 2, row=trow):
+            tap("Save this design", 2); shot("studio-saved")
+        tap("‹  Back", 2) or tap("Back", 2) or key("BACK", 2)
     alive("object studio")
-    open_settings(); shot("settings-with-the-mix-behind")
+    open_settings(); shot("settings-with-the-design-behind")
     close_panels()
-    time.sleep(2); shot("home-list-with-the-mix")
+    time.sleep(2); shot("home-list-with-the-design")
 
     step("Back to the original crystals")
     open_settings(); tap("Spinning objects", 1.5)

@@ -594,18 +594,20 @@ class MainActivity : Activity(), NexusUi.NavHost {
         return if (n == "Phone's own") "your phone's own home screen" else n
     }
 
-    /** Settings → Spinning objects: quick choices here; Object Studio for the rest (and to see them up close). */
+    /** Settings → Spinning objects: Object Studio (where they're designed), and a few quick choices here. */
     private fun objectSettings() {
         ObjectDesign.load(this)
         val dsn = ObjectDesign.current
         val back = { objectSettings() }
         val opts = arrayListOf(
-            NexusUi.Option("Open Object Studio", primary = true, more = true, sub = "See them up close, pick a colour, draw your own") { openStudio() },
+            NexusUi.Option("Open Object Studio", primary = true, more = true, sub = "${MeshBank.SHAPE_IDS.size - 2} shapes, materials, themes, your own designs") { openStudio() },
             NexusUi.Option.header("Quick choices"),
+            NexusUi.Option("Theme", more = true, sub = "Ready-made looks") { chooseObjTheme(back) },
             NexusUi.Option("Shape", value = if (dsn.mix) "A mix" else MeshBank.name(dsn.shape), more = true) { chooseObjShape(back) },
-            NexusUi.Option("Material", value = Material.byId(dsn.material).name, more = true) { chooseObjMaterial(back) },
-            NexusUi.Option("How many", value = dsn.count.toString(), more = true) { chooseObjCount(back) })
-        if (dsn.shape != "crystal" || dsn.material != "glass" || dsn.mix || dsn.hue >= 0f || dsn.count != 7 || dsn.size != 1f || dsn.speed != 1f)
+            NexusUi.Option("Material", value = if (dsn.mixMats) "Mixed" else Material.byId(dsn.material).name, more = true) { chooseObjMaterial(back) },
+            NexusUi.Option("How many", value = dsn.count.toString(), more = true) { chooseObjCount(back) },
+            NexusUi.Option("Arrangement", value = ObjectDesign.LAYOUTS.first { it.first == dsn.layout }.second, more = true) { chooseObjLayout(back) })
+        if (!ObjectDesign.same(dsn, ObjectDesign.ORIGINAL))
             opts.add(NexusUi.Option("Back to the original crystals") { ObjectDesign.reset(this); NexusUi.note(this, "Back to the original crystals"); objectSettings() })
         NexusUi.panel(this, "Spinning objects", "The objects that turn behind Settings and above the List home screen. Changes show straight away, here behind this panel.",
             opts, cancel = "Back", back = { homeSettings() })
@@ -616,40 +618,63 @@ class MainActivity : Activity(), NexusUi.NavHost {
         startActivity(Intent(this, StudioActivity::class.java), Transitions.rise(this, solidSplash = true))
     }
 
+    private fun setDesign(d: ObjectDesign.Design) = ObjectDesign.save(this, d)
+
+    private fun chooseObjTheme(back: () -> Unit) {
+        NexusUi.panel(this, "Theme", null, ObjectDesign.THEMES.map { t ->
+            NexusUi.Option(t.name, sub = t.about, value = if (ObjectDesign.same(ObjectDesign.current, t.design)) "✓" else null) { setDesign(t.design); chooseObjTheme(back) }
+        }, cancel = "Back", back = back)
+    }
+
     private fun chooseObjShape(back: () -> Unit) {
         val dsn = ObjectDesign.current
         val opts = ArrayList<NexusUi.Option>()
-        for (i in MeshBank.SHAPE_IDS.indices) {
-            val id = MeshBank.SHAPE_IDS[i]
-            if (id == "custom") continue // drawn in Object Studio
-            opts.add(NexusUi.Option(MeshBank.SHAPE_NAMES[i], value = if (!dsn.mix && dsn.shape == id) "✓" else null) {
-                ObjectDesign.save(this, ObjectDesign.copy(ObjectDesign.current, shape = id, mix = false)); chooseObjShape(back)
-            })
+        for (g in MeshBank.GROUP_IDS.indices) {
+            if (MeshBank.GROUP_IDS[g] == "own") continue // drawn in Object Studio
+            opts.add(NexusUi.Option.header(MeshBank.GROUP_NAMES[g]))
+            for (i in MeshBank.SHAPE_IDS.indices) {
+                if (MeshBank.SHAPE_GROUPS[i] != MeshBank.GROUP_IDS[g]) continue
+                val id = MeshBank.SHAPE_IDS[i]
+                opts.add(NexusUi.Option(MeshBank.SHAPE_NAMES[i], value = if (!dsn.mix && dsn.shape == id) "✓" else null) {
+                    setDesign(ObjectDesign.current.copy(shape = id, mix = false)); chooseObjShape(back)
+                })
+            }
         }
-        opts.add(NexusUi.Option("A mix of shapes", value = if (dsn.mix) "✓" else null) {
-            ObjectDesign.save(this, ObjectDesign.copy(ObjectDesign.current, mix = true)); chooseObjShape(back)
+        opts.add(0, NexusUi.Option("A mix of shapes", value = if (dsn.mix) "✓" else null, sub = "Pick which in Object Studio") {
+            setDesign(ObjectDesign.current.copy(mix = true)); chooseObjShape(back)
         })
-        opts.add(NexusUi.Option("Draw your own…", more = true, sub = "In Object Studio") {
-            ObjectDesign.save(this, ObjectDesign.copy(ObjectDesign.current, shape = "custom", mix = false)); openStudio()
+        opts.add(1, NexusUi.Option("Draw your own…", more = true, sub = "In Object Studio") {
+            setDesign(ObjectDesign.current.copy(shape = "custom", mix = false)); openStudio()
         })
         NexusUi.panel(this, "Shape", null, opts, cancel = "Back", back = back)
     }
 
     private fun chooseObjMaterial(back: () -> Unit) {
         val dsn = ObjectDesign.current
-        NexusUi.panel(this, "Material", null, Material.ALL.map { m ->
-            NexusUi.Option(m.name, value = if (dsn.material == m.id) "✓" else null) {
-                ObjectDesign.save(this, ObjectDesign.copy(ObjectDesign.current, material = m.id)); chooseObjMaterial(back)
-            }
-        }, cancel = "Back", back = back)
+        val opts = arrayListOf(NexusUi.Option("A mix of materials", value = if (dsn.mixMats) "✓" else null, sub = "Pick which in Object Studio") {
+            setDesign(ObjectDesign.current.copy(mixMats = true)); chooseObjMaterial(back)
+        })
+        for (m in Material.ALL) opts.add(NexusUi.Option(m.name, value = if (!dsn.mixMats && dsn.material == m.id) "✓" else null) {
+            setDesign(ObjectDesign.current.copy(material = m.id, mixMats = false)); chooseObjMaterial(back)
+        })
+        NexusUi.panel(this, "Material", null, opts, cancel = "Back", back = back)
     }
 
     private fun chooseObjCount(back: () -> Unit) {
         val dsn = ObjectDesign.current
-        NexusUi.panel(this, "How many", null, listOf(1, 3, 5, 7, 9).map { n ->
+        NexusUi.panel(this, "How many", null, listOf(1, 3, 5, 7, 9, 12).map { n ->
             NexusUi.Option(if (n == 7) "7 (the original)" else n.toString(), value = if (dsn.count == n) "✓" else null) {
-                ObjectDesign.save(this, ObjectDesign.copy(ObjectDesign.current, count = n)); chooseObjCount(back)
+                setDesign(ObjectDesign.current.copy(count = n)); chooseObjCount(back)
             }
+        }, cancel = "Back", back = back)
+    }
+
+    private fun chooseObjLayout(back: () -> Unit) {
+        val dsn = ObjectDesign.current
+        val about = mapOf("ring" to "Round you, as always", "double" to "Two rings turning opposite ways", "spiral" to "Rising round in a spiral",
+            "drift" to "Floating about on their own", "center" to "One big one in the middle, the rest round it")
+        NexusUi.panel(this, "Arrangement", null, ObjectDesign.LAYOUTS.map { (k, name) ->
+            NexusUi.Option(name, sub = about[k], value = if (dsn.layout == k) "✓" else null) { setDesign(ObjectDesign.current.copy(layout = k)); chooseObjLayout(back) }
         }, cancel = "Back", back = back)
     }
 
@@ -1233,7 +1258,7 @@ class MainActivity : Activity(), NexusUi.NavHost {
                 "• Settings → Sounds & music: pick the scrolling, tapping and opening sounds and the home screen music, and how loud each is.\n" +
                 "• Recent Apps (the square button, once the helper is on): tap a card to switch to that app, swipe it up to close the app, or tap beside the cards to go home. With no apps open, it takes you to the home screen. Android only lets its own recent apps screen fully close apps, so NEXUS opens that screen behind Recent Apps and presses Close for you, right away (switch this off under Recent Apps helper).\n" +
                 "• Buttons in apps: NEXUS's Back, Home and Recent buttons in place of the phone's own (needs 3-button navigation).\n" +
-                "• Settings → Spinning objects: the shape and material of the objects that turn behind Settings and above the List home screen. Object Studio lets you see them up close, pick a colour and draw a shape of your own.\n" +
+                "• Settings → Spinning objects: the shape and material of the objects that turn behind Settings and above the List home screen. Object Studio has 29 shapes and 12 materials (one, or a mix), colours, twist and stretch, arrangements (a ring, two rings, a spiral, drifting or a centerpiece), glow, sparkle and float, ready-made themes, shapes you draw yourself, and saved designs.\n" +
                 "• Settings → Home app → Close NEXUS for now: Home goes to your phone's own home screen until you open NEXUS again from its icon.\n\n" +
                 "To stop using NEXUS as your home screen, choose Settings → Home app → Switch, and pick your phone's own home screen on the next screen. (Your phone's Settings → Apps → Default apps → Home app does the same.)",
             emptyList(), cancel = "Back", back = { helpSettings() })
