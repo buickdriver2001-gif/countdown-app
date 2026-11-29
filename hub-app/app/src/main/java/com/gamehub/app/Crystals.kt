@@ -7,9 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
-import android.graphics.RadialGradient
 import android.graphics.RectF
-import android.graphics.Shader
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -17,177 +15,272 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Glass crystals that come out while a NEXUS panel (Settings and the like) is open, after the feel of the
- * crystals in an old console's system menu (an original design): a slow ring of six-sided crystal points, each
- * turning on its own axis, catching the light on their faces and edges, with a soft glow behind them.
+ * The spinning objects that come out while a NEXUS panel (Settings and the like) is open, and that turn above the
+ * List home screen: a slow ring of them (seven glass crystals, unless Settings → Spinning objects or Object Studio
+ * says otherwise), each turning on its own axis, catching the light on their faces and edges, with a soft glow
+ * behind them. Any shape from [MeshBank] in any [Material]; the far ones drawn first, and within each object its
+ * faces farthest first, so every shape reads as solid (or, for glass, as glass you can see into).
  *
- * Drawing a frame makes no new objects: everything is reused.
+ * Drawing a frame makes no new objects: everything is reused (it's only rebuilt when the design changes).
  */
 class Crystals(context: Context) {
     private val d = context.resources.displayMetrics.density
     private var t = 0f
 
     private class Cr(val a0: Float, val y: Float, val size: Float, val spin: Float, val tilt: Float, val bob: Float)
-    private val crystals = Array(COUNT) { i ->
+    private var crystals: Array<Cr> = make(7)
+    private fun make(n: Int) = Array(n) { i ->
         val r = java.util.Random(31L + i)
-        Cr(i * 6.2832f / COUNT, (r.nextFloat() - 0.5f) * 1.4f, 0.85f + r.nextFloat() * 0.4f,
+        Cr(i * 6.2832f / n, (r.nextFloat() - 0.5f) * 1.4f, 0.85f + r.nextFloat() * 0.4f,
             (0.35f + r.nextFloat() * 0.35f) * (if (i % 2 == 0) 1f else -1f), (r.nextFloat() - 0.5f) * 0.5f, r.nextFloat() * 6.28f)
     }
 
-    // One crystal: a six-sided body with a long point on top and a short one underneath
-    private val bx = FloatArray(14); private val by = FloatArray(14); private val bz = FloatArray(14)
-    init {
-        for (i in 0 until 6) {
-            val a = i * 1.0472f
-            bx[i] = cos(a) * 0.55f; bz[i] = sin(a) * 0.55f; by[i] = 0.75f        // top ring
-            bx[6 + i] = bx[i]; bz[6 + i] = bz[i]; by[6 + i] = -0.55f             // bottom ring
+    // The design, built into shapes (again whenever it changes)
+    private var built = -1
+    private var meshes: Array<MeshBank.Mesh> = arrayOf(MeshBank.build("crystal", null, 16))
+    private var orders: Array<IntArray> = arrayOf(IntArray(24) { it })
+    private var mat: Material = Material.GLASS
+    private var sizeK = 1f
+    private var speedK = 1f
+
+    private fun refresh() {
+        val v = ObjectDesign.version
+        if (v == built) return
+        built = v
+        val dsn = ObjectDesign.current
+        if (crystals.size != dsn.count) crystals = make(dsn.count)
+        val cache = HashMap<String, MeshBank.Mesh>()
+        meshes = Array(dsn.count) { i ->
+            val id = if (dsn.mix) MeshBank.MIX[i % MeshBank.MIX.size] else dsn.shape
+            cache.getOrPut(id) { MeshBank.build(id, dsn.profile, dsn.sides) }
         }
-        bx[12] = 0f; by[12] = 2.1f; bz[12] = 0f   // top point
-        bx[13] = 0f; by[13] = -1.35f; bz[13] = 0f // bottom point
-    }
-    /** The faces, as triangles (corner numbers above), and the crystal's edges each one draws (not the body's diagonals). */
-    private val tris = IntArray(24 * 3)
-    private val triEdges = IntArray(24 * 4) { -1 }
-    init {
-        var k = 0; var e = 0
-        fun tri(a: Int, b: Int, c: Int, vararg ed: Int) {
-            tris[k++] = a; tris[k++] = b; tris[k++] = c
-            for (q in 0 until 4) triEdges[e + q] = if (q < ed.size) ed[q] else -1
-            e += 4
-        }
-        for (i in 0 until 6) {
-            val j = (i + 1) % 6
-            tri(12, j, i, 12, j, j, i)               // top point
-            tri(i, j, 6 + j, j, 6 + j)               // body
-            tri(i, 6 + j, 6 + i, 6 + j, 6 + i)
-            tri(13, 6 + i, 6 + j, 13, 6 + i)         // bottom point
-        }
+        orders = Array(dsn.count) { i -> IntArray(meshes[i].faces()) { it } }
+        mat = Material.byId(dsn.material).tinted(dsn.hue)
+        sizeK = dsn.size; speedK = dsn.speed
+        meshes.forEach { room(it) }
+        glowPaint.colorFilter = PorterDuffColorFilter(mat.glow, PorterDuff.Mode.MULTIPLY)
     }
 
-    // Per frame, reused
-    private val wx = FloatArray(14); private val wy = FloatArray(14); private val wz = FloatArray(14)
-    private val sx = FloatArray(14); private val sy = FloatArray(14)
-    private val verts = FloatArray(24 * 3 * 2)
-    private val cols = IntArray(24 * 3)
-    private val lines = FloatArray(24 * 3 * 4)
-    private val order = IntArray(COUNT) { it }
+    // Per frame, reused (grown to fit the biggest shape)
+    private var wx = FloatArray(0); private var wy = FloatArray(0); private var wz = FloatArray(0)
+    private var sx = FloatArray(0); private var sy = FloatArray(0)
+    private var vnx = FloatArray(0); private var vny = FloatArray(0); private var vnz = FloatArray(0)
+    private var fnx = FloatArray(0); private var fny = FloatArray(0); private var fnz = FloatArray(0)
+    private var fz = FloatArray(0)
+    private var front = BooleanArray(0)
+    private var verts = FloatArray(0)
+    private var cols = IntArray(0)
+    private var lines = FloatArray(0)
+    private var deco = FloatArray(0)
+
+    private fun room(m: MeshBank.Mesh) {
+        val nv = m.vertices(); val nf = m.faces()
+        if (wx.size < nv) { wx = FloatArray(nv); wy = FloatArray(nv); wz = FloatArray(nv); sx = FloatArray(nv); sy = FloatArray(nv); vnx = FloatArray(nv); vny = FloatArray(nv); vnz = FloatArray(nv) }
+        if (fnx.size < nf) { fnx = FloatArray(nf); fny = FloatArray(nf); fnz = FloatArray(nf); fz = FloatArray(nf); front = BooleanArray(nf); verts = FloatArray(nf * 6); cols = IntArray(nf * 3) }
+        if (lines.size < m.edgeA.size * 4) lines = FloatArray(m.edgeA.size * 4)
+        if (deco.size < m.decoA.size * 4) deco = FloatArray(m.decoA.size * 4 + 4)
+    }
+
+    private var order = IntArray(9) { it }
     private val fill = Paint().apply { color = Color.WHITE }
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
     private val glowPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = PorterDuffColorFilter(Color.rgb(110, 170, 255), PorterDuff.Mode.MULTIPLY); additive() }
     private val glowDst = RectF()
     private fun Paint.additive() { if (android.os.Build.VERSION.SDK_INT >= 29) blendMode = android.graphics.BlendMode.PLUS }
 
-    /** The glow behind each crystal (high resolution, smooth at any size). */
+    /** The glow behind each object (high resolution, smooth at any size). */
     private val glowBmp: Bitmap get() = GlowArt.soft
-    /** Edges of the glass glowing softly, and the glint that now and then flashes at a crystal's point. */
+    /** Edges glowing softly, the lines on a face (a rune's), and the glint that now and then flashes at an object's top. */
     private val edgeGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND; additive() }
+    private val decoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; additive() }
     private val twinkle = Paint(Paint.FILTER_BITMAP_FLAG).apply { additive() }
 
-    private val ox = FloatArray(COUNT); private val oy = FloatArray(COUNT)
-    private val near = FloatArray(COUNT)
+    private var ox = FloatArray(9); private var oy = FloatArray(9)
+    private var near = FloatArray(9)
 
     /** Light from the upper left, a little in front (the viewer looks along +z). */
     private val lx = -0.45f; private val ly = 0.72f; private val lz = -0.53f
 
     /**
-     * Draws the crystals, fading in with [k] (0..1). They orbit an oval (centre [cx], [cy], radii [rx], [ry]; by
+     * Draws the objects, fading in with [k] (0..1). They orbit an oval (centre [cx], [cy], radii [rx], [ry]; by
      * default round the middle of the screen, above and below an open panel), the near ones larger and brighter,
      * [scale] times their usual size. [dt] seconds have passed.
      */
     fun draw(c: Canvas, w: Int, h: Int, dt: Float, k: Float,
              cx: Float = w / 2f, cy: Float = h * 0.5f, rx: Float = w * 0.41f, ry: Float = h * 0.42f, scale: Float = 1f) {
         if (k <= 0.01f || w <= 0 || h <= 0) return
-        t += dt
+        refresh()
+        t += dt * speedK
+        val n = crystals.size
+        if (ox.size < n) { ox = FloatArray(n); oy = FloatArray(n); near = FloatArray(n) }
+        if (order.size != n) order = IntArray(n) { it }
         val turn = t * 0.11f
-        val unit0 = min(w, h) * 0.085f * scale
-        for (i in 0 until COUNT) {
+        // (Fewer objects: each a little bigger, so a lone one still fills its space)
+        val countK = if (n < 7) 1f + (7 - n) * 0.07f else 1f
+        val unit0 = min(w, h) * 0.085f * scale * sizeK * countK
+        for (i in 0 until n) {
             val a = crystals[i].a0 + turn
             ox[i] = cx + cos(a) * rx; oy[i] = cy + sin(a) * ry
             near[i] = 0.5f + 0.5f * sin(a) // the bottom of the oval is the near side
         }
         // Far ones first
-        for (i in 1 until COUNT) { val v = order[i]; var j = i - 1; while (j >= 0 && near[order[j]] > near[v]) { order[j + 1] = order[j]; j-- }; order[j + 1] = v }
-        for (oi in 0 until COUNT) {
-            val n = order[oi]
-            val cr = crystals[n]
-            val nk = near[n]
+        for (i in 1 until n) { val v = order[i]; var j = i - 1; while (j >= 0 && near[order[j]] > near[v]) { order[j + 1] = order[j]; j-- }; order[j + 1] = v }
+        for (oi in 0 until n) {
+            val idx = order[oi]
+            val cr = crystals[idx]
+            val nk = near[idx]
             val unit = unit0 * cr.size * (0.7f + 0.45f * nk) * (0.92f + 0.08f * k)
             val bob = sin(t * 0.8f + cr.bob) * unit * 0.25f
-            val px0 = ox[n]; val py0 = oy[n] + bob
-            val rs = t * cr.spin + cr.bob
-            val cs = cos(rs); val sn = sin(rs); val ct = cos(cr.tilt); val st = sin(cr.tilt)
-            for (v in 0 until 14) {
-                // Turn on its own axis and lean a little
-                val x1 = bx[v] * cs - bz[v] * sn; val z1 = bx[v] * sn + bz[v] * cs
-                val x2 = x1 * ct - by[v] * st; val y2 = x1 * st + by[v] * ct
-                wx[v] = x2; wy[v] = y2; wz[v] = z1
-                // A touch of perspective: the nearer corners a little bigger
-                val p = 1f / (1f + z1 * 0.08f)
-                sx[v] = px0 + x2 * unit * p; sy[v] = py0 - y2 * unit * p
+            drawObject(c, meshes[idx], orders[idx], mat, ox[idx], oy[idx] + bob, unit, t * cr.spin + cr.bob, cr.tilt,
+                (0.55f + 0.45f * nk) * k, cr.bob)
+        }
+    }
+
+    /**
+     * One object on its own (Object Studio's preview): [mesh] in [m], centred on ([cx], [cy]), [unit] pixels to a
+     * unit of its size, turned [spin] radians about its upright and leaning [tilt].
+     */
+    fun drawOne(c: Canvas, mesh: MeshBank.Mesh, m: Material, cx: Float, cy: Float, unit: Float, spin: Float, tilt: Float, dt: Float) {
+        t += dt
+        room(mesh)
+        if (soloMesh !== mesh) { soloMesh = mesh; soloOrder = IntArray(mesh.faces()) { it } }
+        if (soloMat !== m) { soloMat = m; glowPaint.colorFilter = PorterDuffColorFilter(m.glow, PorterDuff.Mode.MULTIPLY) }
+        drawObject(c, mesh, soloOrder, m, cx, cy, unit, spin, tilt, 1f, 0.4f)
+    }
+    private var soloMesh: MeshBank.Mesh? = null
+    private var soloOrder = IntArray(0)
+    private var soloMat: Material? = null
+
+    private fun drawObject(c: Canvas, mesh: MeshBank.Mesh, ord: IntArray, m: Material, px0: Float, py0: Float, unit: Float,
+                           rs: Float, tilt: Float, bright: Float, phase: Float) {
+        val cs = cos(rs); val sn = sin(rs); val ct = cos(tilt); val st = sin(tilt)
+        val nv = mesh.vertices(); val nf = mesh.faces()
+        var topV = 0; var topY = -1e9f
+        for (v in 0 until nv) {
+            // Turn on its own axis and lean a little
+            val bx = mesh.x[v]; val by = mesh.y[v]; val bz = mesh.z[v]
+            val x1 = bx * cs - bz * sn; val z1 = bx * sn + bz * cs
+            val x2 = x1 * ct - by * st; val y2 = x1 * st + by * ct
+            wx[v] = x2; wy[v] = y2; wz[v] = z1
+            // A touch of perspective: the nearer corners a little bigger
+            val p = 1f / (1f + z1 * 0.08f)
+            sx[v] = px0 + x2 * unit * p; sy[v] = py0 - y2 * unit * p
+            if (y2 > topY) { topY = y2; topV = v }
+            if (mesh.smooth) {
+                val nx0 = mesh.nx[v]; val ny0 = mesh.ny[v]; val nz0 = mesh.nz[v]
+                val nx1 = nx0 * cs - nz0 * sn; val nz1 = nx0 * sn + nz0 * cs
+                vnx[v] = nx1 * ct - ny0 * st; vny[v] = nx1 * st + ny0 * ct; vnz[v] = nz1
             }
-            val bright = (0.55f + 0.45f * nk) * k
-            // Its glow
-            val gr = unit * 2.4f
-            glowPaint.alpha = (175 * bright).toInt().coerceIn(0, 255)
+        }
+        // Each face: which way it points (towards you or away), and how far away it is
+        val tri = mesh.tri
+        for (f in 0 until nf) {
+            val i0 = tri[f * 3]; val i1 = tri[f * 3 + 1]; val i2 = tri[f * 3 + 2]
+            val ax = wx[i1] - wx[i0]; val ay = wy[i1] - wy[i0]; val az = wz[i1] - wz[i0]
+            val bxv = wx[i2] - wx[i0]; val byv = wy[i2] - wy[i0]; val bzv = wz[i2] - wz[i0]
+            var nx = ay * bzv - az * byv; var ny = az * bxv - ax * bzv; var nz = ax * byv - ay * bxv
+            val nl = sqrt(nx * nx + ny * ny + nz * nz)
+            if (nl < 1e-9f) { nx = 0f; ny = 0f; nz = 1f } else { nx /= nl; ny /= nl; nz /= nl }
+            fnx[f] = nx; fny[f] = ny; fnz[f] = nz
+            front[f] = nz < 0f // facing the viewer
+            fz[f] = wz[i0] + wz[i1] + wz[i2]
+        }
+        // Farthest first (kept from the last frame, so this is quick: it barely changes from one to the next)
+        for (i in 1 until nf) { val v = ord[i]; var j = i - 1; while (j >= 0 && fz[ord[j]] < fz[v]) { ord[j + 1] = ord[j]; j-- }; ord[j + 1] = v }
+        // Its glow
+        val gr = unit * 2.4f
+        if (m.glowA > 0) {
+            glowPaint.alpha = (m.glowA * bright).toInt().coerceIn(0, 255)
             glowDst.set(px0 - gr, py0 - gr * 1.35f, px0 + gr, py0 + gr * 1.35f)
             c.drawBitmap(glowBmp, null, glowDst, glowPaint)
-            // Faces: the far side faint (seen through the glass), the near side shaded by the light
-            var vn = 0; var ln = 0
-            for (pass in 0..1) {
-                for (f in 0 until 24) {
-                    val i0 = tris[f * 3]; val i1 = tris[f * 3 + 1]; val i2 = tris[f * 3 + 2]
-                    val ax = wx[i1] - wx[i0]; val ay = wy[i1] - wy[i0]; val az = wz[i1] - wz[i0]
-                    val bxv = wx[i2] - wx[i0]; val byv = wy[i2] - wy[i0]; val bzv = wz[i2] - wz[i0]
-                    var nx = ay * bzv - az * byv; var ny = az * bxv - ax * bzv; var nz = ax * byv - ay * bxv
-                    val nl = sqrt(nx * nx + ny * ny + nz * nz); if (nl < 1e-6f) continue
-                    nx /= nl; ny /= nl; nz /= nl
-                    val front = nz < 0f // facing the viewer
-                    if ((pass == 0) == front) continue
-                    val col = if (!front) Color.argb((34 * bright).toInt().coerceIn(0, 255), 120, 170, 255) else {
-                        val lit = max(0f, nx * lx + ny * ly + nz * lz)
-                        val spec = lit * lit * lit * lit
-                        Color.argb(((70 + 110 * lit) * bright).toInt().coerceIn(0, 255),
-                            (110 + 120 * lit + 25 * spec).toInt().coerceIn(0, 255), (160 + 80 * lit + 15 * spec).toInt().coerceIn(0, 255), 255)
-                    }
-                    // (The points of a facing crystal catch more light: brighter and whiter towards its tips)
-                    val tip = if (front) Color.argb((Color.alpha(col) * 1.3f).toInt().coerceIn(0, 255), (Color.red(col) + 70).coerceAtMost(255),
-                        (Color.green(col) + 55).coerceAtMost(255), 255) else col
-                    for (q in 0..2) { val vi = tris[f * 3 + q]; verts[vn * 2] = sx[vi]; verts[vn * 2 + 1] = sy[vi]; cols[vn] = if (vi >= 12) tip else col; vn++ }
-                    if (front) {
-                        var q = 0
-                        while (q < 4 && triEdges[f * 4 + q] >= 0) {
-                            val e0 = triEdges[f * 4 + q]; val e1 = triEdges[f * 4 + q + 1]
-                            lines[ln++] = sx[e0]; lines[ln++] = sy[e0]; lines[ln++] = sx[e1]; lines[ln++] = sy[e1]
-                            q += 2
-                        }
-                    }
+        }
+        // Faces: through glass, the far side faint first; then the near side, shaded by the light
+        var vn = 0
+        val tipY = topY * 0.9f
+        for (pass in 0..1) {
+            if (pass == 0 && !m.seeThrough) continue
+            for (oi in 0 until nf) {
+                val f = ord[oi]
+                if ((pass == 1) != front[f]) continue
+                val faceCol = if (pass == 0) Color.argb((Color.alpha(m.back) * bright).toInt().coerceIn(0, 255), Color.red(m.back), Color.green(m.back), Color.blue(m.back))
+                    else if (!mesh.smooth) shade(m, fnx[f], fny[f], fnz[f], bright) else 0
+                if (pass == 0 && Color.alpha(m.back) == 0) continue
+                for (q in 0..2) {
+                    val vi = tri[f * 3 + q]
+                    verts[vn * 2] = sx[vi]; verts[vn * 2 + 1] = sy[vi]
+                    var col = if (pass == 1 && mesh.smooth) shade(m, vnx[vi], vny[vi], vnz[vi], bright) else faceCol
+                    // (The tips of a facing glass object catch more light: brighter and whiter towards them)
+                    if (pass == 1 && m.tips && (wy[vi] >= tipY || mesh.y[vi] <= -1.3f)) col = tip(col)
+                    cols[vn] = col
+                    vn++
                 }
             }
-            if (vn > 0 && android.os.Build.VERSION.SDK_INT >= 29) c.drawVertices(Canvas.VertexMode.TRIANGLES, vn * 2, verts, 0, null, 0, cols, 0, null, 0, 0, fill)
-            if (ln > 0) {
-                // A soft glow along the edges first, then the sharp edges
+        }
+        if (vn > 0 && android.os.Build.VERSION.SDK_INT >= 29) c.drawVertices(Canvas.VertexMode.TRIANGLES, vn * 2, verts, 0, null, 0, cols, 0, null, 0, 0, fill)
+        // Its edges: the creases and outlines where a face turned towards you meets another
+        var ln = 0
+        for (e in mesh.edgeA.indices) {
+            val f1 = mesh.edgeF1[e]; val f2 = mesh.edgeF2[e]
+            if (!(front[f1] || (f2 >= 0 && front[f2]))) continue
+            val a0 = mesh.edgeA[e]; val b0 = mesh.edgeB[e]
+            lines[ln++] = sx[a0]; lines[ln++] = sy[a0]; lines[ln++] = sx[b0]; lines[ln++] = sy[b0]
+        }
+        if (ln > 0) {
+            // A soft glow along the edges first, then the sharp edges
+            if (Color.alpha(m.edgeGlow) > 0) {
                 edgeGlow.strokeWidth = max(2f, unit * 0.09f)
-                edgeGlow.color = Color.argb((40 * bright).toInt().coerceIn(0, 255), 120, 180, 255)
+                edgeGlow.color = scaleA(m.edgeGlow, bright)
                 c.drawLines(lines, 0, ln, edgeGlow)
-                edge.strokeWidth = max(0.7f, unit * 0.022f)
-                edge.color = Color.argb((150 * bright).toInt().coerceIn(0, 255), 190, 220, 255)
-                c.drawLines(lines, 0, ln, edge)
             }
-            // Now and then the light glints off its top point: a small four-point flash
-            val tw = max(0f, sin(t * 0.9f + cr.bob * 3f)).let { val q2 = it * it; val q4 = q2 * q2; q4 * q4 * q2 }
+            edge.strokeWidth = max(0.7f, unit * 0.022f)
+            edge.color = scaleA(m.edge, bright)
+            c.drawLines(lines, 0, ln, edge)
+        }
+        // Lines cut into a face (a rune stone's rune), glowing, while that face is towards you
+        var dn = 0
+        for (i in mesh.decoA.indices) {
+            if (!front[mesh.decoF[i]]) continue
+            val a0 = mesh.decoA[i]; val b0 = mesh.decoB[i]
+            deco[dn++] = sx[a0]; deco[dn++] = sy[a0]; deco[dn++] = sx[b0]; deco[dn++] = sy[b0]
+        }
+        if (dn > 0) {
+            decoPaint.strokeWidth = max(3f, unit * 0.13f); decoPaint.color = scaleA(Color.argb(110, Color.red(m.glow), Color.green(m.glow), Color.blue(m.glow)), bright)
+            c.drawLines(deco, 0, dn, decoPaint)
+            decoPaint.strokeWidth = max(1.2f, unit * 0.045f); decoPaint.color = scaleA(Color.argb(240, 255, 255, 255), bright)
+            c.drawLines(deco, 0, dn, decoPaint)
+        }
+        // Now and then the light glints off its top: a small four-point flash
+        if (m.twinkle) {
+            val tw = max(0f, sin(t * 0.9f + phase * 3f)).let { val q2 = it * it; val q4 = q2 * q2; q4 * q4 * q2 }
             if (tw > 0.03f) {
                 twinkle.alpha = (230 * tw * bright).toInt().coerceIn(0, 255)
                 val l = unit * 1.3f; val th = max(1.5f, unit * 0.07f)
-                c.save(); c.translate(sx[12], sy[12]); c.rotate(20f)
+                val tx = sx[topV]; val ty = sy[topV]
+                c.save(); c.translate(tx, ty); c.rotate(20f)
                 glowDst.set(-l, -th, l, th); c.drawBitmap(GlowArt.streak, null, glowDst, twinkle)
                 c.rotate(90f)
                 glowDst.set(-l * 0.6f, -th, l * 0.6f, th); c.drawBitmap(GlowArt.streak, null, glowDst, twinkle)
                 c.restore()
                 val cr2 = unit * 0.28f
-                glowDst.set(sx[12] - cr2, sy[12] - cr2, sx[12] + cr2, sy[12] + cr2); c.drawBitmap(GlowArt.core, null, glowDst, twinkle)
+                glowDst.set(tx - cr2, ty - cr2, tx + cr2, ty + cr2); c.drawBitmap(GlowArt.core, null, glowDst, twinkle)
             }
         }
     }
 
-    companion object { private const val COUNT = 7 }
+    /** A face (or corner) of [m] turned (nx, ny, nz) to the light. */
+    private fun shade(m: Material, nx: Float, ny: Float, nz: Float, bright: Float): Int {
+        val lit = max(0f, nx * lx + ny * ly + nz * lz)
+        var spec = lit
+        for (i in 1 until m.specPow) spec *= lit
+        val r = Color.red(m.lo) + (Color.red(m.hi) - Color.red(m.lo)) * lit + Color.red(m.spec) * spec
+        val g = Color.green(m.lo) + (Color.green(m.hi) - Color.green(m.lo)) * lit + Color.green(m.spec) * spec
+        val b = Color.blue(m.lo) + (Color.blue(m.hi) - Color.blue(m.lo)) * lit + Color.blue(m.spec) * spec
+        val a = (m.aLo + (m.aHi - m.aLo) * lit) * bright
+        return Color.argb(a.toInt().coerceIn(0, 255), r.toInt().coerceIn(0, 255), g.toInt().coerceIn(0, 255), b.toInt().coerceIn(0, 255))
+    }
+
+    private fun tip(col: Int) = Color.argb((Color.alpha(col) * 1.3f).toInt().coerceIn(0, 255), (Color.red(col) + 70).coerceAtMost(255),
+        (Color.green(col) + 55).coerceAtMost(255), Color.blue(col))
+
+    private fun scaleA(c: Int, k: Float) = Color.argb((Color.alpha(c) * k).toInt().coerceIn(0, 255), Color.red(c), Color.green(c), Color.blue(c))
 }

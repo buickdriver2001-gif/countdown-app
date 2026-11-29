@@ -277,11 +277,13 @@ class MainActivity : Activity(), NexusUi.NavHost {
             // NEXUS was closed on purpose: Home goes to the normal home screen
             hub.skipIntro()
         } else {
-            // Opened from its icon (or Home while NEXUS mode is on): NEXUS mode on
-            HomeMode.setOn(this, true)
+            // Opened from its icon (or Home while NEXUS mode is on): NEXUS mode on, unless it was closed on purpose
+            // and you'd rather be asked first (then it asks once the start-up show has played)
+            val fromIcon = intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true && !isHomeIntent(intent)
+            if (fromIcon && shouldAskHomeAgain()) askHomeAgainSoon()
+            else HomeMode.setOn(this, true)
             // The start-up show (and chime) plays when the phone has just been turned on, or when NEXUS is
             // started from its icon. When Android just brings NEXUS back as the Home app, it's there at once.
-            val fromIcon = intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true && !isHomeIntent(intent)
             if ((newBoot || fromIcon) && savedInstanceState == null && chimeAllowed()) Thread { playChime() }.start()
             else hub.skipIntro()
             // First time: show the guide once the start-up animation has finished
@@ -290,6 +292,9 @@ class MainActivity : Activity(), NexusUi.NavHost {
     }
 
     private fun isHomeIntent(i: Intent?) = i?.hasCategory(Intent.CATEGORY_HOME) == true
+
+    /** NEXUS is the Home app but was closed on purpose, and you'd like to be asked before it's your home again. */
+    private fun shouldAskHomeAgain() = !HomeMode.isOn(this) && HomeMode.isDefault(this) && !iconMakesHome()
 
     /** True the first time NEXUS starts after the phone was turned on (remembered, so only once). */
     private fun firstStartSincePhoneOn(): Boolean {
@@ -555,7 +560,7 @@ class MainActivity : Activity(), NexusUi.NavHost {
 
     private fun offerHome() {
         NexusUi.panel(this, "Make NEXUS your home screen?",
-            "Home will take you to NEXUS, even after the screen turns off and on. To use your normal home screen for a while, tap the gear and choose Close NEXUS. Open NEXUS again any time from its icon.\n\nOn the next screen, choose NEXUS as your Home app.",
+            "Home will take you to NEXUS, even after the screen turns off and on. You can go back to your phone's own home screen any time: Settings → Home app.\n\nOn the next screen, choose NEXUS as your Home app.",
             listOf(NexusUi.Option("Set it up", primary = true) { openHomeSettings() }), cancel = "Not now")
     }
 
@@ -563,6 +568,7 @@ class MainActivity : Activity(), NexusUi.NavHost {
 
     /** Make NEXUS the Home app: Android's own prompt (Android 10 and up), or the Home app setting. */
     private fun openHomeSettings() {
+        HomeMode.setOn(this, true)
         if (android.os.Build.VERSION.SDK_INT >= 29 && !HomeMode.isDefault(this)) {
             try {
                 val rm = getSystemService(android.app.role.RoleManager::class.java)
@@ -577,10 +583,156 @@ class MainActivity : Activity(), NexusUi.NavHost {
     }
 
     private fun homeAppSetting() {
-        try { startActivity(Intent(android.provider.Settings.ACTION_HOME_SETTINGS)) }
-        catch (_: Exception) {
-            try { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) } catch (_: Exception) {}
+        for (action in listOf(android.provider.Settings.ACTION_HOME_SETTINGS, android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS, android.provider.Settings.ACTION_SETTINGS)) {
+            try { startActivity(Intent(action)); return } catch (_: Exception) {}
         }
+    }
+
+    /** The phone's own home screen, by name ("your phone's own home screen" if it can't be named). */
+    private fun phoneHomeLabel(): String {
+        val n = normalHomeName()
+        return if (n == "Phone's own") "your phone's own home screen" else n
+    }
+
+    /** Settings → Spinning objects: quick choices here; Object Studio for the rest (and to see them up close). */
+    private fun objectSettings() {
+        ObjectDesign.load(this)
+        val dsn = ObjectDesign.current
+        val back = { objectSettings() }
+        val opts = arrayListOf(
+            NexusUi.Option("Open Object Studio", primary = true, more = true, sub = "See them up close, pick a colour, draw your own") { openStudio() },
+            NexusUi.Option.header("Quick choices"),
+            NexusUi.Option("Shape", value = if (dsn.mix) "A mix" else MeshBank.name(dsn.shape), more = true) { chooseObjShape(back) },
+            NexusUi.Option("Material", value = Material.byId(dsn.material).name, more = true) { chooseObjMaterial(back) },
+            NexusUi.Option("How many", value = dsn.count.toString(), more = true) { chooseObjCount(back) })
+        if (dsn.shape != "crystal" || dsn.material != "glass" || dsn.mix || dsn.hue >= 0f || dsn.count != 7 || dsn.size != 1f || dsn.speed != 1f)
+            opts.add(NexusUi.Option("Back to the original crystals") { ObjectDesign.reset(this); NexusUi.note(this, "Back to the original crystals"); objectSettings() })
+        NexusUi.panel(this, "Spinning objects", "The objects that turn behind Settings and above the List home screen. Changes show straight away, here behind this panel.",
+            opts, cancel = "Back", back = { homeSettings() })
+    }
+
+    private fun openStudio() {
+        NexusUi.dismissAll(this)
+        startActivity(Intent(this, StudioActivity::class.java), Transitions.rise(this, solidSplash = true))
+    }
+
+    private fun chooseObjShape(back: () -> Unit) {
+        val dsn = ObjectDesign.current
+        val opts = ArrayList<NexusUi.Option>()
+        for (i in MeshBank.SHAPE_IDS.indices) {
+            val id = MeshBank.SHAPE_IDS[i]
+            if (id == "custom") continue // drawn in Object Studio
+            opts.add(NexusUi.Option(MeshBank.SHAPE_NAMES[i], value = if (!dsn.mix && dsn.shape == id) "✓" else null) {
+                ObjectDesign.save(this, ObjectDesign.copy(ObjectDesign.current, shape = id, mix = false)); chooseObjShape(back)
+            })
+        }
+        opts.add(NexusUi.Option("A mix of shapes", value = if (dsn.mix) "✓" else null) {
+            ObjectDesign.save(this, ObjectDesign.copy(ObjectDesign.current, mix = true)); chooseObjShape(back)
+        })
+        opts.add(NexusUi.Option("Draw your own…", more = true, sub = "In Object Studio") {
+            ObjectDesign.save(this, ObjectDesign.copy(ObjectDesign.current, shape = "custom", mix = false)); openStudio()
+        })
+        NexusUi.panel(this, "Shape", null, opts, cancel = "Back", back = back)
+    }
+
+    private fun chooseObjMaterial(back: () -> Unit) {
+        val dsn = ObjectDesign.current
+        NexusUi.panel(this, "Material", null, Material.ALL.map { m ->
+            NexusUi.Option(m.name, value = if (dsn.material == m.id) "✓" else null) {
+                ObjectDesign.save(this, ObjectDesign.copy(ObjectDesign.current, material = m.id)); chooseObjMaterial(back)
+            }
+        }, cancel = "Back", back = back)
+    }
+
+    private fun chooseObjCount(back: () -> Unit) {
+        val dsn = ObjectDesign.current
+        NexusUi.panel(this, "How many", null, listOf(1, 3, 5, 7, 9).map { n ->
+            NexusUi.Option(if (n == 7) "7 (the original)" else n.toString(), value = if (dsn.count == n) "✓" else null) {
+                ObjectDesign.save(this, ObjectDesign.copy(ObjectDesign.current, count = n)); chooseObjCount(back)
+            }
+        }, cancel = "Back", back = back)
+    }
+
+    /** Settings → Home app, in a word or two: NEXUS (closed for now, perhaps), or the phone's own. */
+    private fun homeAppName(): String = when {
+        !HomeMode.isDefault(this) -> "Phone's own"
+        !HomeMode.isOn(this) -> "NEXUS (closed)"
+        else -> "NEXUS"
+    }
+
+    /** Opened from its icon while closed: "ask" (the default) asks before NEXUS is your home screen again; "always" doesn't ask. */
+    private fun iconMakesHome() = prefs.getString("iconHome", "ask") == "always"
+
+    /**
+     * Settings → Home app: which home screen the phone uses, and the way back to the phone's own one. Android only
+     * lets you change the Home app yourself, on its own settings screen, so NEXUS explains and opens that screen.
+     */
+    private fun homeAppSettings() {
+        val isHome = HomeMode.isDefault(this)
+        val closed = isHome && !HomeMode.isOn(this)
+        val other = phoneHomeLabel()
+        val msg = when {
+            !isHome -> "Your phone uses ${other.replaceFirstChar { it.uppercase() }} as its Home app. NEXUS opens from its icon."
+            closed -> "NEXUS is your phone's Home app, but it's closed for now: Home goes to $other until you open NEXUS again."
+            else -> "NEXUS is your phone's Home app: Home always brings you here."
+        }
+        val opts = ArrayList<NexusUi.Option>()
+        if (!isHome) opts.add(NexusUi.Option("Make NEXUS my home screen", primary = true) { openHomeSettings() })
+        else {
+            opts.add(NexusUi.Option("Switch to $other", primary = true, more = true, sub = "Stop using NEXUS as your home screen") { askPhoneHome() })
+            if (!closed) opts.add(NexusUi.Option("Close NEXUS for now", sub = "Home goes to $other until you open NEXUS again") { askClose() })
+        }
+        opts.add(NexusUi.Option.header("When NEXUS is closed"))
+        opts.add(NexusUi.Option("Home screen to use", value = normalHomeName(), more = true) { chooseNormalHome() })
+        opts.add(NexusUi.Option("Opening NEXUS from its icon", value = if (iconMakesHome()) "Makes it home" else "Asks first",
+            sub = "Whether it becomes your home screen again") {
+            prefs.edit().putString("iconHome", if (iconMakesHome()) "ask" else "always").apply()
+            homeAppSettings()
+        })
+        opts.add(NexusUi.Option.header("About"))
+        opts.add(NexusUi.Option("How the Home app works", more = true) {
+            info("How the Home app works",
+                "• Close NEXUS (for now): NEXUS stays your Home app, but Home takes you to $other. Open NEXUS from its icon when you want it back.\n\n" +
+                    "• Switch to $other: your phone's own home screen becomes the Home app again, in Android's settings. NEXUS stays installed with everything you've set up, and opens from its icon like any app.\n\n" +
+                    "• If anything ever goes wrong, your phone's Settings → Apps → Default apps → Home app always lets you choose a different home screen.",
+                back = { homeAppSettings() })
+        })
+        NexusUi.panel(this, "Home app", msg, opts, cancel = "Back", back = { homeSettings() })
+    }
+
+    /** Back to the phone's own home screen for good (until NEXUS is chosen again): explained, then Android's Home app setting. */
+    private fun askPhoneHome() {
+        val other = phoneHomeLabel()
+        NexusUi.panel(this, "Use $other?",
+            "Android only lets you change the Home app yourself. On the next screen, choose ${other.replaceFirstChar { it.uppercase() }}.\n\n" +
+                "NEXUS stays installed with all your apps, styles and settings. Open it any time from its icon, and make it your home screen again in Settings → Home app.",
+            listOf(NexusUi.Option("Open the Home app setting", primary = true) {
+                // Until it's switched, Home already goes to the phone's own home screen
+                HomeMode.setOn(this, false)
+                switchingHomeAt = System.currentTimeMillis()
+                NexusUi.dismissAll(this)
+                homeAppSetting()
+            }), cancel = "Back", back = { homeAppSettings() })
+    }
+
+    private var switchingHomeAt = 0L
+
+    /** Asks once the start-up show has finished (and not over the guide or another panel). */
+    private fun askHomeAgainSoon() {
+        hub.postDelayed({
+            if (isFinishing || isDestroyed) return@postDelayed
+            if (hub.booting) { askHomeAgainSoon(); return@postDelayed }
+            if (!NexusUi.anyOpen(this) && tutorial.visibility != android.view.View.VISIBLE && shouldAskHomeAgain()) askHomeAgain()
+        }, 400)
+    }
+
+    /** Opened from its icon after being closed: NEXUS as home again? */
+    private fun askHomeAgain() {
+        NexusUi.panel(this, "Use NEXUS as your home screen again?",
+            "You closed NEXUS earlier, so Home goes to ${phoneHomeLabel()}. You can look around NEXUS either way.",
+            listOf(NexusUi.Option("Yes, use NEXUS", primary = true) {
+                HomeMode.setOn(this, true); NexusUi.note(this, "NEXUS is your home screen again")
+            }), cancel = "Not now")
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -603,8 +755,8 @@ class MainActivity : Activity(), NexusUi.NavHost {
         if (homes.isEmpty()) { NexusUi.note(this, "No other home screen found"); return }
         val current = HomeMode.normalHome(this)
         NexusUi.panel(this, "Your normal home screen", "Where NEXUS takes you when you close it.",
-            homes.map { h -> NexusUi.Option(h.first, value = if (h.second == current) "✓" else null) { HomeMode.setNormalHome(this, h.second); homeScreenSettings() } },
-            cancel = "Back", back = { homeScreenSettings() })
+            homes.map { h -> NexusUi.Option(h.first, value = if (h.second == current) "✓" else null) { HomeMode.setNormalHome(this, h.second); homeAppSettings() } },
+            cancel = "Back", back = { homeAppSettings() })
     }
 
     /**
@@ -905,12 +1057,14 @@ class MainActivity : Activity(), NexusUi.NavHost {
             if (!isHome) NexusUi.Option("Make NEXUS my home screen", primary = true) { openHomeSettings() } else null,
             NexusUi.Option.header("Home screen"),
             NexusUi.Option("Home style", value = styleName(), more = true) { chooseHomeStyle(back = back) },
+            NexusUi.Option("Spinning objects", value = ObjectDesign.summary(), more = true) { objectSettings() },
             NexusUi.Option("Layout & wallpaper", more = true) { homeScreenSettings() },
             NexusUi.Option("App order", value = if (alphabetical()) "A–Z" else "Your own") { toggleAlphabetical(back = back) },
             NexusUi.Option("Notifications", value = notifSummary(), more = true) { notificationSettings(back = back) },
             NexusUi.Option.header("Sound"),
             NexusUi.Option("Sounds & music", value = soundSummary(), more = true) { soundSettings() },
             NexusUi.Option.header("Phone"),
+            NexusUi.Option("Home app", value = homeAppName(), more = true) { homeAppSettings() },
             NexusUi.Option("Lock screen", value = onOff(LockActivity.enabled(this)), more = true) { lockSettings() },
             NexusUi.Option("Recent Apps helper", value = helper, more = true) { openAppsSettings() },
             NexusUi.Option("Buttons in apps", value = onOff(NexusAccessibility.appButtonsOn(this)), more = true) { buttonSettings() },
@@ -929,7 +1083,6 @@ class MainActivity : Activity(), NexusUi.NavHost {
             NexusUi.Option("Style", value = styleName(), more = true) { chooseHomeStyle() },
             if (homeStyle() != "tiles") null else NexusUi.Option("Grid size", value = prefs.getString("grid", "4x6")!!.replace("x", " × "), more = true) { chooseGrid() },
             NexusUi.Option("Match wallpaper to NEXUS", more = true, sub = "Sets your phone's wallpaper to NEXUS's") { askWallpaper() },
-            NexusUi.Option("Home screen when NEXUS is closed", value = normalHomeName(), more = true) { chooseNormalHome() },
             if (hub.games.isEmpty()) null else NexusUi.Option("Remove all apps from home screen", danger = true) { askClearHome() }
         ), cancel = "Back", back = { homeSettings() })
     }
@@ -1080,8 +1233,9 @@ class MainActivity : Activity(), NexusUi.NavHost {
                 "• Settings → Sounds & music: pick the scrolling, tapping and opening sounds and the home screen music, and how loud each is.\n" +
                 "• Recent Apps (the square button, once the helper is on): tap a card to switch to that app, swipe it up to close the app, or tap beside the cards to go home. With no apps open, it takes you to the home screen. Android only lets its own recent apps screen fully close apps, so NEXUS opens that screen behind Recent Apps and presses Close for you, right away (switch this off under Recent Apps helper).\n" +
                 "• Buttons in apps: NEXUS's Back, Home and Recent buttons in place of the phone's own (needs 3-button navigation).\n" +
-                "• Close NEXUS (in Settings) and Home goes to your normal home screen; open NEXUS from its icon to make it your home again.\n\n" +
-                "To stop using NEXUS as Home completely, choose your old home screen in the phone's Settings → Apps → Default apps → Home app.",
+                "• Settings → Spinning objects: the shape and material of the objects that turn behind Settings and above the List home screen. Object Studio lets you see them up close, pick a colour and draw a shape of your own.\n" +
+                "• Settings → Home app → Close NEXUS for now: Home goes to your phone's own home screen until you open NEXUS again from its icon.\n\n" +
+                "To stop using NEXUS as your home screen, choose Settings → Home app → Switch, and pick your phone's own home screen on the next screen. (Your phone's Settings → Apps → Default apps → Home app does the same.)",
             emptyList(), cancel = "Back", back = { helpSettings() })
     }
 
@@ -1333,7 +1487,8 @@ class MainActivity : Activity(), NexusUi.NavHost {
             return
         }
         // Opened from its icon or back from one of the apps
-        HomeMode.setOn(this, true)
+        if (intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true && shouldAskHomeAgain()) askHomeAgainSoon()
+        else HomeMode.setOn(this, true)
         leftForApp = true // brought back from one of the apps
     }
 
@@ -1360,6 +1515,12 @@ class MainActivity : Activity(), NexusUi.NavHost {
         // The helper may have measured the phone's own button bar since: match it
         if (::navBar.isInitialized && navBar.visibility == android.view.View.VISIBLE && navBar.layoutParams.height != NavBar.heightPx(this)) applyNavBar()
         ambience.start()
+        // Back from Android's Home app setting without switching: say how it's done (once)
+        if (switchingHomeAt != 0L) {
+            if (System.currentTimeMillis() - switchingHomeAt < 15 * 60_000L && HomeMode.isDefault(this))
+                window.decorView.postDelayed({ if (!isFinishing) NexusUi.note(this, "NEXUS is still your Home app. To switch, choose ${phoneHomeLabel()} in that setting.", long = true) }, 500)
+            switchingHomeAt = 0L
+        }
         // If Android has stopped the helper, the NEXUS lock screen and Recent Apps can't work: say so, once
         window.decorView.removeCallbacks(checkHelper)
         window.decorView.postDelayed(checkHelper, 2500)
@@ -1408,6 +1569,7 @@ class MainActivity : Activity(), NexusUi.NavHost {
          */
         fun showHome() {
             SystemActivity.closeIfOpen()
+            StudioActivity.closeIfOpen()
             val m = home?.get() ?: return
             if (!m.isDestroyed) m.goHome(onScreen = false)
         }

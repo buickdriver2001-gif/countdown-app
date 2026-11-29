@@ -90,6 +90,14 @@
             android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize" />
 
+        <!-- NEXUS Object Studio: design the spinning objects -->
+        <activity
+            android:name=".StudioActivity"
+            android:exported="false"
+            android:theme="@style/SwitcherTheme"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize" />
+
         <!-- NEXUS lock screen (shown on top of the phone's real lock screen, only if switched on) -->
         <activity
             android:name=".LockActivity"

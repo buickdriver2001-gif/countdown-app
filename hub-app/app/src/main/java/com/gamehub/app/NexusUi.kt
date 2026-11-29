@@ -256,6 +256,9 @@ object NexusUi {
         }, if (long) 4200L else 2400L)
     }
 
+    /** Does [a] have a panel open right now? */
+    fun anyOpen(a: Activity): Boolean = showing.any { it.ownerActivity === a && it.isShowing }
+
     /** Closes every panel [a] has open. Returns true if there were any. */
     fun dismissAll(a: Activity): Boolean {
         val mine = showing.filter { it.ownerActivity === a && it.isShowing }

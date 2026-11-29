@@ -10,6 +10,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Sfx.load(this)
+        ObjectDesign.load(this)
         // Which NEXUS screens are in front (so a problem in the background never pops up over what you're doing)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityResumed(a: android.app.Activity) { screensInFront++ }
