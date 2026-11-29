@@ -808,7 +808,7 @@ class MainActivity : Activity(), NexusUi.NavHost {
             NexusUi.note(this, if (!on) "NEXUS lock screen on. Turn your screen off and on to see it." else "NEXUS lock screen off", long = !on)
         })
         opts.add(NexusUi.Option.header("Look"))
-        opts.add(NexusUi.Option("Background", value = LockActivity.BACKGROUNDS.first { it.first == LockActivity.background(this) }.second, more = true) {
+        opts.add(NexusUi.Option("Background", value = LockActivity.background(this).let { k -> if (k == "home") "Home style" else LockActivity.BACKGROUNDS.first { it.first == k }.second }, more = true) {
             chooseLockBackground()
         })
         val music = LockActivity.musicOn(this)

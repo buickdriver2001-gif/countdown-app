@@ -16,7 +16,7 @@ android {
         val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         val first = 161
         // (Builds that failed and were never released don't take an update number)
-        val notReleased = setOf(162)
+        val notReleased = setOf(162, 168)
         versionCode = build
         versionName = when {
             build == first -> "1.0"

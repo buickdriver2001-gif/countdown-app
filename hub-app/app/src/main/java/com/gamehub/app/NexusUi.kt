@@ -109,16 +109,19 @@ object NexusUi {
             if (o.label.startsWith(Option.HEADER)) { list.addView(header(a, o.label.removePrefix(Option.HEADER))); continue }
             list.addView(row(a, o) { if (o.sound) host0?.navTick(); if (onSelect) dialog.dismiss(); o.action() })
         }
-        if (cancel != null) list.addView(row(a, Option(if (back != null) "‹  $cancel" else cancel) {}, quiet = true) {
+        // Back (or Cancel / Done) stays in view under the list, however long it is
+        val cancelRow = if (cancel != null) row(a, Option(if (back != null) "‹  $cancel" else cancel) {}, quiet = true) {
             host0?.navTick(); dialog.dismiss(); back?.invoke()
-        })
+        } else null
         if (back != null) dialog.setOnKeyListener { _, code, e ->
             if (code == android.view.KeyEvent.KEYCODE_BACK && e.action == android.view.KeyEvent.ACTION_UP) { dialog.dismiss(); back(); true }
             else code == android.view.KeyEvent.KEYCODE_BACK
         }
         body.addView(list)
+        // (The list takes the room there is and scrolls; a short page is only as tall as it needs to be)
         col.addView(ScrollView(a).apply { addView(body); isVerticalScrollBarEnabled = true; isScrollbarFadingEnabled = false },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        if (cancelRow != null) col.addView(cancelRow)
         // Going from one page of a menu to the next: the backdrop stays as it is (no fading out and in again)
         val switching = System.currentTimeMillis() - lastClosedAt < 450
         val root = android.widget.FrameLayout(a)
@@ -319,6 +322,8 @@ object NexusUi {
             textSize = 14f; typeface = light; letterSpacing = 0.04f
             setTextColor(BLUE); gravity = Gravity.END
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            // (Never so wide that the name beside it has to break in the middle of a word)
+            maxWidth = (a.resources.displayMetrics.widthPixels * 0.38f).toInt()
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             visibility = if (value == null && !o.more) View.GONE else View.VISIBLE
         }
