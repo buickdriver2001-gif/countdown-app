@@ -130,18 +130,19 @@ def ocr_find(label, exact=True):
     return None
 
 
+# Once NEXUS's Recent Apps helper is on, the screen is only read from screenshots: Android's own way of reading the
+# screen (for tests) pauses accessibility services such as the helper while it looks, which would upset it.
+HELPER_ON = [False]
+
+
 def find(label, exact=True, ns=None):
-    ns = nodes() if ns is None else ns
-    for n in ns:
-        for v in (n["text"], n["desc"]):
-            if v and (v == label if exact else v.startswith(label)):
-                return n
-    if not ns:
-        n = ocr_find(label, exact)
-        if n:
-            log(f"  (found \"{label}\" by reading the screenshot)")
-        return n
-    return None
+    if not HELPER_ON[0]:
+        ns = nodes() if ns is None else ns
+        for n in ns:
+            for v in (n["text"], n["desc"]):
+                if v and (v == label if exact else v.startswith(label)):
+                    return n
+    return ocr_find(label, exact)
 
 
 def tap_xy(x, y, wait=1.2):
@@ -217,14 +218,42 @@ def alive(step):
 
 def step(name):
     log(f"\n== {name}")
+    clear_dialogs()
+
+
+def clear_dialogs():
+    """Android's own "isn't responding" box (the virtual phone is slow, mostly just after it starts): closed."""
+    for _ in range(3):
+        focus = sh("dumpsys window | grep -m1 mCurrentFocus")
+        if "Not Responding" not in focus and "Application Error" not in focus:
+            return
+        log(f"  (closing Android's box: {focus.strip()[:120]})")
+        n = ocr_find("Close app") or ocr_find("Wait")
+        if n:
+            tap_xy(n["x"], n["y"], 2)
+        else:
+            key("BACK", 2)
+
+
+def skip_guide():
+    """The NEXUS guide, if it's showing: skipped (it covers the home screen)."""
+    n = find("SKIP")
+    if n:
+        tap_xy(n["x"], n["y"], 2)
+        return True
+    n = find("START")
+    if n:
+        tap_xy(n["x"], n["y"], 2)
+        return True
+    return False
 
 
 def close_panels(max_taps=6):
     """Closes NEXUS's panels with their own Done / Back buttons (as a person would)."""
     for _ in range(max_taps):
-        ns = nodes()
+        ns = [] if HELPER_ON[0] else nodes()
         n = next((x for x in ns if x["pkg"] == PKG and x["text"] in ("Done", "Back", "Not now", "Stay", "Cancel")), None)
-        if not n and not ns:
+        if not n:
             for lab in ("Done", "Back", "Not now", "Stay"):
                 n = ocr_find(lab)
                 if n:
@@ -235,7 +264,8 @@ def close_panels(max_taps=6):
 
 
 def open_settings():
-    n = find("NEXUS settings")
+    skip_guide()
+    n = None if HELPER_ON[0] else find("NEXUS settings")
     if n:
         tap_xy(n["x"], n["y"], 1.5)
     else:
@@ -256,6 +286,13 @@ def main():
     if dm:
         D = int(dm.group(1)) / 160.0
     log(f"  screen {W}x{H}, density {D:.3f}, Android {sh('getprop ro.build.version.release').strip()}")
+    # (A virtual phone that's just started is busy for a while: let it settle first)
+    for _ in range(20):
+        load = sh("cat /proc/loadavg").split()
+        if load and float(load[0]) < 4:
+            break
+        time.sleep(6)
+    log("  settled, load " + sh("cat /proc/loadavg").strip())
     sh("settings put system screen_off_timeout 600000")
     # (Android's one-time "Viewing full screen" tip would sit over NEXUS: it's been seen already on a real phone)
     sh("settings put secure immersive_mode_confirmations confirmed")
@@ -281,6 +318,7 @@ def main():
     shot("first-start")
     alive("first start")
     log("  load: " + sh("cat /proc/loadavg").strip() + " | " + sh("dumpsys cpuinfo | head -6").strip().replace("\n", " | ")[:400])
+    clear_dialogs()
     if find("SKIP"):
         step("The guide")
         tap("NEXT", 1.2); shot("guide-page-2")
@@ -294,7 +332,8 @@ def main():
     alive("guide")
 
     step("Adding apps (ADD APP)")
-    if tap("Add an app to NEXUS", 2.5):
+    skip_guide()
+    if tap("Add an app to NEXUS", 2.5) or tap("ADD APP", 2.5):
         shot("add-apps")
         for name in ("Chrome", "Settings", "Clock", "Contacts", "Files", "Photos"):
             tap(name, 0.6)
@@ -436,7 +475,7 @@ def main():
     time.sleep(2)
     key("HOME", 2.5); shot("home-with-notifications")
     log(f"  shell notifications before swiping: {notif_count()}")
-    n = find("Notification from", exact=False)
+    n = find("Notification from", exact=False) or find("Dinner") or find("Package")
     if n:
         sh(f"input swipe {int(W * 0.25)} {n['y']} {int(W * 0.95)} {n['y']} 220"); time.sleep(2)
         shot("home-after-swiping-one")
@@ -448,6 +487,7 @@ def main():
     step("Recent Apps helper, and Clear all (timed)")
     sh(f"settings put secure enabled_accessibility_services {PKG}/{PKG}.NexusAccessibility")
     sh("settings put secure accessibility_enabled 1")
+    HELPER_ON[0] = True
     time.sleep(3)
     for app in ("com.android.settings", "com.google.android.deskclock", "com.google.android.contacts", "com.android.chrome", "com.google.android.calendar"):
         sh(f"monkey -p {app} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1"); time.sleep(2.2)
