@@ -504,7 +504,7 @@ def main():
     key("APP_SWITCH", 3); shot("archive-recent-apps")
     key("HOME", 3)
     open_settings()
-    if tap("Lock screen", 1.5):
+    if tap("Lock screen", 1.5, scroll=True):
         tap("NEXUS lock screen", 2)
         shot("lock-settings-on")
     close_panels()
