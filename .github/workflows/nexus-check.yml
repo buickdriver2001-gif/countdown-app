@@ -47,7 +47,11 @@ jobs:
           ram-size: 4096M
           heap-size: 576M
           disable-animations: false
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none -no-metrics
+          # (Drawn by the virtual phone itself, at a smaller size: the emulator's own graphics stopped under
+          # NEXUS's constant animation, and a smaller screen keeps the load down)
+          emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none -no-metrics
+          pre-emulator-launch-script: |
+            printf 'hw.lcd.width=720\nhw.lcd.height=1600\nhw.lcd.density=320\nskin.name=720x1600\nhw.gpu.mode=guest\n' >> ~/.android/avd/test.avd/config.ini
           script: python3 .github/scripts/nexus_check.py NEXUS.apk check-out
       - name: The report
         if: always()

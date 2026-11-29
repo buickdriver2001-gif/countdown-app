@@ -257,6 +257,8 @@ def main():
         D = int(dm.group(1)) / 160.0
     log(f"  screen {W}x{H}, density {D:.3f}, Android {sh('getprop ro.build.version.release').strip()}")
     sh("settings put system screen_off_timeout 600000")
+    # (Android's one-time "Viewing full screen" tip would sit over NEXUS: it's been seen already on a real phone)
+    sh("settings put secure immersive_mode_confirmations confirmed")
     sh("svc power stayon true")
     sh("logcat -c")
     sh("logcat -b crash -c")
@@ -271,7 +273,12 @@ def main():
     step("First start, from its icon")
     sh(f"am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n {PKG}/.MainActivity")
     time.sleep(4); shot("start-up")
-    time.sleep(7); shot("first-start")
+    # The start-up show, then the guide (slow on a virtual phone): wait for the guide's buttons
+    for _ in range(12):
+        if find("SKIP") or find("NEXT"):
+            break
+        time.sleep(3)
+    shot("first-start")
     alive("first start")
     log("  load: " + sh("cat /proc/loadavg").strip() + " | " + sh("dumpsys cpuinfo | head -6").strip().replace("\n", " | ")[:400])
     if find("SKIP"):
