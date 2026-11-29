@@ -12,11 +12,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
-import android.os.Handler
-import android.os.HandlerThread
-import android.os.Looper
 import android.os.SystemClock
-import android.util.LruCache
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -74,32 +70,11 @@ class StudioActivity : Activity() {
     /** Each part of the screen's way of showing what's chosen now. */
     private val refreshers = ArrayList<() -> Unit>()
 
-    // ---- Small pictures of shapes and materials, made in the background (once each)
+    // ---- Small pictures of shapes and materials (made in the background, once each: see ObjectThumbs)
 
-    private val thumbThread = HandlerThread("studio-thumbs").apply { start() }
-    private val thumbH = Handler(thumbThread.looper)
-    private val mainH = Handler(Looper.getMainLooper())
-    private val thumbMaker by lazy { Crystals(applicationContext) }
-    private val thumbs = LruCache<String, Bitmap>(96)
     private val thumbPx by lazy { (64 * d).toInt() }
 
-    private fun thumbKey(shape: String, mat: String, dd: ObjectDesign.Design) =
-        "$shape|$mat|${dd.hue}|${dd.twist}|${dd.stretch}" + if (MeshBank.own(shape)) "|${dd.sides}|${MeshBank.profileText(dd.profile)}" else ""
-
-    /** Puts the picture of [shape] in [mat] into [iv] (now if it's been made, otherwise as soon as it is). */
-    private fun thumbInto(iv: ImageView, shape: String, mat: String, dd: ObjectDesign.Design = dsn) {
-        val key = thumbKey(shape, mat, dd)
-        iv.tag = key
-        thumbs.get(key)?.let { iv.setImageBitmap(it); return }
-        // (The old picture stays until the new one is ready)
-        val profile = dd.profile.copyOf(); val sides = dd.sides; val tw = dd.twist; val st = dd.stretch; val hue = dd.hue
-        thumbH.post {
-            val bmp = try {
-                thumbs.get(key) ?: thumbMaker.thumb(MeshBank.build(shape, profile, sides, tw, st), Material.byId(mat).tinted(hue), thumbPx).also { thumbs.put(key, it) }
-            } catch (_: Throwable) { null }
-            if (bmp != null) mainH.post { if (iv.tag == key) iv.setImageBitmap(bmp) }
-        }
-    }
+    private fun thumbInto(iv: ImageView, shape: String, mat: String, dd: ObjectDesign.Design = dsn) = ObjectThumbs.into(iv, shape, mat, dd, thumbPx)
 
     // ------------------------------------------------------------------ the screen
 
@@ -241,7 +216,6 @@ class StudioActivity : Activity() {
     override fun onDestroy() {
         super.onDestroy()
         sfx.release()
-        thumbThread.quitSafely()
         if (live?.get() === this) live = null
     }
 
@@ -581,6 +555,11 @@ class StudioActivity : Activity() {
         private var mat: Material = Material.byId(dsn.material).tinted(dsn.hue)
         private val floor = Paint(Paint.ANTI_ALIAS_FLAG)
         private val floorR = RectF()
+        private val frameR = RectF()
+        private val framePath = Path()
+        private val frameEdge = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var frameBg: Bitmap? = null
+        private var frameKind = ""
         private var floorShader: RadialGradient? = null
         private var floorW = 0f
 
@@ -598,7 +577,27 @@ class StudioActivity : Activity() {
             lastNs = now
             val w = width.toFloat(); val h = height.toFloat()
             if (mode == "scene") {
-                scene.draw(c, width, height, dt, 1f, cx = w / 2, cy = h * 0.5f, rx = w * 0.38f, ry = h * 0.34f, scale = 1.25f)
+                // A small copy of the phone's screen (its shape, and the home style's background), with the objects
+                // drawn exactly as they will be on it: what you see here is what the home screen shows
+                val sw = resources.displayMetrics.widthPixels.toFloat(); val shh = resources.displayMetrics.heightPixels.toFloat()
+                var fh = h * 0.94f; var fw = fh * sw / shh
+                if (fw > w * 0.92f) { fw = w * 0.92f; fh = fw * shh / sw }
+                val left = (w - fw) / 2; val top = (h - fh) / 2
+                frameR.set(left, top, left + fw, top + fh)
+                val kind = StyleBackdrop.kind(context)
+                val bg = frameBg
+                if (bg == null || bg.width != fw.toInt() || bg.height != fh.toInt() || frameKind != kind) {
+                    bg?.recycle(); frameKind = kind
+                    frameBg = StyleBackdrop.bitmap(fw.toInt().coerceAtLeast(1), fh.toInt().coerceAtLeast(1), d * fw / sw, kind)
+                }
+                framePath.reset(); framePath.addRoundRect(frameR, 14 * d, 14 * d, Path.Direction.CW)
+                c.save(); c.clipPath(framePath)
+                frameBg?.let { c.drawBitmap(it, left, top, null) }
+                c.translate(left, top)
+                scene.draw(c, fw.toInt(), fh.toInt(), dt, 1f)
+                c.restore()
+                frameEdge.style = Paint.Style.STROKE; frameEdge.strokeWidth = 1.5f * d; frameEdge.color = Color.argb(140, 150, 200, 255)
+                c.drawRoundRect(frameR, 14 * d, 14 * d, frameEdge)
             } else {
                 val base = 0.6f * max(0.15f, dsn.speed)
                 if (!dragging) { vel += (base - vel) * min(1f, dt * 1.5f); spin += vel * dt }

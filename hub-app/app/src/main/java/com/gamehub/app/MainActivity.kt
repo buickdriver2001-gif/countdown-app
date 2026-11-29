@@ -594,23 +594,46 @@ class MainActivity : Activity(), NexusUi.NavHost {
         return if (n == "Phone's own") "your phone's own home screen" else n
     }
 
-    /** Settings → Spinning objects: Object Studio (where they're designed), and a few quick choices here. */
+    /**
+     * Settings → Spinning objects: a strip of picture cards along the bottom of the screen (themes, shapes,
+     * materials, arrangement, how many), with the home screen and its objects in plain view above, changing as you
+     * tap; Object Studio for everything else.
+     */
     private fun objectSettings() {
         ObjectDesign.load(this)
-        val dsn = ObjectDesign.current
-        val back = { objectSettings() }
-        val opts = arrayListOf(
-            NexusUi.Option("Open Object Studio", primary = true, more = true, sub = "${MeshBank.SHAPE_IDS.size - 2} shapes, materials, themes, your own designs") { openStudio() },
-            NexusUi.Option.header("Quick choices"),
-            NexusUi.Option("Theme", more = true, sub = "Ready-made looks") { chooseObjTheme(back) },
-            NexusUi.Option("Shape", value = if (dsn.mix) "A mix" else MeshBank.name(dsn.shape), more = true) { chooseObjShape(back) },
-            NexusUi.Option("Material", value = if (dsn.mixMats) "Mixed" else Material.byId(dsn.material).name, more = true) { chooseObjMaterial(back) },
-            NexusUi.Option("How many", value = dsn.count.toString(), more = true) { chooseObjCount(back) },
-            NexusUi.Option("Arrangement", value = ObjectDesign.LAYOUTS.first { it.first == dsn.layout }.second, more = true) { chooseObjLayout(back) })
-        if (!ObjectDesign.same(dsn, ObjectDesign.ORIGINAL))
-            opts.add(NexusUi.Option("Back to the original crystals") { ObjectDesign.reset(this); NexusUi.note(this, "Back to the original crystals"); objectSettings() })
-        NexusUi.panel(this, "Spinning objects", "The objects that turn behind Settings and above the List home screen. Changes show straight away, here behind this panel.",
-            opts, cancel = "Back", back = { homeSettings() })
+        val px = (56 * resources.displayMetrics.density).toInt()
+        fun cur() = ObjectDesign.current
+        fun thumb(shape: String, mat: String, d: ObjectDesign.Design = cur()): (android.widget.ImageView) -> Unit = { iv -> ObjectThumbs.into(iv, shape, mat, d, px) }
+        val buttons = listOf(
+            NexusUi.Option("Open Object Studio", primary = true) { NexusUi.dismissAll(this); openStudio() },
+            NexusUi.Option("On the home screen", value = onOff(hub.objectsOnHome)) {
+                val on = !hub.objectsOnHome
+                prefs.edit().putBoolean("objHome", on).apply(); hub.objectsOnHome = on
+                NexusUi.dismissAll(this); objectSettings()
+                NexusUi.note(this, if (on) "Spinning objects on the home screen" else "Spinning objects only behind Settings")
+            })
+        val about = mapOf("ring" to "Round you", "double" to "Two rings", "spiral" to "Rising round", "drift" to "Floating about", "center" to "One big one")
+        val tabs = listOf(
+            NexusUi.Tab("Themes", { ObjectDesign.THEMES.map { t ->
+                NexusUi.Card(t.name, null, thumb(t.design.shapes()[0], t.design.materials()[0], t.design), chosen = { ObjectDesign.same(cur(), t.design) }) { setDesign(t.design) }
+            } }, buttons),
+            NexusUi.Tab("Shape", { listOf(NexusUi.Card("A mix", "of ${cur().mixList.size} shapes", thumb(cur().mixList[0], cur().materials()[0]), chosen = { cur().mix }) {
+                setDesign(cur().copy(mix = true)) }) + MeshBank.SHAPE_IDS.indices.filter { !MeshBank.own(MeshBank.SHAPE_IDS[it]) }.map { i ->
+                val id = MeshBank.SHAPE_IDS[i]
+                NexusUi.Card(MeshBank.SHAPE_NAMES[i], null, thumb(id, cur().materials()[0]), chosen = { !cur().mix && cur().shape == id }) { setDesign(cur().copy(shape = id, mix = false)) }
+            } }, buttons),
+            NexusUi.Tab("Material", { listOf(NexusUi.Card("A mix", "of ${cur().mats.size}", thumb(cur().shapes()[0], cur().mats[0]), chosen = { cur().mixMats }) {
+                setDesign(cur().copy(mixMats = true)) }) + Material.ALL.map { m ->
+                NexusUi.Card(m.name, null, thumb(cur().shapes()[0], m.id), chosen = { !cur().mixMats && cur().material == m.id }) { setDesign(cur().copy(material = m.id, mixMats = false)) }
+            } }, buttons),
+            NexusUi.Tab("Arrangement", { ObjectDesign.LAYOUTS.map { (k, name) ->
+                NexusUi.Card(name, about[k], chosen = { cur().layout == k }) { setDesign(cur().copy(layout = k)) }
+            } }, buttons),
+            NexusUi.Tab("How many", { listOf(1, 3, 5, 7, 9, 12).map { n ->
+                NexusUi.Card(n.toString(), if (n == 7) "The original" else null, chosen = { cur().count == n }) { setDesign(cur().copy(count = n)) }
+            } }, buttons))
+        NexusUi.sheet(this, "Spinning objects", tabs, done = { homeSettings() })
+        if (!hub.objectsOnHome) NexusUi.note(this, "They're off on the home screen: switch them on below to see them here")
     }
 
     private fun openStudio() {
@@ -619,64 +642,6 @@ class MainActivity : Activity(), NexusUi.NavHost {
     }
 
     private fun setDesign(d: ObjectDesign.Design) = ObjectDesign.save(this, d)
-
-    private fun chooseObjTheme(back: () -> Unit) {
-        NexusUi.panel(this, "Theme", null, ObjectDesign.THEMES.map { t ->
-            NexusUi.Option(t.name, sub = t.about, value = if (ObjectDesign.same(ObjectDesign.current, t.design)) "✓" else null) { setDesign(t.design); chooseObjTheme(back) }
-        }, cancel = "Back", back = back)
-    }
-
-    private fun chooseObjShape(back: () -> Unit) {
-        val dsn = ObjectDesign.current
-        val opts = ArrayList<NexusUi.Option>()
-        for (g in MeshBank.GROUP_IDS.indices) {
-            if (MeshBank.GROUP_IDS[g] == "own") continue // drawn in Object Studio
-            opts.add(NexusUi.Option.header(MeshBank.GROUP_NAMES[g]))
-            for (i in MeshBank.SHAPE_IDS.indices) {
-                if (MeshBank.SHAPE_GROUPS[i] != MeshBank.GROUP_IDS[g]) continue
-                val id = MeshBank.SHAPE_IDS[i]
-                opts.add(NexusUi.Option(MeshBank.SHAPE_NAMES[i], value = if (!dsn.mix && dsn.shape == id) "✓" else null) {
-                    setDesign(ObjectDesign.current.copy(shape = id, mix = false)); chooseObjShape(back)
-                })
-            }
-        }
-        opts.add(0, NexusUi.Option("A mix of shapes", value = if (dsn.mix) "✓" else null, sub = "Pick which in Object Studio") {
-            setDesign(ObjectDesign.current.copy(mix = true)); chooseObjShape(back)
-        })
-        opts.add(1, NexusUi.Option("Draw your own…", more = true, sub = "In Object Studio") {
-            setDesign(ObjectDesign.current.copy(shape = "custom", mix = false)); openStudio()
-        })
-        NexusUi.panel(this, "Shape", null, opts, cancel = "Back", back = back)
-    }
-
-    private fun chooseObjMaterial(back: () -> Unit) {
-        val dsn = ObjectDesign.current
-        val opts = arrayListOf(NexusUi.Option("A mix of materials", value = if (dsn.mixMats) "✓" else null, sub = "Pick which in Object Studio") {
-            setDesign(ObjectDesign.current.copy(mixMats = true)); chooseObjMaterial(back)
-        })
-        for (m in Material.ALL) opts.add(NexusUi.Option(m.name, value = if (!dsn.mixMats && dsn.material == m.id) "✓" else null) {
-            setDesign(ObjectDesign.current.copy(material = m.id, mixMats = false)); chooseObjMaterial(back)
-        })
-        NexusUi.panel(this, "Material", null, opts, cancel = "Back", back = back)
-    }
-
-    private fun chooseObjCount(back: () -> Unit) {
-        val dsn = ObjectDesign.current
-        NexusUi.panel(this, "How many", null, listOf(1, 3, 5, 7, 9, 12).map { n ->
-            NexusUi.Option(if (n == 7) "7 (the original)" else n.toString(), value = if (dsn.count == n) "✓" else null) {
-                setDesign(ObjectDesign.current.copy(count = n)); chooseObjCount(back)
-            }
-        }, cancel = "Back", back = back)
-    }
-
-    private fun chooseObjLayout(back: () -> Unit) {
-        val dsn = ObjectDesign.current
-        val about = mapOf("ring" to "Round you, as always", "double" to "Two rings turning opposite ways", "spiral" to "Rising round in a spiral",
-            "drift" to "Floating about on their own", "center" to "One big one in the middle, the rest round it")
-        NexusUi.panel(this, "Arrangement", null, ObjectDesign.LAYOUTS.map { (k, name) ->
-            NexusUi.Option(name, sub = about[k], value = if (dsn.layout == k) "✓" else null) { setDesign(ObjectDesign.current.copy(layout = k)); chooseObjLayout(back) }
-        }, cancel = "Back", back = back)
-    }
 
     /** Settings → Home app, in a word or two: NEXUS (closed for now, perhaps), or the phone's own. */
     private fun homeAppName(): String = when {
@@ -1273,6 +1238,7 @@ class MainActivity : Activity(), NexusUi.NavHost {
 
     /** How the home screen draws each style (the dashboard scrolls like the list; the archive and desktop tap like the data grid). */
     private fun styleFlags(s: String) {
+        hub.objectsOnHome = prefs.getBoolean("objHome", true)
         hub.ps2Menu = s == "ps2" || s == "dash"
         hub.dataGrid = s == "grid" || s == "archive" || s == "desk"
         hub.archive = s == "archive"; hub.dashboard = s == "dash"; hub.desktop = s == "desk"
@@ -1289,22 +1255,53 @@ class MainActivity : Activity(), NexusUi.NavHost {
     }
 
     /** Settings → Home style: the list, the data grid, the archive or tiles (switches as you tap). */
+    /**
+     * Settings → Home style: a strip of picture cards along the bottom of the screen, with the home screen in plain
+     * view above it, so each style shows the moment it's tapped.
+     */
     private fun chooseHomeStyle(back: () -> Unit = { homeScreenSettings() }) {
         val keys = listOf("ps2", "grid", "archive", "dash", "desk", "tiles")
         val about = mapOf(
-            "ps2" to "One app per line, the middle one glowing",
-            "grid" to "Glass blocks with spinning icons",
-            "archive" to "3D blocks in a soft gray room",
-            "dash" to "Big sliding panels, with its own sounds",
-            "desk" to "Icons and a taskbar, with its own sounds",
+            "ps2" to "One app per line",
+            "grid" to "Glass blocks",
+            "archive" to "3D blocks, gray room",
+            "dash" to "Big sliding panels",
+            "desk" to "Icons and a taskbar",
             "tiles" to "Tiles in sizes you pick")
-        val opts = ArrayList<NexusUi.Option>()
-        for (k in keys) opts.add(NexusUi.Option(styleName(k), value = if (k == homeStyle()) "✓" else "", sub = about[k]) {
-            applyHomeStyle(k)
-            for ((i, o) in opts.withIndex()) o.setValue(if (keys[i] == k) "✓" else "")
-        })
-        NexusUi.panel(this, "Home style", "Tap one to switch to it.",
-            opts, cancel = "Back", onSelect = false, back = back)
+        NexusUi.sheet(this, "Home style", listOf(NexusUi.Tab("Styles", {
+            keys.map { k -> NexusUi.Card(styleName(k), about[k], picture = { iv -> iv.setImageBitmap(stylePicture(k)) }, chosen = { homeStyle() == k }) {
+                if (homeStyle() != k) applyHomeStyle(k)
+            } }
+        })), done = back)
+    }
+
+    /** A little picture of a home style (its background and the shape of its layout), for the Home style cards. */
+    private val stylePics = HashMap<String, android.graphics.Bitmap>()
+    private fun stylePicture(k: String): android.graphics.Bitmap = stylePics.getOrPut(k) {
+        val d = resources.displayMetrics.density
+        val w = (40 * d); val h = (56 * d)
+        val b = android.graphics.Bitmap.createBitmap(w.toInt(), h.toInt(), android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(b)
+        c.clipPath(android.graphics.Path().apply { addRoundRect(android.graphics.RectF(0f, 0f, w, h), 6 * d, 6 * d, android.graphics.Path.Direction.CW) })
+        StyleBackdrop.draw(c, w, h, d, when (k) { "archive" -> "archive"; "dash" -> "dash"; "desk" -> "desk"; else -> "nexus" })
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        val r = android.graphics.RectF()
+        fun box(l: Float, t: Float, rr: Float, bb: Float, col: Int, rad: Float = 2f) { p.color = col; r.set(l * w, t * h, rr * w, bb * h); c.drawRoundRect(r, rad * d, rad * d, p) }
+        val glass = Color.argb(90, 150, 200, 255); val lit = Color.argb(200, 170, 215, 255)
+        when (k) {
+            "ps2" -> for (i in 0 until 5) box(0.14f, 0.24f + i * 0.12f, 0.86f, 0.31f + i * 0.12f, if (i == 2) lit else glass)
+            "grid" -> for (y in 0 until 3) for (x in 0 until 3) box(0.12f + x * 0.27f, 0.22f + y * 0.2f, 0.32f + x * 0.27f, 0.36f + y * 0.2f, if (x == 1 && y == 1) lit else glass)
+            "archive" -> for (y in 0 until 2) for (x in 0 until 2) {
+                val l = 0.18f + x * 0.38f; val t = 0.3f + y * 0.26f
+                box(l, t, l + 0.26f, t + 0.16f, Color.argb(220, 150, 156, 166), 1f)
+                box(l + 0.04f, t - 0.05f, l + 0.3f, t, Color.argb(220, 200, 205, 214), 1f)
+            }
+            "dash" -> { box(0.1f, 0.2f, 0.9f, 0.48f, Color.argb(200, 150, 220, 130), 4f); box(0.1f, 0.54f, 0.9f, 0.8f, Color.argb(110, 210, 240, 220), 4f) }
+            "desk" -> { for (y in 0 until 3) for (x in 0 until 3) box(0.14f + x * 0.26f, 0.14f + y * 0.2f, 0.3f + x * 0.26f, 0.26f + y * 0.2f, Color.argb(200, 220, 235, 255), 2.5f)
+                box(0f, 0.9f, 1f, 1f, Color.argb(200, 10, 20, 40), 0f) }
+            else -> { box(0.1f, 0.2f, 0.9f, 0.4f, glass, 3f); box(0.1f, 0.44f, 0.48f, 0.66f, lit, 3f); box(0.52f, 0.44f, 0.9f, 0.66f, glass, 3f); box(0.1f, 0.7f, 0.9f, 0.85f, glass, 3f) }
+        }
+        b
     }
 
     private fun applyHomeStyle(s: String) {

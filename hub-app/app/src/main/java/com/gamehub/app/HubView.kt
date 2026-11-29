@@ -226,14 +226,15 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         }
         // (A panel open: the menu steps back; the panel's own layer shows the crystals)
         crystalK = if (panelOpen) min(1f, crystalK + dt * 2.5f) else max(0f, crystalK - dt * 3f)
-        // Crystals over the towers, in the open space above the menu: a carousel seen from a little above
-        // (they make way for a panel's own crystals while one is open)
-        if (ps2Menu && !dashboard) {
+        // The spinning objects (Settings → Spinning objects), across the whole screen behind the apps, in every
+        // style, exactly as Object Studio's scene shows them and as they go on behind Settings (the same clock and
+        // the same places, so they carry on without a jump when a panel opens: the panel's layer takes over)
+        if (objectsOnHome) {
             homeCrystalK = if (panelOpen) max(0f, homeCrystalK - dt * 3f) else min(1f, homeCrystalK + dt * 1.2f)
             val ck = homeCrystalK * intro * 0.85f
-            // (Notification boxes at the top: the crystals step back behind them while they're there)
+            // (Notification boxes at the top: the objects step back behind them while they're there)
             val ckb = ck * (1f - 0.5f * boxesA * boxesVis)
-            if (ckb > 0.01f) crystals.draw(c, width, height, dt, ckb, w / 2f, h * 0.25f, w * 0.34f, h * 0.06f, 0.8f)
+            if (ckb > 0.01f) crystals.draw(c, width, height, dt, ckb)
         }
         drawMenu(c, intro, dt)
 
@@ -962,6 +963,8 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
      * Home screen style: the PS2-style menu (one app per line, big soft glowing words, the one in the middle
      * shining brightest) or tiles on a grid. NEXUS settings → Home screen style.
      */
+    /** The spinning objects on the home screen (Settings → Spinning objects → On the home screen). */
+    var objectsOnHome = true
     var ps2Menu = true
     /**
      * Data grid home style: the apps as glass blocks, three across, each with its icon floating inside and turning

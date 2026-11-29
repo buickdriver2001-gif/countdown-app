@@ -180,6 +180,167 @@ object NexusUi {
         return field
     }
 
+    // ------------------------------------------------------------------ choices along the bottom of the screen
+
+    /** One choice on a [sheet]: a card with a picture (optional), a name and a short line under it. */
+    class Card(val label: String, val sub: String? = null, val picture: ((android.widget.ImageView) -> Unit)? = null,
+               val chosen: () -> Boolean = { false }, val pick: () -> Unit)
+
+    /** A set of cards on a [sheet] (several sets: tabs along its top), and buttons under the cards. */
+    class Tab(val name: String, val cards: () -> List<Card>, val buttons: List<Option> = emptyList())
+
+    /** Sheets on screen (closed by Home along with the panels). */
+    private val sheets = java.util.Collections.newSetFromMap(java.util.WeakHashMap<Dialog, Boolean>())
+
+    /**
+     * A strip of picture cards along the bottom of the screen, with everything above it left in plain view (no
+     * dimming, nothing in the way), so whatever is picked shows straight away on the screen itself: Settings →
+     * Home style and Spinning objects. Tapping elsewhere does nothing; Done or the Back button closes it ([done]).
+     */
+    fun sheet(a: Activity, title: String, tabs: List<Tab>, start: Int = 0, done: () -> Unit = {}): Dialog {
+        val d = a.resources.displayMetrics.density
+        val dialog = Dialog(a, android.R.style.Theme_Translucent_NoTitleBar)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.setCanceledOnTouchOutside(false)
+        val host = a as? NavHost
+        val root = android.widget.FrameLayout(a)
+        // (The screen above stays visible; a tap there just nudges the strip, as a panel does)
+        val box = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadii = floatArrayOf(22 * d, 22 * d, 22 * d, 22 * d, 0f, 0f, 0f, 0f)
+                colors = intArrayOf(Color.argb(238, 10, 18, 44), Color.argb(250, 4, 8, 22))
+                setStroke((1 * d).toInt().coerceAtLeast(1), Color.argb(110, 140, 190, 255))
+            }
+            setPadding(0, (12 * d).toInt(), 0, (10 * d).toInt())
+            isClickable = true
+        }
+        root.setOnClickListener {
+            box.animate().cancel()
+            box.animate().translationY(-6 * d).setDuration(90).withEndAction { box.animate().translationY(0f).setDuration(140).start() }.start()
+        }
+        var current = start.coerceIn(0, tabs.size - 1)
+        val close = { host?.navTick(); dialog.dismiss(); done() }
+        // Header: the title, and Done
+        val head = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding((18 * d).toInt(), 0, (8 * d).toInt(), 0) }
+        head.addView(TextView(a).apply { text = title.uppercase(); setTextColor(TEXT); textSize = 14f; letterSpacing = 0.18f; typeface = light },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(TextView(a).apply {
+            text = "Done"; setTextColor(BLUE); textSize = 15f; typeface = light
+            setPadding((16 * d).toInt(), (8 * d).toInt(), (12 * d).toInt(), (8 * d).toInt())
+            setOnClickListener { close() }
+        })
+        box.addView(head)
+        // Tabs (when there's more than one set)
+        val tabRow = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; setPadding((12 * d).toInt(), (6 * d).toInt(), (12 * d).toInt(), 0) }
+        val tabViews = ArrayList<TextView>()
+        val cardsRow = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; setPadding((12 * d).toInt(), (10 * d).toInt(), (12 * d).toInt(), (6 * d).toInt()) }
+        val cardsScroll = android.widget.HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(cardsRow) }
+        val buttonRow = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; setPadding((12 * d).toInt(), (2 * d).toInt(), (12 * d).toInt(), 0) }
+        val refreshers = ArrayList<() -> Unit>()
+        fun chip(v: TextView, on: Boolean) {
+            v.background = GradientDrawable().apply {
+                cornerRadius = 16 * d
+                setColor(if (on) Color.argb(110, 70, 140, 255) else Color.argb(24, 255, 255, 255))
+                setStroke((1 * d).toInt().coerceAtLeast(1), if (on) Color.argb(230, 150, 200, 255) else Color.argb(50, 140, 190, 255))
+            }
+            v.setTextColor(if (on) Color.WHITE else TEXT)
+        }
+        fun refresh() { refreshers.forEach { it() } }
+        fun fill(keepX: Int = -1) {
+            refreshers.clear()
+            for ((i, v) in tabViews.withIndex()) chip(v, i == current)
+            cardsRow.removeAllViews()
+            for (card in tabs[current].cards()) {
+                val c = LinearLayout(a).apply {
+                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding((8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt(), (8 * d).toInt())
+                    // (Picked: the cards made again, as their pictures can change with it, staying where they were)
+                    setOnClickListener { host?.navTick(); val x = cardsScroll.scrollX; card.pick(); fill(x) }
+                }
+                if (card.picture != null) c.addView(android.widget.ImageView(a).apply {
+                    scaleType = android.widget.ImageView.ScaleType.FIT_CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    card.picture.invoke(this)
+                }, LinearLayout.LayoutParams((56 * d).toInt(), (56 * d).toInt()))
+                c.addView(TextView(a).apply {
+                    text = card.label; setTextColor(TEXT); textSize = 13f; typeface = light; gravity = Gravity.CENTER; maxLines = 2
+                    setPadding(0, ((if (card.picture != null) 4 else 6) * d).toInt(), 0, 0); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                })
+                if (!card.sub.isNullOrEmpty()) c.addView(TextView(a).apply {
+                    text = card.sub; setTextColor(MUTED); textSize = 11f; typeface = light; gravity = Gravity.CENTER; maxLines = 2
+                    setPadding(0, (2 * d).toInt(), 0, 0); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                })
+                cardsRow.addView(c, LinearLayout.LayoutParams((108 * d).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = (8 * d).toInt() })
+                refreshers.add {
+                    val on = card.chosen()
+                    c.background = GradientDrawable().apply {
+                        cornerRadius = 14 * d
+                        setColor(if (on) Color.argb(80, 70, 140, 255) else Color.argb(20, 255, 255, 255))
+                        setStroke(((if (on) 2 else 1) * d).toInt().coerceAtLeast(1), if (on) Color.argb(240, 160, 210, 255) else Color.argb(45, 140, 190, 255))
+                    }
+                    c.contentDescription = card.label + (if (card.sub.isNullOrEmpty()) "" else ". ${card.sub}") + if (on) ", chosen" else ""
+                }
+            }
+            buttonRow.removeAllViews()
+            for (o in tabs[current].buttons) buttonRow.addView(TextView(a).apply {
+                text = o.label + if (o.value != null) ":  ${o.value}" else ""; textSize = 13.5f; typeface = light
+                setPadding((14 * d).toInt(), (9 * d).toInt(), (14 * d).toInt(), (9 * d).toInt())
+                chip(this, o.primary)
+                setOnClickListener { host?.navTick(); o.action() }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = (8 * d).toInt() })
+            buttonRow.visibility = if (tabs[current].buttons.isEmpty()) View.GONE else View.VISIBLE
+            refresh()
+            // (The chosen card brought into view)
+            cardsScroll.post {
+                if (keepX >= 0) { cardsScroll.scrollTo(keepX, 0); return@post }
+                val i = tabs[current].cards().indexOfFirst { it.chosen() }
+                val v = if (i >= 0) cardsRow.getChildAt(i) else null
+                cardsScroll.scrollTo(if (v != null) (v.left - (16 * d).toInt()).coerceAtLeast(0) else 0, 0)
+            }
+        }
+        if (tabs.size > 1) {
+            for ((i, t) in tabs.withIndex()) {
+                val v = TextView(a).apply {
+                    text = t.name; textSize = 13f; typeface = light; letterSpacing = 0.04f
+                    setPadding((14 * d).toInt(), (7 * d).toInt(), (14 * d).toInt(), (7 * d).toInt())
+                    setOnClickListener { host?.navTick(); current = i; fill() }
+                }
+                tabViews.add(v)
+                tabRow.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = (6 * d).toInt() })
+            }
+            box.addView(android.widget.HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(tabRow) })
+        }
+        box.addView(cardsScroll)
+        box.addView(android.widget.HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(buttonRow) })
+        val nav = if (host != null && android.os.Build.VERSION.SDK_INT >= 30 && NavBar.order(a) != "off") NavBar(a,
+            onBack = { close() }, onHome = { host.navHome() }, onRecent = { host.navRecent() }) else null
+        val navPx = if (nav != null) NavBar.heightPx(a) else 0
+        root.addView(box, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply { bottomMargin = navPx })
+        if (nav != null) root.addView(nav, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, navPx, Gravity.BOTTOM))
+        fill()
+        dialog.setOnKeyListener { _, code, e ->
+            if (code == android.view.KeyEvent.KEYCODE_BACK && e.action == android.view.KeyEvent.ACTION_UP) { close(); true }
+            else code == android.view.KeyEvent.KEYCODE_BACK
+        }
+        dialog.setContentView(root)
+        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        dialog.window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        dialog.window?.attributes?.windowAnimations = 0
+        if (nav != null && android.os.Build.VERSION.SDK_INT >= 30) try {
+            dialog.window?.insetsController?.let {
+                it.hide(android.view.WindowInsets.Type.systemBars())
+                it.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } catch (_: Exception) {}
+        // It slides up from the bottom
+        box.alpha = 0f; box.translationY = 60 * d
+        box.animate().alpha(1f).translationY(0f).setDuration(200).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        sheets.add(dialog)
+        dialog.setOnDismissListener { sheets.remove(dialog) }
+        dialog.show()
+        return dialog
+    }
+
     private var lastClosedAt = 0L
     /** The crystals behind the panels (one set, so they carry on turning from one page of a menu to the next). */
     private var crystals: Crystals? = null
@@ -233,7 +394,9 @@ object NexusUi {
         }
         val d = a.resources.displayMetrics.density
         // On the panel on top if one is open (a note on the screen underneath would be hidden behind it)
-        val host = ((topPanel(a)?.window ?: a.window)?.decorView as? ViewGroup) ?: return
+        // (Over a strip of cards: near the top, clear of the cards)
+        val sheet = if (topPanel(a) == null) sheets.firstOrNull { it.ownerActivity === a && it.isShowing } else null
+        val host = (((topPanel(a) ?: sheet)?.window ?: a.window)?.decorView as? ViewGroup) ?: return
         noteView?.get()?.let { old -> old.animate().cancel(); (old.parent as? ViewGroup)?.removeView(old) }
         val maxW = minOf(a.resources.displayMetrics.widthPixels - (48 * d).toInt(), (420 * d).toInt())
         val tv = TextView(a).apply {
@@ -251,7 +414,7 @@ object NexusUi {
         // Clear of the buttons along the bottom and the bars just above them (the home screen's, All apps' Add bar)
         val bottom = NavBar.heightPx(a) + (96 * d).toInt()
         host.addView(tv, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = bottom })
+            (if (sheet != null) Gravity.TOP else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL).apply { if (sheet != null) topMargin = (64 * d).toInt() else bottomMargin = bottom })
         noteView = java.lang.ref.WeakReference(tv)
         tv.animate().alpha(1f).translationY(0f).setDuration(180).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
         tv.postDelayed({
@@ -259,12 +422,12 @@ object NexusUi {
         }, if (long) 4200L else 2400L)
     }
 
-    /** Does [a] have a panel open right now? */
-    fun anyOpen(a: Activity): Boolean = showing.any { it.ownerActivity === a && it.isShowing }
+    /** Does [a] have a panel (or a strip of cards) open right now? */
+    fun anyOpen(a: Activity): Boolean = showing.any { it.ownerActivity === a && it.isShowing } || sheets.any { it.ownerActivity === a && it.isShowing }
 
     /** Closes every panel [a] has open. Returns true if there were any. */
     fun dismissAll(a: Activity): Boolean {
-        val mine = showing.filter { it.ownerActivity === a && it.isShowing }
+        val mine = showing.filter { it.ownerActivity === a && it.isShowing } + sheets.filter { it.ownerActivity === a && it.isShowing }
         for (dlg in mine) try { dlg.dismiss() } catch (_: Exception) {}
         return mine.isNotEmpty()
     }

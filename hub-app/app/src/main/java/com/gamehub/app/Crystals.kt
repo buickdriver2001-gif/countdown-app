@@ -27,6 +27,16 @@ class Crystals(context: Context) {
     private val d = context.resources.displayMetrics.density
     private var t = 0f
 
+    companion object {
+        /**
+         * One clock for every set of objects in the scene (the home screen's, the one behind a panel, Object
+         * Studio's), so they're always in the same places: moved on once per frame however many draw. (Wrapped
+         * round every hour, so it never loses its smoothness however long NEXUS runs.)
+         */
+        private var sceneT = 0.0
+        private var sceneAt = 0L
+    }
+
     private class Cr(val a0: Float, val y: Float, val size: Float, val spin: Float, val tilt: Float, val bob: Float,
                      /** For drifting: how fast and from where it wanders across and up and down. */ val wx: Float, val wy: Float, val px: Float, val py: Float)
     private var crystals: Array<Cr> = make(7)
@@ -120,7 +130,9 @@ class Crystals(context: Context) {
              cx: Float = w / 2f, cy: Float = h * 0.5f, rx: Float = w * 0.41f, ry: Float = h * 0.42f, scale: Float = 1f) {
         if (k <= 0.01f || w <= 0 || h <= 0) return
         refresh()
-        t += dt * speedK
+        val now = System.nanoTime()
+        if (now - sceneAt > 6_000_000L) { sceneT = (sceneT + dt * speedK) % 3600.0; sceneAt = now }
+        t = sceneT.toFloat()
         val n = crystals.size
         if (ox.size < n) { ox = FloatArray(n); oy = FloatArray(n); near = FloatArray(n) }
         if (order.size != n) order = IntArray(n) { it }
