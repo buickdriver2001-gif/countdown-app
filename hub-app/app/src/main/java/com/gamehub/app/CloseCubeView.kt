@@ -95,7 +95,7 @@ class CloseCubeView(c: Context) : View(c) {
         val order = intArrayOf(0, 1, 2, 3, 4, 5)
         apps.forEachIndexed { i, (pkg, icon) ->
             if (i < 5) { val f = order[i]; faces[f] = iconFace(icon); facePkg[f] = pkg } // (the bottom face never shows)
-            else if (spare.size < 6) spare[pkg] = iconFace(icon)
+            else if (spare.size < 2) spare[pkg] = iconFace(icon)
         }
         running = true; shownAt = SystemClock.uptimeMillis(); lastNs = 0L; t = 0f; nextPeelAt = 0L
         visibility = VISIBLE
@@ -118,7 +118,7 @@ class CloseCubeView(c: Context) : View(c) {
     fun fallsEnd(): Long {
         if (!running) return 0L
         val waiting = queuedPeels.size + (if (pieces.isEmpty()) 0 else 1)
-        return SystemClock.uptimeMillis() + if (waiting == 0) 0L else 520L + 60L * queuedPeels.size
+        return SystemClock.uptimeMillis() + if (waiting == 0) 0L else 380L + 35L * queuedPeels.size
     }
 
     private fun turn(x: Float, y: Float, z: Float, ang: Float) {
@@ -186,15 +186,15 @@ class CloseCubeView(c: Context) : View(c) {
         lastNs = now; t += dt
         val w = width.toFloat(); val h = height.toFloat()
         val intro = min(1f, t / 0.18f).let { 1f - (1f - it) * (1f - it) }
-        cubeAng += dt * 1.5f
+        cubeAng += dt * 2.2f
         val cx = w / 2; val cy = h * 0.42f
         val s = min(w, h) * 0.19f * (0.8f + 0.2f * intro)
 
         // The next icon peels off (a little apart from the one before, so each one is seen)
         val ms = SystemClock.uptimeMillis()
-        if (queuedPeels.isNotEmpty() && ms >= nextPeelAt && t > 0.12f) {
+        if (queuedPeels.isNotEmpty() && ms >= nextPeelAt && t > 0.08f) {
             startPeel(queuedPeels.removeAt(0), cx, cy, s)
-            nextPeelAt = ms + 60
+            nextPeelAt = ms + 35
         }
 
         // Glow and the cube
@@ -227,7 +227,7 @@ class CloseCubeView(c: Context) : View(c) {
         while (k < edges.size) { c.drawLine(px[edges[k]], py[edges[k]], px[edges[k + 1]], py[edges[k + 1]], line); k += 2 }
 
         // Falling icons: they come off the face, settle flat, tumble and drop past the bottom
-        val g = 4200 * d
+        val g = 9000 * d
         val it = pieces.iterator()
         while (it.hasNext()) {
             val p = it.next()

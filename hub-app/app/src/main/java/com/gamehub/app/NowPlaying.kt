@@ -60,6 +60,7 @@ class NowPlaying(private val c: Context, private val onChange: () -> Unit) {
     fun stop() {
         if (!started) return
         started = false
+        h.removeCallbacks(recheck)
         try { msm?.removeOnActiveSessionsChangedListener(sessions) } catch (_: Throwable) {}
         try { controller?.unregisterCallback(cb) } catch (_: Throwable) {}
         controller = null; info = null; artFrom = null; artSmall = null
@@ -68,14 +69,18 @@ class NowPlaying(private val c: Context, private val onChange: () -> Unit) {
     private fun isPlaying(st: PlaybackState?) = st != null && (st.state == PlaybackState.STATE_PLAYING ||
         st.state == PlaybackState.STATE_BUFFERING || st.state == PlaybackState.STATE_CONNECTING)
 
-    /** Paused in the last half hour (as the phone's own lock screen keeps a paused player for a while). */
-    private fun pausedLately(st: PlaybackState?) = st != null && st.state == PlaybackState.STATE_PAUSED &&
-        (st.lastPositionUpdateTime <= 0L || SystemClock.elapsedRealtime() - st.lastPositionUpdateTime < 30 * 60_000L)
+    /** Paused, and the music app is still open (it goes once you close the app: see NexusNotifications.pausedMusicShows). */
+    private fun pausedLately(mc: MediaController): Boolean {
+        val st = mc.playbackState ?: return false
+        if (st.state != PlaybackState.STATE_PAUSED) return false
+        val stoppedFor = if (st.lastPositionUpdateTime > 0L) SystemClock.elapsedRealtime() - st.lastPositionUpdateTime else 0L
+        return NexusNotifications.pausedMusicShows(c, mc.packageName, stoppedFor)
+    }
 
     /** The one to show: one that's playing, or else one paused lately. */
     private fun pick(list: List<MediaController>?) {
         val l = try { list.orEmpty().filter { it.metadata != null } } catch (_: Throwable) { emptyList() }
-        val best = l.firstOrNull { isPlaying(it.playbackState) } ?: l.firstOrNull { pausedLately(it.playbackState) }
+        val best = l.firstOrNull { isPlaying(it.playbackState) } ?: l.firstOrNull { pausedLately(it) }
         if (best?.sessionToken != controller?.sessionToken) {
             try { controller?.unregisterCallback(cb) } catch (_: Throwable) {}
             controller = best
@@ -90,7 +95,7 @@ class NowPlaying(private val c: Context, private val onChange: () -> Unit) {
             val md = mc?.metadata
             if (mc == null || md == null) { set(null); return }
             val st = mc.playbackState
-            if (!isPlaying(st) && !pausedLately(st)) { set(null); return }
+            if (!isPlaying(st) && !pausedLately(mc)) { set(null); return }
             val title = md.getString(MediaMetadata.METADATA_KEY_TITLE) ?: md.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: ""
             if (title.isBlank()) { set(null); return }
             val artist = md.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: md.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
@@ -110,10 +115,15 @@ class NowPlaying(private val c: Context, private val onChange: () -> Unit) {
             } catch (_: Throwable) { mc.packageName }
             set(Info(mc.packageName, app, title.trim(), artist.trim(), artSmall, isPlaying(st), st?.position ?: 0L,
                 st?.lastPositionUpdateTime ?: 0L, st?.playbackSpeed ?: 1f, md.getLong(MediaMetadata.METADATA_KEY_DURATION)))
+            // Paused, without the Recent Apps helper: it goes a while after it stopped (look again then)
+            h.removeCallbacks(recheck)
+            if (!isPlaying(st) && st != null && st.lastPositionUpdateTime > 0L && !Recents.serviceOn(c))
+                h.postDelayed(recheck, (NexusNotifications.STALE_MS - (SystemClock.elapsedRealtime() - st.lastPositionUpdateTime)).coerceIn(0L, NexusNotifications.STALE_MS) + 250L)
         } catch (_: Throwable) { set(null) }
     }
 
     private fun set(i: Info?) { info = i; onChange() }
+    private val recheck = Runnable { if (started) read() }
 
     fun playPause() {
         val mc = controller ?: return

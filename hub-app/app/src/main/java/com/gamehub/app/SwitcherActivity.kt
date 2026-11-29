@@ -272,12 +272,17 @@ class SwitcherView(private val a: SwitcherHost, private val sfx: Sfx) : View(a.c
 
     private var bg: Bitmap? = null
 
+    /** The home style's background (see [StyleBackdrop]), so Recent Apps matches the home screen. */
+    private var bgKind = ""
+    private val styleKind: String get() = StyleBackdrop.kind(a.ctx)
+
     private fun backdrop(): Bitmap {
         val cur = bg
-        if (cur != null && cur.width == width && cur.height == height) return cur
+        if (cur != null && cur.width == width && cur.height == height && bgKind == styleKind) return cur
         cur?.recycle()
+        bgKind = styleKind
         // Shared with the helper's cover, so the hand-over from the square button is seamless
-        return CoverView.backdrop(width, height, d).also { bg = it }
+        return CoverView.backdrop(width, height, d, styleKind).also { bg = it }
     }
 
     /** Builds the cards (names and icons are cached, so this is quick), then makes their art in the background. */
@@ -347,7 +352,7 @@ class SwitcherView(private val a: SwitcherHost, private val sfx: Sfx) : View(a.c
         c.drawBitmap(backdrop(), 0f, 0f, null)
         // The NEXUS world behind the cards, softer than on the home screen: its glass towers rise as Recent Apps
         // opens, and the balls of light sweep around them
-        world.draw(c, width, height, dt, enter, 0.66f, 0.5f * vis)
+        if (styleKind == "nexus") world.draw(c, width, height, dt, enter, 0.66f, 0.5f * vis)
 
         // Title, with a soft blue glow
         text.textAlign = Paint.Align.CENTER

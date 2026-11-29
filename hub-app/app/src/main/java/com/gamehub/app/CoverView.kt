@@ -43,7 +43,12 @@ class CoverView(c: Context) : FrameLayout(c) {
         }
 
         /** The Recent Apps backdrop: deep blue with a faint grid and a glow (shared so both screens match exactly). */
-        fun backdrop(w: Int, h: Int, d: Float): Bitmap {
+        /**
+         * Recent Apps' background (and the cover's while it opens): the home style's own ([kind], see
+         * [StyleBackdrop]), or for NEXUS's own styles, deep blue with a faint grid and a glow behind the cards.
+         */
+        fun backdrop(w: Int, h: Int, d: Float, kind: String = "nexus"): Bitmap {
+            if (kind != "nexus") return StyleBackdrop.bitmap(w, h, d, kind)
             val b = Bitmap.createBitmap(w.coerceAtLeast(1), h.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
             val c = Canvas(b)
             val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -62,6 +67,7 @@ class CoverView(c: Context) : FrameLayout(c) {
     private var recents = false
     private var start = 0L
     private var bg: Bitmap? = null
+    private var bgKind = ""
     /** A picture of the NEXUS lock screen, shown the moment the screen lights up (or null). */
     private var picture: Bitmap? = null
     private var pictureAt = 0L
@@ -105,7 +111,9 @@ class CoverView(c: Context) : FrameLayout(c) {
             if (veil) { canvas.drawColor(Color.rgb(2, 4, 14)); return }
             if (!recents) { canvas.drawColor(Color.BLACK); return }
             val cur = bg
-            val b = if (cur != null && cur.width == width && cur.height == height) cur else backdrop(width, height, d).also { bg = it }
+            val kind = StyleBackdrop.kind(context)
+            val b = if (cur != null && cur.width == width && cur.height == height && bgKind == kind) cur
+                    else backdrop(width, height, d, kind).also { cur?.recycle(); bg = it; bgKind = kind }
             canvas.drawBitmap(b, 0f, 0f, null)
             // Recent Apps opening: its Back / Home / Recent buttons are already in place
             if (card.visibility == VISIBLE || label == null && closeCube.visibility != VISIBLE)

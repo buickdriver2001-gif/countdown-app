@@ -56,9 +56,13 @@ def shot(name):
 
 def nodes():
     """Everything on screen (text, description, middle point), or [] if Android couldn't read the screen."""
-    out = sh("uiautomator dump /sdcard/ui.xml 2>&1", timeout=40)
+    try:
+        r = subprocess.run(["adb", "shell", "uiautomator dump /sdcard/ui.xml"], capture_output=True, timeout=40)
+        out = (r.stdout + r.stderr).decode(errors="replace")
+    except subprocess.TimeoutExpired:
+        out = "timed out"
     if "dumped" not in out:
-        log(f"  (couldn't read the screen: {out.strip()[:120]})")
+        log(f"  (couldn't read the screen: {out.strip()[:160] or 'no answer'})")
         return []
     xml = adb("exec-out", "cat", "/sdcard/ui.xml", timeout=20)
     try:
@@ -78,12 +82,65 @@ def nodes():
     return found
 
 
+def ocr_words():
+    """When Android can't say what's on screen (it waits for the screen to be still, and NEXUS is always gently
+    moving): read the words off a screenshot instead. Returns lines of (word, x, y, height)."""
+    png = os.path.join(OUT, "_ocr.png")
+    with open(png, "wb") as f:
+        f.write(adb("exec-out", "screencap", "-p", timeout=30))
+    try:
+        tsv = subprocess.run(["tesseract", png, "-", "--psm", "11", "tsv"], capture_output=True, text=True, timeout=60).stdout
+    except Exception as e:
+        log(f"  (couldn't read the screenshot either: {e!r})")
+        return []
+    words = []
+    for line in tsv.splitlines()[1:]:
+        p = line.split("\t")
+        if len(p) < 12 or not p[11].strip():
+            continue
+        try:
+            conf = float(p[10])
+        except ValueError:
+            continue
+        if conf < 30:
+            continue
+        x, y, w, h = int(p[6]), int(p[7]), int(p[8]), int(p[9])
+        words.append((p[11].strip(), x, y, w, h))
+    return words
+
+
+def ocr_find(label, exact=True):
+    want = label.lower().split()
+    if not want:
+        return None
+    words = ocr_words()
+    clean = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())
+    for i, (wd, x, y, w, h) in enumerate(words):
+        if clean(wd) != clean(want[0]):
+            continue
+        # the rest of the words on the same line, to the right
+        line = sorted([q for q in words if abs((q[2] + q[4] / 2) - (y + h / 2)) < h * 0.8 and q[1] >= x], key=lambda q: q[1])
+        got = [clean(q[0]) for q in line[:len(want)]]
+        if got == [clean(t) for t in want] or (not exact and got[:1] == [clean(want[0])]):
+            last = line[len(want) - 1] if len(line) >= len(want) else line[-1]
+            # (Exactly these words: not the start of a longer label, like "Back to the original crystals")
+            if exact and len(line) > len(want) and clean(line[len(want)][0]) and line[len(want)][1] - (last[1] + last[3]) < 2.5 * h:
+                continue
+            return {"text": label, "desc": "", "pkg": PKG, "x": (x + last[1] + last[3]) // 2, "y": y + h // 2, "box": (x, y, last[1] + last[3], y + h), "ocr": True}
+    return None
+
+
 def find(label, exact=True, ns=None):
     ns = nodes() if ns is None else ns
     for n in ns:
         for v in (n["text"], n["desc"]):
             if v and (v == label if exact else v.startswith(label)):
                 return n
+    if not ns:
+        n = ocr_find(label, exact)
+        if n:
+            log(f"  (found \"{label}\" by reading the screenshot)")
+        return n
     return None
 
 
@@ -117,13 +174,41 @@ def key(k, wait=1.2):
 crashes = []
 
 
+def notif_count():
+    """How many notifications the test posted are still on the phone."""
+    out = sh("dumpsys notification --noredact | grep -c 'NotificationRecord(.*pkg=com.android.shell'")
+    try:
+        return int(out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return -1
+
+
+def task_count():
+    out = sh("dumpsys activity recents | grep -c '  \\* Recent #'")
+    try:
+        return int(out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return -1
+
+
+class PhoneGone(Exception):
+    pass
+
+
 def alive(step):
-    """After each step: is NEXUS still running, and did it crash or stop responding?"""
-    out = adb("logcat", "-d", "-b", "crash", timeout=30).decode(errors="replace")
+    """After each step: is the virtual phone still there, is NEXUS still running, did it crash or stop responding?"""
+    state = adb("get-state", timeout=15).decode(errors="replace").strip()
+    if state != "device":
+        host = subprocess.run("free -m; ps -eo pid,rss,pcpu,comm | grep -iE 'qemu|emulator' | head", shell=True, capture_output=True, text=True).stdout
+        log(f"  !! the virtual phone stopped responding after \"{step}\" (adb: {state or 'nothing'})\n{host}")
+        raise PhoneGone(step)
+    if not sh(f"pidof {PKG}").strip():
+        log(f"  !! NEXUS isn't running after \"{step}\"")
+    out = sh("logcat -d -b crash", timeout=30)
     if PKG in out and out not in crashes:
         crashes.append(out)
         log(f"  !! CRASH after \"{step}\":\n" + "\n".join(out.strip().splitlines()[-40:]))
-        adb("logcat", "-b", "crash", "-c")
+        sh("logcat -b crash -c")
     anr = sh("dumpsys activity processes | grep -i 'notResponding' | head -3")
     if PKG in anr:
         log(f"  !! NOT RESPONDING after \"{step}\": {anr.strip()}")
@@ -139,6 +224,11 @@ def close_panels(max_taps=6):
     for _ in range(max_taps):
         ns = nodes()
         n = next((x for x in ns if x["pkg"] == PKG and x["text"] in ("Done", "Back", "Not now", "Stay", "Cancel")), None)
+        if not n and not ns:
+            for lab in ("Done", "Back", "Not now", "Stay"):
+                n = ocr_find(lab)
+                if n:
+                    break
         if not n:
             return
         tap_xy(n["x"], n["y"], 1.0)
@@ -168,8 +258,8 @@ def main():
     log(f"  screen {W}x{H}, density {D:.3f}, Android {sh('getprop ro.build.version.release').strip()}")
     sh("settings put system screen_off_timeout 600000")
     sh("svc power stayon true")
-    adb("logcat", "-c")
-    adb("logcat", "-b", "crash", "-c")
+    sh("logcat -c")
+    sh("logcat -b crash -c")
     log("  " + adb("install", "-r", "-g", APK, timeout=180).decode(errors="replace").strip().splitlines()[-1])
     ver = re.search(r"versionName=(\S+)", sh(f"dumpsys package {PKG} | grep versionName"))
     log(f"  NEXUS {ver.group(1) if ver else '?'} installed")
@@ -183,6 +273,7 @@ def main():
     time.sleep(4); shot("start-up")
     time.sleep(7); shot("first-start")
     alive("first start")
+    log("  load: " + sh("cat /proc/loadavg").strip() + " | " + sh("dumpsys cpuinfo | head -6").strip().replace("\n", " | ")[:400])
     if find("SKIP"):
         step("The guide")
         tap("NEXT", 1.2); shot("guide-page-2")
@@ -330,26 +421,75 @@ def main():
     tap("Yes, use NEXUS", 2)
     alive("close for now")
 
-    step("Recent Apps helper")
+    step("Notifications on the home screen")
+    sh(f"cmd notification allow_listener {PKG}/{PKG}.NexusNotifications")
+    time.sleep(2)
+    sh("cmd notification post -t 'Dinner' dinner 'Are we still on for 7?'")
+    sh("cmd notification post -t 'Package' parcel 'Delivered to your front door'")
+    time.sleep(2)
+    key("HOME", 2.5); shot("home-with-notifications")
+    log(f"  shell notifications before swiping: {notif_count()}")
+    n = find("Notification from", exact=False)
+    if n:
+        sh(f"input swipe {int(W * 0.25)} {n['y']} {int(W * 0.95)} {n['y']} 220"); time.sleep(2)
+        shot("home-after-swiping-one")
+        log(f"  shell notifications after swiping one away: {notif_count()}")
+    else:
+        log("  !! no notification box found on the home screen")
+    alive("home notifications")
+
+    step("Recent Apps helper, and Clear all (timed)")
     sh(f"settings put secure enabled_accessibility_services {PKG}/{PKG}.NexusAccessibility")
     sh("settings put secure accessibility_enabled 1")
     time.sleep(3)
-    sh("am start -a android.settings.SETTINGS"); time.sleep(3)
+    for app in ("com.android.settings", "com.google.android.deskclock", "com.google.android.contacts", "com.android.chrome", "com.google.android.calendar"):
+        sh(f"monkey -p {app} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1"); time.sleep(2.2)
     key("APP_SWITCH", 3); shot("recent-apps")
-    key("HOME", 3); shot("home-after-recents")
-    alive("recent apps")
+    log("  phone's recent tasks before Clear all: " + str(task_count()))
+    rec = subprocess.Popen(["adb", "shell", "screenrecord", "--time-limit", "6", "/sdcard/clear.mp4"])
+    time.sleep(1.0)
+    t0 = time.time()
+    c = find("Clear all") or find("CLEAR ALL")
+    if c:
+        tap_xy(c["x"], c["y"], 0)
+    else:
+        log("  (Clear all not found by name; tapping where it is drawn)")
+        tap_xy(W / 2, H - 50 * D - 48 * D, 0)
+    log(f"  tapped Clear all at +{time.time() - t0:.2f}s")
+    rec.wait(timeout=20)
+    adb("pull", "/sdcard/clear.mp4", os.path.join(OUT, "clear-all.mp4"), timeout=60)
+    shot("after-clear-all")
+    log("  phone's recent tasks after Clear all: " + str(task_count()))
+    alive("clear all")
 
-    step("NEXUS lock screen")
+    step("Archive style: Recent Apps and the lock screen match it")
+    open_settings()
+    if tap("Home style", 1.5) and tap("Archive", 2):
+        close_panels(); time.sleep(1.5)
+    shot("archive-home")
+    sh("monkey -p com.android.settings -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1"); time.sleep(2.5)
+    key("APP_SWITCH", 3); shot("archive-recent-apps")
+    key("HOME", 3)
     open_settings()
     if tap("Lock screen", 1.5):
         tap("NEXUS lock screen", 2)
         shot("lock-settings-on")
     close_panels()
+    sh("cmd notification post -t 'Reminder' remind 'Take the bins out'")
+    time.sleep(1.5)
     key("SLEEP", 3)
-    key("WAKEUP", 3); shot("lock-screen")
+    key("WAKEUP", 3.5); shot("lock-screen-archive")
+    before = notif_count()
+    cy = int(H * 0.24 + 124 * D)
+    sh(f"input swipe {int(W * 0.3)} {cy} {int(W * 0.97)} {cy} 220"); time.sleep(2)
+    shot("lock-after-swiping-a-card")
+    log(f"  shell notifications on the lock screen: {before} before swiping, {notif_count()} after")
     sh(f"input swipe {W // 2} {int(H * 0.85)} {W // 2} {int(H * 0.2)} 300"); time.sleep(3)
     shot("after-unlock")
     alive("lock screen")
+    open_settings()
+    if tap("Home style", 1.5) and tap("List", 2):
+        close_panels()
 
     step("Done")
     log("  NEXUS running: " + ("yes" if sh(f"pidof {PKG}").strip() else "NO"))
@@ -357,10 +497,12 @@ def main():
 
 try:
     main()
+except PhoneGone:
+    crashes.append("the virtual phone stopped")
 except Exception as e:  # the test itself went wrong: keep what we have
     log(f"!! the check stopped early: {e!r}")
 finally:
-    full = adb("logcat", "-d", "-v", "time", timeout=60).decode(errors="replace")
+    full = sh("logcat -d -v time", timeout=60)
     with open(os.path.join(OUT, "logcat.txt"), "w") as f:
         f.write(full)
     mine = [l for l in full.splitlines() if PKG in l or "AndroidRuntime" in l or "NEXUS" in l or "ANR" in l]

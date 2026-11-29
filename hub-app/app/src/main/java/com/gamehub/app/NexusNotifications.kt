@@ -50,8 +50,19 @@ class NexusNotifications : NotificationListenerService() {
         @Volatile var homeItems: List<Item> = emptyList()
             private set
 
-        /** A music player is put away after this long without playing (as the phone's own panel does). */
+        /** Without the Recent Apps helper (so NEXUS can't tell which apps are open): a paused player goes after this long. */
         const val STALE_MS = 15 * 60_000L
+
+        /**
+         * A music app that's paused (not playing) still shows while the app is open, in Recent Apps, and goes away
+         * once you close it. Without the Recent Apps helper NEXUS can't tell which apps are open: then it goes
+         * [STALE_MS] after it stopped playing.
+         */
+        fun pausedMusicShows(c: Context, pkg: String, stoppedFor: Long): Boolean =
+            if (Recents.serviceOn(c)) Recents.list(c).any { it.first == pkg } else stoppedFor < STALE_MS
+
+        /** The apps open in Recent Apps changed (one opened or closed): a paused music app's notification may go. */
+        fun recentsChanged() { instance?.lookAgainIn(300L) }
 
         /** Swiped away in NEXUS but kept by the app: key → when it was posted (it shows again when it's posted anew). */
         private var hidden: HashMap<String, Long>? = null
@@ -67,6 +78,31 @@ class NexusNotifications : NotificationListenerService() {
         fun setBoxesOn(c: Context, on: Boolean) { c.getSharedPreferences("hub", Context.MODE_PRIVATE).edit().putBoolean("homeNotifs", on).apply() }
         /** Clears notifications (a home screen box swiped away), as swiping them away in the notification shade does. */
         fun dismissAll(keys: List<String>) { if (keys.isNotEmpty()) try { instance?.cancelNotifications(keys.toTypedArray()) } catch (_: Exception) {} }
+
+        /**
+         * A notification swiped away on the home screen or the lock screen: cleared from the phone, as in its own
+         * notification panel. One the app won't let be cleared (it stays in the phone's panel) is put away in NEXUS
+         * instead, until the app posts it again.
+         */
+        fun swipedAway(c: Context, item: Item) {
+            dismissAll(item.keys)
+            hide(c, item.keys)
+        }
+
+        /** NEXUS stops showing these (each until it's posted again). Only ones still on the phone are kept. */
+        private fun hide(c: Context, keys: List<String>) {
+            val svc = instance ?: return
+            val m = hiddenAt(c)
+            try {
+                val active = svc.activeNotifications ?: emptyArray()
+                for (sbn in active) if (sbn.key in keys) m[sbn.key] = sbn.postTime
+                val live = active.map { it.key }.toHashSet()
+                m.keys.retainAll(live + keys)
+            } catch (_: Exception) {}
+            c.getSharedPreferences("hub", Context.MODE_PRIVATE).edit()
+                .putString("hiddenNotifs", m.entries.joinToString("\n") { it.key + "\t" + it.value }).apply()
+            svc.rebuild()
+        }
 
         /** The icons for the NEXUS status bar (home screen only, phone unlocked), one per app, newest first. */
         @Volatile var barIcons: List<BarIcon> = emptyList()
@@ -108,10 +144,14 @@ class NexusNotifications : NotificationListenerService() {
 
     override fun onListenerConnected() { instance = this; rebuild() }
     override fun onListenerDisconnected() { if (instance === this) instance = null; items = emptyList(); barIcons = emptyList(); homeItems = emptyList() }
-    override fun onDestroy() { if (instance === this) { instance = null; items = emptyList(); barIcons = emptyList(); homeItems = emptyList() }; super.onDestroy() }
+    override fun onDestroy() { again.removeCallbacks(againRun); if (instance === this) { instance = null; items = emptyList(); barIcons = emptyList(); homeItems = emptyList() }; super.onDestroy() }
     override fun onNotificationPosted(sbn: StatusBarNotification?, rankingMap: RankingMap?) = rebuild()
     override fun onNotificationRemoved(sbn: StatusBarNotification?, rankingMap: RankingMap?) = rebuild()
     override fun onNotificationRankingUpdate(rankingMap: RankingMap?) = rebuild()
+
+    private val again = android.os.Handler(android.os.Looper.getMainLooper())
+    private val againRun = Runnable { rebuild() }
+    private fun lookAgainIn(ms: Long) { again.removeCallbacks(againRun); again.postDelayed(againRun, ms.coerceIn(250L, STALE_MS + 250L)) }
 
     private fun rebuild() {
         try {
@@ -185,11 +225,13 @@ class NexusNotifications : NotificationListenerService() {
      */
     private fun leftOut(sbn: StatusBarNotification): Boolean {
         if (hiddenAt(this)[sbn.key] == sbn.postTime) return true
-        return staleMusic(sbn.notification ?: return false, sbn.postTime)
+        return staleMusic(sbn)
     }
 
-    /** A music player (a media notification) that isn't playing and hasn't been for [STALE_MS]. */
-    private fun staleMusic(n: Notification, postTime: Long): Boolean {
+    /** A music player (a media notification) that isn't playing and whose app has been closed (see [pausedMusicShows]). */
+    private fun staleMusic(sbn: StatusBarNotification): Boolean {
+        val n = sbn.notification ?: return false
+        val postTime = sbn.postTime
         val token = try {
             @Suppress("DEPRECATION") n.extras?.getParcelable<android.media.session.MediaSession.Token>(Notification.EXTRA_MEDIA_SESSION)
         } catch (_: Throwable) { null } ?: return false
@@ -201,7 +243,10 @@ class NexusNotifications : NotificationListenerService() {
         // Paused or stopped: how long since it last played (or since it was posted, if the app doesn't say)
         val since = if (st != null && st.lastPositionUpdateTime > 0) android.os.SystemClock.elapsedRealtime() - st.lastPositionUpdateTime
                     else System.currentTimeMillis() - postTime
-        return since > STALE_MS
+        val shows = pausedMusicShows(this, sbn.packageName, since)
+        // (Without the helper it goes after a while, without anything new being posted: look again then)
+        if (shows && !Recents.serviceOn(this)) lookAgainIn(STALE_MS - since + 250L)
+        return !shows
     }
 
     /** The home screen's boxes: like the lock screen's cards, but showing what they say (the phone is unlocked). */

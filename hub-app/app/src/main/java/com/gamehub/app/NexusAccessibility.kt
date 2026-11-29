@@ -476,6 +476,14 @@ class NexusAccessibility : AccessibilityService() {
     /** When the phone's own recent apps last appeared (it settles for a moment before NEXUS presses anything). */
     private var phoneRecentsSeenAt = 0L
     private val RECENTS_SETTLE_MS = 220L
+    /** Clear all's quick show: the icons fall at once, and the cube is gone within a second. */
+    private val CUBE_PEEL_MS = 180L
+    private val CUBE_SHOW_MS = 780L
+    /** The phone's own clearing animations (about 0.3 s on most phones): never leave before they can have finished. */
+    private val CARD_MIN_MS = 300L
+    private val CARD_MAX_MS = 560L
+    private val CLEAR_MIN_MS = 360L
+    private val CLEAR_MAX_MS = 950L
 
     // ------------------------------------------------------------------ closing apps fully
     // Android only lets the phone's own recent-apps screen close other apps. So for apps swiped away in NEXUS
@@ -498,6 +506,8 @@ class NexusAccessibility : AccessibilityService() {
         fun outOfTime() = SystemClock.uptimeMillis() - startedAt > (if (all) 3500 else 5500)
         /** Cards still there after closing got a second press already. */
         var retried = false
+        /** Times it looked for the phone's Clear all after bringing it into view. */
+        var clearTries = 0
         /** How many times the phone's recent apps were scrolled to find a card. */
         var scrolls = 0
         /** Closing underneath NEXUS Recent Apps while it's still up (no cover, no going home afterwards). */
@@ -679,15 +689,22 @@ class NexusAccessibility : AccessibilityService() {
         coverToken++; fadeToken++; h.removeCallbacks(safety)
         // Clear all: the closing cube. Apps swiped away one by one: no animation at all, just a still picture
         // of the NEXUS home screen you're heading to, while they close underneath
-        if (j.all) v.showClosing(j.pkgs.map { it to AppCache.get(this, it)?.icon })
+        if (j.all) {
+            v.showClosing(j.pkgs.map { it to AppCache.get(this, it)?.icon })
+            // The show is quick, whatever is happening underneath: the icons fall straight away, and if the phone
+            // is still closing apps once they've gone, the cube makes way for a still picture of the home screen
+            // you're heading to (the cover lifts the moment it's done)
+            h.postDelayed({ safe { if (closeJob === j) cover?.peelAll() } }, CUBE_PEEL_MS)
+            h.postDelayed({ safe { if (closeJob === j && cover?.closing == true) cover?.showStill(MainActivity.homeStill()) } }, CUBE_SHOW_MS)
+        }
         else v.showStill(MainActivity.homeStill())
         lp.flags = lp.flags and android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         lp.alpha = 1f
         v.animate().cancel(); v.alpha = 1f; v.alpha = 0f
         try { getSystemService(android.view.WindowManager::class.java)?.updateViewLayout(v, lp) } catch (_: Throwable) {}
-        v.animate().alpha(1f).setDuration(140).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        v.animate().alpha(1f).setDuration(100).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
         // If the home screen was already in front (so no sign of it arriving), carry on anyway
-        h.postDelayed({ safe { if (closeJob === j && j.stage == 0) proceedToRecents(j) } }, 500)
+        h.postDelayed({ safe { if (closeJob === j && j.stage == 0) proceedToRecents(j) } }, 350)
         // Whatever happens, it never takes more than a few seconds
         h.postDelayed({ safe { if (closeJob === j) endClose(j, "took too long", goHome = j.stage == 2) } }, 7500)
         return true
@@ -748,20 +765,65 @@ class NexusAccessibility : AccessibilityService() {
         }
         val names = cardNames(root)
         // Its app cards can take a moment to appear after it opens: look again a few times first
-        if (names.isEmpty() && j.cardWaits < 8) { j.cardWaits++; h.postDelayed({ safe { runCloses(j) } }, 80); return }
+        if (names.isEmpty() && j.cardWaits < 8) { j.cardWaits++; h.postDelayed({ safe { runCloses(j) } }, 60); return }
         val named = names.filter { it != "?" }; val unnamed = names.size - named.size
-        LockTrace.log(this, "  phone's recent apps: " + if (names.isEmpty()) "no app cards found (" + describeRecents(root) + ")"
+        if (j.clearTries == 0) LockTrace.log(this, "  phone's recent apps: " + if (names.isEmpty()) "no app cards found (" + describeRecents(root) + ")"
             else "cards " + (if (named.isEmpty()) "" else named.joinToString()) + (if (unnamed > 0) (if (named.isEmpty()) "" else " ") + "(+$unnamed not on screen yet)" else ""))
         if (j.all || j.clearRest) {
             // Clear all if the button can be pressed; then Close on any cards still there, one by one
-            val clear = findByWords(root, setOf("clear all"))
-            val pressed = clear != null && clear.isEnabled && clear.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            if (pressed) { LockTrace.log(this, "  pressed Clear all"); cover?.peelAll() }
-            // (The phone clears them once its animation has finished: wait for that before looking again)
-            h.postDelayed({ safe { closeEveryCard(j, 0) } }, if (pressed) 650L else 0L)
+            val clear = findByWords(root, setOf("clear all"), clickableOnly = false)
+            val pressed = clear != null && clear.isEnabled && clear.isClickable && clear.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (pressed) {
+                LockTrace.log(this, "  pressed Clear all" + if (j.clearTries > 0) " (after bringing it into view)" else "")
+                cover?.peelAll()
+                // (The phone clears them once its animation has finished: wait just for that, then carry on)
+                waitCleared(j, SystemClock.uptimeMillis())
+                return
+            }
+            // Many phones keep Clear all at the far end of their recent apps, where it can only be pressed once
+            // it's in view: bring it into view (one quick slide) and press it, rather than closing every card in
+            // turn. Only when you asked for everything to close, and never under NEXUS Recent Apps.
+            if (clear != null && clear.isEnabled && j.all && !j.under && j.clearTries < 4 && !j.outOfTime()) {
+                j.clearTries++
+                if (j.clearTries == 1) {
+                    val moved = clear.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
+                    LockTrace.log(this, "  bringing the phone's Clear all into view" + if (!moved) " (it didn't say it moved)" else "")
+                }
+                h.postDelayed({ safe { runCloses(j) } }, if (j.clearTries == 1) 380L else 150L)
+                return
+            }
+            if (j.all) LockTrace.log(this, "  " + (if (clear == null) "no Clear all button found" else "Clear all couldn't be pressed") + ": closing each card")
+            closeEveryCard(j, 0)
             return
         }
         closeNext(j, ArrayDeque(j.pkgs))
+    }
+
+    /**
+     * After pressing the phone's Clear all: carry on the moment its recent apps has emptied (or gone, as some
+     * phones go home by themselves once they've cleared), never sooner than its clearing animation could have
+     * finished, and never waiting more than a moment. Leaving while it's still clearing could stop it.
+     */
+    private fun waitCleared(j: CloseJob, start: Long) {
+        if (closeJob !== j) return
+        val el = SystemClock.uptimeMillis() - start
+        val root = recentsRoot(j)
+        val done = el >= CLEAR_MIN_MS && (root == null || cardNames(root).isEmpty())
+        if (done || el >= CLEAR_MAX_MS) { closeEveryCard(j, 0); return }
+        h.postDelayed({ safe { waitCleared(j, start) } }, 50)
+    }
+
+    /**
+     * A card was pressed Close on: [then] runs once the card has actually gone (the phone only closes the app when
+     * its card has finished flying away, and leaving sooner can stop it), checked every few frames, so there's no
+     * fixed wait. Never sooner than the card's animation could have finished, and never longer than a moment.
+     */
+    private fun afterGone(j: CloseJob, card: AccessibilityNodeInfo, start: Long, then: () -> Unit) {
+        if (closeJob !== j) return
+        val el = SystemClock.uptimeMillis() - start
+        val stillThere = el < CARD_MIN_MS || try { card.refresh() } catch (_: Throwable) { false }
+        if (!stillThere || el >= CARD_MAX_MS) { then(); return }
+        h.postDelayed({ safe { afterGone(j, card, start, then) } }, 35)
     }
 
     /** Clear all: Close on every card left, one at a time, until none are left. */
@@ -774,12 +836,12 @@ class NexusAccessibility : AccessibilityService() {
             val left = if (root != null) cardNames(root) else emptyList()
             val why = (if (j.outOfTime() && card != null) "time's up, closed $round" else if (round == 0) "nothing left to close" else "closed $round") +
                 (if (left.isNotEmpty() && round > 0) ", still showing: " + left.joinToString() else "")
-            h.postDelayed({ safe { goHomeAfterClose(j, why) } }, 150)
+            h.postDelayed({ safe { goHomeAfterClose(j, why) } }, 40)
             return
         }
         if (namesOf(card.first).isEmpty()) j.unnamedClosed++
         cover?.peel(null)
-        h.postDelayed({ safe { closeEveryCard(j, round + 1) } }, 420)
+        afterGone(j, card.first, SystemClock.uptimeMillis()) { closeEveryCard(j, round + 1) }
     }
 
     /** The names on the app cards that have a Close button (for the log, to see what NEXUS found). */
@@ -877,12 +939,14 @@ class NexusAccessibility : AccessibilityService() {
         val took = j.reveals
         j.revealed.clear(); j.reveals = 0 // (the next app's search starts afresh)
         val seen = if (took > 0) " (after bringing $took cards into view)" else ""
-        if (card != null && card.first.performAction(card.second)) { j.closed++; LockTrace.log(this, "  closed $name$seen") }
+        val pressed = card != null && card.first.performAction(card.second)
+        if (pressed) { j.closed++; LockTrace.log(this, "  closed $name$seen") }
         else { j.missed++; LockTrace.log(this, "  $name wasn't in the phone's recent apps (already closed?)$seen") }
         cover?.peel(pkg) // either way it's no longer open: its icon falls off the cube
         // The phone only really closes the app once the card has finished flying away: wait for that (leaving its
         // recent apps any sooner can cancel it, and the app stays open)
-        h.postDelayed({ safe { closeNext(j, left) } }, 420)
+        if (pressed) afterGone(j, card!!.first, SystemClock.uptimeMillis()) { closeNext(j, left) }
+        else h.postDelayed({ safe { closeNext(j, left) } }, 40)
     }
 
     /**
@@ -911,7 +975,7 @@ class NexusAccessibility : AccessibilityService() {
                     if (n.performAction(act)) {
                         j.strayClosed++
                         LockTrace.log(this, "  closed ${label(pkgs.first())} (still open in the phone, not in NEXUS Recent Apps)")
-                        h.postDelayed({ safe { closeStrays(j, round + 1) } }, 420)
+                        afterGone(j, n, SystemClock.uptimeMillis()) { closeStrays(j, round + 1) }
                         return
                     }
                 }
@@ -990,7 +1054,9 @@ class NexusAccessibility : AccessibilityService() {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
             } catch (_: Throwable) { try { performGlobalAction(GLOBAL_ACTION_HOME) } catch (_: Throwable) {} }
         } else try { performGlobalAction(GLOBAL_ACTION_HOME) } catch (_: Throwable) {}
-        h.postDelayed({ safe { if (closeJob === j) endClose(j, null, goHome = false) } }, 500)
+        // (Some phones go home by themselves after Clear all: if NEXUS is already in front, there's nothing to wait for)
+        if (!back) h.postDelayed({ safe { if (closeJob === j && recentsRoot(j) == null && topAppPackage() == packageName) endClose(j, null, goHome = false) } }, 90)
+        h.postDelayed({ safe { if (closeJob === j) endClose(j, null, goHome = false) } }, 450)
     }
 
     /** Done (or given up): the cover stops taking touches and fades away. */
@@ -1102,14 +1168,14 @@ class NexusAccessibility : AccessibilityService() {
     }
 
     /** A button showing exactly one of [words] (or the clickable thing it sits in). */
-    private fun findByWords(root: AccessibilityNodeInfo, words: Set<String>): AccessibilityNodeInfo? {
+    private fun findByWords(root: AccessibilityNodeInfo, words: Set<String>, clickableOnly: Boolean = true): AccessibilityNodeInfo? {
         val q = ArrayDeque<AccessibilityNodeInfo>(); q.add(root)
         var seen = 0
         while (q.isNotEmpty() && seen++ < 3000) {
             val n = q.removeFirst()
             val w = (n.text ?: n.contentDescription)?.toString()?.trim()?.lowercase()
             if (w != null && w in words) {
-                return if (n.isClickable) n else null
+                return if (n.isClickable || !clickableOnly) n else null
             }
             for (i in 0 until n.childCount) n.getChild(i)?.let { q.add(it) }
         }
@@ -1836,8 +1902,12 @@ object Recents {
         save(c, emptyList())
     }
 
-    private fun save(c: Context, l: List<Pair<String, Long>>) =
+    private fun save(c: Context, l: List<Pair<String, Long>>) {
+        val before = list(c).map { it.first }.toSet()
         c.getSharedPreferences("hub", Context.MODE_PRIVATE).edit().putString("recents", l.joinToString(",") { "${it.first}|${it.second}" }).apply()
+        // An app opened or closed: a paused music app's notification shows only while it's open
+        if (l.map { it.first }.toSet() != before) NexusNotifications.recentsChanged()
+    }
 
     /** Is NEXUS's helper switched on in Accessibility settings? */
     fun serviceOn(c: Context): Boolean {

@@ -28,6 +28,8 @@ object LockTrace {
         try {
             if (!loaded) { loaded = true; val f = file(c); if (f.exists()) f.readLines().takeLast(MAX_LINES).forEach { lines.addLast(it) } }
             lines.addLast(fmt.format(Date()) + "  " + msg)
+            // (Also to the phone's own log, which only a computer plugged in for testing can read)
+            android.util.Log.i("NEXUS", msg)
             while (lines.size > MAX_LINES) lines.removeFirst()
             if (!saveQueued) {
                 saveQueued = true

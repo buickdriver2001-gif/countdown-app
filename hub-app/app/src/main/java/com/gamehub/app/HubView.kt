@@ -461,18 +461,9 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val w = width.toFloat(); val h = height.toFloat()
         val b = android.graphics.Bitmap.createBitmap(width.coerceAtLeast(1), height.coerceAtLeast(1), android.graphics.Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
         bgArchive = styleKey()
-        if (archive) { grayRoom(c, w, h, p); bgBmp = b; return b }
-        if (dashboard) { slateRoom(c, w, h, p); bgBmp = b; return b }
-        if (desktop) { deskWallpaper(c, w, h, p); bgBmp = b; return b }
-        p.shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(Color.rgb(2, 3, 10), Color.rgb(6, 12, 34), Color.rgb(1, 2, 6)), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, w, h, p)
-        p.shader = RadialGradient(w / 2, h * 0.45f, w * 0.9f, intArrayOf(Color.argb(80, 40, 90, 220), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, w, h, p)
-        // Dark vignette around the edges
-        p.shader = RadialGradient(w / 2, h * 0.45f, max(w, h) * 0.75f, intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, Color.argb(170, 0, 0, 4)), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, w, h, p)
+        // (The same backgrounds as Recent Apps and the lock screen use, so they all match the style)
+        StyleBackdrop.draw(c, w, h, d, when { archive -> "archive"; dashboard -> "dash"; desktop -> "desk"; else -> "nexus" })
         bgBmp = b
         return b
     }
@@ -845,7 +836,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             OFF_FLY -> {
                 offDx += (if (offDx < 0f) -1f else 1f) * dt * 2400f * d
                 if (kotlin.math.abs(offDx) > w) {
-                    offItem?.let { it2 -> clearedKeys.addAll(it2.keys); NexusNotifications.dismissAll(it2.keys) }
+                    offItem?.let { it2 -> clearedKeys.addAll(it2.keys); NexusNotifications.swipedAway(context, it2) }
                     offMode = OFF_NONE; offKey = null; offItem = null; offDx = 0f; boxesFrom = null
                 }
             }
@@ -929,8 +920,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
 
     /** Clears a box's notifications at once (TalkBack's Dismiss). */
     private fun clearBox(b: Box) {
-        if (!b.item.clearable) return
-        clearedKeys.addAll(b.item.keys); NexusNotifications.dismissAll(b.item.keys); boxesFrom = null; invalidate()
+        clearedKeys.addAll(b.item.keys); NexusNotifications.swipedAway(context, b.item); boxesFrom = null; invalidate()
     }
 
     /** NEXUS's buttons step aside while the phone's own buttons show over them (set by NEXUS). */
@@ -1733,18 +1723,6 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
     private var ribbonW = -1f
     private val nameCache = HashMap<String, String>()
 
-    /** The dashboard's room: dark slate with a faint green-white light from above. */
-    private fun slateRoom(c: Canvas, w: Float, h: Float, p: Paint) {
-        p.shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(Color.rgb(36, 44, 46), Color.rgb(20, 28, 30), Color.rgb(8, 12, 13)), null, Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, w, h, p)
-        p.shader = RadialGradient(w / 2, h * 0.18f, w * 1.0f, intArrayOf(Color.argb(60, 190, 235, 200), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, w, h, p)
-        p.shader = RadialGradient(w / 2, h * 0.5f, max(w, h) * 0.8f, intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, Color.argb(120, 0, 0, 0)),
-            floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, w, h, p)
-        p.shader = null
-    }
-
     /** Dashboard: three soft ribbons of light flowing slowly across behind the panels. */
     private fun drawRibbons(c: Canvas, intro: Float) {
         val w = width.toFloat(); val h = height.toFloat()
@@ -1853,19 +1831,6 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
     private val taskR = RectF()
     private val hexPath = Path()
     private val labelCache = HashMap<String, Array<String>>()
-
-    /** The desktop's wallpaper: deep blue into teal, with two soft blooms of light (an original design). */
-    private fun deskWallpaper(c: Canvas, w: Float, h: Float, p: Paint) {
-        p.shader = LinearGradient(0f, 0f, w * 0.4f, h, intArrayOf(Color.rgb(10, 34, 82), Color.rgb(16, 66, 124), Color.rgb(6, 26, 58)), null, Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, w, h, p)
-        p.shader = RadialGradient(w * 0.68f, h * 0.46f, w * 0.95f, intArrayOf(Color.argb(130, 80, 170, 255), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, w, h, p)
-        p.shader = RadialGradient(w * 0.22f, h * 0.7f, w * 0.75f, intArrayOf(Color.argb(90, 120, 90, 255), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, w, h, p)
-        p.shader = LinearGradient(0f, h * 0.2f, w, h * 0.55f, intArrayOf(Color.TRANSPARENT, Color.argb(36, 255, 255, 255), Color.TRANSPARENT), floatArrayOf(0.2f, 0.5f, 0.8f), Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, w, h, p)
-        p.shader = null
-    }
 
     /** An app's name for under its desktop icon: one line, or two (the second shortened with … if it must be). */
     private fun deskLabel(name: String, maxW: Float, size: Float): Array<String> {
@@ -1983,24 +1948,6 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
 
     /** While an app opens from the archive, the other blocks fade away. */
     private fun archiveFade(): Float = if (launchFlash > 0f) (launchFlash / LAUNCH_LEN).coerceIn(0f, 1f) else 1f
-
-    /** The archive's room: a soft gray, lit from above the middle, with a faint horizon and a darker floor. */
-    private fun grayRoom(c: Canvas, w: Float, h: Float, p: Paint) {
-        p.shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(Color.rgb(98, 102, 110), Color.rgb(82, 86, 94), Color.rgb(60, 63, 70), Color.rgb(36, 38, 43)),
-            floatArrayOf(0f, 0.4f, 0.66f, 1f), Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, w, h, p)
-        p.shader = RadialGradient(w / 2, h * 0.3f, w * 0.95f, intArrayOf(Color.argb(70, 235, 238, 245), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, w, h, p)
-        val hy = h * 0.66f
-        p.shader = LinearGradient(0f, hy, 0f, h, intArrayOf(Color.TRANSPARENT, Color.argb(70, 0, 0, 0)), null, Shader.TileMode.CLAMP)
-        c.drawRect(0f, hy, w, h, p)
-        p.shader = LinearGradient(0f, 0f, w, 0f, intArrayOf(Color.TRANSPARENT, Color.argb(46, 255, 255, 255), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
-        c.drawRect(0f, hy - 0.75f * d, w, hy + 0.75f * d, p)
-        p.shader = RadialGradient(w / 2, h * 0.45f, max(w, h) * 0.78f, intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, Color.argb(130, 14, 15, 18)),
-            floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, w, h, p)
-        p.shader = null
-    }
 
     /** Archive: specks of dust drifting slowly up through the light. */
     private fun drawDust(c: Canvas, intro: Float) {
@@ -2713,7 +2660,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             info.isEnabled = true; info.isFocusable = true; info.isClickable = true
             info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
             // A notification box can be cleared, as in the notification shade
-            if (id in A11Y_BOX until A11Y_BOX + MAX_BOXES && boxes.getOrNull(id - A11Y_BOX)?.item?.clearable == true)
+            if (id in A11Y_BOX until A11Y_BOX + MAX_BOXES && boxes.getOrNull(id - A11Y_BOX) != null)
                 info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_DISMISS)
             if (id in games.indices) {
                 info.isLongClickable = true
@@ -2746,7 +2693,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                 android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK -> a11yClick(id)
                 android.view.accessibility.AccessibilityNodeInfo.ACTION_DISMISS -> {
                     val b = if (id in A11Y_BOX until A11Y_BOX + MAX_BOXES) boxes.getOrNull(id - A11Y_BOX) else null
-                    if (b == null || !b.item.clearable) false else { sfx.tick(); clearBox(b); true }
+                    if (b == null) false else { sfx.tick(); clearBox(b); true }
                 }
                 android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK -> {
                     val g = games.getOrNull(id) ?: return false
@@ -2852,8 +2799,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                     }
                     if (boxSwiping && b != null) {
                         offKey = b.item.key; offItem = b.item; offMode = OFF_HELD
-                        // (One that can't be cleared only gives a little)
-                        offDx = if (b.item.clearable) dx else dx * 0.25f
+                        offDx = dx
                     } else if (boxVertical) {
                         var step = lastY - e.y
                         if (innerMax > 0f) {
@@ -2937,7 +2883,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                     if (boxSwiping) {
                         // Far enough, or flung: it flies off and is cleared; otherwise it springs back
                         val far = kotlin.math.abs(offDx) > width * 0.3f || (kotlin.math.abs(vx) > 900 * d && vx * offDx > 0f)
-                        if (far && b != null && b.item.clearable && offKey == b.item.key) { offMode = OFF_FLY; sfx.tick() } else offMode = OFF_BACK
+                        if (far && b != null && offKey == b.item.key) { offMode = OFF_FLY; sfx.tick() } else offMode = OFF_BACK
                     } else if (boxVertical) {
                         // A flick glides on: the notifications if they took the last of the swipe, otherwise the list
                         if (boxInner && innerMax > 0f) innerVel = -vy else scrollVel = -vy

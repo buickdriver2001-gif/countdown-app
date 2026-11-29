@@ -367,10 +367,10 @@ class LockActivity : Activity() {
 
         /** Seconds left alone before it fades out and the screen turns off (0 = the phone's own screen timeout). */
         /** Settings → Lock screen → Background: one of [BACKGROUNDS] ("photo": the person's own, see [photoFile]). */
-        fun background(c: Context): String = c.getSharedPreferences("hub", Context.MODE_PRIVATE).getString("lockBg", "world")
-            ?.takeIf { k -> BACKGROUNDS.any { it.first == k } } ?: "world"
+        fun background(c: Context): String = c.getSharedPreferences("hub", Context.MODE_PRIVATE).getString("lockBg", "home")
+            ?.takeIf { k -> BACKGROUNDS.any { it.first == k } } ?: "home"
         fun setBackground(c: Context, k: String) = c.getSharedPreferences("hub", Context.MODE_PRIVATE).edit().putString("lockBg", k).apply()
-        val BACKGROUNDS = listOf("world" to "NEXUS world", "gray" to "Gray room", "midnight" to "Midnight", "aurora" to "Aurora",
+        val BACKGROUNDS = listOf("home" to "Same as home screen", "world" to "NEXUS world", "gray" to "Gray room", "midnight" to "Midnight", "aurora" to "Aurora",
             "ember" to "Ember", "black" to "Black", "photo" to "Your photo")
         /** The photo picked for the lock screen (kept only on the phone, made screen-sized). */
         fun photoFile(c: Context) = java.io.File(c.filesDir, "lock_photo.jpg")
@@ -536,7 +536,7 @@ class LockView(private val a: LockActivity) : View(a) {
         if (flyKey != null) {
             flyX += flyDir * 2600 * d * dt
             if (kotlin.math.abs(flyX) >= w || dt == 0f && kotlin.math.abs(flyX) >= w * 0.9f) {
-                flyItem?.let { NexusNotifications.dismissAll(it.keys) }
+                flyItem?.let { NexusNotifications.swipedAway(context, it) }
                 flyKey?.let { goneKeys.add(it) }
                 flyKey = null; flyItem = null; flyX = 0f; swipeIdx = -1
             }
@@ -730,7 +730,11 @@ class LockView(private val a: LockActivity) : View(a) {
 
     // ---- The other backgrounds (Settings → Lock screen → Background), each painted once and reused
     /** Which background, read when the lock screen comes up (Settings may have changed it). */
-    private var bgKind = "world"
+    private var bgKind = "home"
+    /** "Same as home screen": the home style's background (see [StyleBackdrop]), read as the lock screen comes up. */
+    private var homeKind = "nexus"
+    private var homeBg: Bitmap? = null
+    private var homeBgKind = ""
     private var plainBg: Bitmap? = null
     private var plainKind = ""
     private var photo: Bitmap? = null
@@ -743,6 +747,7 @@ class LockView(private val a: LockActivity) : View(a) {
     /** Called as the lock screen comes up: picks up a background (or photo) changed in Settings. */
     fun loadBackground() {
         bgKind = LockActivity.background(context)
+        homeKind = StyleBackdrop.kind(context)
         if (bgKind != "photo") { photo?.recycle(); photo = null; photoStamp = -1L; return }
         val f = LockActivity.photoFile(context)
         val stamp = if (f.exists()) f.lastModified() else -1L
@@ -878,7 +883,16 @@ class LockView(private val a: LockActivity) : View(a) {
                 c.drawBitmap(photo, null, photoDst, photoPaint)
                 fill.shader = scrimShader(h); fill.color = Color.WHITE; c.drawRect(0f, 0f, w, h, fill); fill.shader = null
             }
-            kind == "world" || kind == "photo" -> {
+            kind == "home" && homeKind != "nexus" -> {
+                // The home style's own background (the gray room, the dashboard's slate, the desktop's wallpaper)
+                val cur = homeBg
+                val b = if (cur != null && cur.width == width && cur.height == height && homeBgKind == homeKind) cur
+                        else StyleBackdrop.bitmap(width, height, d, homeKind).also { cur?.recycle(); homeBg = it; homeBgKind = homeKind }
+                c.drawBitmap(b, 0f, 0f, null)
+                // (On the light gray, a little shade behind the clock and the words so they read)
+                if (StyleBackdrop.light(homeKind)) { fill.shader = scrimShader(h); fill.color = Color.WHITE; fill.alpha = 150; c.drawRect(0f, 0f, w, h, fill); fill.shader = null; fill.alpha = 255 }
+            }
+            kind == "world" || kind == "photo" || kind == "home" -> {
                 c.drawBitmap(backdrop(), 0f, 0f, null)
                 // The world: grey glass towers and balls of coloured light, the same as behind the home screen
                 // (A little softer than it used to be: the towers' glass and edges now catch more light)
@@ -1102,12 +1116,12 @@ class LockView(private val a: LockActivity) : View(a) {
                     swiping = false
                     val cd = shownCards.getOrNull(swipeIdx)
                     val far = kotlin.math.abs(swipeDx) > width * 0.3f || (kotlin.math.abs(vx) > 900 * d && vx * swipeDx > 0f)
-                    if (cd != null && far && cd.item.clearable) {
+                    if (cd != null && far) {
                         flyKey = cd.item.key; flyItem = cd.item; flyX = swipeDx; flyDir = if (swipeDx >= 0f) 1f else -1f
                         performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                     } else springBack = true
                     downCard = -1
-                    // (Not far enough, or one the app keeps: it springs back)
+                    // (Not far enough: it springs back)
                     invalidate()
                     return true
                 }

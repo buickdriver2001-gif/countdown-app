@@ -1,6 +1,7 @@
 name: Check NEXUS on a virtual phone
 # After every NEXUS build: install it on an Android emulator, go through it like a person would (screenshots of
-# every step), and look for crashes. The screenshots and the report are kept with the run ("nexus-check-...").
+# every step), and look for crashes. The screenshots and the report go on the "nexus-checks" pre-release (not an
+# app download), as check-nexus-build-N.zip.
 on:
   workflow_run:
     workflows: ["Build NEXUS APK"]
@@ -11,12 +12,12 @@ on:
         description: "NEXUS build number to check (blank: the newest)"
         required: false
 permissions:
-  contents: read
+  contents: write
 jobs:
   check:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - name: Get the NEXUS build
@@ -28,6 +29,8 @@ jobs:
           echo "Checking $TAG"
           gh release download "$TAG" -p NEXUS.apk -D .
           echo "TAG=$TAG" >> "$GITHUB_ENV"
+      - name: Tools for reading the screen
+        run: sudo apt-get install -y -q tesseract-ocr >/dev/null
       - name: Let the emulator use the processor's virtualisation
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -40,11 +43,22 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          heap-size: 576M
           disable-animations: false
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none -no-metrics
           script: python3 .github/scripts/nexus_check.py NEXUS.apk check-out
-      - uses: actions/upload-artifact@v4
+      - name: The report
         if: always()
-        with:
-          name: nexus-check-${{ env.TAG }}
-          path: check-out
+        run: cat check-out/report.txt || true
+      - name: Keep the screenshots with the checks
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rm -f check-out/_ocr.png
+          (cd check-out && zip -qr "../check-$TAG.zip" .)
+          gh release view nexus-checks >/dev/null 2>&1 || gh release create nexus-checks --prerelease --title "NEXUS checks" \
+            --notes "Screenshots and reports from NEXUS's automatic checks on a virtual phone. Not an app download."
+          gh release upload nexus-checks "check-$TAG.zip" --clobber
