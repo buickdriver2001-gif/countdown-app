@@ -476,9 +476,9 @@ class NexusAccessibility : AccessibilityService() {
     /** When the phone's own recent apps last appeared (it settles for a moment before NEXUS presses anything). */
     private var phoneRecentsSeenAt = 0L
     private val RECENTS_SETTLE_MS = 220L
-    /** Clear all's quick show: the icons fall at once, and the cube is gone within a second. */
-    private val CUBE_PEEL_MS = 100L
-    private val CUBE_SHOW_MS = 880L
+    /** Clear all's show: the icons fly off one after another, and the cube is gone in about a second and a half. */
+    private val CUBE_PEEL_MS = 220L
+    private val CUBE_SHOW_MS = 1550L
     /** The phone's own clearing animations (about 0.3 s on most phones): never leave before they can have finished. */
     private val CARD_MIN_MS = 300L
     private val CARD_MAX_MS = 560L
@@ -1082,9 +1082,10 @@ class NexusAccessibility : AccessibilityService() {
             try { getSystemService(android.view.WindowManager::class.java)?.updateViewLayout(v, lp) } catch (_: Throwable) {}
         }
         if (problem == "the screen turned off") return
-        // Let the last icons finish falling, then the cover fades away (never more than a moment's wait)
+        // Let the last icons finish their flight, then the cover fades away (it no longer takes touches meanwhile,
+        // so the home screen can be used straight away)
         cover?.peelAll()
-        val wait = ((cover?.fallsEnd() ?: 0L) - SystemClock.uptimeMillis()).coerceIn(0L, 300L)
+        val wait = ((cover?.fallsEnd() ?: 0L) - SystemClock.uptimeMillis()).coerceIn(0L, 1500L)
         h.postDelayed({ safe { if (closeJob == null && cover?.closing == true) fadeCover() } }, wait)
     }
 

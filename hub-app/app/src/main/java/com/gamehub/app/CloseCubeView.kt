@@ -127,7 +127,7 @@ class CloseCubeView(c: Context) : View(c) {
     fun fallsEnd(): Long {
         if (!running) return 0L
         val waiting = queuedPeels.size + (if (pieces.isEmpty()) 0 else 1)
-        return SystemClock.uptimeMillis() + if (waiting == 0) 0L else 640L + 20L * queuedPeels.size
+        return SystemClock.uptimeMillis() + if (waiting == 0) 0L else 950L + 70L * queuedPeels.size
     }
 
     private fun turn(x: Float, y: Float, z: Float, ang: Float) {
@@ -186,7 +186,7 @@ class CloseCubeView(c: Context) : View(c) {
         // Out to the left or right in turn, at different heights, fast
         val side = if (shot++ % 2 == 0) 1f else -1f
         pieces.add(Piece(bmp, start, mx, my, s * 1.15f,
-            vx = side * (1400 + rnd.nextFloat() * 400) * d, vy = -(250 + rnd.nextFloat() * 650) * d, spin = side * (300 + rnd.nextFloat() * 240)))
+            vx = side * (780 + rnd.nextFloat() * 260) * d, vy = -(320 + rnd.nextFloat() * 520) * d, spin = side * (240 + rnd.nextFloat() * 200)))
     }
 
     override fun onDraw(c: Canvas) {
@@ -204,7 +204,7 @@ class CloseCubeView(c: Context) : View(c) {
         val ms = SystemClock.uptimeMillis()
         if (queuedPeels.isNotEmpty() && ms >= nextPeelAt && t > 0.08f) {
             startPeel(queuedPeels.removeAt(0), cx, cy, s)
-            nextPeelAt = ms + 20
+            nextPeelAt = ms + 70
         }
 
         // Glow and the cube
@@ -243,7 +243,7 @@ class CloseCubeView(c: Context) : View(c) {
             val p = it.next()
             p.age += dt
             val half = p.size / 2
-            p.vy += (if (p.bounced) 5200 else 1800) * d * dt
+            p.vy += (if (p.bounced) 3000 else 1100) * d * dt
             p.cx += p.vx * dt; p.cy += p.vy * dt
             p.ang += p.spin * dt
             if (p.cx - half < 0 && p.vx < 0 || p.cx + half > w && p.vx > 0) {
