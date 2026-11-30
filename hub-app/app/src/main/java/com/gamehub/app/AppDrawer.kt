@@ -41,7 +41,11 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
     private val picked = LinkedHashSet<String>()
     private val addBar = TextView(a)
     /** Cells currently on screen, by package (an app can appear twice: Games and All apps). */
-    private val cells = HashMap<String, MutableList<Pair<LinearLayout, TextView?>>>()
+    /** An app's place in the list (some apps have two icons): its box, its tick, its picture, as last shown. */
+    private class Cell(val box: LinearLayout, val tick: TextView, val icon: ImageView) { var shown = "" }
+    private val cells = HashMap<String, MutableList<Cell>>()
+    /** "Tap apps to select them, then tap Add." (shown only when adding apps to NEXUS) */
+    private var hintView: View? = null
     private var builtKey = ""
     private var quiet = false
     // (Room at the end of the list for the "Add N apps" bar, so the last row can always be scrolled clear of it)
@@ -65,7 +69,8 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
     var onVisible: (Boolean) -> Unit = {}
 
     init {
-        visibility = GONE
+        // (Hidden, but kept laid out, so opening it is only a matter of showing it: no pause to work it all out)
+        visibility = INVISIBLE
         isClickable = true
         isFocusable = true
         // Solid deep blue backdrop (nothing behind shows through), with a faint grid on top
@@ -203,13 +208,13 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
 
     fun open(add: Boolean, preselect: String? = null) {
         addMode = add
-        val old = HashSet(picked)
         picked.clear(); preselect?.let { picked.add(it) }
         title.text = if (add) "ADD TO NEXUS" else "ALL APPS"
         updateBar()
         quiet = true; if (search.text.isNotEmpty()) search.setText(""); quiet = false
-        // Only rebuild the grid if something actually changed; otherwise just update the ticks
-        if (key() != builtKey) fill() else for (pkg in old + picked) refreshCell(pkg)
+        // Only rebuild the list if the apps themselves changed (rare: it's kept up to date in the background);
+        // switching between All apps and Add to NEXUS just changes the ticks in place
+        if (key() != builtKey) fill() else refreshAll()
         (grid.parent as? ScrollView)?.scrollTo(0, 0)
         isOpen = true
         onVisible(true)
@@ -224,8 +229,10 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
             animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(OPEN_MS)
                 .setInterpolator(android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)).withLayer().start()
         }
-        // Refresh the list if it's empty or a while old (in case an app was installed or updated meanwhile)
-        if (apps.isEmpty() || android.os.SystemClock.uptimeMillis() - loadedAt > 60_000) load()
+        // Refresh the list if it's empty or a while old (in case an app was installed or updated meanwhile): after
+        // the slide, so it never interrupts it
+        if (apps.isEmpty()) load()
+        else if (android.os.SystemClock.uptimeMillis() - loadedAt > 60_000) postDelayed({ if (isOpen) load() }, OPEN_MS + 120)
     }
 
     /** Builds All Apps in the background (a couple of rows per frame) while it is closed. */
@@ -236,19 +243,30 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
         if (key() != builtKey) fill(firstRows = 0, perFrame = 2)
     }
 
-    private fun key() = "$addMode|${search.text}|$appsVersion|${apps.count { inNexus(it.pkg) }}"
+    private fun key() = "${search.text}|$appsVersion|${apps.count { inNexus(it.pkg) }}"
 
-    /** Updates one app's tick and highlight without rebuilding the grid. */
+    /** Updates one app's tick, highlight and picture without rebuilding the list (only what's changed). */
     private fun refreshCell(pkg: String) {
         val sel = pkg in picked
         val added = inNexus(pkg)
-        for ((box, tick) in cells[pkg] ?: return) {
-            box.background = if (sel) NexusUi.glass(d, 8f, strong = true) else android.graphics.drawable.StateListDrawable().apply {
+        val state = "$addMode|$sel|$added"
+        for (cv in cells[pkg] ?: return) {
+            if (cv.shown == state) continue
+            cv.shown = state
+            cv.box.background = if (sel) NexusUi.glass(d, 8f, strong = true) else android.graphics.drawable.StateListDrawable().apply {
                 addState(intArrayOf(android.R.attr.state_pressed), NexusUi.glass(d, 8f, strong = true))
             }
-            tick?.text = if (sel || added) "✓" else ""
-            (tick?.background as? android.graphics.drawable.GradientDrawable)?.setColor(when { added -> Color.rgb(70, 80, 100); sel -> Color.rgb(60, 120, 230); else -> Color.argb(120, 0, 0, 0) })
+            cv.tick.visibility = if (addMode) View.VISIBLE else View.GONE
+            cv.tick.text = if (sel || added) "✓" else ""
+            (cv.tick.background as? android.graphics.drawable.GradientDrawable)?.setColor(when { added -> Color.rgb(70, 80, 100); sel -> Color.rgb(60, 120, 230); else -> Color.argb(120, 0, 0, 0) })
+            cv.icon.alpha = if (addMode && added) 0.45f else 1f
         }
+    }
+
+    /** Every app's tick and highlight brought up to date (switching between All apps and Add to NEXUS). */
+    private fun refreshAll() {
+        hintView?.visibility = if (addMode) View.VISIBLE else View.GONE
+        for (pkg in cells.keys) refreshCell(pkg)
     }
 
     /** [animate] = false when it isn't on screen anyway (e.g. Home pressed while in an app). */
@@ -258,9 +276,11 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
         (a.getSystemService(Activity.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(search.windowToken, 0)
         onVisible(false)
         animate().cancel()
-        if (!animate) { visibility = GONE; return }
+        // (Anything that changed while it was open, like apps added, is put right in the background, ready for next time)
+        removeCallbacks(prebuild); postDelayed(prebuild, 900)
+        if (!animate) { visibility = INVISIBLE; return }
         animate().alpha(0f).translationY(20 * d).scaleX(0.985f).scaleY(0.985f).setDuration(190)
-            .setInterpolator(android.view.animation.PathInterpolator(0.3f, 0f, 0.8f, 0.15f)).withLayer().withEndAction { visibility = GONE }.start()
+            .setInterpolator(android.view.animation.PathInterpolator(0.3f, 0f, 0.8f, 0.15f)).withLayer().withEndAction { if (!isOpen) visibility = INVISIBLE }.start()
     }
 
     private fun updateBar() {
@@ -304,10 +324,11 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
         val shown = apps.filter { q.isEmpty() || it.label.lowercase().contains(q) }
         if (apps.isEmpty()) { grid.addView(section("LOADING…")); return }
         if (shown.isEmpty()) { grid.addView(section("NO MATCHES")); return }
-        if (addMode) grid.addView(TextView(a).apply {
+        grid.addView(TextView(a).apply {
             text = "Tap apps to select them, then tap Add."; setTextColor(NexusUi.MUTED); textSize = 12f; typeface = NexusUi.light
             setPadding((6 * d).toInt(), (6 * d).toInt(), 0, 0)
-        })
+            visibility = if (addMode) View.VISIBLE else View.GONE
+        }.also { hintView = it })
         val games = shown.filter { it.isGame }
         if (games.isNotEmpty() && q.isEmpty()) { queue.addLast { section("GAMES") }; addRows(games) }
         val head = if (q.isEmpty()) "ALL APPS" else "RESULTS"
@@ -354,10 +375,11 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
             }
         }
         val iconFrame = FrameLayout(a)
-        iconFrame.addView(ImageView(a).apply { setImageDrawable(item.icon); alpha = if (addMode && added) 0.45f else 1f },
-            FrameLayout.LayoutParams((52 * d).toInt(), (52 * d).toInt()))
-        var tickView: TextView? = null
-        if (addMode) iconFrame.addView(TextView(a).also { tickView = it }.apply {
+        val iconView = ImageView(a).apply { setImageDrawable(item.icon); alpha = if (addMode && added) 0.45f else 1f }
+        iconFrame.addView(iconView, FrameLayout.LayoutParams((52 * d).toInt(), (52 * d).toInt()))
+        // (Every app has its tick, shown only when adding apps to NEXUS)
+        val tickView = TextView(a).apply { visibility = if (addMode) View.VISIBLE else View.GONE }
+        iconFrame.addView(tickView.apply {
             // Tick circle: filled when picked, grey when already in NEXUS, empty outline otherwise
             text = if (sel || added) "✓" else ""; setTextColor(Color.WHITE); textSize = 12f; gravity = Gravity.CENTER
             background = android.graphics.drawable.GradientDrawable().apply {
@@ -367,7 +389,7 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
             }
         }, FrameLayout.LayoutParams((22 * d).toInt(), (22 * d).toInt(), Gravity.END or Gravity.TOP))
         box.addView(iconFrame, LinearLayout.LayoutParams((52 * d).toInt(), (52 * d).toInt()))
-        cells.getOrPut(item.pkg) { ArrayList() }.add(box to tickView)
+        cells.getOrPut(item.pkg) { ArrayList() }.add(Cell(box, tickView, iconView).also { it.shown = "$addMode|$sel|$added" })
         box.addView(TextView(a).apply {
             text = item.label; setTextColor(NexusUi.TEXT); textSize = 11.5f; typeface = NexusUi.light
             gravity = Gravity.CENTER; maxLines = 2; setPadding(0, (6 * d).toInt(), 0, 0)
