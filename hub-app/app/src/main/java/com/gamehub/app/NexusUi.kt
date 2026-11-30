@@ -342,6 +342,7 @@ object NexusUi {
     }
 
     private var lastClosedAt = 0L
+    private var objectsFailed = false
     /** The crystals behind the panels (one set, so they carry on turning from one page of a menu to the next). */
     private var crystals: Crystals? = null
 
@@ -361,7 +362,8 @@ object NexusUi {
             dim.color = Color.argb((120 * k).toInt(), 0, 2, 8)
             cv.drawRect(0f, 0f, width.toFloat(), height.toFloat(), dim)
             val cr = crystals ?: Crystals(context.applicationContext).also { crystals = it }
-            cr.draw(cv, width, height, dt, k)
+            // (Should drawing them ever fail, the panel goes on without them)
+            if (!objectsFailed) try { cr.draw(cv, width, height, dt, k) } catch (_: Throwable) { objectsFailed = true }
             postInvalidateOnAnimation()
         }
         @android.annotation.SuppressLint("ClickableViewAccessibility")

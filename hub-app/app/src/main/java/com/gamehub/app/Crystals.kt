@@ -70,7 +70,10 @@ class Crystals(context: Context) {
         val cache = HashMap<String, MeshBank.Mesh>()
         meshes = Array(dsn.count) { i ->
             val id = shapes[i % shapes.size]
-            cache.getOrPut(id) { MeshBank.build(id, dsn.profile, dsn.sides, dsn.twist, dsn.stretch) }
+            cache.getOrPut(id) {
+                // (A shape that can't be made, for whatever reason, is the crystal instead)
+                try { MeshBank.build(id, dsn.profile, dsn.sides, dsn.twist, dsn.stretch) } catch (_: Throwable) { MeshBank.build("crystal", null, 16) }
+            }
         }
         orders = Array(dsn.count) { i -> IntArray(meshes[i].faces()) { it } }
         val mcache = HashMap<String, Material>()

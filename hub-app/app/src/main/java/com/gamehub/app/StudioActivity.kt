@@ -88,16 +88,17 @@ class StudioActivity : Activity() {
         // Header: back, the name, and "Surprise me"
         val head = FrameLayout(this).apply { setPadding((6 * d).toInt(), (30 * d).toInt(), (6 * d).toInt(), 0) }
         head.addView(TextView(this).apply {
-            text = "OBJECT STUDIO"; setTextColor(NexusUi.TEXT); textSize = 18f; letterSpacing = 0.34f; typeface = NexusUi.light; gravity = Gravity.CENTER
-        }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (46 * d).toInt()))
+            text = "OBJECT STUDIO"; setTextColor(NexusUi.TEXT); textSize = 16f; letterSpacing = 0.24f; typeface = NexusUi.light; gravity = Gravity.CENTER
+            maxLines = 1
+        }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (46 * d).toInt()).apply { leftMargin = (84 * d).toInt(); rightMargin = (84 * d).toInt() })
         head.addView(TextView(this).apply {
             text = "‹  Back"; setTextColor(NexusUi.MUTED); textSize = 15f; typeface = NexusUi.light; gravity = Gravity.CENTER_VERTICAL
             setPadding((10 * d).toInt(), 0, (14 * d).toInt(), 0); contentDescription = "Back"
             setOnClickListener { sfx.tick(); leave() }
         }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (46 * d).toInt()))
         head.addView(TextView(this).apply {
-            text = "Surprise me"; setTextColor(Color.rgb(150, 200, 255)); textSize = 14f; typeface = NexusUi.light; gravity = Gravity.CENTER_VERTICAL
-            setPadding((14 * d).toInt(), 0, (10 * d).toInt(), 0)
+            text = "Surprise"; setTextColor(Color.rgb(150, 200, 255)); textSize = 14f; typeface = NexusUi.light; gravity = Gravity.CENTER_VERTICAL
+            setPadding((10 * d).toInt(), 0, (10 * d).toInt(), 0); contentDescription = "Surprise me: a random design"
             setOnClickListener { change(ObjectDesign.surprise()); NexusUi.note(this@StudioActivity, "Something new: tap again for another") }
         }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (46 * d).toInt(), Gravity.END))
         col.addView(head)
@@ -105,14 +106,15 @@ class StudioActivity : Activity() {
         val pv = FrameLayout(this)
         preview = PreviewView()
         pv.addView(preview, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        val modes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        // (Stacked down the right-hand side, clear of the small copy of the screen in the middle)
+        val modes = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
         for ((k, name) in listOf("one" to "One", "scene" to "Scene")) {
             val v = TextView(this).apply {
                 text = name; textSize = 12.5f; typeface = NexusUi.light; letterSpacing = 0.06f
                 setPadding((12 * d).toInt(), (6 * d).toInt(), (12 * d).toInt(), (6 * d).toInt())
                 setOnClickListener { sfx.tick(); mode = k; refreshAll() }
             }
-            modes.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = (6 * d).toInt() })
+            modes.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = (6 * d).toInt() })
             refreshers.add { val on = mode == k; v.background = chipBg(on); v.setTextColor(if (on) Color.WHITE else NexusUi.MUTED); v.contentDescription = "$name view" + if (on) ", chosen" else "" }
         }
         pv.addView(modes, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
@@ -567,7 +569,7 @@ class StudioActivity : Activity() {
         fun rebuild() {
             val shapes = dsn.shapes(); val mats = dsn.materials()
             val id = shapes[turnIdx % shapes.size]
-            mesh = MeshBank.build(id, dsn.profile, dsn.sides, dsn.twist, dsn.stretch)
+            mesh = try { MeshBank.build(id, dsn.profile, dsn.sides, dsn.twist, dsn.stretch) } catch (_: Throwable) { MeshBank.build("crystal", null, 16) }
             mat = Material.byId(mats[turnIdx % mats.size]).tinted(dsn.hue)
         }
 

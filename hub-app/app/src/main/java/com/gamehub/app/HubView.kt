@@ -229,12 +229,15 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         // The spinning objects (Settings → Spinning objects), across the whole screen behind the apps, in every
         // style, exactly as Object Studio's scene shows them and as they go on behind Settings (the same clock and
         // the same places, so they carry on without a jump when a panel opens: the panel's layer takes over)
-        if (objectsOnHome) {
+        if (objectsOnHome && !objectsFailed) {
             homeCrystalK = if (panelOpen) max(0f, homeCrystalK - dt * 3f) else min(1f, homeCrystalK + dt * 1.2f)
             val ck = homeCrystalK * intro * 0.85f
             // (Notification boxes at the top: the objects step back behind them while they're there)
             val ckb = ck * (1f - 0.5f * boxesA * boxesVis)
-            if (ckb > 0.01f) crystals.draw(c, width, height, dt, ckb)
+            // (Should drawing them ever fail, they're left out rather than the home screen stopping)
+            if (ckb > 0.01f) try { crystals.draw(c, width, height, dt, ckb) } catch (e: Throwable) {
+                objectsFailed = true; try { LockTrace.log(context, "spinning objects left out: ${e.javaClass.simpleName}") } catch (_: Throwable) {}
+            }
         }
         drawMenu(c, intro, dt)
 
@@ -965,6 +968,8 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
      */
     /** The spinning objects on the home screen (Settings → Spinning objects → On the home screen). */
     var objectsOnHome = true
+    /** Drawing them failed once: left out from then on (until NEXUS starts again). */
+    private var objectsFailed = false
     var ps2Menu = true
     /**
      * Data grid home style: the apps as glass blocks, three across, each with its icon floating inside and turning
