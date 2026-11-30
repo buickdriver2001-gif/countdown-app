@@ -13,6 +13,7 @@ import android.graphics.drawable.Drawable
 import android.os.SystemClock
 import android.view.View
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
@@ -31,11 +32,19 @@ class CloseCubeView(c: Context) : View(c) {
     private val facePkg = arrayOfNulls<String>(6)
     private val spare = LinkedHashMap<String, Bitmap>()
 
-    /** An icon falling away. Its corners start where it was on the cube and settle into a flat tile. */
+    /**
+     * An icon flying off. Its corners start where it was on the cube and settle into a flat tile; it shoots out to
+     * the side of the screen, bounces off the edge, and falls away past the bottom.
+     */
     private class Piece(val bmp: Bitmap, val start: FloatArray, var cx: Float, var cy: Float, val size: Float,
-                        val vx: Float, var vy: Float, val spin: Float) {
+                        var vx: Float, var vy: Float, var spin: Float) {
         var age = 0f; var ang = 0f
+        /** Has it hit the edge yet (it falls properly from then on). */
+        var bounced = false
+        /** The flash where it hit the edge (fading). */
+        var hitX = 0f; var hitY = 0f; var hitAge = -1f
     }
+    private var shot = 0
     private val pieces = ArrayList<Piece>()
     private val queuedPeels = ArrayList<String?>()
     private var nextPeelAt = 0L
@@ -118,7 +127,7 @@ class CloseCubeView(c: Context) : View(c) {
     fun fallsEnd(): Long {
         if (!running) return 0L
         val waiting = queuedPeels.size + (if (pieces.isEmpty()) 0 else 1)
-        return SystemClock.uptimeMillis() + if (waiting == 0) 0L else 380L + 35L * queuedPeels.size
+        return SystemClock.uptimeMillis() + if (waiting == 0) 0L else 640L + 20L * queuedPeels.size
     }
 
     private fun turn(x: Float, y: Float, z: Float, ang: Float) {
@@ -174,9 +183,10 @@ class CloseCubeView(c: Context) : View(c) {
         }
         val mx = (start[0] + start[2] + start[4] + start[6]) / 4f
         val my = (start[1] + start[3] + start[5] + start[7]) / 4f
-        val side = (rnd.nextFloat() - 0.5f)
+        // Out to the left or right in turn, at different heights, fast
+        val side = if (shot++ % 2 == 0) 1f else -1f
         pieces.add(Piece(bmp, start, mx, my, s * 1.15f,
-            vx = side * 300 * d, vy = -(110 + rnd.nextFloat() * 70) * d, spin = (if (side < 0) -1 else 1) * (180 + rnd.nextFloat() * 180)))
+            vx = side * (1400 + rnd.nextFloat() * 400) * d, vy = -(250 + rnd.nextFloat() * 650) * d, spin = side * (300 + rnd.nextFloat() * 240)))
     }
 
     override fun onDraw(c: Canvas) {
@@ -194,7 +204,7 @@ class CloseCubeView(c: Context) : View(c) {
         val ms = SystemClock.uptimeMillis()
         if (queuedPeels.isNotEmpty() && ms >= nextPeelAt && t > 0.08f) {
             startPeel(queuedPeels.removeAt(0), cx, cy, s)
-            nextPeelAt = ms + 35
+            nextPeelAt = ms + 20
         }
 
         // Glow and the cube
@@ -226,17 +236,33 @@ class CloseCubeView(c: Context) : View(c) {
         var k = 0
         while (k < edges.size) { c.drawLine(px[edges[k]], py[edges[k]], px[edges[k + 1]], py[edges[k + 1]], line); k += 2 }
 
-        // Falling icons: they come off the face, settle flat, tumble and drop past the bottom
-        val g = 9000 * d
+        // Flying icons: off the face, settled flat, shot out to the side, bounced off the edge, and down past the
+        // bottom (lightly pulled down on the way out, properly once they've hit the edge)
         val it = pieces.iterator()
         while (it.hasNext()) {
             val p = it.next()
             p.age += dt
-            p.vy += g * dt
+            val half = p.size / 2
+            p.vy += (if (p.bounced) 5200 else 1800) * d * dt
             p.cx += p.vx * dt; p.cy += p.vy * dt
             p.ang += p.spin * dt
+            if (p.cx - half < 0 && p.vx < 0 || p.cx + half > w && p.vx > 0) {
+                p.hitX = if (p.vx < 0) 0f else w; p.hitY = p.cy; p.hitAge = 0f
+                p.cx = if (p.vx < 0) half else w - half
+                p.vx = -p.vx * 0.45f; p.spin = -p.spin * 0.6f
+                if (!p.bounced) { p.bounced = true; p.vy = max(p.vy, -120 * d) }
+            }
+            if (p.cy - half < 0 && p.vy < 0) { p.cy = half; p.vy = -p.vy * 0.4f }
+            // (Where it hit the edge: a brief glow)
+            if (p.hitAge >= 0f) {
+                p.hitAge += dt
+                val hk = 1f - p.hitAge / 0.25f
+                if (hk > 0f) {
+                    line.strokeWidth = 3f * d; line.color = Color.argb((200 * hk).toInt(), 170, 215, 255)
+                    c.drawLine(p.hitX, p.hitY - p.size * 0.7f, p.hitX, p.hitY + p.size * 0.7f, line)
+                }
+            }
             if (p.cy - p.size > h) { it.remove(); continue }
-            val half = p.size / 2
             val ca = cos(Math.toRadians(p.ang.toDouble())).toFloat(); val sa = sin(Math.toRadians(p.ang.toDouble())).toFloat()
             for (q in 0 until 4) {
                 val ox = corners[q][0] * half; val oy = -corners[q][1] * half

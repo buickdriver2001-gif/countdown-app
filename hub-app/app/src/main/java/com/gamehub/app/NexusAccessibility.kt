@@ -477,8 +477,8 @@ class NexusAccessibility : AccessibilityService() {
     private var phoneRecentsSeenAt = 0L
     private val RECENTS_SETTLE_MS = 220L
     /** Clear all's quick show: the icons fall at once, and the cube is gone within a second. */
-    private val CUBE_PEEL_MS = 180L
-    private val CUBE_SHOW_MS = 780L
+    private val CUBE_PEEL_MS = 100L
+    private val CUBE_SHOW_MS = 880L
     /** The phone's own clearing animations (about 0.3 s on most phones): never leave before they can have finished. */
     private val CARD_MIN_MS = 300L
     private val CARD_MAX_MS = 560L

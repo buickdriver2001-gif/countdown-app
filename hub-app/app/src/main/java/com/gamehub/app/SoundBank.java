@@ -511,13 +511,14 @@ public final class SoundBank {
             case "desk": desktop(out, n); break;
             default: drone(out, n); break;
         }
-        // How loud: set by the whole sound (as each loop was made to sound), before the deep lows go
+        // The lows a phone's speaker can't play are taken away (pushed hard at full volume, they only make it buzz
+        // and crackle): a steep cut below about 200 Hz. (Over both loops, so it has settled long before the kept one.)
+        // Every loop is pitched to sit above it anyway.
+        highPass(out, 200, 3);
+        // How loud: set by what's left (what the speaker actually plays)
         double sum = 0;
         for (int i = n; i < 2 * n; i++) sum += out[i] * (double) out[i];
         double g = BG_RMS / (Math.sqrt(sum / n) + 1e-9);
-        // Then the deep lows a phone's speaker can't play are taken away (pushed hard, they only make it buzz and
-        // crackle): a steep cut below about 130 Hz. (Over both loops, so it has settled long before the kept one.)
-        highPass(out, 130, 2);
         // The odd peak above 0.45 of full scale is rounded off gently, never past 0.7
         short[] s = new short[n];
         for (int i = 0; i < n; i++) {
@@ -529,7 +530,7 @@ public final class SoundBank {
     }
 
     /** How loud (on average) each background loop plays, of full scale (the deep drone's level). */
-    private static final double BG_RMS = 0.165;
+    private static final double BG_RMS = 0.13;
 
     private static final float[] LUT = new float[8192];
     static { for (int i = 0; i < 8192; i++) LUT[i] = (float) Math.sin(i * TAU / 8192); }
@@ -560,29 +561,30 @@ public final class SoundBank {
      */
     private static void drone(float[] out, int n) {
         float[] nz = noise(n, 7);
-        float[] harm = new float[9];
-        for (int k = 1; k < 9; k++) harm[k] = (float) (1 / Math.pow(k, 1.25));
-        float lp = 0, lp2 = 0, brown = 0;
+        // Its deep note (55 Hz) is heard through its overtones alone, from the fourth up (220 Hz and above): a phone's
+        // speaker can't play the deep note itself, and pushed with it at full volume it buzzes and crackles
+        float[] harm = new float[15];
+        for (int k = 4; k < 15; k++) harm[k] = (float) (1.6 / Math.pow(k - 2, 1.15));
+        float lp = 0, lp2 = 0;
         for (int i = 0; i < out.length; i++) {
             double t = (double) i / RATE, p = ph(t);
             float d = 0;
-            for (int k = 1; k <= 8; k++) d += harm[k] * (sn(k * 55.0 * t + k * 0.11) + sn(k * 55.25 * t + k * 0.3)) * 0.5f;
+            for (int k = 4; k <= 14; k++) d += harm[k] * (sn(k * 55.0 * t + k * 0.11) + sn(k * 55.25 * t + k * 0.3)) * 0.5f;
             float trem = (float) (0.8 + 0.2 * Math.sin(TAU * p * 2 + 0.3));
-            float pad = 0.4f * (sn(110.0 * t) + sn(110.25 * t + 0.16)) * 0.5f + 0.28f * (sn(165.0 * t + 0.06) + sn(165.25 * t + 0.35)) * 0.5f;
+            float pad = 0.4f * (sn(220.0 * t) + sn(220.25 * t + 0.16)) * 0.5f + 0.28f * (sn(330.0 * t + 0.06) + sn(330.25 * t + 0.35)) * 0.5f;
             float w = nz[i % n];
             double cut = 250.0 + 400.0 * (0.5 - 0.5 * Math.cos(TAU * p * 2));
             float a = (float) (1.0 - Math.exp(-TAU * cut / RATE));
             lp += a * (w - lp); lp2 += a * (lp - lp2);
             float swell = (float) (0.25 + 0.75 * Math.pow(0.5 - 0.5 * Math.cos(TAU * p * 2 - 0.5), 1.5));
-            brown = (brown + 0.02f * w) * 0.995f;
-            out[i] = d * 0.55f * trem + pad * 0.35f + lp2 * 1.6f * swell + brown * 0.5f;
+            out[i] = d * 0.55f * trem + pad * 0.35f + lp2 * 1.6f * swell;
         }
     }
 
     /** A soft, warm pad drifting between two chords (A minor, then F major), eight seconds each. */
     private static void warmPad(float[] out, int n) {
-        double[] a = {110, 164.81, 220, 261.63, 329.63};
-        double[] b = {87.31, 130.81, 174.61, 220, 261.63};
+        double[] a = {220, 329.63, 440, 523.25, 659.25};
+        double[] b = {174.61, 261.63, 349.23, 440, 523.25};
         float[] amp = {0.5f, 0.42f, 0.36f, 0.3f, 0.22f};
         float[] nz = noise(n, 2);
         float lp = 0;
@@ -592,8 +594,8 @@ public final class SoundBank {
             float va = 0, vb = 0;
             for (int k = 0; k < 5; k++) { va += padNote(a[k], t, k * 0.13) * amp[k]; vb += padNote(b[k], t, k * 0.29) * amp[k]; }
             float breath = (float) (0.85 + 0.15 * Math.sin(TAU * p * 4));
-            lp += 0.02f * (nz[i % n] - lp);
-            out[i] = (float) (va * Math.sqrt(wa) + vb * Math.sqrt(wb)) * breath + lp * 0.8f;
+            lp += 0.08f * (nz[i % n] - lp);
+            out[i] = (float) (va * Math.sqrt(wa) + vb * Math.sqrt(wb)) * breath + lp * 0.35f;
         }
     }
 
@@ -609,7 +611,7 @@ public final class SoundBank {
             float high = nz[i % n] - low - 1.1f * band;
             band += fk * high; low += fk * band;
             float gust = (float) Math.pow(0.55 + 0.45 * Math.sin(TAU * p * 3 + 0.8) * Math.sin(TAU * p + 0.2), 1.4);
-            float tones = 0.18f * (sn(q(146.83) * t) + sn(q(147.2) * t + 0.3)) * 0.5f + 0.1f * sn(220.0 * t + 0.5);
+            float tones = 0.18f * (sn(q(293.66) * t) + sn(q(294.4) * t + 0.3)) * 0.5f + 0.1f * sn(440.0 * t + 0.5);
             float ch = 0;
             double tl = t % LOOP_S;
             for (double[] c : chimes) for (double tt : new double[]{tl - c[0], tl + LOOP_S - c[0]}) {
@@ -635,7 +637,7 @@ public final class SoundBank {
             lp += a * (w - lp); lp2 += a * (lp - lp2);
             hp = 0.9f * (hp + w - px); px = w;
             float foam = (float) (hp * Math.pow(env, 3) * 0.05);
-            float hum = 0.08f * (sn(55.0 * t) + sn(q(82.41) * t + 0.2)) * 0.5f;
+            float hum = 0.06f * (sn(220.0 * t) + sn(q(329.63) * t + 0.2)) * 0.5f;
             out[i] = (float) (lp2 * env * 1.4) + foam + hum;
         }
     }
@@ -653,7 +655,7 @@ public final class SoundBank {
                 double a = s > 0 ? s * s * s : 0;
                 tw += (float) (sn(f[k] * t + k * 0.1) * a) * 0.16f;
             }
-            float hum = 0.3f * (sn(55.0 * t) + sn(55.1875 * t + 0.4)) * 0.5f + 0.18f * sn(110.0 * t + 0.1) + 0.12f * padNote(220, t, 0.2) + 0.08f * padNote(329.63, t, 0.6);
+            float hum = 0.2f * (sn(220.0 * t) + sn(220.1875 * t + 0.4)) * 0.5f + 0.12f * sn(330.0 * t + 0.1) + 0.12f * padNote(440, t, 0.2) + 0.08f * padNote(659.25, t, 0.6);
             out[i] = tw + hum;
         }
     }
@@ -679,22 +681,22 @@ public final class SoundBank {
             lp += 0.45f * (nz[i % n] - lp); lp2 += 0.45f * (lp - lp2);
             hp = 0.97f * (hp + lp2 - px); px = lp2;
             float level = (float) (0.8 + 0.2 * Math.sin(TAU * p * 2 + 0.6));
-            float chord = 0.16f * padNote(110, t, 0.1) + 0.12f * padNote(164.81, t, 0.5) + 0.1f * padNote(261.63, t, 0.9);
+            float chord = 0.16f * padNote(220, t, 0.1) + 0.12f * padNote(329.63, t, 0.5) + 0.1f * padNote(523.25, t, 0.9);
             out[i] = hp * 0.35f * level + chord + drops[i % n];
         }
     }
 
     /** A slow, soft low pulse every two seconds under a dark, slowly opening chord (D minor). */
     private static void slowPulse(float[] out, int n) {
-        double[] ch = {146.83, 174.61, 220, 293.66};
+        double[] ch = {293.66, 349.23, 440, 587.33};
         float lp = 0;
         for (int i = 0; i < out.length; i++) {
             double t = (double) i / RATE, p = ph(t);
             double beat = t % 2.0;
             // A soft, round thump that drops in pitch (its phase follows the falling pitch), pitched where a phone's
             // speaker can play it, with an overtone to give it body
-            double phase = 150 * beat + 70 * (1 - Math.exp(-beat * 18)) / 18;
-            float thump = (float) ((Math.sin(TAU * phase) + 0.35 * Math.sin(TAU * 2 * phase)) * Math.exp(-beat * 8) * Math.min(1.0, beat / 0.004)) * 0.8f;
+            double phase = 240 * beat + 90 * (1 - Math.exp(-beat * 18)) / 18;
+            float thump = (float) ((Math.sin(TAU * phase) + 0.5 * Math.sin(TAU * 2 * phase) + 0.2 * Math.sin(TAU * 3 * phase)) * Math.exp(-beat * 8) * Math.min(1.0, beat / 0.004)) * 0.7f;
             float pad = 0;
             for (int k = 0; k < ch.length; k++) pad += padNote(ch[k], t, k * 0.21) * (0.3f - k * 0.04f);
             double cut = 300 + 900 * (0.5 - 0.5 * Math.cos(TAU * p));
@@ -736,7 +738,7 @@ public final class SoundBank {
 
     /** Bright and airy for the Dashboard style: a wide major chord breathing slowly, with glints drifting over it. */
     private static void dashboard(float[] out, int n) {
-        double[] ch = {130.81, 196, 293.66, 329.63, 392, 587.33};
+        double[] ch = {261.63, 392, 587.33, 659.25, 783.99, 1174.66};
         float[] amp = {0.4f, 0.34f, 0.28f, 0.26f, 0.2f, 0.12f};
         float[] nz = noise(n, 53);
         double[] glint = {1568, 1760, 2093, 2349.3, 2637};
@@ -760,7 +762,7 @@ public final class SoundBank {
     /** Calm, soft chords for the Desktop style, like a gentle electric piano: four chords, four seconds each. */
     private static void desktop(float[] out, int n) {
         // F major 7, G 6, E minor 7, A minor 7 (an original progression)
-        double[][] chords = {{174.61, 220, 261.63, 329.63}, {196, 246.94, 293.66, 329.63}, {164.81, 196, 246.94, 293.66}, {220, 261.63, 329.63, 392}};
+        double[][] chords = {{349.23, 440, 523.25, 659.25}, {392, 493.88, 587.33, 659.25}, {329.63, 392, 493.88, 587.33}, {440, 523.25, 659.25, 783.99}};
         double bar = (double) LOOP_S / chords.length;
         for (int i = 0; i < out.length; i++) {
             double t = (double) i / RATE;

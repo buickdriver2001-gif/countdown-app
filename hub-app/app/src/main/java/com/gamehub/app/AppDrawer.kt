@@ -72,6 +72,8 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
         background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(Color.rgb(4, 8, 24), Color.rgb(8, 16, 42), Color.rgb(2, 4, 12)))
         elevation = 30 * d
+        // (No shadow: it covers the whole screen, so there's nothing for one to fall on, and it costs every frame)
+        outlineProvider = null
         addView(object : View(a) {
             val p = Paint()
             override fun onDraw(c: Canvas) {
@@ -211,9 +213,17 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
         (grid.parent as? ScrollView)?.scrollTo(0, 0)
         isOpen = true
         onVisible(true)
+        // It slides up and settles in, smoothly: laid out first (one frame, while still clear), then animated on
+        // the next frame, with the rows below the screen waiting until it's in place
+        holdRowsUntil = android.os.SystemClock.uptimeMillis() + OPEN_MS + 60
+        animate().cancel()
         visibility = VISIBLE
-        alpha = 0f; translationY = 48 * d
-        animate().alpha(1f).translationY(0f).setDuration(240).setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).withLayer().start()
+        alpha = 0f; translationY = 28 * d; scaleX = 0.975f; scaleY = 0.975f
+        postOnAnimation {
+            if (!isOpen) return@postOnAnimation
+            animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(OPEN_MS)
+                .setInterpolator(android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)).withLayer().start()
+        }
         // Refresh the list if it's empty or a while old (in case an app was installed or updated meanwhile)
         if (apps.isEmpty() || android.os.SystemClock.uptimeMillis() - loadedAt > 60_000) load()
     }
@@ -249,7 +259,8 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
         onVisible(false)
         animate().cancel()
         if (!animate) { visibility = GONE; return }
-        animate().alpha(0f).translationY(48 * d).setDuration(180).setInterpolator(android.view.animation.AccelerateInterpolator(1.4f)).withLayer().withEndAction { visibility = GONE }.start()
+        animate().alpha(0f).translationY(20 * d).scaleX(0.985f).scaleY(0.985f).setDuration(190)
+            .setInterpolator(android.view.animation.PathInterpolator(0.3f, 0f, 0.8f, 0.15f)).withLayer().withEndAction { visibility = GONE }.start()
     }
 
     private fun updateBar() {
@@ -263,8 +274,15 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
     // so opening All Apps (and typing a search) never stalls the animation
     private val queue = ArrayDeque<() -> View>()
     private var rowsPerFrame = 3
+    /** While All apps is sliding in, the rest of the list waits (so the slide never stutters); it's off screen anyway. */
+    private var holdRowsUntil = 0L
+    /** How long All apps takes to slide in. */
+    private val OPEN_MS = 300L
+
     private val drain = object : Runnable {
         override fun run() {
+            val wait = holdRowsUntil - android.os.SystemClock.uptimeMillis()
+            if (wait > 0) { grid.postDelayed({ grid.postOnAnimation(this) }, wait); return }
             var n = 0
             while (queue.isNotEmpty() && n < rowsPerFrame) { grid.addView(queue.removeFirst()()); n++ }
             if (queue.isNotEmpty()) grid.postOnAnimation(this)
