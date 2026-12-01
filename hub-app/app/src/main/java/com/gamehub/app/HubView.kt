@@ -185,13 +185,35 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
     /** Draws a frame; if anything ever goes wrong while drawing, that frame is skipped and noted, never a crash. */
     override fun onDraw(c: Canvas) {
         val saved = c.saveCount
-        try { drawFrame(c) } catch (t: Throwable) {
+        val t0 = System.nanoTime()
+        try { drawFrame(c); notePerf(System.nanoTime() - t0) } catch (t: Throwable) {
             c.restoreToCount(saved)
             if (!drawProblemNoted) { drawProblemNoted = true; App.noteProblem(context, "the home screen", t) }
             postInvalidateOnAnimation()
         }
     }
     private var drawProblemNoted = false
+
+    // ---- How long frames take to draw, for the diagnostics log (Settings → Help & guide → Report a problem):
+    // a line a minute while the home screen is moving, so a slow phone's report shows where the time goes
+    private var perfFrames = 0
+    private var perfAll = 0L; private var perfWorld = 0L; private var perfObjects = 0L; private var perfSlow = 0
+    private var perfSince = 0L
+    private fun notePerf(ns: Long) {
+        if (booting) return
+        perfFrames++; perfAll += ns; if (ns > 16_000_000L) perfSlow++
+        val now = android.os.SystemClock.uptimeMillis()
+        if (perfSince == 0L) perfSince = now
+        if (now - perfSince >= 60_000L && perfFrames > 30) {
+            val secs = (now - perfSince) / 1000f
+            fun ms(x: Long) = String.format(java.util.Locale.US, "%.1f", x / 1e6 / perfFrames)
+            try {
+                LockTrace.log(context, "home drawing: ${(perfFrames / secs).toInt()} frames a second, ${ms(perfAll)} ms each " +
+                    "(world ${ms(perfWorld)}, objects ${ms(perfObjects)}), ${perfSlow * 100 / perfFrames}% slow, detail $quality")
+            } catch (_: Throwable) {}
+            perfFrames = 0; perfAll = 0; perfWorld = 0; perfObjects = 0; perfSlow = 0; perfSince = now
+        }
+    }
 
     private fun drawFrame(c: Canvas) {
         drewAt = android.os.SystemClock.uptimeMillis()
@@ -219,9 +241,11 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             dashboard -> drawRibbons(c, intro)
             desktop -> {}
             else -> {
+                val tw = System.nanoTime()
                 drawHaze(c, dt, intro)
                 world.quality = quality
                 world.draw(c, width, height, dt, intro, 0.6f, if (ps2Menu) 0.62f else if (dataGrid) 0.7f else 0.8f)
+                perfWorld += System.nanoTime() - tw
             }
         }
         // (A panel open: the menu steps back; the panel's own layer shows the crystals)
@@ -235,7 +259,10 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             // (Notification boxes at the top: the objects step back behind them while they're there)
             val ckb = ck * (1f - 0.5f * boxesA * boxesVis)
             // (Should drawing them ever fail, they're left out rather than the home screen stopping)
-            if (ckb > 0.01f) try { crystals.draw(c, width, height, dt, ckb) } catch (e: Throwable) {
+            // (On a phone that's struggling, with less detail: see [adaptQuality])
+            crystals.quality = quality
+            val to = System.nanoTime()
+            if (ckb > 0.01f) try { crystals.draw(c, width, height, dt, ckb); perfObjects += System.nanoTime() - to } catch (e: Throwable) {
                 objectsFailed = true; try { LockTrace.log(context, "spinning objects left out: ${e.javaClass.simpleName}") } catch (_: Throwable) {}
             }
         }

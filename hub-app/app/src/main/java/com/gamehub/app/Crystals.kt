@@ -55,6 +55,11 @@ class Crystals(context: Context) {
     private var glowFilters: Array<PorterDuffColorFilter> = arrayOf(PorterDuffColorFilter(Material.GLASS.glow, PorterDuff.Mode.MULTIPLY))
     private var sizeK = 1f
     private var speedK = 1f
+    /**
+     * How much detail (set by the home screen from how smoothly it's drawing): 2 everything; 1 no soft glow along the
+     * edges and the glow behind only the nearer objects; 0 also no glints, no glow behind, and at most six objects.
+     */
+    var quality = 2
     private var layout = "ring"
     private var glowK = 1f
     private var sparkle = true
@@ -183,15 +188,18 @@ class Crystals(context: Context) {
         }
         // Far ones first
         for (i in 1 until n) { val v = order[i]; var j = i - 1; while (j >= 0 && near[order[j]] > near[v]) { order[j + 1] = order[j]; j-- }; order[j + 1] = v }
-        for (oi in 0 until n) {
+        // (Least detail: only the six nearest)
+        val first = if (quality == 0 && n > 6) n - 6 else 0
+        for (oi in first until n) {
             val idx = order[oi]
             val cr = crystals[idx]
             val nk = near[idx]
             val unit = unit0 * cr.size * big[idx] * (0.7f + 0.45f * nk) * (0.92f + 0.08f * k)
             val bob = sin(t * 0.8f + cr.bob) * unit * 0.25f * bobK
             glowPaint.colorFilter = glowFilters[idx % glowFilters.size]
+            val gk = when { quality >= 2 -> glowK; quality == 1 && nk > 0.45f -> glowK; else -> 0f }
             drawObject(c, meshes[idx], orders[idx], mats[idx % mats.size], ox[idx], oy[idx] + bob, unit, t * cr.spin + cr.bob, cr.tilt,
-                (0.55f + 0.45f * nk) * k, cr.bob, glowK, sparkle)
+                (0.55f + 0.45f * nk) * k, cr.bob, gk, sparkle && quality > 0, edgeGlowOn = quality >= 2)
         }
     }
 
@@ -232,7 +240,8 @@ class Crystals(context: Context) {
     private var soloMat: Material? = null
 
     private fun drawObject(c: Canvas, mesh: MeshBank.Mesh, ord: IntArray, m: Material, px0: Float, py0: Float, unit: Float,
-                           rs: Float, tilt: Float, bright: Float, phase: Float, glowK: Float = 1f, sparkleOn: Boolean = true) {
+                           rs: Float, tilt: Float, bright: Float, phase: Float, glowK: Float = 1f, sparkleOn: Boolean = true,
+                           edgeGlowOn: Boolean = true) {
         val cs = cos(rs); val sn = sin(rs); val ct = cos(tilt); val st = sin(tilt)
         val nv = mesh.vertices(); val nf = mesh.faces()
         var topV = 0; var topY = -1e9f
@@ -307,7 +316,7 @@ class Crystals(context: Context) {
         }
         if (ln > 0) {
             // A soft glow along the edges first, then the sharp edges
-            if (Color.alpha(m.edgeGlow) > 0 && glowK > 0.01f) {
+            if (Color.alpha(m.edgeGlow) > 0 && glowK > 0.01f && edgeGlowOn) {
                 edgeGlow.strokeWidth = max(2f, unit * 0.09f)
                 edgeGlow.color = scaleA(m.edgeGlow, bright * min(1.6f, glowK))
                 c.drawLines(lines, 0, ln, edgeGlow)

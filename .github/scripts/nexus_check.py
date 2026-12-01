@@ -342,6 +342,26 @@ def main():
     shot("home-list-with-apps")
     alive("adding apps")
 
+    step("Smoothness (on a virtual phone drawing in software: slower than a real one, but good for comparing builds)")
+    def gfx(label):
+        out = sh(f"dumpsys gfxinfo {PKG} | grep -E 'Total frames rendered|Janky frames|50th percentile|90th percentile|99th percentile' | head -5")
+        log(f"  {label}: " + " | ".join(l.strip() for l in out.strip().splitlines()))
+        sh(f"dumpsys gfxinfo {PKG} reset")
+    skip_guide()
+    sh(f"dumpsys gfxinfo {PKG} reset"); time.sleep(8); gfx("home screen, still")
+    for _ in range(6):
+        sh(f"input swipe {W // 2} {int(H * 0.62)} {W // 2} {int(H * 0.38)} 250"); time.sleep(0.5)
+        sh(f"input swipe {W // 2} {int(H * 0.38)} {W // 2} {int(H * 0.62)} 250"); time.sleep(0.5)
+    gfx("home screen, scrolling")
+    aa = find("ALL APPS") or find("ALL")
+    if aa:
+        for _ in range(4):
+            tap_xy(aa["x"], aa["y"], 1.4); key("BACK", 1.2)
+        gfx("All apps, opening and closing")
+    else:
+        log("  (ALL APPS not found)")
+    alive("smoothness")
+
     step("Settings")
     open_settings(); shot("settings")
     alive("settings")
