@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Starwake's icon: a small fighter climbing through space, with its two glowing trails (the "wake") behind it -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Stars -->
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.8" android:pathData="M30,32m-1.2,0a1.2,1.2 0,1 1,2.4 0a1.2,1.2 0,1 1,-2.4 0" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.55" android:pathData="M77,28m-1,0a1,1 0,1 1,2 0a1,1 0,1 1,-2 0" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.7" android:pathData="M82,62m-1.1,0a1.1,1.1 0,1 1,2.2 0a1.1,1.1 0,1 1,-2.2 0" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.5" android:pathData="M27,66m-0.9,0a0.9,0.9 0,1 1,1.8 0a0.9,0.9 0,1 1,-1.8 0" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.6" android:pathData="M64,22m-0.8,0a0.8,0.8 0,1 1,1.6 0a0.8,0.8 0,1 1,-1.6 0" />
+    <!-- The wake -->
+    <path android:strokeColor="#4DE8FF" android:strokeAlpha="0.45" android:strokeWidth="1.6" android:strokeLineCap="round"
+        android:pathData="M37.5,68 C34,76 36,84 30,92" />
+    <path android:strokeColor="#4DE8FF" android:strokeAlpha="0.45" android:strokeWidth="1.6" android:strokeLineCap="round"
+        android:pathData="M70.5,68 C74,76 72,84 78,92" />
+    <!-- Engine flame -->
+    <path android:fillColor="#FF9A3D" android:pathData="M49.6,73 L58.4,73 L54,88 Z" />
+    <path android:fillColor="#FFF3E0" android:pathData="M51.8,73 L56.2,73 L54,80.5 Z" />
+    <!-- The ship -->
+    <path android:fillColor="#14213A" android:strokeColor="#4DE8FF" android:strokeWidth="2" android:strokeLineJoin="round"
+        android:pathData="M54,28 L61,51 L76,67.5 L74.9,73 L60.6,67.5 L58.8,74 L49.2,74 L47.4,67.5 L33.1,73 L32,67.5 L47,51 Z" />
+    <path android:strokeColor="#4DE8FF" android:strokeAlpha="0.6" android:strokeWidth="1.2" android:strokeLineCap="round"
+        android:pathData="M62,56 L72,67.5 M46,56 L36,67.5" />
+    <!-- Cockpit -->
+    <path android:fillColor="#BFF6FF" android:pathData="M54,40.5 C56.2,40.5 57,43.5 57,47 C57,50 55.8,52 54,52 C52.2,52 51,50 51,47 C51,43.5 51.8,40.5 54,40.5 Z" />
+</vector>
