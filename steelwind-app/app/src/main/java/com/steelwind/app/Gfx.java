@@ -35,4 +35,13 @@ public interface Gfx {
     void text(String s, float x, float y, float size, int align, boolean serif, float spacing);
 
     float textWidth(String s, float size, boolean serif, float spacing);
+
+    /** Keeps a filled shape through [n] points, to draw again and again cheaply; returns its number. */
+    int keepShape(float[] xy, int n);
+
+    /** Draws a kept shape (in the current colour), moved by ([dx], [dy]). */
+    void drawShape(int id, float dx, float dy);
+
+    /** Forgets every kept shape. */
+    void forgetShapes();
 }

@@ -170,4 +170,32 @@ class CanvasGfx : Gfx {
         setText(size, serifFace, spacing)
         return text.measureText(s)
     }
+
+    // Shapes kept from frame to frame (the mountains): built once, then only moved
+    private val shapes = ArrayList<Path>()
+
+    override fun keepShape(xy: FloatArray, n: Int): Int {
+        val p = Path()
+        if (n >= 3) {
+            p.moveTo(xy[0], xy[1])
+            for (i in 1 until n) p.lineTo(xy[i * 2], xy[i * 2 + 1])
+            p.close()
+        }
+        shapes.add(p)
+        return shapes.size - 1
+    }
+
+    override fun drawShape(id: Int, dx: Float, dy: Float) {
+        val c = canvas ?: return
+        val p = shapes.getOrNull(id) ?: return
+        fill.color = col
+        c.save()
+        c.translate(dx, dy)
+        c.drawPath(p, fill)
+        c.restore()
+    }
+
+    override fun forgetShapes() {
+        shapes.clear()
+    }
 }

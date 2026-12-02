@@ -53,6 +53,14 @@ public final class Painter {
     public boolean showHud = true;
     /** Moves the view sideways (a fraction of its width; the title screen keeps the fighters clear of its buttons). */
     public float camShift = 0;
+    /** Leaves out the petals, mist, wind and the sun's wide glow (for a phone that can't keep up). */
+    public boolean lowQuality;
+
+    // The mountains, built once for the screen's size and only moved after that
+    private Gfx shapesFor;
+    private float shapesW, shapesH, shapesDp;
+    private final int[] mShape = new int[3];
+    private final float[] mSpan = new float[3];
     /** Training titles and what to do in each. */
     public static final String[] LESSON_TITLE = {"Deflect", "Jump the sweep", "Step into the thrust", "Dodge the grab", "Break and finish"};
     public static final String[] LESSON_TEXT = {
@@ -113,7 +121,7 @@ public final class Painter {
         ground(g, ox, oy);
         fighterShadow(g, br, ox, oy);
         fighterShadow(g, pr, ox, oy);
-        if (d.phase == 2 && d.b.state != Duel.B_DEAD) aura(g, d, ox, oy);
+        if (d.phase == 2 && d.b.state != Duel.B_DEAD && !lowQuality) aura(g, d, ox, oy);
         drawBoss(g, d, ox, oy);
         drawPlayer(g, d, ox, oy);
         // Blades and sword arms over both bodies, so the blows (and where they meet) are always in sight
@@ -302,40 +310,54 @@ public final class Painter {
 
     // ------------------------------------------------------------------ the scene
 
+    /** The horizon (fixed on the screen, so the sky and mountains can be built once). */
+    private float horizon() { return groundY - H * 0.045f; }
+
     private void sky(Gfx g) {
-        float hz = groundY - 30 * sc;
+        float hz = horizon();
         g.vGradient(0, 0, W, hz * 0.55f, SKY_TOP, SKY_MID);
         g.vGradient(0, hz * 0.55f - 1, W, hz + 2, SKY_MID, SKY_LOW);
         g.color(SKY_LOW);
         g.fillRect(0, hz + 1, W, groundY + 2);
         // The low sun, almost still (far away)
         float sunX = W * 0.66f - (camX - 750) * sc * 0.03f, sunY = hz * 0.62f;
-        g.glow(sunX, sunY, H * 0.55f, 0x55FFD9A8);
+        if (!lowQuality) g.glow(sunX, sunY, H * 0.55f, 0x55FFD9A8);
         g.glow(sunX, sunY, H * 0.2f, 0x88FFE9C9);
         g.color(SUN);
         g.fillCircle(sunX, sunY, H * 0.075f);
     }
 
+    private static final float[] PAR = {0.08f, 0.2f, 0.38f}, HEIGHT = {0.34f, 0.26f, 0.2f};
+
     private void mountains(Gfx g, float ox) {
-        float hz = groundY - 30 * sc;
-        float[] par = {0.08f, 0.2f, 0.38f}, height = {0.34f, 0.26f, 0.2f};
-        for (int l = 0; l < 3; l++) {
-            float span = W * (1.6f + l * 0.5f);
-            float shift = -(camX - 750) * sc * par[l];
-            float left = W / 2 - span / 2 + shift;
-            int n = 0;
-            for (int i = 0; i < RIDGE; i++) {
-                float x = left + span * i / (RIDGE - 1) + ox * par[l];
-                float y = hz - ridge[l][i] * H * height[l] + l * 6 * dp;
-                poly[n++] = x; poly[n++] = y;
+        float hz = horizon();
+        if (g != shapesFor || W != shapesW || H != shapesH || dp != shapesDp) {
+            // Each range as one shape, from its ridge down to just under the horizon (the ground covers the rest)
+            g.forgetShapes();
+            for (int l = 0; l < 3; l++) {
+                float span = W * (1.6f + l * 0.5f);
+                mSpan[l] = span;
+                int n = 0;
+                for (int i = 0; i < RIDGE; i++) {
+                    poly[n++] = span * i / (RIDGE - 1);
+                    poly[n++] = hz - ridge[l][i] * H * HEIGHT[l] + l * 6 * dp;
+                }
+                poly[n++] = span; poly[n++] = groundY + 4 * dp;
+                poly[n++] = 0; poly[n++] = groundY + 4 * dp;
+                mShape[l] = g.keepShape(poly, n / 2);
             }
-            poly[n++] = left + span + ox; poly[n++] = H;
-            poly[n++] = left + ox; poly[n++] = H;
+            shapesFor = g; shapesW = W; shapesH = H; shapesDp = dp;
+        }
+        for (int l = 0; l < 3; l++) {
+            float span = mSpan[l];
+            float left = W / 2 - span / 2 - (camX - 750) * sc * PAR[l] + ox * PAR[l];
             g.color(HILLS[l]);
-            g.poly(poly, n / 2);
+            g.drawShape(mShape[l], left, 0);
             // Mist settling in front of each range
-            int mist = l == 0 ? 0x66E8B89A : l == 1 ? 0x55C98F86 : 0x44A0707A;
-            g.vGradient(0, hz - H * 0.12f + l * 10 * dp, W, hz + 4 * dp, mist & 0x00FFFFFF, mist);
+            if (!lowQuality) {
+                int mist = l == 0 ? 0x66E8B89A : l == 1 ? 0x55C98F86 : 0x44A0707A;
+                g.vGradient(0, hz - H * 0.12f + l * 10 * dp, W, hz + 4 * dp, mist & 0x00FFFFFF, mist);
+            }
         }
     }
 
@@ -385,6 +407,7 @@ public final class Painter {
     }
 
     private void petals(Gfx g, Duel d, float dt, boolean back) {
+        if (lowQuality) return;
         float wind = -150 + 50 * (float) Math.sin(t * 0.7f) + (d.phase == 2 ? -120 : 0);
         for (int i = back ? 0 : PETALS / 2; i < (back ? PETALS / 2 : PETALS); i++) {
             if (dt > 0) {
@@ -397,9 +420,9 @@ public final class Painter {
             float x = sx(petX[i]), y = sy(petY[i]);
             float s = (back ? 1.6f : 2.6f) * dp * petV[i];
             float flip = (float) Math.sin(t * 5 * petV[i] + petPh[i]);
+            // A petal turning in the wind: a short stroke that tips as it spins
             g.color(back ? 0x99F0B8A6 : 0xDDF6C4B2);
-            poly[0] = x - s; poly[1] = y; poly[2] = x; poly[3] = y - s * 0.5f * flip; poly[4] = x + s; poly[5] = y; poly[6] = x; poly[7] = y + s * 0.5f * flip;
-            g.poly(poly, 4);
+            g.line(x - s, y - s * 0.6f * flip, x + s, y + s * 0.6f * flip, s * 0.9f);
         }
     }
 

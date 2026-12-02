@@ -63,7 +63,8 @@ def fight(seconds, label, look_for=None):
         if now - last_shot > 10:
             p.shot(f"{label}-{int(now - t0)}s")
             last_shot = now
-        if now - last_look > 20:
+        # (Often enough that a fight that ends early is noticed before random thumbs reach the menu's buttons)
+        if now - last_look > (5 if look_for else 20):
             last_look = now
             p.alive(label)
             if look_for and p.ocr_find(look_for):

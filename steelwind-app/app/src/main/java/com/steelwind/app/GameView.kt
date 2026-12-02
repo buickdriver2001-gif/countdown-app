@@ -51,6 +51,9 @@ class GameView(context: Context, private val listener: Listener) : View(context)
     private var overSent = false
     private var trainingSent = false
     private var lastBuzz = 0L
+    // How long frames are taking (a phone that can't keep up gets a lighter picture)
+    private var frameAvg = 0f
+    private var slowFor = 0f
 
     // Which finger is doing what: a button (0..4), the stick (STICK), or nothing (-1)
     private val role = IntArray(16) { -1 }
@@ -151,6 +154,11 @@ class GameView(context: Context, private val listener: Listener) : View(context)
             if (mode == Mode.TRAINING && dd.lessonDoneT >= 0 && dd.time - dd.lessonDoneT > 1.8f) {
                 if (dd.lesson + 1 < Duel.LESSONS) dd.startLesson(dd.lesson + 1) else finishTraining()
             }
+        }
+        if (live && dt > 0f && mode != Mode.TITLE && !painter.lowQuality) {
+            frameAvg += (dt - frameAvg) * 0.05f
+            slowFor = if (frameAvg > 0.024f) slowFor + dt else 0f
+            if (slowFor > 3f) painter.lowQuality = true
         }
         gfx.canvas = c
         gfx.w = width
