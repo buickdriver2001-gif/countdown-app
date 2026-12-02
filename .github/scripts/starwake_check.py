@@ -25,7 +25,9 @@ def fly(seconds, shots_every=12.0, bomb_every=20.0):
     last_shot = last_bomb = last_look = t0
     x, y = p.W // 2, int(p.H * 0.75)
     while time.time() - t0 < seconds:
-        nx = min(p.W - 40, max(40, x + random.randint(-p.W // 3, p.W // 3)))
+        # (Kept well away from the side edges: on phones with swipe navigation, a swipe there is Android's Back)
+        edge = int(60 * p.D)
+        nx = min(p.W - edge, max(edge, x + random.randint(-p.W // 3, p.W // 3)))
         ny = min(p.H - 260, max(int(p.H * 0.45), y + random.randint(-p.H // 8, p.H // 8)))
         p.sh(f"input swipe {x} {y} {nx} {ny} {random.randint(250, 700)}")
         x, y = nx, ny

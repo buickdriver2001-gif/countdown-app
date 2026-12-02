@@ -211,6 +211,16 @@ def setup(apk, pkg, out):
     log(f"  {pkg} {ver.group(1) if ver else '?'} installed")
 
 
+def screen_size():
+    """The screen as the app is showing it right now (turned sideways for a landscape app), from a screenshot."""
+    import struct
+    global W, H
+    data = adb("exec-out", "screencap", "-p", timeout=30)
+    if len(data) > 24 and data[:8] == b"\x89PNG\r\n\x1a\n":
+        W, H = struct.unpack(">II", data[16:24])
+    return W, H
+
+
 def frames(label):
     """How smoothly it drew since the last call (the virtual phone draws in software: slower than a real phone)."""
     out = sh(f"dumpsys gfxinfo {PKG}")

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Steelwind's icon: a sword across a low sun over the mountains, at dusk -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- The glow along the horizon -->
+    <path android:fillColor="#E59A6A" android:fillAlpha="0.28" android:pathData="M0,44 L108,44 L108,78 L0,78 Z" />
+    <path android:fillColor="#E59A6A" android:fillAlpha="0.35" android:pathData="M0,58 L108,58 L108,78 L0,78 Z" />
+    <!-- The sun -->
+    <path android:fillColor="#FFE6C4" android:pathData="M54,50m-16,0a16,16 0,1 1,32 0a16,16 0,1 1,-32 0" />
+    <!-- Mountains -->
+    <path android:fillColor="#7A5E7C" android:pathData="M10,70 L30,54 L40,61 L52,47 L63,58 L72,52 L98,70 Z" />
+    <path android:fillColor="#3A2C44" android:pathData="M8,78 L26,66 L37,72 L48,63 L60,72 L73,62 L100,78 Z" />
+    <path android:fillColor="#241C2A" android:pathData="M0,78 L108,78 L108,108 L0,108 Z" />
+    <!-- The blade -->
+    <path android:fillColor="#DCE3EA" android:pathData="M40,75 L77,33 L80,31 L79,35 L43,78 Z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="0.8" android:pathData="M41,76 L78,32" />
+    <!-- Guard and hilt -->
+    <path android:fillColor="#B49A5E" android:pathData="M36.5,72.5 L41.5,77.5 L43,76 L38,71 Z" />
+    <path android:strokeColor="#3A2C30" android:strokeWidth="3.4" android:strokeLineCap="round" android:pathData="M38.8,77.2 L32,84" />
+</vector>
