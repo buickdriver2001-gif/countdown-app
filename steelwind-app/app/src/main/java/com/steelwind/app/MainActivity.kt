@@ -181,6 +181,9 @@ class MainActivity : Activity(), GameView.Listener {
 
     private fun pauseGame() {
         if (game.mode == GameView.Mode.TITLE) return
+        // (Once the fight is decided there's nothing to pause: the result comes up in a moment)
+        val dd = game.duel
+        if (game.mode == GameView.Mode.FIGHT && (dd.p.state == Duel.P_DEAD || dd.won)) return
         game.paused = true
         val training = game.mode == GameView.Mode.TRAINING
         pauseSkip.visibility = if (training) View.VISIBLE else View.GONE
@@ -205,6 +208,8 @@ class MainActivity : Activity(), GameView.Listener {
     override fun onFightOver(d: Duel) {
         if (isFinishing || game.mode != GameView.Mode.FIGHT) return
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // (The panel has its own title: the game's banner behind it would show through twice)
+        game.painter.showHud = false
         val secs = d.time
         if (d.won) {
             save.wins = save.wins + 1
@@ -234,6 +239,7 @@ class MainActivity : Activity(), GameView.Listener {
         if (isFinishing) return
         save.trainingDone = true
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        game.painter.showHud = false
         game.paused = true
         show(trainedPanel)
     }
