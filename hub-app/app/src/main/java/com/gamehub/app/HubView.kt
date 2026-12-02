@@ -2014,7 +2014,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         if (selected != selIndex) { selIndex = selected; selSince = t }
         val selK = if (sel) min(1f, (t - selSince) / 0.25f) else 0f
         if (sel && gridSpinFor != idx) { gridSpinFor = idx; gridSpin = 0f }
-        val size = min(r.width(), r.height()) * 0.56f * (if (pressed) 0.94f else 1f) * (1f + 0.08f * selK)
+        val size = min(r.width(), r.height()) * blockScale * (if (pressed) 0.94f else 1f) * (1f + 0.08f * selK)
         val cx = r.centerX()
         val cy = r.centerY() - 4 * d + sin(t * 1.5f + idx * 0.9f) * 2.5f * d - 7 * d * selK
         val angle = if (sel) gridSpin else sin(t * 0.8f + idx * 1.3f) * 24f
@@ -2025,7 +2025,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
     private fun drawArchiveFly(c: Canvas, g: GameEntry, w: Float, h: Float, a: Float) {
         val k = (1f - launchFlash / LAUNCH_LEN).coerceIn(0f, 1f)
         val e = k * k * (3f - 2f * k)
-        val s0 = min(flyFrom.width(), flyFrom.height()) * 0.56f * 1.08f
+        val s0 = min(flyFrom.width(), flyFrom.height()) * blockScale * 1.08f
         val x0 = flyFrom.centerX(); val y0 = flyFrom.centerY() - 11 * d
         val cx = x0 + (w / 2 - x0) * e
         val cy = y0 + (h * 0.44f - y0) * e
@@ -2041,6 +2041,10 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
      * so it reads as solid from every side. [floorY] > 0: its shadow (and, chosen, a ring of light) on the floor there.
      */
     private fun drawBlock(c: Canvas, g: GameEntry, cx: Float, cy: Float, s: Float, angle: Float, a: Float, selK: Float, floorY: Float) {
+        if (useVertices) {
+            drawRoundBlock(c, g, cx, cy, s, angle, a, selK, floorY)
+            return
+        }
         val half = s / 2; val depth = s * 0.2f
         val rad = s * 0.1f
         faceMatrix(faceM, angle, -depth / 2, cx, cy)
@@ -2074,23 +2078,17 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         for (f in faceOrder) when (f) {
             0, 1 -> {
                 c.save(); c.concat(if (f == 0) faceM else backM)
+                // (The back is a copy of the front, read the right way round from behind)
+                if (f == 1) c.scale(-1f, 1f, cx, cy)
                 plateR.set(cx - half, cy - half, cx + half, cy + half)
-                if (f == 0) {
-                    plateMat.setScale(1f, s); plateMat.postTranslate(0f, cy - half); plateShader.setLocalMatrix(plateMat)
-                    fill.color = Color.argb(alpha, 255, 255, 255); fill.shader = plateShader
-                    c.drawRoundRect(plateR, rad, rad, fill); fill.shader = null
-                    line.strokeWidth = 1f * d; line.color = Color.argb((50 * a).toInt(), 0, 0, 0)
-                    c.drawRoundRect(plateR, rad, rad, line)
-                    val ins = s * 0.13f
-                    iconR.set(plateR.left + ins, plateR.top + ins, plateR.right - ins, plateR.bottom - ins)
-                    drawSpinIcon(c, g, iconR, a * (if (g.installed) 1f else 0.45f))
-                } else {
-                    fill.color = Color.argb(alpha, 146, 150, 158)
-                    c.drawRoundRect(plateR, rad, rad, fill)
-                    val ins = s * 0.13f
-                    iconR.set(plateR.left + ins, plateR.top + ins, plateR.right - ins, plateR.bottom - ins)
-                    drawSpinIcon(c, g, iconR, a * 0.22f)
-                }
+                plateMat.setScale(1f, s); plateMat.postTranslate(0f, cy - half); plateShader.setLocalMatrix(plateMat)
+                fill.color = Color.argb(alpha, 255, 255, 255); fill.shader = plateShader
+                c.drawRoundRect(plateR, rad, rad, fill); fill.shader = null
+                line.strokeWidth = 1f * d; line.color = Color.argb((50 * a).toInt(), 0, 0, 0)
+                c.drawRoundRect(plateR, rad, rad, line)
+                val ins = s * 0.13f
+                iconR.set(plateR.left + ins, plateR.top + ins, plateR.right - ins, plateR.bottom - ins)
+                drawSpinIcon(c, g, iconR, a * (if (g.installed) 1f else 0.45f))
                 c.restore()
             }
             else -> {
@@ -2105,6 +2103,60 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                 c.drawPath(sidePath, fill)
             }
         }
+    }
+
+    /** How big a block is in its cell (the rounded block's icon sits inside its rounded edges, so it's a bit bigger). */
+    private val blockScale = if (useVertices) 0.6f else 0.56f
+    private val roundBlock = RoundBlock(4, 3)
+    private val blockPaint = Paint().apply { color = Color.WHITE }
+    private val faceMat = android.graphics.Matrix()
+    private val faceSrc = FloatArray(8)
+
+    /**
+     * The block as a real rounded box (Android 10 and later): smooth rounded edges and corners that shade as they
+     * turn, with the app's icon on the front and, exactly the same, on the back.
+     */
+    private fun drawRoundBlock(c: Canvas, g: GameEntry, cx: Float, cy: Float, s: Float, angle: Float, a: Float, selK: Float, floorY: Float) {
+        val b = roundBlock
+        b.project(cx, cy, s, angle, a)
+        if (floorY > 0f) {
+            val sw = (b.maxX - b.minX) * 0.5f * 0.62f
+            spinR.set(cx - sw, floorY - 3.5f * d, cx + sw, floorY + 3.5f * d)
+            fill.color = Color.argb((85 * a).toInt(), 8, 9, 12); c.drawOval(spinR, fill)
+            if (selK > 0f) {
+                val half = s / 2
+                spinR.set(cx - half * 0.95f, floorY - 6 * d, cx + half * 0.95f, floorY + 6 * d)
+                line.strokeWidth = 1.5f * d; line.color = Color.argb((150 * a * selK).toInt(), 235, 240, 250)
+                c.drawOval(spinR, line)
+            }
+        }
+        if (selK > 0f) glow(c, cx, cy, s * 1.05f, (70 * a * selK).toInt())
+        if (b.visibleCount > 0) {
+            c.drawVertices(Canvas.VertexMode.TRIANGLES, b.vertexCount() * 2, b.verts, 0, null, 0, b.colors, 0,
+                b.visible, 0, b.visibleCount, blockPaint)
+        }
+        // A soft edge all round (the triangles themselves have hard edges)
+        if (b.outlineCount > 0) {
+            line.strokeWidth = 1.5f; line.color = Color.argb((160 * a).toInt(), 150, 154, 162)
+            c.drawLines(b.outline, 0, b.outlineCount, line)
+        }
+        val iconA = a * (if (g.installed) 1f else 0.45f)
+        if (b.frontShows) faceIcon(c, g, b.front, cx, cy, s, iconA)
+        if (b.backShows) faceIcon(c, g, b.back, cx, cy, s, iconA)
+    }
+
+    /** The app's icon on one flat face of the rounded block ([q]: the face's corners on screen). */
+    private fun faceIcon(c: Canvas, g: GameEntry, q: FloatArray, cx: Float, cy: Float, s: Float, a: Float) {
+        val f = s * (RoundBlock.HALF - RoundBlock.ROUND)
+        faceSrc[0] = cx - f; faceSrc[1] = cy - f; faceSrc[2] = cx + f; faceSrc[3] = cy - f
+        faceSrc[4] = cx + f; faceSrc[5] = cy + f; faceSrc[6] = cx - f; faceSrc[7] = cy + f
+        if (!faceMat.setPolyToPoly(faceSrc, 0, q, 0, 4)) return
+        c.save()
+        c.concat(faceMat)
+        val ins = s * 0.06f
+        iconR.set(cx - f + ins, cy - f + ins, cx + f - ins, cy + f - ins)
+        drawSpinIcon(c, g, iconR, a)
+        c.restore()
     }
 
     /** An app's icon on its own (built-in apps' icons on their little card). */
