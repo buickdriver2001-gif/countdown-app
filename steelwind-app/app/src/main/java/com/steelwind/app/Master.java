@@ -28,7 +28,8 @@ public final class Master {
 
     private void say(int pri, String t, String l) {
         if (t.equals(title) && l.equals(line)) return;
-        if (pri < saidPri && d.time - saidAt < 1.6f) return;
+        // (A less pressing line waits a moment, so each line can be read, but never long: it has to keep up)
+        if (pri < saidPri && d.time - saidAt < 0.7f) return;
         title = t; line = l; saidAt = d.time; saidPri = pri;
     }
 
@@ -158,7 +159,7 @@ public final class Master {
                 d.moveX = toward;
                 say(2, "Close in", "Step within a blade's reach");
             } else if (p.state == Duel.P_IDLE) {
-                if (!wasOpen) say(staggered ? 6 : 4, staggered ? "She's off balance" : "An opening",
+                if (!wasOpen) say(4, staggered ? "She's off balance" : "An opening",
                     staggered ? "ATTACK: cut after cut while she reels" : "ATTACK once, then be ready to deflect");
                 wasOpen = true;
                 press(Controls.ATTACK);
