@@ -102,8 +102,16 @@ def main():
     p.alive("menus")
 
     p.step("Watch it done: a master plays the fight, explaining as it goes")
-    # (The screen reader sometimes misses the three words over the lantern drawn behind them: the last word will do)
-    if p.tap("Watch it done", 4) or p.tap("done", 4):
+    # (The screen reader can miss these words over the lantern drawn behind them: then it's the button under
+    # Training, one button's step further down than Training is from Fight Ren)
+    watching = p.tap("Watch it done", 4)
+    if not watching:
+        f, tr = p.find("Fight Ren"), p.find("Training")
+        if f and tr:
+            p.log("  (tapping the button under Training)")
+            p.tap_xy(tr["x"], tr["y"] + (tr["y"] - f["y"]), 4)
+            watching = True
+    if watching:
         for k in range(6):
             time.sleep(6)
             p.shot(f"watch-{(k + 1) * 6}s")
