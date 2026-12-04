@@ -212,11 +212,11 @@ class Sound(context: Context) {
     }
 
     private companion object {
-        const val COUNT = 16 // (Duel.SOUNDS)
+        const val COUNT = 17 // (Duel.SOUNDS)
         const val MUSIC_VOLUME = 0.5f
         // The shortest time between two plays of the same sound (ms), so nothing piles up into noise
         // slash, clang, block, hit, hurt, step, danger, break, finish, heal, jump, dodge, wind, gong, victory, heavy
-        val GAP = longArrayOf(60, 40, 40, 50, 120, 90, 200, 300, 500, 200, 120, 120, 300, 500, 1000, 80)
-        val PRIORITY = intArrayOf(2, 5, 4, 4, 5, 1, 5, 5, 5, 3, 2, 2, 3, 4, 5, 3)
+        val GAP = longArrayOf(60, 40, 40, 50, 120, 90, 200, 300, 500, 200, 120, 120, 300, 500, 1000, 80, 40)
+        val PRIORITY = intArrayOf(2, 5, 4, 4, 5, 1, 5, 5, 5, 3, 2, 2, 3, 4, 5, 3, 5)
     }
 }

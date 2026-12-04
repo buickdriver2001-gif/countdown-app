@@ -20,7 +20,7 @@ public final class Duel {
     // Sounds and vibrations
     public static final int S_SLASH = 0, S_CLANG = 1, S_BLOCK = 2, S_HIT = 3, S_HURT = 4, S_STEP = 5, S_DANGER = 6,
         S_BREAK = 7, S_FINISH = 8, S_HEAL = 9, S_JUMP = 10, S_DODGE = 11, S_WIND = 12, S_GONG = 13, S_VICTORY = 14,
-        S_HEAVY = 15, SOUNDS = 16;
+        S_HEAVY = 15, S_PARRIED = 16, SOUNDS = 17;
     public static final int H_TICK = 0, H_DEFLECT = 1, H_BLOCK = 2, H_HIT = 3, H_BREAK = 4, H_FINISH = 5, H_DANGER = 6;
 
     public static final float LEFT = -20000, RIGHT = 20000, MIN_GAP = 118, WALL = 40;
@@ -599,22 +599,27 @@ public final class Duel {
                     setP(P_RECOIL);
                     addPosture(p, 12);
                     p.vx = -p.face * 170;
-                    float cx = b.x - b.face * 34;
-                    spark(cx, 112, 1f, -b.face);
-                    impact(IMP_REN_PARRY, cx, 112, 70, -b.face, 0.06f);
-                    ev.sound(S_CLANG, 0.85f, 0.92f);
+                    // (Where the blades meet: in front of her, toward you; the sparks fly back at you)
+                    float cx = b.x + b.face * 38;
+                    spark(cx, 112, 1.3f, b.face);
+                    impact(IMP_REN_PARRY, cx, 112, 70, b.face, 0.075f);
+                    // Her deflect rings out: a hard, bright clash, with the weight of steel under it
+                    ev.sound(S_PARRIED, 1f, 0.84f);
+                    ev.sound(S_CLANG, 0.45f, 0.86f);
                     ev.haptic(H_DEFLECT);
                     startMove(M_COUNTER);
                 } else {
-                    // She guards it: a dull knock
+                    // She parries it: a crisp clash of steel and a spray of sparks back at you (a little different
+                    // every time, so cut after cut parried doesn't sound the same)
                     b.state = B_GUARD;
                     b.stateT = 0;
                     guardFor = 0.32f;
                     addPosture(b, GUARD_POST);
-                    float cx = b.x - b.face * 34;
-                    ember(cx, 110, 0.6f, -b.face);
-                    impact(IMP_REN_GUARD, cx, 110, ATK_ANGLE[combo], p.face, 0.03f);
-                    ev.sound(S_BLOCK, 0.6f, 1.12f);
+                    float cx = b.x + b.face * 38;
+                    spark(cx, 110, 0.75f, b.face);
+                    impact(IMP_REN_GUARD, cx, 110, ATK_ANGLE[combo], p.face, 0.04f);
+                    ev.sound(S_PARRIED, 0.85f, 0.93f + rnd.nextFloat() * 0.16f);
+                    ev.haptic(H_TICK);
                 }
                 return;
             }

@@ -2019,13 +2019,16 @@ public final class Painter {
             switch (d.impKind[i]) {
                 case Duel.IMP_PARRY:
                 case Duel.IMP_PARRY_HEAVY:
-                case Duel.IMP_REN_PARRY: {
-                    // A deflect: a white-hot star, a flare across, and light
-                    boolean big = d.impKind[i] == Duel.IMP_PARRY_HEAVY, hers = d.impKind[i] == Duel.IMP_REN_PARRY;
-                    float life = big ? 0.24f : 0.18f;
+                case Duel.IMP_REN_PARRY:
+                case Duel.IMP_REN_GUARD: {
+                    // A deflect: a white-hot star, a flare across, and light (hers smaller, and her parry of a
+                    // single cut smaller still)
+                    boolean big = d.impKind[i] == Duel.IMP_PARRY_HEAVY, small = d.impKind[i] == Duel.IMP_REN_GUARD;
+                    boolean hers = d.impKind[i] == Duel.IMP_REN_PARRY || small;
+                    float life = big ? 0.24f : small ? 0.14f : 0.18f;
                     if (a > life) break;
                     float k = a / life, grow = Math.min(1, a / 0.04f), fade = 1 - k;
-                    float size = (big ? 1.5f : hers ? 0.75f : 1f) * sc;
+                    float size = (big ? 1.5f : small ? 0.55f : hers ? 0.85f : 1f) * sc;
                     g.glow(x, y, (60 + 40 * grow) * size, argb((int) (230 * fade), 255, 244, 214));
                     int rays = big ? 10 : 7;
                     for (int j = 0; j < rays; j++) {
@@ -2045,11 +2048,10 @@ public final class Painter {
                     g.fillCircle(x, y, (6 + 6 * (1 - grow)) * size * fade + 1);
                     break;
                 }
-                case Duel.IMP_GUARD:
-                case Duel.IMP_REN_GUARD: {
+                case Duel.IMP_GUARD: {
                     // A guard: no star, no white flash; a dull, heavy knock, the blow's weight pressing in, and the
                     // feet skidding back across the stones
-                    boolean mine = d.impKind[i] == Duel.IMP_GUARD;
+                    boolean mine = true;
                     float life = 0.3f;
                     if (a > life) break;
                     float k = a / life, fade = 1 - k;

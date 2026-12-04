@@ -51,6 +51,27 @@ public final class Synth {
                 o = mix(mix(knock, thump, 2.6f), clack, 1.4f);
                 break;
             }
+            case Duel.S_PARRIED: {
+                // Ren parrying your blade: a crisp, bright "ting" of steel on steel, a short ring, and the scrape of
+                // your edge glancing off hers
+                float[] ring = metal(r, 0.55, new double[]{2350, 2365, 3380, 4520, 5810, 7060},
+                    new double[]{1, 0.45, 0.8, 0.6, 0.4, 0.25}, new double[]{6.5, 7, 9, 12, 15, 19}, 1.0);
+                float[] scrape = new float[(int) (RATE * 0.09)];
+                double lp = 0, bp = 0;
+                for (int i = 0; i < scrape.length; i++) {
+                    double t = (double) i / RATE, f = 3400 - 1500 * t / 0.09, k = 1 - Math.exp(-TAU * f / RATE);
+                    double n = (r.nextFloat() - 0.5) * 2;
+                    lp += k * (n - lp);
+                    bp += k * (lp - bp);
+                    scrape[i] = (float) ((lp - bp) * Math.sin(Math.PI * t / 0.09) * 0.9);
+                }
+                float[] o2 = new float[ring.length];
+                int delay = (int) (RATE * 0.006);
+                for (int i = 0; i < scrape.length && i + delay < o2.length; i++) o2[i + delay] = scrape[i];
+                o = mix(ring, o2, 1f);
+                for (int i = 0; i < o.length; i++) o[i] = (float) Math.tanh(o[i] * 2.0);
+                break;
+            }
             case Duel.S_HIT: o = thud(r, 0.26, 260, 1500); break;
             case Duel.S_HURT: o = thud(r, 0.36, 230, 1100); break;
             case Duel.S_STEP: {
