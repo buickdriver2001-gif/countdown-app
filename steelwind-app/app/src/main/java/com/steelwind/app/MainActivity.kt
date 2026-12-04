@@ -563,8 +563,8 @@ class MainActivity : Activity(), GameView.Listener {
     }
 
     /**
-     * The practice room's list: every one of Ren's techniques, in three groups (blows to deflect, red warnings,
-     * and Stormfall), two to a row. Choosing one starts her on it at once.
+     * The practice room's list: every one of Ren's techniques, in three groups (Stormfall first, then the red
+     * warnings, then the blows to deflect), two to a row. Choosing one starts her on it at once.
      */
     private fun buildPractice(): View = panel(230, { show(returnTo ?: pausePanel) }) { col ->
         col.addView(heading("Practice"))
@@ -610,9 +610,9 @@ class MainActivity : Activity(), GameView.Listener {
                 i += 2
             }
         }
-        group("DEFLECT", "Tap GUARD as each blow lands", deflect)
-        group("RED WARNINGS", "Jump the sweeps, dodge into the thrusts, dodge away from the grabs", red)
         group("SPECIAL", "Hold GUARD until she lands", special)
+        group("RED WARNINGS", "Jump the sweeps, dodge into the thrusts, dodge away from the grabs", red)
+        group("DEFLECT", "Tap GUARD as each blow lands", deflect)
     }
 
     private fun buildResult(): View = panel(200, null) { col ->
