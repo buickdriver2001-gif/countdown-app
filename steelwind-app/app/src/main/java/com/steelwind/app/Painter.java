@@ -36,6 +36,7 @@ public final class Painter {
     private final float[] pShow = new float[Rig.N], pVel = new float[Rig.N], bShow = new float[Rig.N], bVel = new float[Rig.N];
     private int pKey = -1, bKey = -1;
     private float pBlend = 1, bBlend = 1, pBlendTime = 0.1f, pWalk, bWalk;
+    private float pFlourishAt = -10, pFlourishNext = 6, bFlourishAt = -10, bFlourishNext = 4;
     private boolean started, springsOn;
     private Duel lastDuel;
     private float lastDuelTime;
@@ -58,11 +59,17 @@ public final class Painter {
     private static void spring(float[] w, float[] z, int j, float omega, float zeta) { w[j] = omega; z[j] = zeta; }
 
     private float camX, camW, camX0, camW0, t;
+    /** How far the whole scene is moved down (pixels): a close shot in the opening frames the upper body. */
+    private float lift;
+    /** Ren's height in the air as the view follows it (eased), so it can pull back to keep her in sight. */
+    private float airY;
+    /** The opening scene's letterbox bars (0 gone, 1 in). */
+    private float barsK;
     private float sc, groundY, W, H, dp;
     /** A push of the view (pixels, real seconds) and a quick zoom when a blow lands. */
     private float kickX, kickV, punch;
     /** Falling: how far the slow push-in on the Wanderer has gone (0..1), and for how long (real seconds). */
-    private float deathK, deathT, promptA, focus;
+    private float deathK, deathT, promptA, focus, cine;
     private float stormK, lightT = 6, boltAge = -1, boltX, hurtPulse;
     private int boltSeed;
 
@@ -177,10 +184,11 @@ public final class Painter {
         br.size = 1.1f;
         br.swordLen = 124;
         pr.set(pShow, d.p.x, d.p.y, d.p.face);
-        br.set(bShow, d.b.x, d.b.y, d.b.face);
+        br.set(bShow, d.b.x, d.b.y, spinning(d) ? -d.b.face : d.b.face);
         cloth(d, d.hitStop > 0 ? dt * 0.08f : d.slowmo > 0 || d.p.state == Duel.P_FALLING ? dt * 0.4f : dt);
         trail(pr, ptTip, ptMid, ptAge, gdt);
         trail(br, btTip, btMid, btAge, gdt);
+        ghosts(d);
 
         // Shake (in pixels), and the push of the view
         float shake = effects ? d.shake * 7 * dp : 0;
@@ -191,25 +199,31 @@ public final class Painter {
         fighterShadow(g, br, ox, oy);
         fighterShadow(g, pr, ox, oy);
         if (d.phase == 2 && d.b.state != Duel.B_DEAD && !lowQuality) aura(g, d, ox, oy);
+        drawGhosts(g, d, bGhost, bGhostAt, 0x00FF6A70, true, ox, oy);
+        drawGhosts(g, d, pGhost, pGhostAt, 0x00A8DCFF, false, ox, oy);
         drawBoss(g, d, ox, oy);
         drawPlayer(g, d, ox, oy);
         // Blades and sword arms over both bodies, so the blows (and where they meet) are always in sight
         drawTrail(g, btTip, btMid, btAge, 0x00FFE0C0, ox, oy);
         arm(g, br, d.b.hurt > 0 ? 0xFF6A2A32 : B_BODY, 11.5f, 10, ox, oy, true);
+        stormBlade(g, d, ox, oy);
         drawTrail(g, ptTip, ptMid, ptAge, 0x00E8F4FF, ox, oy);
         arm(g, pr, d.p.hurt > 0 ? 0xFF4A1F28 : P_BODY, 11, 9.5f, ox, oy, false);
         brokenMark(g, d, ox, oy);
         effects(g, d, ox, oy);
         impacts(g, d, ox, oy);
+        bolts(g, d, ox, oy);
         petals(g, d, 0, false);
         foreground(g, d, ox);
         glint(g, d, ox, oy);
         danger(g, d, ox, oy);
+        if (impactFrame > 0 && effects) drawImpactFrame(g, ox, oy);
         if (d.flash > 0 && effects) {
             g.color(argb((int) (Math.min(1f, d.flash) * 110), 255, 250, 240));
             g.fillRect(0, 0, W, H);
         }
         vignette(g, d);
+        introOverlay(g, d);
         if (showHud) {
             hud(g, d, c);
             banners(g, d);
@@ -220,6 +234,9 @@ public final class Painter {
     // ------------------------------------------------------------------ camera and poses
 
     private void camera(Duel d, float dt) {
+        barsK += ((d.introT >= 0 && d.introT < Duel.INTRO_LEN - 0.55f ? 1 : 0) - barsK) * Math.min(1, dt * 5);
+        if (d.introT >= 0) { introCamera(d, dt); return; }
+        lift = 0;
         float dx = d.b.x - d.p.x;
         float want = Math.max(900, Math.min(1450, Math.abs(dx) + 600));
         float keep = want / 2 - 260;
@@ -228,6 +245,18 @@ public final class Painter {
         float k = Math.min(1, dt * 3f);
         camX0 += (mid - camX0) * k;
         camW0 += (want - camW0) * Math.min(1, dt * 1.5f);
+
+        // The big moments: the view closes in on the two of them (or on her as the storm rises)
+        boolean broken = d.b.state == Duel.B_BROKEN && d.b.stateT < 1.4f || d.p.state == Duel.P_FINISH;
+        boolean storm = d.b.state == Duel.B_PHASE && d.b.stateT < 2.6f;
+        float cineWant = broken || storm ? 1 : 0;
+        cine += (cineWant - cine) * Math.min(1, dt * (cineWant > cine ? 2.6f : 1.6f));
+        if (cine > 0.001f) {
+            float ce = cine * cine * (3 - 2 * cine);
+            float cfocus = storm ? d.b.x : (d.p.x + d.b.x) / 2;
+            camX0 += (cfocus - camX0) * Math.min(1, dt * 4) * ce;
+            camW0 += (Math.min(camW0, 820) - camW0) * Math.min(1, dt * 3) * ce;
+        }
 
         // Falling: a slow push-in on the Wanderer (the choice sits to his right); rising: back out again
         int ps = d.p.state;
@@ -256,6 +285,15 @@ public final class Painter {
         // A short screen: zoom so the fighters (and a little sky over them) still fit (not while closing in on a fall)
         float tallest = 250 * sc;
         if (tallest > groundY * 0.95f) sc += (groundY * 0.95f / 250 - sc) * (1 - e);
+        // Ren high in the air (Stormfall above all): the view tilts up and pulls back to keep her in it
+        airY += (Math.max(0, d.b.y) - airY) * Math.min(1, dt * 4);
+        if (airY > 40) {
+            float ak = Math.min(1, (airY - 40) / 200) * (1 - e);
+            lift = H * 0.1f * ak;
+            groundY += lift;
+            float need = airY + 290, room = groundY - H * 0.19f;
+            if (need * sc > room) sc += (room / need - sc) * ak;
+        }
         if (effects && punch > 0) sc *= 1 + punch;
         // The push and the zoom from a blow settle quickly (in real time, so they play through a hit-stop)
         kickV += (-kickX * 260 - kickV * 26) * Math.min(dt, 0.05f);
@@ -263,7 +301,39 @@ public final class Painter {
         punch *= (float) Math.exp(-dt * 9);
         if (punch < 0.0005f) punch = 0;
         hurtPulse = Math.max(0, hurtPulse - dt * 3);
+        impactFrame = Math.max(0, impactFrame - dt);
     }
+
+    /**
+     * The opening scene's shots: wide across the pass as the Wanderer walks up it; close on him as he stops and looks
+     * up; close on Ren as she turns and draws; then the two of them, the view slowly closing in.
+     */
+    private void introCamera(Duel d, float dt) {
+        float it = d.introT, cw, cx, focusY = -1;
+        if (it < Duel.SHOT_WANDERER) {
+            float u = ease(it / Duel.SHOT_WANDERER);
+            cw = 1650; cx = -1380 + 860 * u;
+        } else if (it < Duel.SHOT_REN) {
+            float u = (it - Duel.SHOT_WANDERER) / (Duel.SHOT_REN - Duel.SHOT_WANDERER);
+            cw = 640 - 100 * u; cx = d.p.x - 105 + 20 * u; focusY = 106;
+        } else if (it < Duel.SHOT_BOTH) {
+            float u = ease((it - Duel.SHOT_REN) / (Duel.SHOT_BOTH - Duel.SHOT_REN));
+            cw = 700 - 140 * u; cx = d.b.x + 100 - 20 * u; focusY = 140;
+        } else {
+            float u = ease(Math.min(1, (it - Duel.SHOT_BOTH) / (Duel.INTRO_LEN - Duel.SHOT_BOTH)));
+            cw = 1180 - 250 * u; cx = (d.p.x + d.b.x) / 2;
+        }
+        camX = cx; camW = cw;
+        sc = W / camW;
+        float g0 = baseGround();
+        lift = focusY >= 0 ? Math.max(0, H * 0.53f + focusY * sc - g0) : 0;
+        groundY = g0 + lift;
+        // (When the fight starts, the usual view carries on from the last shot)
+        camX0 = camX; camW0 = camW;
+        kickX = 0; kickV = 0;
+    }
+
+    private static float ease(float u) { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); }
 
     private float sx(float x) { return W / 2 + (x - camX) * sc; }
 
@@ -302,6 +372,7 @@ public final class Painter {
             case Duel.P_WIN: line = Anim.P_WINNING; lt = p.stateT; key = 17; break;
             case Duel.P_FALLING: line = Anim.P_FALLING; lt = p.stateT; key = 19; blend = 0.04f; break;
             case Duel.P_REVIVE: line = Anim.P_REVIVING; lt = p.stateT; key = 20; blend = 0.1f; break;
+            case Duel.P_INTRO: line = Anim.P_INTRO; lt = Math.max(0, d.introT); key = 21; blend = 0.2f; break;
             default: fixed = Anim.STANCE; key = 0; blend = 0.14f;
         }
         if (line != null) Anim.eval(line, lt, pWant);
@@ -313,6 +384,7 @@ public final class Painter {
         System.arraycopy(pPose, 0, tmp, 0, Rig.N);
         // Alive between moves: breathing, the weight of each step, a blade that shakes as posture runs out
         float breath = (float) Math.sin(t * 2.6f), breath2 = (float) Math.sin(t * 2.6f + 0.7f);
+        if (key == 21) pWalk = walk(tmp, p.walk, p.face, pWalk, gdt);
         if (key == 0 || key == 1) {
             float k = key == 0 ? 1 : 0.6f;
             tmp[Rig.HIP_Y] += breath * 1.1f * k;
@@ -321,6 +393,18 @@ public final class Painter {
             tmp[Rig.SWORD] += breath2 * 2.2f * k;
             tmp[Rig.HAND_Y] += breath * 0.8f * k;
             pWalk = walk(tmp, p.walk, p.face, pWalk, gdt);
+            if (key == 0 && Math.abs(p.walk) < 8) {
+                float u = (t - pFlourishAt) / 0.9f;
+                if (u > 1 && t > pFlourishNext) { pFlourishAt = t; pFlourishNext = t + 5 + rnd.nextFloat() * 4; }
+                if (u >= 0 && u <= 1) {
+                    float bump = (float) Math.sin(Math.PI * u);
+                    tmp[Rig.SWORD] += 42 * bump * (u < 0.5f ? 1 : 0.6f);
+                    tmp[Rig.HAND_Y] += 6 * bump;
+                    tmp[Rig.HAND_X] -= 4 * bump;
+                    tmp[Rig.TORSO] += 3 * bump;
+                    tmp[Rig.HEAD] -= 4 * bump;
+                }
+            } else pFlourishNext = Math.max(pFlourishNext, t + 3);
             float strain = p.posture / p.postureMax;
             if (key == 1 && strain > 0.55f) {
                 float s = (strain - 0.55f) / 0.45f;
@@ -343,7 +427,10 @@ public final class Painter {
         fixed = -1;
         lt = b.stateT;
         switch (b.state) {
-            case Duel.B_INTRO: line = Anim.R_INTRO; key = 100; break;
+            case Duel.B_INTRO:
+                if (d.introT >= 0) { line = Anim.R_INTRO_SCENE; lt = d.introT; } else line = Anim.R_INTRO;
+                key = 100;
+                break;
             case Duel.B_ATTACK: line = d.move >= 0 ? Anim.MOVE[d.move] : null; lt = d.moveT; key = 200 + d.moveSerial % 1000; if (line == null) fixed = Anim.R_STANCE; break;
             case Duel.B_GUARD: fixed = Anim.R_GUARD; key = 101; break;
             case Duel.B_FLINCH: line = Anim.R_FLINCHING; key = 102; break;
@@ -366,7 +453,19 @@ public final class Painter {
             tmp[Rig.TORSO] += br2 * 1.1f * k;
             tmp[Rig.HEAD] -= br2 * 0.9f * k;
             tmp[Rig.SWORD] += br2 * 1.6f * k;
-            if (key == 108) bWalk = walk(tmp, b.walk, b.face, bWalk, gdt);
+            if (key == 108) bWalk = walk(tmp, b.walk, b.face, bWalk, gdt, true);
+            if (key == 108 && Math.abs(b.walk) < 8) {
+                float u = (t - bFlourishAt) / 0.75f;
+                if (u > 1 && t > bFlourishNext) { bFlourishAt = t; bFlourishNext = t + 6 + rnd.nextFloat() * 4; }
+                if (u >= 0 && u <= 1) {
+                    // One full turn of the long blade in her hand, and back into her stance
+                    float e = u * u * (3 - 2 * u);
+                    tmp[Rig.SWORD] += 360 * e;
+                    tmp[Rig.TWO] = Math.min(tmp[Rig.TWO], 1 - (float) Math.sin(Math.PI * u));
+                    tmp[Rig.HAND_X] += 6 * (float) Math.sin(Math.PI * u);
+                    tmp[Rig.TORSO] -= 3 * (float) Math.sin(Math.PI * u);
+                }
+            } else if (key != 108) bFlourishNext = Math.max(bFlourishNext, t + 3);
         } else if (key == 104) {
             float h = (float) Math.sin(t * 4.6f);
             tmp[Rig.TORSO] += h * 3f;
@@ -424,6 +523,7 @@ public final class Painter {
                 case Duel.IMP_PARRY_HEAVY: {
                     boolean big = d.impKind[i] == Duel.IMP_PARRY_HEAVY;
                     pVel[Rig.SWORD] += big ? 720 : 520;
+                    if (big) startImpactFrame(d, i, 0.055f);
                     pVel[Rig.TORSO] += big ? 110 : 70;
                     pVel[Rig.HEAD] += 140;
                     pVel[Rig.HIP_X] -= 40;
@@ -473,6 +573,32 @@ public final class Painter {
                     bVel[Rig.TORSO] += 300;
                     bVel[Rig.HEAD] += 420;
                     punch += 0.06f;
+                    startImpactFrame(d, i, 0.1f);
+                    break;
+                case Duel.IMP_BREAK:
+                    bVel[Rig.TORSO] -= 260;
+                    bVel[Rig.HEAD] -= 300;
+                    bVel[Rig.HIP_Y] -= 200;
+                    punch += 0.05f;
+                    startImpactFrame(d, i, 0.085f);
+                    break;
+                case Duel.IMP_PHASE:
+                    punch += 0.04f;
+                    startImpactFrame(d, i, 0.07f);
+                    break;
+                case Duel.IMP_STORM_HELD:
+                    pVel[Rig.TORSO] += 220;
+                    pVel[Rig.HIP_Y] -= 260;
+                    pVel[Rig.SWORD] += 300;
+                    punch += 0.05f;
+                    startImpactFrame(d, i, 0.09f);
+                    break;
+                case Duel.IMP_STORM_HIT:
+                    pVel[Rig.TORSO] += 300;
+                    pVel[Rig.HEAD] += 420;
+                    punch += 0.06f;
+                    hurtPulse = 1;
+                    startImpactFrame(d, i, 0.11f);
                     break;
                 case Duel.IMP_STAMP:
                     bVel[Rig.TORSO] += 200;
@@ -484,8 +610,16 @@ public final class Painter {
         seenImp = d.impSerial;
     }
 
+    private void startImpactFrame(Duel d, int i, float time) {
+        impactFrame = Math.max(impactFrame, time);
+        impactX = d.impX[i]; impactY = d.impY[i]; impactDir = d.impDir[i];
+        impactAng = d.impKind[i] == Duel.IMP_BREAK || d.impKind[i] == Duel.IMP_PHASE ? 12 : d.impAng[i];
+    }
+
     /** Walking: the feet take turns stepping, the body leans into it (backward steps run the other way). */
-    private float walk(float[] pose, float speed, float face, float phase, float dt) {
+    private float walk(float[] pose, float speed, float face, float phase, float dt) { return walk(pose, speed, face, phase, dt, false); }
+
+    private float walk(float[] pose, float speed, float face, float phase, float dt, boolean canRun) {
         float s = Math.abs(speed);
         if (s < 8) return phase;
         float dir = Math.signum(speed) * face;
@@ -501,6 +635,20 @@ public final class Painter {
         pose[Rig.TORSO] -= dir * 5 * amp;
         pose[Rig.SWORD] += a * 2.5f * amp;
         pose[Rig.FREE_X] += a * 6 * amp;
+        // Running (Ren closing in from far off): longer strides, the body low and leaning hard, the blade trailed back
+        float run = canRun ? Math.max(0, Math.min(1, (s - 200) / 90)) : 0;
+        if (run > 0 && dir > 0) {
+            pose[Rig.FF_X] += a * 12 * run;
+            pose[Rig.FB_X] -= a * 12 * run;
+            pose[Rig.FF_Y] += Math.max(0, b) * 8 * run;
+            pose[Rig.FB_Y] += Math.max(0, -b) * 8 * run;
+            pose[Rig.HIP_Y] -= (6 + Math.abs(a) * 4) * run;
+            pose[Rig.TORSO] -= 14 * run;
+            pose[Rig.HEAD] += 8 * run;
+            pose[Rig.SWORD] = pose[Rig.SWORD] + (-150 - pose[Rig.SWORD]) * run * 0.8f;
+            pose[Rig.HAND_X] -= 10 * run;
+            pose[Rig.TWO] *= 1 - run;
+        }
         return phase;
     }
 
@@ -563,41 +711,151 @@ public final class Painter {
         age[0] = 0;
     }
 
+    /**
+     * The arc a cut leaves: a crescent along the path of the blade's tip, widest where the blade is now and tapering
+     * to nothing behind, with a white-hot cutting edge. Only fast swings leave one.
+     */
     private void drawTrail(Gfx g, float[] tip, float[] mid, float[] age, int rgb, float ox, float oy) {
-        final float life = 0.1f;
+        final float life = 0.11f;
+        // The run of fast-moving samples, newest first
+        int s0 = -1, s1 = -1;
         for (int i = 0; i < TR - 1; i++) {
             if (age[i + 1] > life) break;
             float dx = tip[i * 2] - tip[i * 2 + 2], dy = tip[i * 2 + 1] - tip[i * 2 + 3];
             float speed = (float) Math.sqrt(dx * dx + dy * dy) / Math.max(1e-3f, age[i + 1] - age[i]);
-            if (speed < 2100) continue; // (only a cut leaves a trail, not a blade being raised)
-            float k = 1 - age[i + 1] / life;
-            float s = Math.min(1, (speed - 2100) / 1600);
-            // Two bands: bright along the path of the tip, fainter toward the hilt
-            float u = 0.45f;
-            float ax = tip[i * 2] + (mid[i * 2] - tip[i * 2]) * u, ay = tip[i * 2 + 1] + (mid[i * 2 + 1] - tip[i * 2 + 1]) * u;
-            float bx = tip[i * 2 + 2] + (mid[i * 2 + 2] - tip[i * 2 + 2]) * u, by = tip[i * 2 + 3] + (mid[i * 2 + 3] - tip[i * 2 + 3]) * u;
-            poly[0] = sx(tip[i * 2]) + ox; poly[1] = sy(tip[i * 2 + 1]) + oy;
-            poly[2] = sx(tip[i * 2 + 2]) + ox; poly[3] = sy(tip[i * 2 + 3]) + oy;
-            poly[4] = sx(bx) + ox; poly[5] = sy(by) + oy;
-            poly[6] = sx(ax) + ox; poly[7] = sy(ay) + oy;
-            g.color(((int) (90 * k * s) << 24) | rgb);
-            g.poly(poly, 4);
-            poly[8] = sx(mid[i * 2 + 2]) + ox; poly[9] = sy(mid[i * 2 + 3]) + oy;
-            poly[10] = sx(mid[i * 2]) + ox; poly[11] = sy(mid[i * 2 + 1]) + oy;
-            tmpLine[0] = poly[6]; tmpLine[1] = poly[7]; tmpLine[2] = poly[4]; tmpLine[3] = poly[5];
-            tmpLine[4] = poly[8]; tmpLine[5] = poly[9]; tmpLine[6] = poly[10]; tmpLine[7] = poly[11];
-            g.color(((int) (30 * k * s) << 24) | rgb);
-            g.poly(tmpLine, 4);
-            // The bright edge where the tip passed
-            g.color(argb((int) (200 * k * s), 255, 255, 255));
-            g.line(poly[0], poly[1], poly[2], poly[3], 1.6f * dp * k + 0.4f);
+            boolean fast = speed > 2100;
+            if (fast && s0 < 0) s0 = i;
+            if (fast) s1 = i + 1;
+            else if (s0 >= 0) break;
         }
+        if (s0 < 0 || s1 - s0 < 2) return;
+        int n = s1 - s0 + 1;
+        float fadeNew = 1 - age[s0] / life;
+        // The crescent: out along the tips, back along a line that closes in on them toward the tail
+        for (int band = 0; band < 2; band++) {
+            float widest = band == 0 ? 0.62f : 0.2f;
+            int k = 0;
+            for (int j = 0; j < n; j++) {
+                int i = s0 + j;
+                poly[k++] = sx(tip[i * 2]) + ox; poly[k++] = sy(tip[i * 2 + 1]) + oy;
+            }
+            for (int j = n - 1; j >= 0; j--) {
+                int i = s0 + j;
+                float u = j / (float) (n - 1), w = widest * (float) Math.pow(1 - u, 0.9f) + 0.015f;
+                float ix = tip[i * 2] + (mid[i * 2] - tip[i * 2]) * w / 0.6f, iy = tip[i * 2 + 1] + (mid[i * 2 + 1] - tip[i * 2 + 1]) * w / 0.6f;
+                poly[k++] = sx(ix) + ox; poly[k++] = sy(iy) + oy;
+            }
+            if (band == 0) g.color(((int) (115 * fadeNew) << 24) | rgb);
+            else g.color(argb((int) (185 * fadeNew), 255, 255, 255));
+            g.poly(poly, n * 2);
+        }
+        // The cutting edge: a white line along the tips, thick at the blade, thinning behind
+        for (int j = 0; j < n - 1; j++) {
+            int i = s0 + j;
+            float u = j / (float) (n - 1);
+            g.color(argb((int) (255 * fadeNew * (1 - u * 0.7f)), 255, 255, 255));
+            g.line(sx(tip[i * 2]) + ox, sy(tip[i * 2 + 1]) + oy, sx(tip[i * 2 + 2]) + ox, sy(tip[i * 2 + 3]) + oy, (2.6f * (1 - u) + 0.4f) * dp);
+        }
+    }
+
+    // ------------------------------------------------------------------ afterimages and impact frames
+
+    private static final int GH = 4;
+    private final Rig[] pGhost = new Rig[GH], bGhost = new Rig[GH];
+    private final float[] pGhostAt = new float[GH], bGhostAt = new float[GH];
+    private int pGhostNext, bGhostNext;
+    private float pGhostClock = -10, bGhostClock = -10;
+    /** The impact frame: for a moment after the biggest blows the picture turns to stark silhouettes. */
+    private float impactFrame, impactX, impactY, impactAng, impactDir;
+
+    /** Whether the Wanderer leaves afterimages now (fast, committed moves). */
+    private static boolean pGhosting(Duel d) {
+        Duel.Fighter p = d.p;
+        switch (p.state) {
+            case Duel.P_DODGE: case Duel.P_AIRATK: return true;
+            case Duel.P_ATTACK: return d.combo == 2 && p.stateT > 0.26f && p.stateT < 0.46f;
+            case Duel.P_FINISH: return p.stateT > 0.48f && p.stateT < 0.72f;
+            case Duel.P_COUNTER: return p.stateT < 0.22f;
+            default: return false;
+        }
+    }
+
+    /** Whether Ren leaves afterimages now (her dashes, leaps, lunges and grabs: each move says when). */
+    private static boolean bGhosting(Duel d) {
+        if (d.b.state != Duel.B_ATTACK || d.move < 0) return false;
+        Duel.Move m = Duel.MOVE[d.move];
+        return m.blurFrom >= 0 && d.moveT > m.blurFrom && d.moveT < m.blurTo;
+    }
+
+    /** Whether she's turned round mid-spin (her back to you for a moment). */
+    private static boolean spinning(Duel d) {
+        if (d.b.state != Duel.B_ATTACK || d.move < 0) return false;
+        Duel.Move m = Duel.MOVE[d.move];
+        return m.spinFrom >= 0 && d.moveT > m.spinFrom && d.moveT < m.spinTo;
+    }
+
+    private void ghosts(Duel d) {
+        float now = d.time;
+        if (pGhosting(d) && now - pGhostClock > 0.03f) {
+            if (pGhost[pGhostNext] == null) pGhost[pGhostNext] = new Rig();
+            pGhost[pGhostNext].copyFrom(pr); pGhostAt[pGhostNext] = now; pGhostNext = (pGhostNext + 1) % GH; pGhostClock = now;
+        }
+        if (bGhosting(d) && now - bGhostClock > 0.03f) {
+            if (bGhost[bGhostNext] == null) bGhost[bGhostNext] = new Rig();
+            bGhost[bGhostNext].copyFrom(br); bGhostAt[bGhostNext] = now; bGhostNext = (bGhostNext + 1) % GH; bGhostClock = now;
+        }
+    }
+
+    private void drawGhosts(Gfx g, Duel d, Rig[] gh, float[] at, int rgb, boolean boss, float ox, float oy) {
+        for (int i = 0; i < GH; i++) {
+            if (gh[i] == null) continue;
+            float age = d.time - at[i];
+            if (age < 0 || age > 0.16f) continue;
+            int a = (int) (95 * (1 - age / 0.16f));
+            silhouette(g, gh[i], (a << 24) | rgb, boss, ox, oy);
+        }
+    }
+
+    /** A whole fighter in one flat colour (an afterimage, or the stark white of an impact frame). */
+    private void silhouette(Gfx g, Rig r, int col, boolean boss, float ox, float oy) {
+        limb(g, r.shoulderX, r.shoulderY, r.elbow2X, r.elbow2Y, r.hand2X, r.hand2Y, 10, 8.5f, col, ox, oy);
+        leg(g, r.hipX, r.hipY, r.kneeBX, r.kneeBY, r.footBX, r.footBY, r.face, col, ox, oy);
+        leg(g, r.hipX, r.hipY, r.kneeFX, r.kneeFY, r.footFX, r.footFY, r.face, col, ox, oy);
+        tunic(g, r, col, ox, oy, boss);
+        torso(g, r, col, ox, oy);
+        head(g, r, col, ox, oy);
+        if (!boss) hat(g, r, col, ox, oy);
+        limb(g, r.shoulderX, r.shoulderY, r.elbowX, r.elbowY, r.handX, r.handY, 11, 9.5f, col, ox, oy);
+        g.color(col);
+        g.line(sx(r.handX) + ox, sy(r.handY) + oy, sx(r.tipX) + ox, sy(r.tipY) + oy, 3.4f * sc);
+    }
+
+    /** The impact frame itself: near-black, the two of them in white, and the blow's red stroke across. */
+    private void drawImpactFrame(Gfx g, float ox, float oy) {
+        g.color(0xF2080609);
+        g.fillRect(0, 0, W, H);
+        silhouette(g, br, 0xFFF6F0EA, true, ox, oy);
+        silhouette(g, pr, 0xFFFFFFFF, false, ox, oy);
+        double ang = Math.toRadians(impactAng);
+        float ux = (float) Math.cos(ang) * impactDir, uy = -(float) Math.sin(ang);
+        float x = sx(impactX) + ox, y = sy(impactY) + oy, len = W * 0.45f;
+        poly[0] = x - ux * len; poly[1] = y - uy * len;
+        poly[2] = x - uy * 7 * dp; poly[3] = y + ux * 7 * dp;
+        poly[4] = x + ux * len; poly[5] = y + uy * len;
+        poly[6] = x + uy * 7 * dp; poly[7] = y - ux * 7 * dp;
+        g.color(0xFFE0202E);
+        g.poly(poly, 4);
     }
 
     // ------------------------------------------------------------------ the scene
 
     /** The horizon (fixed on the screen, so the sky and mountains can be built once). */
     private float horizon() { return groundY - H * 0.045f; }
+
+    /** The ground line and horizon as the kept pictures of the far scenery were drawn (before any shift). */
+    private float baseGround() { return H * 0.8f; }
+
+    private float baseHz() { return baseGround() - H * 0.045f; }
 
     /** How far the far scenery slides as the view moves (a fixed measure, so a close view doesn't swing it). */
     private float bgShift(float par) { return -camX * (W / 1000f) * par; }
@@ -607,14 +865,23 @@ public final class Painter {
         float hz = horizon();
         // The sky (with the sun, clouds and the first stars)
         float skyX = -0.05f * W;
-        if (skyLayer >= 0) g.drawLayer(skyLayer, skyX, 0, 1 / SKY_S, 255);
-        else skyContent(g, 1, skyX + 0.05f * W, 0);
+        if (lift > 0) {
+            g.color(SKY_TOP);
+            g.fillRect(0, 0, W, lift + 1);
+        }
+        if (skyLayer >= 0) g.drawLayer(skyLayer, skyX, lift, 1 / SKY_S, 255);
+        else skyContent(g, 1, skyX + 0.05f * W, lift);
         // Phase two: the sky darkens and lightning walks the far peaks
         float stormWant = d.phase == 2 && d.b.state != Duel.B_DEAD ? 1 : 0;
         stormK += (stormWant - stormK) * Math.min(1, dt * 0.8f);
         if (stormK > 0.01f) {
             g.color(argb((int) (95 * stormK), 22, 18, 46));
             g.fillRect(0, 0, W, hz + 2);
+        }
+        float sk = stormCharge(d);
+        if (sk > 0) {
+            g.color(argb((int) (120 * sk), 14, 16, 40));
+            g.fillRect(0, 0, W, H);
         }
         if (!lowQuality) birds(g, ox);
         float span = 1.5f * W;
@@ -623,8 +890,8 @@ public final class Painter {
             float left = -0.25f * W + bgShift(PAR[l]) + ox * PAR[l];
             float start = left - (float) Math.ceil(left / span) * span;
             for (float x = start; x < W; x += span) {
-                if (mLayer[l] >= 0) g.drawLayer(mLayer[l], x, mLayerTop[l], 1 / mLayerS[l], 255);
-                else mountainContent(g, l, 1, x, 0);
+                if (mLayer[l] >= 0) g.drawLayer(mLayer[l], x, mLayerTop[l] + lift, 1 / mLayerS[l], 255);
+                else mountainContent(g, l, 1, x, lift);
             }
             if (l == 0) lightning(g, d, dt);
             if (l == 1 && !lowQuality) rays(g);
@@ -831,17 +1098,17 @@ public final class Painter {
         g.forgetLayers();
         layersFor = g; layersW = W; layersH = H; layersDp = dp;
         // The sky
-        float sw = 1.1f * W, sh = groundY + 6 * dp;
+        float sw = 1.1f * W, sh = baseGround() + 6 * dp;
         skyLayer = g.beginLayer((int) Math.ceil(sw * SKY_S), (int) Math.ceil(sh * SKY_S));
         if (skyLayer >= 0) {
             skyContent(g, SKY_S, 0.05f * W, 0);
             g.endLayer();
         }
         // The mountains, far to near
-        float hz = horizon();
+        float hz = baseHz();
         for (int l = 0; l < 3; l++) {
             float top = hz - 1.25f * H * HEIGHT[l] - 0.04f * H;
-            float lw = 1.5f * W, lh = groundY + 6 * dp - top;
+            float lw = 1.5f * W, lh = baseGround() + 6 * dp - top;
             float s = Math.min(M_S[l], 4000 / lw);
             mLayerS[l] = s;
             mLayerTop[l] = top;
@@ -857,7 +1124,7 @@ public final class Painter {
     private float lx(float x, float s, float mx) { return (x + mx) * s; }
 
     private void skyContent(Gfx g, float s, float mx, float my) {
-        float hz = horizon();
+        float hz = baseHz();
         float x0 = lx(-0.05f * W, s, mx), x1 = lx(1.05f * W, s, mx);
         float y = my * s;
         g.vGradient(x0, y, x1, (hz * 0.24f + my) * s, SKY_TOP, SKY_HIGH);
@@ -865,7 +1132,7 @@ public final class Painter {
         g.vGradient(x0, (hz * 0.52f + my) * s - 1, x1, (hz * 0.8f + my) * s, SKY_MID, SKY_ROSE);
         g.vGradient(x0, (hz * 0.8f + my) * s - 1, x1, (hz + my) * s + 1, SKY_ROSE, SKY_LOW);
         g.color(SKY_LOW);
-        g.fillRect(x0, (hz + my) * s, x1, (groundY + 6 * dp + my) * s);
+        g.fillRect(x0, (hz + my) * s, x1, (baseGround() + 6 * dp + my) * s);
         Random r = new Random(21);
         // The first stars, high up
         for (int i = 0; i < 70; i++) {
@@ -919,7 +1186,7 @@ public final class Painter {
     }
 
     private void mountainContent(Gfx g, int l, float s, float mx, float my) {
-        float hz = horizon();
+        float hz = baseHz();
         float span = 1.5f * W, x0 = -0.25f * W;
         float[] ry = new float[RIDGE];
         for (int i = 0; i < RIDGE; i++) ry[i] = hz - ridge[l][i] * H * HEIGHT[l] + l * 6 * dp;
@@ -927,8 +1194,8 @@ public final class Painter {
         // (Coordinates here are relative to the layer's left edge, so the picture is placed by the caller)
         int n = 0;
         for (int i = 0; i < RIDGE; i++) { poly[n++] = (i * step + mx) * s; poly[n++] = (ry[i] + my) * s; }
-        poly[n++] = (span + mx) * s; poly[n++] = (groundY + 6 * dp + my) * s;
-        poly[n++] = mx * s; poly[n++] = (groundY + 6 * dp + my) * s;
+        poly[n++] = (span + mx) * s; poly[n++] = (baseGround() + 6 * dp + my) * s;
+        poly[n++] = mx * s; poly[n++] = (baseGround() + 6 * dp + my) * s;
         g.color(HILLS[l]);
         g.poly(poly, n / 2);
         // Faces turned to the sun catch its light
@@ -990,7 +1257,7 @@ public final class Painter {
             pagoda(g, best * step, ry[best] + H * 0.004f, H * 0.075f, s, mx, my);
         }
         // Mist settling at the foot of the range
-        g.vGradient(mx * s, (hz - H * (0.1f - l * 0.02f) + my) * s, (span + mx) * s, (groundY + 6 * dp + my) * s, MIST[l] & 0x00FFFFFF, MIST[l]);
+        g.vGradient(mx * s, (hz - H * (0.1f - l * 0.02f) + my) * s, (span + mx) * s, (baseGround() + 6 * dp + my) * s, MIST[l] & 0x00FFFFFF, MIST[l]);
     }
 
     private void pagoda(Gfx g, float x, float base, float h, float s, float mx, float my) {
@@ -1022,7 +1289,7 @@ public final class Painter {
     /** Light falling from the low sun through the haze. */
     private void rays(Gfx g) {
         float hz = horizon();
-        float sx0 = W * 0.66f, sy0 = hz * 0.62f;
+        float sx0 = W * 0.66f, sy0 = (hz - lift) * 0.62f + lift;
         for (int i = 0; i < 6; i++) {
             float a = (float) Math.toRadians(100 + i * 13 + 4 * Math.sin(t * 0.13f + i));
             float spread = (float) Math.toRadians(3.2f + (i % 3));
@@ -1470,6 +1737,63 @@ public final class Painter {
             g.hGradient(0, 0, v, H, argb((int) (150 * e), 0, 0, 0), 0x00000000);
             g.hGradient(W - v, 0, W, H, 0x00000000, argb((int) (170 * e), 0, 0, 0));
         }
+    }
+
+    private static final float[] CUTS = {Duel.SHOT_WANDERER, Duel.SHOT_REN, Duel.SHOT_BOTH};
+
+    private void introOverlay(Gfx g, Duel d) {
+        float it = d.introT;
+        if (it >= 0) {
+            // A moment of black at each cut
+            float dip = it < 0.35f ? 1 - it / 0.35f : 0;
+            for (float cut : CUTS) dip = Math.max(dip, 1 - Math.abs(it - cut) / 0.12f);
+            if (dip > 0) {
+                g.color(argb((int) (255 * dip), 0, 0, 0));
+                g.fillRect(0, 0, W, H);
+            }
+            // The Wanderer's name, low on the left, as he looks up
+            float a1 = window(it, 3.15f, 4.35f, 0.35f);
+            if (a1 > 0) {
+                float x = W * 0.08f, y = H * 0.66f, slide = (1 - a1) * -18 * dp;
+                g.hGradient(0, y - 46 * dp, W * 0.5f, y + 32 * dp, argb((int) (120 * a1), 0, 0, 0), 0);
+                g.color(argb((int) (235 * a1), 200, 30, 44));
+                g.fillRect(x + slide, y - 30 * dp, x + slide + 3 * dp, y + 22 * dp);
+                g.color(argb((int) (250 * a1), 242, 232, 222));
+                g.text("THE WANDERER", x + 14 * dp + slide, y, 26 * dp, -1, true, 0.24f);
+                g.color(argb((int) (215 * a1), 210, 198, 188));
+                g.text("Sworn to cross the pass", x + 16 * dp + slide, y + 18 * dp, 12.5f * dp, -1, true, 0.12f);
+            }
+            // Ren's, on the right, once her blade is drawn
+            float a2 = window(it, 6.05f, 7.0f, 0.3f);
+            if (a2 > 0) {
+                float x = W * 0.93f, y = H * 0.6f, slide = (1 - a2) * 18 * dp;
+                g.hGradient(W * 0.52f, y - 58 * dp, W, y + 42 * dp, 0, argb((int) (130 * a2), 0, 0, 0));
+                g.color(argb((int) (250 * a2), 242, 232, 222));
+                g.text("REN", x + slide, y, 52 * dp, 1, true, 0.35f);
+                g.color(argb((int) (225 * a2), 214, 200, 190));
+                g.text("WARDEN OF THE PASS", x + slide, y + 22 * dp, 13 * dp, 1, true, 0.35f);
+                float w = 150 * dp * Math.min(1, (it - 6.05f) / 0.3f);
+                g.color(argb((int) (235 * a2), 200, 30, 44));
+                g.fillRect(x + slide - w, y + 30 * dp, x + slide, y + 33 * dp);
+            }
+        }
+        // The letterbox bars (they slide away as the fight begins)
+        if (barsK > 0.005f) {
+            float bh = H * 0.085f * barsK;
+            g.color(0xFF000000);
+            g.fillRect(0, 0, W, bh);
+            g.fillRect(0, H - bh, W, H);
+            if (it > 0.6f) {
+                g.color(argb((int) (150 * barsK), 230, 220, 210));
+                g.text("TAP TO SKIP", W - 70 * dp, H - bh / 2 + 4 * dp, 10 * dp, 0, false, 0.25f);
+            }
+        }
+    }
+
+    /** 0..1: fully shown from [a] to [b], fading in and out over [f] seconds. */
+    private static float window(float t, float a, float b, float f) {
+        if (t < a || t > b) return 0;
+        return Math.min(1, Math.min((t - a) / f, (b - t) / f));
     }
 
     // ------------------------------------------------------------------ the fighters
@@ -1948,6 +2272,81 @@ public final class Painter {
         }
     }
 
+    /** How far Stormfall's charge has gathered (0 none, 1 about to fall), or -1 when she isn't doing it. */
+    private static float stormCharge(Duel d) {
+        if (d.b.state != Duel.B_ATTACK || d.move != Duel.M_STORM) return -1;
+        Duel.Move m = Duel.MOVE[Duel.M_STORM];
+        if (d.moveT < m.riseTo) return 0;
+        return Math.min(1, (d.moveT - m.riseTo) / (m.diveAt - m.riseTo));
+    }
+
+    /** Lightning gathering on her blade as she hangs in the air: glow, and arcs crawling along it. */
+    private void stormBlade(Gfx g, Duel d, float ox, float oy) {
+        float k = stormCharge(d);
+        if (k < 0) return;
+        float hx = sx(br.handX) + ox, hy = sy(br.handY) + oy, tx = sx(br.tipX) + ox, ty = sy(br.tipY) + oy;
+        float pulse = 0.75f + 0.25f * (float) Math.sin(t * 30);
+        g.glow((hx + tx) / 2, (hy + ty) / 2, (60 + 120 * k) * sc * pulse, argb((int) (90 + 120 * k), 160, 210, 255));
+        g.glow(tx, ty, (30 + 60 * k) * sc, argb((int) (160 + 80 * k), 230, 245, 255));
+        // The blade itself, white-hot
+        g.color(argb((int) (120 + 135 * k), 235, 248, 255));
+        g.line(hx, hy, tx, ty, (2.5f + 2.5f * k) * dp);
+        // Arcs: jagged lines from the hilt to the tip, new every few frames
+        Random r = new Random((long) (t * 22) * 31 + 7);
+        int arcs = 2 + (int) (k * 3);
+        for (int a = 0; a < arcs; a++) {
+            int n = 0;
+            for (int i = 0; i <= 7; i++) {
+                float u = i / 7f, jx = (r.nextFloat() - 0.5f) * (10 + 18 * k) * sc, jy = (r.nextFloat() - 0.5f) * (10 + 18 * k) * sc;
+                if (i == 0 || i == 7) { jx = 0; jy = 0; }
+                tmpLine[n++] = hx + (tx - hx) * u + jx;
+                tmpLine[n++] = hy + (ty - hy) * u + jy;
+            }
+            g.color(argb((int) (200 + 55 * k), 200, 230, 255));
+            g.polyline(tmpLine, 8, 1.6f * dp);
+        }
+        // And now and then a crack of it to the sky
+        if (k > 0.4f && r.nextFloat() < 0.35f + 0.4f * k) {
+            int n = 0;
+            float x = tx, y = ty;
+            tmpLine[n++] = x; tmpLine[n++] = y;
+            for (int i = 0; i < 6; i++) {
+                x += (r.nextFloat() - 0.5f) * 40 * sc; y -= (H * 0.12f);
+                tmpLine[n++] = x; tmpLine[n++] = y;
+            }
+            g.color(argb((int) (230 * k), 225, 240, 255));
+            g.polyline(tmpLine, 7, 1.8f * dp);
+        }
+    }
+
+    /** Where Stormfall lands: a bolt of lightning from the sky to the spot. */
+    private void bolts(Gfx g, Duel d, float ox, float oy) {
+        for (int i = 0; i < Duel.IMP_CAP; i++) {
+            if (d.impT[i] < 0 || d.impT[i] > 0.3f) continue;
+            int kind = d.impKind[i];
+            if (kind != Duel.IMP_STORM_HELD && kind != Duel.IMP_STORM_HIT) continue;
+            float a = 1 - d.impT[i] / 0.3f;
+            float x = sx(d.impX[i]) + ox, y = sy(0) + oy;
+            Random r = new Random(d.impId[i] * 97L);
+            int n = 0;
+            float bx = x + (r.nextFloat() - 0.5f) * 60 * sc;
+            for (int k = 0; k <= 9; k++) {
+                float u = k / 9f;
+                tmpLine[n++] = bx + (x - bx) * u + (k == 9 ? 0 : (r.nextFloat() - 0.5f) * 50 * sc);
+                tmpLine[n++] = u * y;
+            }
+            g.glow(x, y, 160 * sc, argb((int) (180 * a), 170, 210, 255));
+            g.color(argb((int) (120 * a), 140, 190, 255));
+            g.polyline(tmpLine, 10, 9 * dp * a + 1);
+            g.color(argb((int) (255 * a), 240, 248, 255));
+            g.polyline(tmpLine, 10, 3 * dp * a + 1);
+            if (kind == Duel.IMP_STORM_HIT) {
+                g.color(argb((int) (140 * a), 200, 20, 30));
+                g.fillRect(0, 0, W, H);
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ effects
 
     private void effects(Gfx g, Duel d, float ox, float oy) {
@@ -1965,10 +2364,16 @@ public final class Painter {
                     g.color(argb((int) (190 * k), 220, 120, 50));
                     g.fillCircle(x, y, (1.1f + 1.3f * k) * dp);
                     break;
-                case Duel.FX_INK:
-                    g.color(argb((int) (220 * k), 106, 14, 26));
-                    g.fillCircle(x, y, (2.5f + 4 * (1 - k)) * sc);
+                case Duel.FX_INK: {
+                    float vx = d.fxVX[i], vy = d.fxVY[i], v = (float) Math.sqrt(vx * vx + vy * vy);
+                    g.color(argb((int) (230 * k), 112, 12, 26));
+                    if (v > 160) {
+                        // Still flying: a streak along its path, thick at the head
+                        float l = Math.min(0.05f, 9 / v);
+                        g.line(x, y, x - vx * l * sc, y + vy * l * sc, (2.2f + 2.4f * k) * sc);
+                    } else g.fillCircle(x, y, (2.2f + 3.6f * (1 - k)) * sc);
                     break;
+                }
                 case Duel.FX_DUST:
                     g.color(argb((int) (70 * k), 150, 130, 135));
                     g.fillCircle(x, y, (6 + 12 * (1 - k)) * sc);
@@ -1977,6 +2382,15 @@ public final class Painter {
                     g.color(argb((int) (150 * k), 210, 240, 248));
                     g.line(x, y, x - d.fxVX[i] * 0.06f * sc, y + d.fxVY[i] * 0.06f * sc, 1.6f * dp);
                     break;
+                case Duel.FX_ZAP: {
+                    // A crackle of lightning: a short jagged line, blue-white
+                    float vx = d.fxVX[i] * 0.03f * sc, vy = d.fxVY[i] * 0.03f * sc;
+                    float mx = x - vx * 0.5f + vy * 0.3f, my = y + vy * 0.5f + vx * 0.3f;
+                    g.color(argb((int) (255 * k), 210, 236, 255));
+                    g.line(x, y, mx, my, 1.8f * dp);
+                    g.line(mx, my, x - vx, y + vy, 1.4f * dp);
+                    break;
+                }
                 case Duel.FX_MOTE:
                     g.glow(x, y, 7 * dp, argb((int) (160 * k), 170, 255, 200));
                     g.color(argb((int) (230 * k), 230, 255, 235));
@@ -1998,13 +2412,14 @@ public final class Painter {
             g.strokeCircle(sx(d.ringX) + ox, sy(d.ringY) + oy, rad, 3 * dp * (1 - k) + 0.5f);
             g.glow(sx(d.ringX) + ox, sy(d.ringY) + oy, rad * 0.9f, argb((int) (120 * (1 - k)), 255, 210, 150));
         }
-        if (d.waveOn) {
-            float x = sx(d.waveX) + ox;
+        for (int w = 0; w < Duel.WAVES; w++) {
+            if (!d.waveOn[w]) continue;
+            float x = sx(d.waveX[w]) + ox, dir = d.waveDir[w];
             for (int i = 0; i < 3; i++) {
                 float y0 = sy(60 + i * 40) + oy, y1 = sy(100 + i * 40) + oy;
                 g.color(argb(170 - i * 30, 210, 240, 250));
-                g.line(x - d.waveDir * 10 * sc, y0, x + d.waveDir * 14 * sc, (y0 + y1) / 2, 3 * dp);
-                g.line(x + d.waveDir * 14 * sc, (y0 + y1) / 2, x - d.waveDir * 10 * sc, y1, 3 * dp);
+                g.line(x - dir * 10 * sc, y0, x + dir * 14 * sc, (y0 + y1) / 2, 3 * dp);
+                g.line(x + dir * 14 * sc, (y0 + y1) / 2, x - dir * 10 * sc, y1, 3 * dp);
             }
             g.glow(x, sy(110) + oy, 70 * sc, 0x55C8F0FF);
         }
@@ -2142,10 +2557,8 @@ public final class Painter {
      */
     private float dangerShown(Duel d) {
         float age = d.time - d.dangerT;
-        if (age < 0 || age > 1.6f || d.b.state != Duel.B_ATTACK || d.move < 0 || d.dangerKind < 0) return 0;
-        Duel.Move m = Duel.MOVE[d.move];
-        if (m.danger < 0) return 0;
-        float after = d.moveT - m.strikes[0].t;
+        if (age < 0 || d.b.state != Duel.B_ATTACK || d.move < 0 || d.dangerKind < 0 || d.dangerSerial != d.moveSerial) return 0;
+        float after = d.moveT - d.dangerStrikeT;
         return after <= 0 ? 1 : Math.max(0, 1 - after / 0.15f);
     }
 
@@ -2163,12 +2576,40 @@ public final class Painter {
         int kind = d.dangerKind;
         float toHer = Math.signum(d.b.x - d.p.x);
         if (toHer == 0) toHer = 1;
-        float x = sx(br.headX) + ox, y = sy(br.headY + 44) + oy;
+        // (Over her head, but kept below the bars at the top when she's in the air)
+        float x = sx(br.headX) + ox, y = Math.max(sy(br.headY + 44) + oy, 104 * dp);
         float s = 21 * dp * (0.6f + 0.4f * pop) * (age < 0.1f ? 1.25f - 0.25f * pop : 1);
         float beat = 0.85f + 0.15f * (float) Math.sin(t * 16);
-        g.glow(x, y, s * 3, argb((int) (160 * fade * beat), 255, 30, 40));
+        if (kind == Duel.HOLD) g.glow(x, y, s * 3, argb((int) (150 * fade * beat), 255, 200, 90));
+        else g.glow(x, y, s * 3, argb((int) (160 * fade * beat), 255, 30, 40));
         int red = argb((int) (255 * fade), 222, 28, 44), white = argb((int) (255 * fade), 255, 236, 228);
         float w = 3.2f * dp;
+        if (kind == Duel.HOLD) {
+            Duel.Move m = Duel.MOVE[d.move];
+            float left = Math.max(0, (d.dangerStrikeT - d.moveT) / (d.dangerStrikeT - m.strikes[0].warnAt));
+            boolean held = d.guardHeld;
+            // (Off to the side: she hangs in the air above the middle)
+            float bx = W * 0.7f, by = H * 0.24f, rr = 30 * dp;
+            int gold = held ? argb((int) (255 * fade), 140, 235, 160) : argb((int) (255 * fade), 242, 198, 106);
+            g.glow(bx, by, rr * 2.6f, held ? argb((int) (120 * fade), 120, 255, 160) : argb((int) (150 * fade * beat), 255, 200, 90));
+            g.color(argb((int) (200 * fade), 16, 12, 20));
+            g.fillCircle(bx, by, rr);
+            // The ring: what's left of the charge
+            int segs = 40, lit = (int) Math.ceil(segs * left);
+            for (int i = 0; i < lit; i++) {
+                double a0 = -Math.PI / 2 + i * Math.PI * 2 / segs, a1 = a0 + Math.PI * 2 / segs * 0.8;
+                g.color(gold);
+                g.line(bx + (float) Math.cos(a0) * rr * 1.18f, by + (float) Math.sin(a0) * rr * 1.18f,
+                    bx + (float) Math.cos(a1) * rr * 1.18f, by + (float) Math.sin(a1) * rr * 1.18f, 3.2f * dp);
+            }
+            // GUARD's icon: a blade held up, with its guard
+            g.color(gold);
+            g.line(bx, by - rr * 0.55f, bx, by + rr * 0.45f, 3.4f * dp);
+            g.line(bx - rr * 0.32f, by + rr * 0.18f, bx + rr * 0.32f, by + rr * 0.18f, 3.4f * dp);
+            g.color(argb((int) (250 * fade), 255, 240, 220));
+            g.text(held ? "HOLDING" : "HOLD GUARD", bx, by + rr * 1.18f + 22 * dp, 18 * dp, 0, true, 0.25f);
+            return;
+        }
         switch (kind) {
             case Duel.SWEEP: {
                 // A circle with JUMP's arrow, over a low line (her blade along the ground)
@@ -2222,11 +2663,13 @@ public final class Painter {
         boolean training = d.lesson >= 0;
         // (Falling: the bars fade, the buttons go)
         float hudA = 1 - Math.min(1, deathK * 3);
+        if (d.introT >= 0) hudA *= Math.max(0, (d.introT - (Duel.INTRO_LEN - 0.6f)) / 0.6f);
         int ps = d.p.state;
         boolean down = ps == Duel.P_FALLING || ps == Duel.P_DEAD || ps == Duel.P_REVIVE;
         if (hudA > 0.02f) {
             // Ren: name, lives, health, posture (top middle)
-            if (!training) {
+            if (d.practice >= 0) practicePanel(g, d, hudA);
+            else if (!training) {
                 float bw = W * 0.4f, bx = W / 2 - bw / 2, by = 34 * dp;
                 g.color(fade(0xE6EADDD0, hudA));
                 g.text(Duel.BOSS_NAME, W / 2, 24 * dp, 11 * dp, 0, true, 0.22f);
@@ -2280,20 +2723,35 @@ public final class Painter {
             g.text("REN", mx - side * 2 * dp, my + 24 * dp, 9 * dp, 0, false, 0.15f);
         }
 
-        // Pause
-        g.color(0x44000000);
+        // Pause (kept out of the opening scene, which a tap anywhere skips)
+        float pa = d.introT >= 0 ? hudA : 1;
+        g.color(argb((int) (0x44 * pa), 0, 0, 0));
         g.fillCircle(c.pauseX, c.pauseY, c.pauseR);
-        g.color(0xDDFFFFFF);
+        g.color(argb((int) (0xDD * pa), 255, 255, 255));
         g.roundRect(c.pauseX - 6 * dp, c.pauseY - 7 * dp, c.pauseX - 2 * dp, c.pauseY + 7 * dp, 1.5f * dp);
         g.roundRect(c.pauseX + 2 * dp, c.pauseY - 7 * dp, c.pauseX + 6 * dp, c.pauseY + 7 * dp, 1.5f * dp);
 
-        if (!down) controls(g, d, c);
+        if (!down && d.introT < 0) controls(g, d, c);
+    }
+
+    /** Practice: which of her techniques, and what answers it. */
+    private void practicePanel(Gfx g, Duel d, float a) {
+        Duel.Move m = Duel.MOVE[Math.max(0, Math.min(Duel.MOVES - 1, d.practice))];
+        float bw = Math.min(W - 2 * (W * 0.24f + 34 * dp), 520 * dp), bx = W / 2 - bw / 2, by = 10 * dp;
+        g.color(argb((int) (160 * a), 0, 0, 0));
+        g.roundRect(bx, by, bx + bw, by + 54 * dp, 10 * dp);
+        g.color(argb((int) (230 * a), 242, 198, 106));
+        g.text("PRACTICE", bx + 12 * dp, by + 17 * dp, 9 * dp, -1, false, 0.2f);
+        g.color(argb((int) (250 * a), 242, 232, 222));
+        g.text(m.name.replace("Red warning: ", "").toUpperCase(), W / 2, by + 21 * dp, 14 * dp, 0, true, 0.12f);
+        g.color(argb((int) (225 * a), 214, 202, 192));
+        g.text(m.tip, W / 2, by + 41 * dp, 11 * dp, 0, false, 0.02f);
     }
 
     /** What the master is doing and why, under Ren's bars (not while a big banner says it already). */
     private void demoCaption(Gfx g, Duel d, float a) {
         Master m = demo;
-        if (m.title.isEmpty() || d.b.state == Duel.B_INTRO || d.b.state == Duel.B_PHASE || d.won || d.p.state == Duel.P_DEAD) return;
+        if (m.title.isEmpty() || d.introT >= 0 || d.b.state == Duel.B_INTRO || d.b.state == Duel.B_PHASE || d.won || d.p.state == Duel.P_DEAD) return;
         float age = d.time - m.saidAt;
         float pop = Math.min(1, Math.max(0, age) / 0.18f);
         a *= 0.4f + 0.6f * pop;
@@ -2332,17 +2790,28 @@ public final class Painter {
         boolean finish = d.b.state == Duel.B_BROKEN && d.p.state != Duel.P_FINISH && d.lives > 0;
         // A red warning up: the button that answers it glows red and beats with it
         float warn = dangerShown(d);
-        int warnButton = warn > 0 ? (d.dangerKind == Duel.SWEEP ? Controls.JUMP : Controls.DODGE) : -1;
+        int warnButton = warn > 0 ? (d.dangerKind == Duel.SWEEP ? Controls.JUMP : d.dangerKind == Duel.HOLD ? Controls.GUARD : Controls.DODGE) : -1;
+        boolean holdWarn = warn > 0 && d.dangerKind == Duel.HOLD;
         for (int i = 0; i < Controls.COUNT; i++) {
             float x = c.x[i], y = c.y[i], r = c.r[i] * (c.down[i] ? 0.93f : 1);
             boolean off = i == Controls.HEAL && d.heals <= 0;
             if (i == warnButton) {
                 float beat = 0.75f + 0.25f * (float) Math.sin(t * 16);
-                g.glow(x, y, r * 2.1f, argb((int) (170 * warn * beat), 255, 30, 40));
-                g.color(argb((int) (150 * warn), 200, 20, 36));
-                g.fillCircle(x, y, r);
-                g.color(argb((int) (255 * warn), 255, 70, 80));
-                g.strokeCircle(x, y, r * (1.06f + 0.06f * beat), 3 * dp);
+                if (holdWarn) {
+                    // (Stormfall: gold, and steady green once it's held)
+                    boolean held = d.guardHeld;
+                    g.glow(x, y, r * 2.3f, held ? argb((int) (150 * warn), 120, 255, 160) : argb((int) (170 * warn * beat), 255, 200, 90));
+                    g.color(held ? argb((int) (150 * warn), 40, 140, 70) : argb((int) (150 * warn), 170, 120, 30));
+                    g.fillCircle(x, y, r);
+                    g.color(held ? argb((int) (255 * warn), 140, 235, 160) : argb((int) (255 * warn), 242, 198, 106));
+                    g.strokeCircle(x, y, r * (1.06f + (held ? 0.04f : 0.06f * beat)), 3 * dp);
+                } else {
+                    g.glow(x, y, r * 2.1f, argb((int) (170 * warn * beat), 255, 30, 40));
+                    g.color(argb((int) (150 * warn), 200, 20, 36));
+                    g.fillCircle(x, y, r);
+                    g.color(argb((int) (255 * warn), 255, 70, 80));
+                    g.strokeCircle(x, y, r * (1.06f + 0.06f * beat), 3 * dp);
+                }
             }
             g.color(c.down[i] ? 0x66FFFFFF : 0x33000000);
             g.fillCircle(x, y, r);
@@ -2463,7 +2932,7 @@ public final class Painter {
             float a = Math.min(1, (d.time - d.lessonDoneT) / 0.3f);
             big(g, "WELL DONE", d.lesson + 1 < Duel.LESSONS ? "Next: " + LESSON_TITLE[d.lesson + 1] : "Training complete", a, 0xF2C66A);
         }
-        if (d.b.state == Duel.B_INTRO && d.lesson < 0) {
+        if (d.b.state == Duel.B_INTRO && d.lesson < 0 && d.introT < 0) {
             float k = d.b.stateT;
             float a = Math.min(1, k / 0.4f) * Math.min(1, (1.6f - k) / 0.4f);
             if (a > 0) big(g, "REN", "Warden of the Pass", a, 0xF2E6DA);

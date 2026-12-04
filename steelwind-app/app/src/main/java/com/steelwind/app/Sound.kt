@@ -14,7 +14,7 @@ import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Plays Steelwind's sound effects and its two pieces of music (calm for the menus, drums for the fight). The
+ * Plays Steelwind's sound effects and its two pieces of music (calm for the menus, a trap beat for the fight). The
  * sounds are made by [Synth] the first time (on a background thread, so the game never waits for them) and kept
  * in the app's cache after that.
  */
@@ -82,6 +82,25 @@ class Sound(context: Context) {
         }
     }
 
+    /**
+     * Starts the fight's music over: from the very start for the opening scene (its drop lands as Ren's name comes
+     * up), or straight from the drop when the scene is skipped.
+     */
+    fun restartFight(fromTop: Boolean) {
+        synchronized(lock) {
+            // (Only when the fight's music is wanted: the music setting off, or other music playing, leaves it off)
+            if (wantMusic != 1) return
+            tracks[0]?.let { t -> try { if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.pause() } catch (_: Exception) {} }
+            val t = tracks[1] ?: return
+            try {
+                if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.pause()
+                t.setPlaybackHeadPosition(if (fromTop) 0 else Synth.BATTLE_DROP)
+                t.play()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     fun release() {
         synchronized(lock) {
             released = true
@@ -97,11 +116,13 @@ class Sound(context: Context) {
     // ------------------------------------------------------------------ setting up
 
     private fun prepare() {
-        val dir = File(app.cacheDir, "sound2")
-        // (The sounds before the parry and the guard were told apart: no longer used)
-        try {
-            File(app.cacheDir, "sound1").takeIf { it.isDirectory }?.deleteRecursively()
-        } catch (_: Exception) {
+        val dir = File(app.cacheDir, "sound3")
+        // (Earlier versions' sounds and music: no longer used)
+        for (old in arrayOf("sound1", "sound2")) {
+            try {
+                File(app.cacheDir, old).takeIf { it.isDirectory }?.deleteRecursively()
+            } catch (_: Exception) {
+            }
         }
         if (!dir.isDirectory && !dir.mkdirs()) return
         val attrs = AudioAttributes.Builder()
@@ -127,7 +148,8 @@ class Sound(context: Context) {
         }
         for (i in 0..1) {
             val mf = File(dir, "music$i.pcm")
-            var music: ShortArray? = if (mf.isFile && mf.length() == Synth.MUSIC_SAMPLES * 2L) readPcm(mf) else null
+            val samples = if (i == 0) Synth.MUSIC_SAMPLES else Synth.BATTLE_SAMPLES
+            var music: ShortArray? = if (mf.isFile && mf.length() == samples * 2L) readPcm(mf) else null
             if (music == null) {
                 music = if (i == 0) Synth.calm() else Synth.battle()
                 writeFile(mf, toBytes(music, 0))
@@ -212,11 +234,12 @@ class Sound(context: Context) {
     }
 
     private companion object {
-        const val COUNT = 17 // (Duel.SOUNDS)
+        const val COUNT = Duel.SOUNDS
         const val MUSIC_VOLUME = 0.5f
         // The shortest time between two plays of the same sound (ms), so nothing piles up into noise
-        // slash, clang, block, hit, hurt, step, danger, break, finish, heal, jump, dodge, wind, gong, victory, heavy
-        val GAP = longArrayOf(60, 40, 40, 50, 120, 90, 200, 300, 500, 200, 120, 120, 300, 500, 1000, 80, 40)
-        val PRIORITY = intArrayOf(2, 5, 4, 4, 5, 1, 5, 5, 5, 3, 2, 2, 3, 4, 5, 3, 5)
+        // slash, clang, block, hit, hurt, step, danger, break, finish, heal, jump, dodge, wind, gong, victory, heavy,
+        // parried, charge (Stormfall gathering), thunder (Stormfall landing)
+        val GAP = longArrayOf(60, 40, 40, 50, 120, 90, 200, 300, 500, 200, 120, 120, 300, 500, 1000, 80, 40, 1000, 300)
+        val PRIORITY = intArrayOf(2, 5, 4, 4, 5, 1, 5, 5, 5, 3, 2, 2, 3, 4, 5, 3, 5, 5, 6)
     }
 }

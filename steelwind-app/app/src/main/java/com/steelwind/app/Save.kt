@@ -38,6 +38,10 @@ class Save(c: Context) {
     var hints: Boolean
         get() = p.getBoolean("hints", true)
         set(v) = p.edit().putBoolean("hints", v).apply()
+    /** Straight into the fight, without the opening scene. */
+    var skipIntro: Boolean
+        get() = p.getBoolean("skipIntro", false)
+        set(v) = p.edit().putBoolean("skipIntro", v).apply()
     /** Screen shake and flashes. */
     var effects: Boolean
         get() = p.getBoolean("effects", true)

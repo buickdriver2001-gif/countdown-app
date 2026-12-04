@@ -20,7 +20,7 @@ public final class Duel {
     // Sounds and vibrations
     public static final int S_SLASH = 0, S_CLANG = 1, S_BLOCK = 2, S_HIT = 3, S_HURT = 4, S_STEP = 5, S_DANGER = 6,
         S_BREAK = 7, S_FINISH = 8, S_HEAL = 9, S_JUMP = 10, S_DODGE = 11, S_WIND = 12, S_GONG = 13, S_VICTORY = 14,
-        S_HEAVY = 15, S_PARRIED = 16, SOUNDS = 17;
+        S_HEAVY = 15, S_PARRIED = 16, S_CHARGE = 17, S_THUNDER = 18, SOUNDS = 19;
     public static final int H_TICK = 0, H_DEFLECT = 1, H_BLOCK = 2, H_HIT = 3, H_BREAK = 4, H_FINISH = 5, H_DANGER = 6;
 
     public static final float LEFT = -20000, RIGHT = 20000, MIN_GAP = 118, WALL = 40;
@@ -30,13 +30,23 @@ public final class Duel {
     public static final float LUNGE_STOP = 158;
 
     // Kinds of strike
-    public static final int NORMAL = 0, HEAVY = 1, THRUST = 2, SWEEP = 3, GRAB = 4, WAVE = 5;
+    public static final int NORMAL = 0, HEAVY = 1, THRUST = 2, SWEEP = 3, GRAB = 4, WAVE = 5, HOLD = 6;
+    /** Whether a kind of blow carries a warning (it can't be deflected: it has its own answer). */
+    public static boolean perilous(int kind) { return kind == THRUST || kind == SWEEP || kind == GRAB || kind == HOLD; }
 
     // ---------------------------------------------------------------- the Wanderer
 
     public static final int P_IDLE = 0, P_ATTACK = 1, P_GUARD = 2, P_STUN = 3, P_HIT = 4, P_DODGE = 5, P_AIR = 6,
         P_AIRATK = 7, P_HEAL = 8, P_BROKEN = 9, P_COUNTER = 10, P_FINISH = 11, P_DEAD = 12, P_THROWN = 13, P_RECOIL = 14,
-        P_WIN = 15, P_FALLING = 16, P_REVIVE = 17;
+        P_WIN = 15, P_FALLING = 16, P_REVIVE = 17, P_INTRO = 18;
+    /**
+     * The opening scene (the Wanderer walks up the pass, Ren turns and draws, the two face each other): how far it
+     * has run in seconds, or -1 when there isn't one or it's over. Nothing can be done until it ends (or is skipped).
+     */
+    public float introT = -1;
+    public static final float INTRO_LEN = 9.4f;
+    /** When each of its shots begins (the picture cuts there). */
+    public static final float SHOT_WANDERER = 2.5f, SHOT_REN = 4.6f, SHOT_BOTH = 7.1f;
     /** Falling the first time: down on one knee while you choose to rise again (once a fight) or give up. */
     public int revives = 1;
     /** Gave up (rather than falling a second time), for the picture. */
@@ -101,7 +111,7 @@ public final class Duel {
     public int moveSerial;
     public float moveT, moveSpeed = 0.94f;
     public int strikeIdx;
-    private float lungeLeft1, lungeLeft2;
+    private final float[] lungeLeft = new float[8];
     public float idleFor, staggerFor;
     public int guardStreak;
     public float lastPlayerHitT = -10;
@@ -111,25 +121,38 @@ public final class Duel {
     /** The danger warning (shows for a moment before a sweep, thrust or grab). */
     public float dangerT = -10;
     public int dangerKind = -1;
+    /** The warned blow: when it lands (in her move's time), and which move it belongs to. */
+    public float dangerStrikeT;
+    public int dangerSerial = -1;
+    private int warnIdx;
+    /** Each use of a move runs a little faster or slower than the last (so its rhythm can't just be counted). */
+    public float tempo = 1;
     /** A blade about to land glints (time of the coming heavy strike, or -10). */
     public float glintT = -10;
     public float brokenFor;
     public float guardFor;
 
-    // The wind blade (her ranged slash)
-    public boolean waveOn;
-    public float waveX, waveDir, waveDmg, wavePost, waveDp, waveGone;
+    // Blades of wind (her ranged slashes): up to three in flight at once
+    public static final int WAVES = 3;
+    public final boolean[] waveOn = new boolean[WAVES];
+    public final float[] waveX = new float[WAVES], waveDir = new float[WAVES], waveDmg = new float[WAVES], wavePost = new float[WAVES],
+        waveDp = new float[WAVES], waveGone = new float[WAVES];
 
     // ---------------------------------------------------------------- moves
 
     public static final int M_TWIN = 0, M_FLURRY = 1, M_RISING = 2, M_THRUST = 3, M_SWEEP = 4, M_DASH = 5, M_COUNTER = 6,
         M_OVERHEAD = 7, M_BACKSTEP = 8, M_GALE = 9, M_ARC = 10, M_MOON = 11, M_FEINT = 12, M_GRAB = 13, M_TWIN3 = 14,
-        MOVES = 15;
+        M_DELAY = 15, M_WHIRL = 16, M_IAI = 17, M_LOWHIGH = 18, M_CRESCENT = 19, M_HURRICANE = 20, M_TWINWAVE = 21,
+        M_LUNGE_T = 22, M_DELAY_T = 23, M_CUTS_T = 24, M_LOW_T = 25, M_DIVE_T = 26, M_SWEEP2 = 27, M_SPIN_S = 28,
+        M_CUTS_S = 29, M_SLIDE_S = 30, M_CUTS_G = 31, M_MIXUP = 32, M_RISING3 = 33, M_LEAP2 = 34, M_STORM = 35,
+        MOVES = 36;
 
     public static final class Strike {
         public final float t, range, dmg, post, dpost;
         public final int kind;
         public final boolean stagger;
+        /** When its warning shows (in her move's time), for a blow that can't be deflected; -1 otherwise. */
+        public float warnAt = -1;
 
         Strike(float t, int kind, float range, float dmg, float post, float dpost, boolean stagger) {
             this.t = t; this.kind = kind; this.range = range; this.dmg = dmg; this.post = post; this.dpost = dpost; this.stagger = stagger;
@@ -138,51 +161,97 @@ public final class Duel {
 
     public static final class Move {
         public final int id;
-        public final float dur, danger, track, cooldown;
+        public final float dur, track, cooldown;
         public final Strike[] strikes;
-        /** Up to two lunges: from, to, distance (negative: away). */
+        /** Lunges: (from, to, distance) in threes; a negative distance is away from you. */
         public final float[] lunge;
+        /** What it's called, and what to do about it (for "Watch it done" and practice). */
+        public String name = "", tip = "";
+        /** How readily she uses it close (up to 235), at middle distance (up to 375) and far: first life, second life. */
+        public final float[] w1 = new float[3], w2 = new float[3];
+        /** Never from further off than this. */
+        public float maxRange = 99999;
+        /** A leap: off the ground at [leapFrom], landing at [leapTo], [leapHeight] high at the top. */
+        public float leapFrom = -1, leapTo, leapHeight;
+        /** Stormfall: up by [riseTo], hanging in the air (and following you) until [diveAt], landing at [leapTo]. */
+        public float riseTo = -1, diveAt;
+        /** When she leaves afterimages, and when she's turned round mid-spin (her back to you, for the picture). */
+        public float blurFrom = -1, blurTo, spinFrom = -1, spinTo;
+        /** Kept to an exact rhythm (no tempo change from one use to the next). */
+        public boolean fixed;
 
-        Move(int id, float dur, float danger, float track, float cooldown, float[] lunge, Strike... strikes) {
-            this.id = id; this.dur = dur; this.danger = danger; this.track = track; this.cooldown = cooldown;
+        Move(int id, float dur, float track, float cooldown, float[] lunge, Strike... strikes) {
+            this.id = id; this.dur = dur; this.track = track; this.cooldown = cooldown;
             this.lunge = lunge; this.strikes = strikes;
         }
+
+        Move named(String n, String tipText) { name = n; tip = tipText; return this; }
+
+        /** How readily she uses it: close, middle, far (first life), then (second life). */
+        Move uses(float c1, float m1, float f1, float c2, float m2, float f2) {
+            w1[0] = c1; w1[1] = m1; w1[2] = f1; w2[0] = c2; w2[1] = m2; w2[2] = f2;
+            return this;
+        }
+
+        Move warn(int strike, float at) { strikes[strike].warnAt = at; return this; }
+
+        Move blur(float from, float to) { blurFrom = from; blurTo = to; return this; }
     }
 
-    private static Strike n(float t, float range, float dmg, float post, float dp) { return new Strike(t, NORMAL, range, dmg, post, dp, false); }
-    private static Strike h(float t, float range, float dmg, float post, float dp) { return new Strike(t, HEAVY, range, dmg, post, dp, true); }
+    static Strike n(float t, float range, float dmg, float post, float dp) { return new Strike(t, NORMAL, range, dmg, post, dp, false); }
+    static Strike h(float t, float range, float dmg, float post, float dp) { return new Strike(t, HEAVY, range, dmg, post, dp, true); }
 
-    public static final Move[] MOVE = {
-        new Move(M_TWIN, 1.55f, -1, 0.8f, 3f, new float[]{0.15f, 0.45f, 70, 0.7f, 0.9f, 40},
-            n(0.55f, 150, 14, 16, 10), n(0.95f, 150, 14, 16, 12)),
-        new Move(M_FLURRY, 2.45f, -1, 1.6f, 5f, new float[]{0.1f, 0.3f, 50, 1.55f, 1.8f, 60},
-            n(0.45f, 150, 10, 11, 7), n(0.72f, 150, 10, 11, 7), n(0.99f, 150, 10, 11, 7), h(1.85f, 165, 22, 26, 18)),
-        new Move(M_RISING, 1.5f, -1, 0.55f, 4f, new float[]{0.55f, 0.8f, 45, 0, 0, 0},
-            h(0.82f, 165, 24, 26, 20)),
-        new Move(M_THRUST, 1.6f, 0.25f, 0.6f, 5f, new float[]{0.66f, 0.9f, 210, 0, 0, 0},
-            new Strike(0.92f, THRUST, 150, 26, 0, 22, true)),
-        new Move(M_SWEEP, 1.5f, 0.25f, 0.6f, 5f, new float[]{0.6f, 0.85f, 90, 0, 0, 0},
-            new Strike(0.88f, SWEEP, 195, 22, 0, 0, false)),
-        new Move(M_DASH, 1.3f, -1, 0.45f, 4f, new float[]{0.05f, 0.5f, 420, 0, 0, 0},
-            n(0.6f, 150, 16, 18, 12)),
-        new Move(M_COUNTER, 0.85f, -1, 0.2f, 0f, new float[]{0.1f, 0.28f, 30, 0, 0, 0},
-            n(0.34f, 150, 14, 16, 12)),
-        new Move(M_OVERHEAD, 2.0f, -1, 1.0f, 5f, new float[]{1.05f, 1.22f, 60, 0, 0, 0},
-            h(1.25f, 165, 26, 30, 22)),
-        new Move(M_BACKSTEP, 0.7f, -1, 0.7f, 4f, new float[]{0.05f, 0.45f, -200, 0, 0, 0}),
-        new Move(M_GALE, 2.3f, -1, 1.15f, 5f, new float[]{0.1f, 0.3f, 60, 1.0f, 1.18f, 70},
-            n(0.38f, 150, 10, 11, 7), n(0.58f, 150, 10, 11, 7), n(0.78f, 150, 10, 11, 7), n(1.2f, 155, 12, 12, 8), h(1.42f, 165, 22, 26, 18)),
-        new Move(M_ARC, 1.25f, -1, 0.55f, 4f, new float[]{0, 0, 0, 0, 0, 0},
-            new Strike(0.6f, WAVE, 2000, 14, 14, 9, false)),
-        new Move(M_MOON, 2.1f, -1, 0.85f, 6f, new float[]{0.45f, 0.95f, 520, 0, 0, 0},
-            h(1.15f, 140, 30, 30, 26)),
-        new Move(M_FEINT, 1.7f, 0.25f, 0.75f, 7f, new float[]{0.7f, 0.95f, 80, 0, 0, 0},
-            new Strike(1.0f, SWEEP, 195, 22, 0, 0, false)),
-        new Move(M_GRAB, 1.6f, 0.25f, 0.65f, 6f, new float[]{0.55f, 0.82f, 120, 0, 0, 0},
-            new Strike(0.85f, GRAB, 125, 30, 0, 0, false)),
-        new Move(M_TWIN3, 1.95f, -1, 1.2f, 4f, new float[]{0.15f, 0.45f, 70, 1.12f, 1.3f, 60},
-            n(0.55f, 150, 14, 16, 10), n(0.95f, 150, 14, 16, 12), h(1.35f, 165, 20, 22, 16)),
-    };
+    public static final Move[] MOVE = new Move[MOVES];
+    static {
+        MOVE[M_TWIN] = new Move(M_TWIN, 1.55f, 0.8f, 3f, new float[]{0.15f, 0.45f, 70, 0.7f, 0.9f, 40},
+            n(0.55f, 150, 14, 16, 10), n(0.95f, 150, 14, 16, 12))
+            .named("Twin cut", "Two blows: DEFLECT each as it lands").uses(3, 0, 0, 0, 0, 0);
+        MOVE[M_FLURRY] = new Move(M_FLURRY, 2.45f, 1.6f, 5f, new float[]{0.1f, 0.3f, 50, 1.55f, 1.8f, 60},
+            n(0.45f, 150, 10, 11, 7), n(0.72f, 150, 10, 11, 7), n(0.99f, 150, 10, 11, 7), h(1.85f, 165, 22, 26, 18))
+            .named("Flurry", "Four blows, quick then slow: DEFLECT every one").uses(2.5f, 0, 0, 2.5f, 0, 0);
+        MOVE[M_RISING] = new Move(M_RISING, 1.5f, 0.55f, 4f, new float[]{0.55f, 0.8f, 45},
+            h(0.82f, 165, 24, 26, 20)).named("Rising cut", "From low: DEFLECT as it comes up").uses(2, 0, 0, 2, 0, 0);
+        MOVE[M_THRUST] = new Move(M_THRUST, 1.6f, 0.6f, 5f, new float[]{0.66f, 0.9f, 210},
+            new Strike(0.92f, THRUST, 150, 26, 0, 22, true))
+            .named("Red warning: thrust", "DODGE toward her: step on the blade (Mikiri)").uses(1.2f, 3, 1.2f, 1.2f, 3, 1.2f)
+            .warn(0, 0.25f).blur(0.66f, 0.96f);
+        MOVE[M_THRUST].maxRange = 465;
+        MOVE[M_SWEEP] = new Move(M_SWEEP, 1.5f, 0.6f, 5f, new float[]{0.6f, 0.85f, 90},
+            new Strike(0.88f, SWEEP, 195, 22, 0, 0, false))
+            .named("Red warning: sweep", "JUMP over it. A guard won't stop it").uses(1.8f, 1.2f, 0, 1.8f, 1.2f, 0).warn(0, 0.25f);
+        MOVE[M_DASH] = new Move(M_DASH, 1.3f, 0.45f, 4f, new float[]{0.05f, 0.5f, 420},
+            n(0.6f, 150, 16, 18, 12)).named("Dashing cut", "She closes in: DEFLECT as she arrives").uses(0, 2.5f, 3, 0, 2.5f, 3)
+            .blur(0.05f, 0.62f);
+        MOVE[M_COUNTER] = new Move(M_COUNTER, 0.85f, 0.2f, 0f, new float[]{0.1f, 0.28f, 30},
+            n(0.34f, 150, 14, 16, 12)).named("Her answer", "She deflected you: DEFLECT her reply");
+        MOVE[M_OVERHEAD] = new Move(M_OVERHEAD, 2.0f, 1.0f, 5f, new float[]{1.05f, 1.22f, 60},
+            h(1.25f, 165, 26, 30, 22)).named("Overhead", "Wait for it... DEFLECT as it falls").uses(1.6f, 0, 0, 1.6f, 0, 0);
+        MOVE[M_BACKSTEP] = new Move(M_BACKSTEP, 0.7f, 0.7f, 4f, new float[]{0.05f, 0.45f, -200})
+            .named("She steps back", "Keep the distance close").blur(0.05f, 0.45f);
+        MOVE[M_GALE] = new Move(M_GALE, 2.3f, 1.15f, 5f, new float[]{0.1f, 0.3f, 60, 1.0f, 1.18f, 70},
+            n(0.38f, 150, 10, 11, 7), n(0.58f, 150, 10, 11, 7), n(0.78f, 150, 10, 11, 7), n(1.2f, 155, 12, 12, 8), h(1.42f, 165, 22, 26, 18))
+            .named("Gale", "Five blows: DEFLECT each one in time").uses(0, 0, 0, 3, 0, 0);
+        MOVE[M_ARC] = new Move(M_ARC, 1.25f, 0.55f, 4f, new float[0],
+            new Strike(0.6f, WAVE, 2000, 14, 14, 9, false)).named("Wind blade", "From afar: DEFLECT it when it reaches you").uses(0, 0, 0, 0, 2, 3);
+        MOVE[M_MOON] = new Move(M_MOON, 2.1f, 0.85f, 6f, new float[]{0.45f, 0.95f, 520},
+            h(1.15f, 140, 30, 30, 26)).named("Falling moon", "She leaps: DEFLECT as she lands").uses(0, 0, 0, 0, 2, 2.5f)
+            .blur(0.45f, 1.2f);
+        MOVE[M_MOON].leapFrom = 0.45f; MOVE[M_MOON].leapTo = 1.15f; MOVE[M_MOON].leapHeight = 170;
+        MOVE[M_FEINT] = new Move(M_FEINT, 1.7f, 0.75f, 7f, new float[]{0.7f, 0.95f, 80},
+            new Strike(1.0f, SWEEP, 195, 22, 0, 0, false))
+            .named("Red warning: feint", "Not a thrust, a sweep: JUMP").uses(0, 0, 0, 1.5f, 1.5f, 0).warn(0, 0.25f);
+        MOVE[M_GRAB] = new Move(M_GRAB, 1.6f, 0.65f, 6f, new float[]{0.55f, 0.82f, 120},
+            new Strike(0.85f, GRAB, 125, 30, 0, 0, false))
+            .named("Red warning: grab", "DODGE away. It can't be guarded").uses(0, 0, 0, 1.6f, 0.8f, 0).warn(0, 0.25f)
+            .blur(0.55f, 0.88f);
+        MOVE[M_TWIN3] = new Move(M_TWIN3, 1.95f, 1.2f, 4f, new float[]{0.15f, 0.45f, 70, 1.12f, 1.3f, 60},
+            n(0.55f, 150, 14, 16, 10), n(0.95f, 150, 14, 16, 12), h(1.35f, 165, 20, 22, 16))
+            .named("Three cuts", "DEFLECT all three, the last is heavy").uses(0, 0, 0, 3, 0, 0);
+        // The rest are put together from single blows (see Moves)
+        Moves.build();
+        // (Any other blow that can't be deflected is warned of a little over half a second before it lands)
+        for (Move m : MOVE) for (Strike st : m.strikes) if (perilous(st.kind) && st.warnAt < 0) st.warnAt = Math.max(0.05f, st.t - 0.64f);
+    }
 
     // ---------------------------------------------------------------- the fight as a whole
 
@@ -202,7 +271,7 @@ public final class Duel {
 
     // Impacts, for the picture: where, which way, what kind, and how long ago (game seconds; -1 = none)
     public static final int IMP_HIT = 0, IMP_PARRY = 1, IMP_PARRY_HEAVY = 2, IMP_GUARD = 3, IMP_HURT = 4, IMP_REN_GUARD = 5,
-        IMP_REN_PARRY = 6, IMP_FINISH = 7, IMP_STAMP = 8;
+        IMP_REN_PARRY = 6, IMP_FINISH = 7, IMP_STAMP = 8, IMP_BREAK = 9, IMP_PHASE = 10, IMP_STORM_HELD = 11, IMP_STORM_HIT = 12;
     public static final int IMP_CAP = 6;
     public final float[] impX = new float[IMP_CAP], impY = new float[IMP_CAP], impT = new float[IMP_CAP], impAng = new float[IMP_CAP],
         impDir = new float[IMP_CAP];
@@ -217,6 +286,11 @@ public final class Duel {
     public int deflects, blocks, hitsTaken, hitsLanded, ripostes, sweepsJumped, grabsDodged, finishers;
     /** Training: -1 for the real fight, else the lesson (see {@link #LESSONS}). */
     public int lesson = -1;
+    /** Practising one of her techniques: she uses only that move (M_*), again and again; -1 otherwise. */
+    public int practice = -1;
+
+    /** Training or practice: blows land and show, but take nothing from you. */
+    public boolean safe() { return lesson >= 0 || practice >= 0; }
     public int lessonCount;
     public float lessonDoneT = -10;
     public boolean trainingDone;
@@ -229,7 +303,7 @@ public final class Duel {
         fxLife = new float[FX_CAP], fxMax = new float[FX_CAP];
     public final int[] fxKind = new int[FX_CAP];
     public int fxN;
-    public static final int FX_SPARK = 0, FX_INK = 1, FX_DUST = 2, FX_WIND = 3, FX_PETAL = 4, FX_EMBER = 5, FX_MOTE = 6;
+    public static final int FX_SPARK = 0, FX_INK = 1, FX_DUST = 2, FX_WIND = 3, FX_PETAL = 4, FX_EMBER = 5, FX_MOTE = 6, FX_ZAP = 7;
     /** A ring that spreads from a deflect (x, y, age) or -1 when none. */
     public float ringX, ringY, ringT = -1, ringBig;
 
@@ -252,8 +326,80 @@ public final class Duel {
         b.stateT = 0;
     }
 
+    /** Starts the fight with its opening scene. */
+    public void beginIntro() {
+        introT = 0;
+        p.state = P_INTRO; p.stateT = 0; p.x = -800; p.face = 1; p.walk = 0;
+        b.state = B_INTRO; b.stateT = 0; b.x = 170; b.face = -1;
+        ev.sound(S_WIND, 0.7f, 0.85f);
+    }
+
+    /** Straight to the fight (the scene skipped, or not wanted): both in place, her first move a moment away. */
+    public void skipIntro() {
+        introT = -1;
+        p.x = -170; p.state = P_IDLE; p.stateT = 0; p.walk = 0; p.face = 1;
+        b.x = 170; b.state = B_IDLE; b.stateT = 0; b.face = -1;
+        idleFor = 0.9f;
+    }
+
+    private void runIntro(float dt) {
+        float t0 = introT, t1 = introT + dt;
+        introT = t1;
+        p.stateT += dt;
+        b.stateT += dt;
+        // The Wanderer walks up the pass, and stops a blade's length and more from her
+        p.walk = 0;
+        if (t1 > 0.2f && p.x < -170) {
+            float v = 185;
+            p.x = Math.min(-170, p.x + v * dt);
+            p.walk = v;
+            // (Footsteps on the stones)
+            if ((int) (t0 / 0.48f) != (int) (t1 / 0.48f)) ev.sound(S_STEP, 0.45f, 0.85f + rnd.nextFloat() * 0.1f);
+        }
+        // Ren draws and spins her blade once
+        if (t0 < 5.55f && t1 >= 5.55f) ev.sound(S_SLASH, 0.65f, 0.78f);
+        if (t0 < 6.0f && t1 >= 6.0f) ev.sound(S_SLASH, 0.5f, 0.9f);
+        if (t0 < 6.45f && t1 >= 6.45f) ev.sound(S_PARRIED, 0.55f, 1.25f);
+        // The two of them: a gong, a gust, petals
+        if (t0 < SHOT_BOTH && t1 >= SHOT_BOTH) {
+            ev.sound(S_GONG, 0.95f, 0.95f);
+            ev.sound(S_WIND, 0.9f, 1.15f);
+            for (int i = 0; i < 46; i++)
+                addFx(FX_PETAL, p.x - 300 + rnd.nextFloat() * 900, 30 + rnd.nextFloat() * 260, -260 - rnd.nextFloat() * 240,
+                    (rnd.nextFloat() - 0.3f) * 90, 1.2f + rnd.nextFloat() * 1.0f);
+        }
+        // He raises his sword
+        if (t0 < 7.55f && t1 >= 7.55f) ev.sound(S_SLASH, 0.55f, 1.15f);
+        if (t1 >= INTRO_LEN) {
+            ev.sound(S_DANGER, 0.5f, 0.7f);
+            skipIntro();
+            idleFor = 0.7f;
+        }
+    }
+
     /** Training: Ren repeats one technique until you've answered it a few times; she can't hurt you. */
+    /** Practice: Ren uses only technique [m], again and again, and can't hurt you. */
+    public void startPractice(int m) {
+        practice = m;
+        lesson = -1;
+        introT = -1;
+        p.hp = P_HP;
+        p.posture = 0;
+        p.state = P_IDLE;
+        p.stateT = 0;
+        b.hp = b.hpMax;
+        b.posture = 0;
+        b.state = B_IDLE;
+        b.stateT = 0;
+        b.y = 0;
+        idleFor = 1.0f;
+        move = -1;
+        java.util.Arrays.fill(waveOn, false);
+        if (Math.abs(b.x - p.x) < 220) b.x = Math.min(RIGHT - WALL, p.x + 300);
+    }
+
     public void startLesson(int l) {
+        practice = -1;
         lesson = l;
         lessonCount = 0;
         lessonDoneT = -10;
@@ -265,7 +411,7 @@ public final class Duel {
         b.state = B_IDLE;
         idleFor = 1.2f;
         move = -1;
-        waveOn = false;
+        java.util.Arrays.fill(waveOn, false);
         if (Math.abs(b.x - p.x) < 260) b.x = Math.min(RIGHT - WALL, p.x + 340);
     }
 
@@ -295,6 +441,11 @@ public final class Duel {
         if (b.hurt > 0) b.hurt -= dt;
         for (int i = 0; i < cool.length; i++) if (cool[i] > 0) cool[i] -= dt;
 
+        if (introT >= 0) {
+            runIntro(dt);
+            updateFx(dt);
+            return;
+        }
         updatePlayer(dt);
         updateBoss(dt);
         updateWave(dt);
@@ -577,6 +728,7 @@ public final class Duel {
     private void playerStrike() {
         float reach = 174;
         float d = (b.x - p.x) * p.face;
+        if (b.y > 90) return;
         if (d < -10 || d > reach || b.state == B_DEAD || b.state == B_PHASE || b.state == B_INTRO) {
             return;
         }
@@ -593,7 +745,7 @@ public final class Duel {
             if (lesson == 4) guardChance *= 0.5f;
             if (rnd.nextFloat() < guardChance) {
                 guardStreak++;
-                if (guardStreak >= 3 && rnd.nextFloat() < 0.55f && lesson < 0) {
+                if (guardStreak >= 3 && rnd.nextFloat() < 0.55f && !safe()) {
                     // She deflects it and answers at once: the bright ring of a deflect, on her side
                     guardStreak = 0;
                     setP(P_RECOIL);
@@ -686,7 +838,7 @@ public final class Duel {
             if (lesson >= 0 && lesson == 4) lessonCount++;
         }
         if (p.stateT >= 1.4f) {
-            if (lesson >= 0) {
+            if (safe()) {
                 setP(P_IDLE);
                 b.hp = b.hpMax;
                 b.posture = 72;
@@ -714,9 +866,9 @@ public final class Duel {
         b.state = B_WATCH;
         b.stateT = 0;
         move = -1;
-        waveOn = false;
+        java.util.Arrays.fill(waveOn, false);
         ev.haptic(H_FINISH);
-        if (revives > 0 && lesson < 0) {
+        if (revives > 0 && !safe()) {
             // Down on one knee, propped on the sword: rise again, or give up
             setP(P_FALLING);
             ev.sound(S_GONG, 0.8f, 0.7f);
@@ -763,7 +915,8 @@ public final class Duel {
         float toP = Math.signum(p.x - f.x);
         if (toP == 0) toP = 1;
         f.walk = 0;
-        if (f.y > 0 && move != M_MOON) { f.vy -= 1900 * dt; f.y = Math.max(0, f.y + f.vy * dt); if (f.y == 0) f.vy = 0; }
+        boolean leaping = f.state == B_ATTACK && move >= 0 && (MOVE[move].leapFrom >= 0 || MOVE[move].riseTo >= 0);
+        if (f.y > 0 && !leaping) { f.vy -= 1900 * dt; f.y = Math.max(0, f.y + f.vy * dt); if (f.y == 0) f.vy = 0; }
         if (f.state != B_ATTACK) { f.x += f.vx * dt; f.vx *= (float) Math.pow(0.001, dt); }
 
         switch (f.state) {
@@ -820,6 +973,7 @@ public final class Duel {
                     ev.sound(S_WIND, 1f, 1f);
                     ev.sound(S_GONG, 0.8f, 1.2f);
                     shake = 0.8f;
+                    impact(IMP_PHASE, f.x, 120, 0, f.face, 0.06f);
                     for (int i = 0; i < 40; i++) addFx(FX_WIND, f.x + (rnd.nextFloat() - 0.5f) * 300, 20 + rnd.nextFloat() * 200,
                         (rnd.nextFloat() - 0.5f) * 600, 40 + rnd.nextFloat() * 120, 0.6f + rnd.nextFloat() * 0.5f);
                 }
@@ -833,6 +987,13 @@ public final class Duel {
     }
 
     private void chooseMove(float d) {
+        if (practice >= 0) {
+            // (A move she uses close: she walks in first)
+            Move pm = MOVE[practice];
+            if (pm.w1[0] + pm.w2[0] > 0 && pm.w1[1] + pm.w2[1] + pm.w1[2] + pm.w2[2] == 0 && d > 270) { idleFor = 0.1f; return; }
+            startMove(practice);
+            return;
+        }
         if (lesson >= 0) {
             int[] byLesson = {M_TWIN, M_SWEEP, M_THRUST, M_GRAB, M_FLURRY};
             if (lessonDoneT >= 0) { idleFor = 1f; return; }
@@ -840,25 +1001,28 @@ public final class Duel {
             startMove(byLesson[lesson]);
             return;
         }
-        // Weighted choice by distance; moves cool down after use, and she never repeats one straight away
+        // Weighted choice by distance and life; moves cool down after use, and she never repeats one straight away
         float[] w = new float[MOVES];
         boolean p2 = phase == 2;
-        if (d <= 235) {
-            w[p2 ? M_TWIN3 : M_TWIN] = 3; w[M_FLURRY] = 2.5f; w[M_RISING] = 2; w[M_OVERHEAD] = 1.6f; w[M_SWEEP] = 1.8f;
-            w[M_THRUST] = 1.2f; w[M_BACKSTEP] = d < 120 ? 1.2f : 0.4f;
-            if (p2) { w[M_GALE] = 3; w[M_FEINT] = 1.5f; w[M_GRAB] = 1.6f; }
-        } else if (d <= 375) {
-            w[M_THRUST] = 3; w[M_DASH] = 2.5f; w[M_SWEEP] = 1.2f;
-            if (p2) { w[M_ARC] = 2; w[M_MOON] = 2; w[M_FEINT] = 1.5f; w[M_GRAB] = 0.8f; }
-        } else {
-            w[M_DASH] = 3; w[M_THRUST] = d < 465 ? 1.2f : 0;
-            if (p2) { w[M_ARC] = 3; w[M_MOON] = 2.5f; }
-            else { idleFor = 0.15f; if (rnd.nextFloat() < 0.6f) return; } // (mostly walks in)
+        int band = d <= 235 ? 0 : d <= 375 ? 1 : 2;
+        // Straight after stepping back she usually goes for one of her reaching techniques (a leap, a lunge, a slide,
+        // a blade of wind), even if you followed her in
+        boolean afterStep = lastMove == M_BACKSTEP && lesson < 0 && rnd.nextFloat() < 0.75f;
+        if (afterStep && band == 0) band = 1;
+        for (int i = 0; i < MOVES; i++) {
+            Move m = MOVE[i];
+            if (d > m.maxRange) continue;
+            w[i] = (p2 ? m.w2 : m.w1)[band];
         }
-        // A player who only guards gets swept or grabbed
-        if (p.state == P_GUARD && p.stateT > 2.5f) { w[M_SWEEP] *= 2.5f; w[M_GRAB] *= 2.5f; w[M_THRUST] *= 2f; }
+        w[M_BACKSTEP] = band == 0 ? (d < 120 ? 2.6f : 1.2f) : 0;
+        // Stormfall: not before the fight has run a while, and never twice close together
+        if (time < 22 || time - lastStormT < 30) w[M_STORM] = 0;
+        // (Far off in her first life she mostly walks in)
+        if (band == 2 && !p2 && !afterStep) { idleFor = 0.15f; if (rnd.nextFloat() < 0.6f) return; }
+        // A player who only guards gets swept, thrust at and grabbed
+        if (p.state == P_GUARD && p.stateT > 2.5f) for (int i = 0; i < MOVES; i++) if (hasPerilous(MOVE[i])) w[i] *= 2.3f;
         // A healing player gets rushed
-        if (p.state == P_HEAL) { w[M_DASH] += 4; w[M_THRUST] += 3; }
+        if (p.state == P_HEAL) { w[M_DASH] += 4; w[M_THRUST] += 3; w[M_LUNGE_T] += 2; }
         float total = 0;
         for (int i = 0; i < MOVES; i++) {
             if (i == lastMove) w[i] = 0;
@@ -873,15 +1037,25 @@ public final class Duel {
         }
     }
 
+    private static boolean hasPerilous(Move m) {
+        for (Strike st : m.strikes) if (perilous(st.kind)) return true;
+        return false;
+    }
+
+    private float lastStormT = -100;
+
     private void startMove(int m) {
         move = m;
         moveSerial++;
         moveT = 0;
         strikeIdx = 0;
+        warnIdx = 0;
         lastMove = m;
         cool[m] = MOVE[m].cooldown;
-        lungeLeft1 = Math.abs(MOVE[m].lunge[2]);
-        lungeLeft2 = Math.abs(MOVE[m].lunge[5]);
+        float[] ln = MOVE[m].lunge;
+        for (int i = 0; i < ln.length / 3 && i < lungeLeft.length; i++) lungeLeft[i] = Math.abs(ln[i * 3 + 2]);
+        tempo = lesson >= 0 || MOVE[m].fixed ? 1 : 0.93f + rnd.nextFloat() * 0.14f;
+        if (m == M_STORM) lastStormT = time;
         b.state = B_ATTACK;
         b.stateT = 0;
         b.face = Math.signum(p.x - b.x) == 0 ? b.face : Math.signum(p.x - b.x);
@@ -890,31 +1064,44 @@ public final class Duel {
         for (Strike s : MOVE[m].strikes) if (s.kind == HEAVY) { glintT = s.t - 0.28f; break; }
     }
 
+    /** How fast her current move runs (her life's pace, and this use's own tempo). */
+    public float rate() { return moveSpeed * tempo; }
+
+    /** Stormfall's height in the air while she hangs there. */
+    public static final float STORM_HEIGHT = 235;
+
     private void attackStep(float dt) {
         Move m = MOVE[move];
         float t0 = moveT;
-        moveT += dt * moveSpeed;
+        moveT += dt * rate();
         float t1 = moveT;
         // Facing and following the player until the blade is committed
         if (t1 < m.track) b.face = Math.signum(p.x - b.x) == 0 ? b.face : Math.signum(p.x - b.x);
         // Lunges
-        lungeLeft1 = lunge(m.lunge[0], m.lunge[1], m.lunge[2], lungeLeft1, t0, t1);
-        lungeLeft2 = lunge(m.lunge[3], m.lunge[4], m.lunge[5], lungeLeft2, t0, t1);
-        // The leap (Falling Moon)
-        if (move == M_MOON) {
-            if (t1 >= 0.45f && t1 < 1.15f) {
-                float k = (t1 - 0.45f) / 0.7f;
-                b.y = (float) (4 * 170 * k * (1 - k));
+        for (int i = 0; i < m.lunge.length / 3 && i < lungeLeft.length; i++)
+            lungeLeft[i] = lunge(m.lunge[i * 3], m.lunge[i * 3 + 1], m.lunge[i * 3 + 2], lungeLeft[i], t0, t1);
+        // Leaps
+        if (m.riseTo >= 0) stormStep(m, t0, t1, dt);
+        else if (m.leapFrom >= 0) {
+            if (t1 >= m.leapFrom && t1 < m.leapTo) {
+                float k = (t1 - m.leapFrom) / (m.leapTo - m.leapFrom);
+                b.y = 4 * m.leapHeight * k * (1 - k);
             } else b.y = 0;
-            if (t0 < 1.15f && t1 >= 1.15f) { dust(b.x, 10); shake = Math.max(shake, 0.5f); }
+            if (t0 < m.leapTo && t1 >= m.leapTo) { dust(b.x, 10); shake = Math.max(shake, 0.5f); }
         }
-        // The danger warning
-        if (m.danger >= 0 && t0 < m.danger && t1 >= m.danger) {
+        // The warnings, each a moment before its blow
+        while (warnIdx < m.strikes.length) {
+            Strike st = m.strikes[warnIdx];
+            if (st.warnAt < 0 || warnIdx < strikeIdx) { warnIdx++; continue; }
+            if (t1 < st.warnAt) break;
+            warnIdx++;
             dangerT = time;
-            dangerKind = m.strikes[0].kind;
+            dangerKind = st.kind;
+            dangerStrikeT = st.t;
+            dangerSerial = moveSerial;
             // (Each kind its own pitch, so the ear can tell them apart too: a sweep low, a thrust high)
-            int k = m.strikes[0].kind;
-            ev.sound(S_DANGER, 0.9f, k == SWEEP ? 0.8f : k == THRUST ? 1.2f : 1f);
+            int k = st.kind;
+            ev.sound(S_DANGER, 0.9f, k == SWEEP ? 0.8f : k == THRUST ? 1.2f : k == HOLD ? 0.65f : 1f);
             ev.haptic(H_DANGER);
         }
         // Strikes
@@ -928,8 +1115,41 @@ public final class Duel {
             b.stateT = 0;
             move = -1;
             idleFor = phase == 2 ? 0.2f + rnd.nextFloat() * 0.35f : 0.35f + rnd.nextFloat() * 0.5f;
-            if (lesson >= 0) idleFor = 1.1f;
+            if (m == MOVE[M_BACKSTEP]) idleFor = 0.12f + rnd.nextFloat() * 0.15f;
+            if (safe()) idleFor = 1.1f;
         }
+    }
+
+    /**
+     * Stormfall: she springs up, hangs in the air following you while lightning gathers on her blade, then dives on
+     * you. Only a held guard survives it.
+     */
+    private void stormStep(Move m, float t0, float t1, float dt) {
+        float hgt = STORM_HEIGHT;
+        if (t1 < m.leapFrom) b.y = 0;
+        else if (t1 < m.riseTo) {
+            float k = (t1 - m.leapFrom) / (m.riseTo - m.leapFrom);
+            b.y = hgt * (1 - (1 - k) * (1 - k));
+        } else if (t1 < m.diveAt) {
+            b.y = hgt + (float) Math.sin((t1 - m.riseTo) * 3.2f) * 9;
+            // Following you from above, until a moment before the dive
+            if (t1 < m.diveAt - 0.1f) {
+                float dx = p.x - b.x, step = Math.min(Math.abs(dx), 330 * dt);
+                b.x = clamp(b.x + Math.signum(dx) * step, LEFT + WALL, RIGHT - WALL);
+                if (Math.abs(dx) > 4) b.face = Math.signum(dx);
+            }
+            // Lightning crackling round the blade
+            if (rnd.nextFloat() < 0.6f) {
+                float k = (t1 - m.riseTo) / (m.diveAt - m.riseTo);
+                addFx(FX_ZAP, b.x + b.face * (10 + rnd.nextFloat() * 30), b.y + 150 + rnd.nextFloat() * 120,
+                    (rnd.nextFloat() - 0.5f) * 500 * (0.4f + k), (rnd.nextFloat() - 0.5f) * 500 * (0.4f + k), 0.08f + rnd.nextFloat() * 0.1f);
+            }
+        } else if (t1 < m.leapTo) {
+            float k = (t1 - m.diveAt) / (m.leapTo - m.diveAt);
+            b.y = hgt * (1 - k * k);
+        } else b.y = 0;
+        if (t0 < m.riseTo && t1 >= m.riseTo) ev.sound(S_CHARGE, 0.95f, 1f);
+        if (t0 < m.diveAt && t1 >= m.diveAt) ev.sound(S_WIND, 1f, 1.4f);
     }
 
     /** Moves Ren toward (or away from) the player over [from..to], up to [dist], never closer than MIN_GAP. */
@@ -940,7 +1160,7 @@ public final class Duel {
         step = Math.min(step, left);
         float dir = Math.signum(dist) * b.face;
         if (dist > 0) {
-            float gap = Math.abs(p.x - b.x) - (move == M_MOON || move == M_GRAB ? MIN_GAP : LUNGE_STOP);
+            float gap = Math.abs(p.x - b.x) - (MOVE[move].leapFrom >= 0 || hasGrab(MOVE[move]) ? MIN_GAP : LUNGE_STOP);
             step = Math.min(step, Math.max(0, gap));
         }
         b.x = clamp(b.x + dir * step, LEFT + WALL, RIGHT - WALL);
@@ -948,14 +1168,31 @@ public final class Duel {
         return left - step;
     }
 
+    private static boolean hasGrab(Move m) {
+        for (Strike st : m.strikes) if (st.kind == GRAB) return true;
+        return false;
+    }
+
     private void resolve(Strike s) {
         if (s.kind == WAVE) {
-            waveOn = true;
-            waveGone = 0;
-            waveX = b.x + b.face * 50;
-            waveDir = b.face;
-            waveDmg = s.dmg; wavePost = s.post; waveDp = s.dpost;
+            int i = 0;
+            while (i < WAVES - 1 && waveOn[i]) i++;
+            waveOn[i] = true;
+            waveGone[i] = 0;
+            waveX[i] = b.x + b.face * 50;
+            waveDir[i] = b.face;
+            waveDmg[i] = s.dmg; wavePost[i] = s.post; waveDp[i] = s.dpost;
             ev.sound(S_WIND, 0.8f, 1.3f);
+            return;
+        }
+        if (s.kind == HOLD) {
+            // Stormfall lands: a blast round where she comes down, and nothing outruns it
+            dust(b.x, 16);
+            shake = Math.max(shake, 1f);
+            ringX = b.x; ringY = 20; ringT = 0; ringBig = 1;
+            if (p.state == P_DEAD || p.state == P_FINISH || p.state == P_FALLING || p.state == P_REVIVE) return;
+            if (Math.abs(p.x - b.x) > s.range) return;
+            hitPlayer(HOLD, s.dmg, s.post, s.dpost, true, b.x);
             return;
         }
         ev.sound(s.kind == HEAVY ? S_HEAVY : S_SLASH, s.kind == HEAVY ? 0.9f : 0.75f, s.kind == HEAVY ? 0.85f : 0.95f + rnd.nextFloat() * 0.1f);
@@ -973,6 +1210,40 @@ public final class Duel {
     private void hitPlayer(int kind, float dmg, float post, float dpost, boolean staggerOnDeflect, float atX) {
         float lessonMul = 1;
         if (p.state == P_FALLING || p.state == P_REVIVE || p.state == P_DEAD) return;
+        if (kind == HOLD) {
+            boolean holding = guardHeld && (p.state == P_GUARD || p.state == P_STUN || p.state == P_IDLE);
+            ev.sound(S_THUNDER, 1f, holding ? 1.05f : 0.9f);
+            flash = Math.max(flash, 0.7f);
+            if (holding) {
+                // Held: the blast drives you back across the stones and she reels from it
+                blocks++;
+                addPosture(p, post);
+                float away = p.x == b.x ? -p.face : Math.signum(p.x - b.x);
+                p.vx = away * 320;
+                spark(p.x, 150, 2.4f, 0);
+                ember(p.x, 140, 1.6f, -p.face);
+                dust(p.x, 10);
+                impact(IMP_STORM_HELD, p.x, 160, 90, p.face, 0.14f);
+                ev.sound(S_BLOCK, 1f, 0.75f);
+                ev.haptic(H_BREAK);
+                if (p.state != P_BROKEN) stun(0.45f, false);
+                b.state = B_STAGGER;
+                b.stateT = 0;
+                staggerFor = 1.1f;
+                b.y = 0;
+                move = -1;
+            } else {
+                // Not held: it's over (rising again, if that's still to come, as for any fall)
+                hitsTaken++;
+                p.hurt = 0.5f;
+                ink(p.x, 110, 30);
+                impact(IMP_STORM_HIT, p.x, 120, -80, -p.face, 0.16f);
+                ev.sound(S_HURT, 1f, 0.75f);
+                ev.haptic(H_FINISH);
+                if (!safe()) die();
+            }
+            return;
+        }
         // The red-warning blows can't be guarded or deflected: each has its own answer
         if (kind == SWEEP) {
             // A low sweep: only a jump clears it (it goes under a guard, through a deflect, and catches a dodge along the ground)
@@ -987,7 +1258,7 @@ public final class Duel {
             p.vy = 0;
             p.hurt = 0.3f;
             hitsTaken++;
-            if (lesson < 0) p.hp -= dmg * DMG_K;
+            if (!safe()) p.hp -= dmg * DMG_K;
             addPosture(p, 20);
             ink(p.x, 100, 14);
             ev.sound(S_HURT, 1f, 0.85f);
@@ -1067,7 +1338,7 @@ public final class Duel {
             shake = Math.max(shake, kind == HEAVY ? 0.3f : 0.15f);
             if (p.posture >= p.postureMax) {
                 setP(P_BROKEN);
-                if (lesson < 0) p.hp -= dmg * 0.3f;
+                if (!safe()) p.hp -= dmg * 0.3f;
                 ev.sound(S_BREAK, 1f, 1.2f);
                 ev.haptic(H_BREAK);
                 shake = Math.max(shake, 0.6f);
@@ -1087,7 +1358,7 @@ public final class Duel {
     private void takeHit(float dmg, float postK) {
         hitsTaken++;
         p.hurt = 0.3f;
-        if (lesson < 0) p.hp -= dmg * DMG_K;
+        if (!safe()) p.hp -= dmg * DMG_K;
         addPosture(p, dmg * postK);
         p.vx = -p.face * 220;
         ink(p.x + p.face * 10, 100, 10);
@@ -1101,18 +1372,20 @@ public final class Duel {
     }
 
     private void updateWave(float dt) {
-        if (!waveOn) return;
         float speed = 560 * moveSpeed;
-        float before = waveX;
-        waveX += waveDir * speed * dt;
-        if (rnd.nextFloat() < 0.6f) addFx(FX_WIND, waveX, 40 + rnd.nextFloat() * 120, -waveDir * 80, 20, 0.35f);
-        if ((before - p.x) * (waveX - p.x) <= 0 && p.state != P_DEAD && p.state != P_FINISH && p.state != P_FALLING && p.state != P_REVIVE) {
-            waveOn = false;
-            hitPlayer(WAVE, waveDmg, wavePost, waveDp, false, waveX);
-            return;
+        for (int i = 0; i < WAVES; i++) {
+            if (!waveOn[i]) continue;
+            float before = waveX[i];
+            waveX[i] += waveDir[i] * speed * dt;
+            if (rnd.nextFloat() < 0.6f) addFx(FX_WIND, waveX[i], 40 + rnd.nextFloat() * 120, -waveDir[i] * 80, 20, 0.35f);
+            if ((before - p.x) * (waveX[i] - p.x) <= 0 && p.state != P_DEAD && p.state != P_FINISH && p.state != P_FALLING && p.state != P_REVIVE) {
+                waveOn[i] = false;
+                hitPlayer(WAVE, waveDmg[i], wavePost[i], waveDp[i], false, waveX[i]);
+                continue;
+            }
+            waveGone[i] += speed * dt;
+            if (waveX[i] < LEFT || waveX[i] > RIGHT || waveGone[i] > 2600) waveOn[i] = false;
         }
-        waveGone += speed * dt;
-        if (waveX < LEFT || waveX > RIGHT || waveGone > 2600) waveOn = false;
     }
 
     private void breakBoss() {
@@ -1122,12 +1395,14 @@ public final class Duel {
         b.posture = b.postureMax;
         brokenFor = 3.0f;
         move = -1;
-        waveOn = false;
+        java.util.Arrays.fill(waveOn, false);
         ev.sound(S_BREAK, 1f, 1f);
         ev.haptic(H_BREAK);
         shake = Math.max(shake, 0.6f);
         spark(b.x, 120, 1.6f, 0);
-        hitStop = Math.max(hitStop, 0.12f);
+        // (The moment it breaks: a stillness, then slow time while the screen takes it in)
+        impact(IMP_BREAK, b.x, 120, 0, p.face, 0.12f);
+        slowmo = Math.max(slowmo, 0.35f);
     }
 
     private void startPhase2() {

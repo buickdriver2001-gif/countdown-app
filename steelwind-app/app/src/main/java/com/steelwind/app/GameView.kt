@@ -22,7 +22,7 @@ class GameView(context: Context, private val listener: Listener) : View(context)
         fun onTrainingDone()
     }
 
-    enum class Mode { TITLE, FIGHT, TRAINING, DEMO }
+    enum class Mode { TITLE, FIGHT, TRAINING, DEMO, PRACTICE }
 
     var mode = Mode.TITLE
         private set
@@ -78,8 +78,10 @@ class GameView(context: Context, private val listener: Listener) : View(context)
 
     // ------------------------------------------------------------------ fights
 
-    fun startFight() {
+    /** A fight against Ren, after the opening scene ([intro]) or straight in. */
+    fun startFight(intro: Boolean) {
         duel = Duel(this, System.nanoTime())
+        if (intro) duel.beginIntro() else duel.skipIntro()
         stopDemo()
         mode = Mode.FIGHT
         overSent = false
@@ -100,8 +102,9 @@ class GameView(context: Context, private val listener: Listener) : View(context)
     }
 
     /** "Watch it done": a master plays the whole fight, saying what it does and why, its presses shown on the buttons. */
-    fun startDemo() {
+    fun startDemo(intro: Boolean) {
         val dd = Duel(this, System.nanoTime())
+        if (intro) dd.beginIntro() else dd.skipIntro()
         duel = dd
         master = Master(dd).also { painter.demo = it }
         shownPress = -10f
@@ -111,6 +114,24 @@ class GameView(context: Context, private val listener: Listener) : View(context)
         painter.camShift = 0f
         paused = false
     }
+
+    /** The practice room: Ren uses only technique [move] (Duel.M_*), over and over, and nothing she does hurts. */
+    fun startPractice(move: Int) {
+        val dd = Duel(this, System.nanoTime())
+        dd.skipIntro()
+        dd.startPractice(move)
+        duel = dd
+        stopDemo()
+        mode = Mode.PRACTICE
+        overSent = false
+        painter.showHud = true
+        painter.camShift = 0f
+        paused = false
+    }
+
+    /** Which technique the practice room is on (-1 when not practising). */
+    val practiceMove: Int
+        get() = if (mode == Mode.PRACTICE) duel.practice else -1
 
     private fun stopDemo() {
         master = null
@@ -208,7 +229,7 @@ class GameView(context: Context, private val listener: Listener) : View(context)
             shownPress = m.pressedAt
             if (m.pressed in 0 until Controls.COUNT) controls.pressT[m.pressed] = painter.clock()
         }
-        for (i in 0 until Controls.COUNT) controls.down[i] = i == m.pressed && dd.time - m.pressedAt < 0.16f
+        for (i in 0 until Controls.COUNT) controls.down[i] = i == m.pressed && dd.time - m.pressedAt < 0.16f || i == Controls.GUARD && dd.guardHeld
         controls.stickOn = dd.moveX != 0f
         if (controls.stickOn) {
             controls.stickBaseX = controls.stickX
@@ -233,6 +254,14 @@ class GameView(context: Context, private val listener: Listener) : View(context)
                 val x = e.getX(i)
                 val y = e.getY(i)
                 if (id !in role.indices) return true
+                // The opening scene: a tap anywhere skips it (straight into the fight, the music jumping to the drop)
+                if (duel.introT >= 0) {
+                    if (duel.introT > 0.3f) {
+                        duel.skipIntro()
+                        audio?.restartFight(false)
+                    }
+                    return true
+                }
                 if (controls.onPause(x, y)) {
                     releaseAll()
                     listener.onPauseRequested()

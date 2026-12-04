@@ -35,6 +35,7 @@ class MainActivity : Activity(), GameView.Listener {
     private lateinit var titlePanel: View
     private lateinit var settingsPanel: View
     private lateinit var howPanel: View
+    private lateinit var practicePanel: View
     private lateinit var pausePanel: View
     private lateinit var resultPanel: View
     private lateinit var trainedPanel: View
@@ -44,6 +45,8 @@ class MainActivity : Activity(), GameView.Listener {
     private lateinit var titleStats: TextView
     private lateinit var pauseSkip: View
     private lateinit var pauseRestart: TextView
+    private lateinit var pausePractice: TextView
+    private lateinit var pauseFightRen: View
     private lateinit var resultFight: TextView
     private lateinit var resultTitle: TextView
     private lateinit var resultSub: TextView
@@ -78,6 +81,7 @@ class MainActivity : Activity(), GameView.Listener {
         titlePanel = buildTitle().also { root.addView(it) }
         settingsPanel = buildSettings().also { root.addView(it) }
         howPanel = buildHow().also { root.addView(it) }
+        practicePanel = buildPractice().also { root.addView(it) }
         pausePanel = buildPause().also { root.addView(it) }
         resultPanel = buildResult().also { root.addView(it) }
         trainedPanel = buildTrained().also { root.addView(it) }
@@ -124,7 +128,7 @@ class MainActivity : Activity(), GameView.Listener {
             return
         }
         when (shown) {
-            settingsPanel, howPanel -> show(returnTo ?: titlePanel)
+            settingsPanel, howPanel, practicePanel -> show(returnTo ?: titlePanel)
             pausePanel -> resumeGame()
             resultPanel, trainedPanel -> toTitle()
             titlePanel -> @Suppress("DEPRECATION") super.onBackPressed()
@@ -162,17 +166,30 @@ class MainActivity : Activity(), GameView.Listener {
 
     // ------------------------------------------------------------------ fights
 
+    /** A fight: the opening scene first (unless it's turned off in Settings), the music starting over with it. */
     private fun fight() {
         save.attempts = save.attempts + 1
-        game.startFight()
+        val intro = !save.skipIntro
+        game.startFight(intro)
         show(null)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         updateMusic()
+        audio?.restartFight(intro)
     }
 
     /** "Watch it done": a master plays the whole fight, explaining as it goes (it doesn't count as an attempt). */
     private fun demo() {
-        game.startDemo()
+        val intro = !save.skipIntro
+        game.startDemo(intro)
+        show(null)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        updateMusic()
+        audio?.restartFight(intro)
+    }
+
+    /** The practice room: Ren uses only [move], again and again, and nothing she does hurts (it isn't an attempt). */
+    private fun practice(move: Int) {
+        game.startPractice(move)
         show(null)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         updateMusic()
@@ -193,12 +210,18 @@ class MainActivity : Activity(), GameView.Listener {
         if (fighting && (dd.p.state == Duel.P_DEAD || dd.won)) return
         game.paused = true
         val training = game.mode == GameView.Mode.TRAINING
+        val practising = game.mode == GameView.Mode.PRACTICE
         pauseSkip.visibility = if (training) View.VISIBLE else View.GONE
         pauseRestart.text = when (game.mode) {
             GameView.Mode.TRAINING -> "Restart training"
             GameView.Mode.DEMO -> "Watch from the start"
+            GameView.Mode.PRACTICE -> "Restart this move"
             else -> "Restart the fight"
         }
+        pauseRestart.contentDescription = pauseRestart.text
+        pausePractice.text = if (practising) "Practice another move" else "Practice a move"
+        pausePractice.contentDescription = pausePractice.text
+        pauseFightRen.visibility = if (practising) View.VISIBLE else View.GONE
         show(pausePanel)
     }
 
@@ -365,7 +388,7 @@ class MainActivity : Activity(), GameView.Listener {
     }
 
     private fun show(p: View?) {
-        for (v in listOf(titlePanel, settingsPanel, howPanel, pausePanel, resultPanel, trainedPanel)) {
+        for (v in listOf(titlePanel, settingsPanel, howPanel, practicePanel, pausePanel, resultPanel, trainedPanel)) {
             v.visibility = if (v === p) View.VISIBLE else View.GONE
         }
         shown = p
@@ -446,6 +469,9 @@ class MainActivity : Activity(), GameView.Listener {
             Haptics.enabled = on
             if (on) Haptics.play(this, Haptics.Kind.DEFLECT)
         })
+        col.addView(switchRow("Skip the opening scene", "Go straight into the fight (a tap also skips it)", save.skipIntro) { on ->
+            save.skipIntro = on
+        })
         col.addView(switchRow("Danger hints", "A word under the red warning: JUMP, STEP IN or DODGE", save.hints) { on ->
             save.hints = on
             game.painter.hints = on
@@ -489,7 +515,9 @@ class MainActivity : Activity(), GameView.Listener {
         col.addView(card("Deflect: tap GUARD just as her blade lands. No harm to you, and her posture cracks. Holding GUARD only blocks, and every block wears down your own posture."))
         col.addView(card("Posture: the bar under her health. Deflects fill it; it drains back when she isn't pressed, faster while she is unhurt. When it fills, she's open: ATTACK for the finishing strike."))
         col.addView(card("Red warning: a blow you can't guard or deflect. Only the right move answers it, and the warning shows which (that button glows red too). A circle with the JUMP arrow: a low sweep, JUMP (a dodge won't clear it; then ATTACK in the air to stamp down on her). A diamond with arrows pointing at her: a thrust, DODGE toward her just before it lands. A square with arrows pointing away: a grab, DODGE away (or jump)."))
-        col.addView(card("She has two lives. After the first finishing strike she rises in a storm stance, faster, with new techniques: a flurry of cuts, a blade of wind from afar, a leaping strike, a feint, and a grab."))
+        col.addView(card("Stormfall: she leaps high and hangs in the air, lightning gathering on her blade for three seconds. The warning is gold, with GUARD's icon: HOLD GUARD and keep holding it until she lands. Nothing else saves you, not a deflect, a dodge or a jump."))
+        col.addView(card("She has more than thirty techniques and never fights the same way twice: cuts and combinations to deflect, thrusts, sweeps and grabs with red warnings, leaps, blades of wind, and Stormfall. She has two lives; after the first finishing strike she rises in a storm stance, faster, with more of them."))
+        col.addView(card("Practice: pause during a fight and choose \"Practice a move\". Pick any of her techniques and she uses only that one, again and again, and nothing she does can hurt you."))
         col.addView(card("Attack when she's open: after a deflected heavy blow, after you step on her thrust, or when she pauses. Strike too often and she'll deflect you and answer at once."))
         col.addView(card("Tapping GUARD over and over makes deflecting harder. Watch her blade, and tap once."))
         col.addView(card("Stuck? \"Watch it done\" on the title screen shows a master fighting Ren from start to finish: what she does, and what to press and when."))
@@ -507,6 +535,11 @@ class MainActivity : Activity(), GameView.Listener {
         }
         col.addView(pauseSkip)
         pauseRestart = button("Restart the fight") {
+            // (Practice has nothing to lose: it starts over at once)
+            if (game.mode == GameView.Mode.PRACTICE) {
+                practice(game.practiceMove)
+                return@button
+            }
             confirm("Start again?", "This fight starts over from the beginning.", "Start again") {
                 when (game.mode) {
                     GameView.Mode.TRAINING -> training()
@@ -516,11 +549,70 @@ class MainActivity : Activity(), GameView.Listener {
             }
         }
         col.addView(pauseRestart)
+        pausePractice = button("Practice a move") { openFrom(pausePanel, practicePanel) }
+        col.addView(pausePractice)
+        pauseFightRen = button("Fight Ren") {
+            confirm("Fight Ren?", "Leave the practice room for the real fight.", "Fight") { fight() }
+        }
+        col.addView(pauseFightRen)
         col.addView(button("How to play") { openFrom(pausePanel, howPanel) })
         col.addView(button("Settings") { openFrom(pausePanel, settingsPanel) })
         col.addView(button("Quit to title") {
             confirm("Leave the fight?", "Back to the title screen.", "Leave") { toTitle() }
         })
+    }
+
+    /**
+     * The practice room's list: every one of Ren's techniques, in three groups (blows to deflect, red warnings,
+     * and Stormfall), two to a row. Choosing one starts her on it at once.
+     */
+    private fun buildPractice(): View = panel(230, { show(returnTo ?: pausePanel) }) { col ->
+        col.addView(heading("Practice"))
+        col.addView(text("Ren uses only the move you pick, again and again. Nothing she does can hurt you here.", 13f, soft).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4f), 0, dp(2f))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val deflect = ArrayList<Int>()
+        val red = ArrayList<Int>()
+        val special = ArrayList<Int>()
+        for (m in 0 until Duel.MOVES) {
+            if (m == Duel.M_BACKSTEP) continue
+            val kinds = Duel.MOVE[m].strikes.map { it.kind }
+            when {
+                kinds.contains(Duel.HOLD) -> special.add(m)
+                kinds.any { Duel.perilous(it) } -> red.add(m)
+                else -> deflect.add(m)
+            }
+        }
+        fun group(title: String, about: String, moves: List<Int>) {
+            col.addView(text(title, 13f, gold).apply {
+                letterSpacing = 0.12f
+                setPadding(dp(2f), dp(14f), 0, 0)
+            })
+            col.addView(text(about, 12f, soft).apply { setPadding(dp(2f), 0, 0, dp(2f)) })
+            var i = 0
+            while (i < moves.size) {
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                for (k in 0..1) {
+                    val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (k == 0) marginEnd = dp(3f) else marginStart = dp(3f)
+                        topMargin = dp(6f)
+                    }
+                    if (i + k < moves.size) {
+                        val m = moves[i + k]
+                        val name = Duel.MOVE[m].name.removePrefix("Red warning: ").replaceFirstChar { it.uppercase() }
+                        row.addView(button(name) { practice(m) }.apply { textSize = 14f }, lp)
+                    } else {
+                        row.addView(View(this), lp)
+                    }
+                }
+                col.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                i += 2
+            }
+        }
+        group("DEFLECT", "Tap GUARD as each blow lands", deflect)
+        group("RED WARNINGS", "Jump the sweeps, dodge into the thrusts, dodge away from the grabs", red)
+        group("SPECIAL", "Hold GUARD until she lands", special)
     }
 
     private fun buildResult(): View = panel(200, null) { col ->

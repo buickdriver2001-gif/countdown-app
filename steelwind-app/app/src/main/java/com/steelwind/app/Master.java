@@ -23,6 +23,7 @@ public final class Master {
     private boolean wasOpen, queued;
     private float waveAnswered = -10;
     private int lastPhase = 1;
+    private boolean stormHeld;
 
     public Master(Duel d) { this.d = d; }
 
@@ -53,6 +54,7 @@ public final class Master {
         float dist = Math.abs(b.x - p.x), toward = Math.signum(b.x - p.x);
         if (toward == 0) toward = 1;
 
+        if (d.introT >= 0) { title = ""; line = ""; return; }
         if (b.state == Duel.B_INTRO) { say(1, "Ren, Warden of the Pass", "Watch her blade. Every blow has its answer"); return; }
         if (p.state == Duel.P_FALLING) {
             say(9, "Fallen", "REVIVE: you can rise again once a fight");
@@ -89,7 +91,7 @@ public final class Master {
             if (d.moveSerial != announced) { announced = d.moveSerial; announce(d.move); }
             if (d.strikeIdx < m.strikes.length) {
                 Duel.Strike s = m.strikes[d.strikeIdx];
-                float toImpact = (s.t - d.moveT) / d.moveSpeed;
+                float toImpact = (s.t - d.moveT) / d.rate();
                 nextIn = toImpact;
                 int key = d.moveSerial * 16 + d.strikeIdx;
                 if (key != answered) {
@@ -109,21 +111,31 @@ public final class Master {
                         case Duel.GRAB:
                             if (toImpact <= 0.16f && canMove()) { d.moveX = -toward; press(Controls.DODGE); answered = key; }
                             break;
+                        case Duel.HOLD:
+                            // Stormfall: guard held (and kept held) well before she lands
+                            if (toImpact <= 1.1f) {
+                                d.guardHeld = true;
+                                if (!stormHeld) { stormHeld = true; pressed = Controls.GUARD; pressedAt = d.time; }
+                            }
+                            break;
                         default:
                             break;
                     }
                 }
-            } else nextIn = (m.dur - d.moveT) / d.moveSpeed + 0.2f;
+            } else nextIn = (m.dur - d.moveT) / d.rate() + 0.2f;
         }
-        // Her blade of wind, flying in
-        if (d.waveOn && (d.waveX - p.x) * d.waveDir < 0) {
-            float toWave = Math.abs(d.waveX - p.x) / (560 * d.moveSpeed);
+        // Her blades of wind, flying in
+        for (int i = 0; i < Duel.WAVES; i++) {
+            if (!d.waveOn[i] || (d.waveX[i] - p.x) * d.waveDir[i] >= 0) continue;
+            float toWave = Math.abs(d.waveX[i] - p.x) / (560 * d.moveSpeed);
             nextIn = Math.min(nextIn, toWave);
-            if (toWave <= 0.07f && d.time - waveAnswered > 0.5f && canGuard()) {
+            if (toWave <= 0.07f && d.time - waveAnswered > 0.25f && canGuard()) {
                 press(Controls.GUARD);
                 waveAnswered = d.time;
             }
         }
+        if (d.guardHeld) return;
+        stormHeld = false;
 
         // Openings: strike, but never so long that she can deflect you and answer
         boolean staggered = b.state == Duel.B_STAGGER && d.staggerFor - b.stateT > 0.3f;
@@ -186,22 +198,10 @@ public final class Master {
     }
 
     private void announce(int m) {
-        switch (m) {
-            case Duel.M_TWIN: say(5, "Twin cut", "Two blows: DEFLECT each as it lands"); break;
-            case Duel.M_TWIN3: say(5, "Three cuts", "DEFLECT all three, the last is heavy"); break;
-            case Duel.M_FLURRY: say(5, "Flurry", "Four blows, quick then slow: DEFLECT every one"); break;
-            case Duel.M_RISING: say(5, "Rising cut", "From low: DEFLECT as it comes up"); break;
-            case Duel.M_OVERHEAD: say(5, "Overhead", "Wait for it... DEFLECT as it falls"); break;
-            case Duel.M_THRUST: say(6, "Red warning: thrust", "DODGE toward her: step on the blade (Mikiri)"); break;
-            case Duel.M_SWEEP: say(6, "Red warning: sweep", "JUMP over it. A guard won't stop it"); break;
-            case Duel.M_DASH: say(5, "Dashing cut", "She closes in: DEFLECT as she arrives"); break;
-            case Duel.M_COUNTER: say(6, "Her answer", "She deflected you: DEFLECT her reply"); break;
-            case Duel.M_BACKSTEP: say(3, "She steps back", "Keep your distance close"); break;
-            case Duel.M_GALE: say(5, "Gale", "Five blows: DEFLECT each one in time"); break;
-            case Duel.M_ARC: say(5, "Wind blade", "From afar: DEFLECT it when it reaches you"); break;
-            case Duel.M_MOON: say(5, "Falling moon", "She leaps: DEFLECT as she lands"); break;
-            case Duel.M_FEINT: say(6, "Red warning: feint", "Not a thrust, a sweep: JUMP"); break;
-            case Duel.M_GRAB: say(6, "Red warning: grab", "DODGE away. It can't be guarded"); break;
-        }
+        Duel.Move mv = Duel.MOVE[m];
+        if (mv.name.isEmpty()) return;
+        boolean red = false;
+        for (Duel.Strike st : mv.strikes) if (Duel.perilous(st.kind)) red = true;
+        say(m == Duel.M_BACKSTEP ? 3 : red ? 6 : 5, mv.name, mv.tip);
     }
 }

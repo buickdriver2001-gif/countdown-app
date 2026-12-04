@@ -81,6 +81,10 @@ public final class Anim {
     public static final int RECOIL = pose(-10, 80, 102, 10, 6, 2, 135, 1, 8, -40, 14, 0, -34, 0);
     public static final int RECOIL_SNAP = pose(-10, 80, 104, 12, 4, 6, 140, 1, 8, -40, 14, 0, -34, 0);
 
+    // The opening scene: walking up the pass with the blade low in one hand, then looking up from under the hat
+    public static final int WANDER = pose(0, 86, 87, -8, 8, -40, -66, 0, 8, -40, 22, 0, -24, 0);
+    public static final int WANDER_LOOK = pose(-1, 86, 89, 12, 8, -40, -64, 0, 8, -40, 22, 0, -24, 0);
+
     // ----- Ren (a little taller, with a long blade)
     public static final int R_STANCE = pose(0, 86, 86, -3, 22, -24, 24, 1, 8, -40, 28, 0, -30, 0);
     public static final int R_REST = pose(0, 88, 90, 0, 6, -40, -44, 0, 8, -40, 16, 0, -16, 0);
@@ -126,6 +130,25 @@ public final class Anim {
     public static final int R_BROKEN = pose(0, 50, 70, -26, 20, -46, -82, 1, 8, -40, 26, 0, -36, 0);
     public static final int R_RISEN = pose(0, 88, 92, -6, 32, 14, 90, 0, -10, -36, 26, 0, -26, 0);
     public static final int R_FALLEN = pose(4, 34, 52, -34, 18, -40, -84, 1, 8, -40, 28, 0, -38, 0);
+    // The opening scene: head bowed, then up; the blade drawn, spun once round in one hand
+    public static final int R_BOWED = pose(0, 88, 92, -18, 6, -40, -44, 0, 8, -40, 16, 0, -16, 0);
+    public static final int R_LOOK = pose(0, 88, 90, 6, 6, -40, -44, 0, 8, -40, 16, 0, -16, 0);
+    public static final int R_TWIRL_A = pose(2, 86, 88, -2, 30, 8, 280, 0, 8, -40, 28, 0, -30, 0);
+    public static final int R_TWIRL_B = pose(2, 86, 88, -2, 28, 6, 460, 0, 8, -40, 28, 0, -30, 0);
+    // The quick draw: crouched with the blade low and back at the hip, then the cut flashing out, then flicked up
+    public static final int R_IAI = pose(-6, 72, 82, -10, 4, -36, -160, 0, 20, -10, 34, 0, -34, 0);
+    public static final int R_IAI_X = pose(20, 72, 66, -6, 50, -6, -2, 0, -20, -20, 62, 0, -32, 0);
+    public static final int R_IAI_F = pose(16, 76, 72, -6, 40, 20, 40, 0, -10, -30, 56, 0, -30, 0);
+    // The low thrust: drawn back crouching, then lunging at the legs
+    public static final int R_TLOW_W = pose(-14, 62, 96, 0, -18, -24, -6, 1, 8, -40, 32, 0, -38, 0);
+    public static final int R_TLOW_WA = pose(-16, 60, 98, 0, -22, -24, -6, 1, 8, -40, 32, 0, -40, 0);
+    public static final int R_TLOW_X = pose(24, 58, 62, -8, 46, -24, -8, 1, 8, -40, 66, 0, -34, 0);
+    public static final int R_TLOW_F = pose(26, 58, 60, -8, 48, -24, -8, 1, 8, -40, 68, 0, -33, 0);
+    // In the air, the blade pointing down at you
+    public static final int R_DIVE_T = pose(6, 86, 72, -8, 36, -24, -38, 1, 8, -40, 24, 26, -16, 34);
+    // Stormfall: hanging in the air, the blade raised, then straight up as the lightning gathers
+    public static final int R_HOVER = pose(0, 86, 96, 6, 0, 26, 100, 1, 8, -40, 14, 30, -16, 36);
+    public static final int R_CHARGE = pose(0, 88, 92, 12, 4, 30, 90, 1, 8, -40, 12, 34, -14, 40);
 
     // ----- timelines: {time, pose, how it gets there} ...
     /** SMOOTH: eases in and out. OUT: fast then settling. LINEAR. IN: slow then fast (a blade speeding into the blow). */
@@ -186,6 +209,12 @@ public final class Anim {
     }
 
     public static final Line R_INTRO = new Line(0, R_REST, S, 0.9f, R_REST, S, 1.2f, R_DRAW, O, 1.5f, R_STANCE, S);
+    /** The opening scene (by its own clock): bowed, she looks up, draws, spins the blade once and takes her stance. */
+    public static final Line R_INTRO_SCENE = new Line(0, R_BOWED, S, 5.0f, R_BOWED, S, 5.35f, R_LOOK, O, 5.6f, R_DRAW, O,
+        5.85f, R_TWIRL_A, LINEAR | RAW, 6.1f, R_TWIRL_B, LINEAR | RAW, 6.55f, R_STANCE, O);
+    /** The Wanderer in the opening scene: walks in, looks up, then (facing her) raises his sword. */
+    public static final Line P_INTRO = new Line(0, WANDER, S, 3.3f, WANDER, S, 3.75f, WANDER_LOOK, O, 4.6f, WANDER_LOOK, S,
+        7.3f, WANDER, S, 7.6f, RISE, O, 8.05f, STANCE, S);
     public static final Line R_PHASE = new Line(0, R_BROKEN, S, 0.9f, R_BROKEN, S, 1.3f, R_RISEN, S, 2.1f, R_RISEN, S, 2.8f, R_STANCE, S);
     public static final Line R_DEAD = new Line(0, R_BROKEN, S, 0.9f, R_BROKEN, S, 1.8f, R_FALLEN, S);
     public static final Line R_WATCHING = new Line(0, R_STANCE, S, 0.8f, R_WATCH, S);

@@ -140,6 +140,11 @@ def main():
     if not p.tap("Fight Ren", 4):
         p.key("BACK", 1.5)
         p.tap("Fight Ren", 4)
+    # The opening scene (the first tap of the fight below skips the rest of it)
+    time.sleep(2.5)
+    p.shot("opening-scene-wanderer")
+    time.sleep(3.5)
+    p.shot("opening-scene-ren")
     p.sh(f"dumpsys gfxinfo {PKG} reset")
     p.shot("fight-start")
     fight(25, "fight")
@@ -152,6 +157,24 @@ def main():
         p.tap("Back", 1.5)
     p.tap("Keep going", 1.5)
     p.alive("pause")
+
+    p.step("The practice room: Ren uses only the move chosen (Stormfall), then back to a real fight")
+    tap("pause", 1.5)
+    if p.tap("Practice a move", 2):
+        p.shot("practice-list")
+        if p.tap("Stormfall", 2, scroll=True):
+            for k in range(4):
+                time.sleep(1.5)
+                p.shot(f"practice-stormfall-{k + 1}")
+            # (GUARD held down through a landing)
+            gx, gy = button("guard")
+            p.sh(f"input swipe {int(gx)} {int(gy)} {int(gx)} {int(gy)} 4500")
+            p.shot("practice-stormfall-after-holding")
+        tap("pause", 1.5)
+        p.shot("practice-paused")
+        if p.tap("Fight Ren", 1.5):
+            p.tap("Fight", 3)
+    p.alive("practice")
 
     p.step("Leaving mid-fight (Home) and coming back: it should be paused")
     p.key("HOME", 3)

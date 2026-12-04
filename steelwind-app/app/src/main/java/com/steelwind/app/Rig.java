@@ -122,6 +122,16 @@ public final class Rig {
         ik[1] = my + py * h * side;
     }
 
+    /** Takes every joint's place from [o] (a snapshot, for afterimages). */
+    public void copyFrom(Rig o) {
+        hipX = o.hipX; hipY = o.hipY; chestX = o.chestX; chestY = o.chestY; headX = o.headX; headY = o.headY;
+        shoulderX = o.shoulderX; shoulderY = o.shoulderY; elbowX = o.elbowX; elbowY = o.elbowY; handX = o.handX; handY = o.handY;
+        elbow2X = o.elbow2X; elbow2Y = o.elbow2Y; hand2X = o.hand2X; hand2Y = o.hand2Y;
+        kneeFX = o.kneeFX; kneeFY = o.kneeFY; footFX = o.footFX; footFY = o.footFY; kneeBX = o.kneeBX; kneeBY = o.kneeBY;
+        footBX = o.footBX; footBY = o.footBY; swordA = o.swordA; hiltX = o.hiltX; hiltY = o.hiltY; tipX = o.tipX; tipY = o.tipY;
+        torsoA = o.torsoA; face = o.face; size = o.size; swordLen = o.swordLen;
+    }
+
     /** Blends two poses into [out]: [k] 0 = a, 1 = b. */
     public static void mix(float[] a, float[] b, float k, float[] out) {
         for (int i = 0; i < N; i++) out[i] = a[i] + (b[i] - a[i]) * k;
