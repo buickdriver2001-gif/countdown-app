@@ -912,7 +912,9 @@ public final class Duel {
         if (m.danger >= 0 && t0 < m.danger && t1 >= m.danger) {
             dangerT = time;
             dangerKind = m.strikes[0].kind;
-            ev.sound(S_DANGER, 0.9f, 1f);
+            // (Each kind its own pitch, so the ear can tell them apart too: a sweep low, a thrust high)
+            int k = m.strikes[0].kind;
+            ev.sound(S_DANGER, 0.9f, k == SWEEP ? 0.8f : k == THRUST ? 1.2f : 1f);
             ev.haptic(H_DANGER);
         }
         // Strikes

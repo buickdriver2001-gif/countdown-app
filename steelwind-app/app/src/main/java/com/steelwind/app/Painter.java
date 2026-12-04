@@ -2136,25 +2136,82 @@ public final class Painter {
         g.line(x, y - s, x, y + s, 1.6f * dp);
     }
 
-    /** The red warning over Ren before a sweep, thrust or grab. */
-    private void danger(Gfx g, Duel d, float ox, float oy) {
+    /**
+     * How strongly the red warning shows now (0 none, 1 full): from the moment it's given until her blow lands, then
+     * fading quickly.
+     */
+    private float dangerShown(Duel d) {
         float age = d.time - d.dangerT;
-        if (age < 0 || age > 0.75f || d.b.state != Duel.B_ATTACK) return;
-        float pop = age < 0.1f ? age / 0.1f : 1;
-        float fade = age > 0.55f ? 1 - (age - 0.55f) / 0.2f : 1;
-        float x = sx(br.headX) + ox, y = sy(br.headY + 38) + oy;
-        float s = 17 * dp * (0.6f + 0.4f * pop) * (age < 0.1f ? 1.2f - 0.2f * pop : 1);
-        g.glow(x, y, s * 3, argb((int) (150 * fade), 255, 30, 40));
-        g.color(argb((int) (255 * fade), 225, 30, 45));
-        poly[0] = x; poly[1] = y - s; poly[2] = x + s; poly[3] = y; poly[4] = x; poly[5] = y + s; poly[6] = x - s; poly[7] = y;
-        g.poly(poly, 4);
-        g.color(argb((int) (255 * fade), 255, 230, 220));
-        g.line(x, y - s * 0.5f, x, y + s * 0.15f, 2.6f * dp);
-        g.fillCircle(x, y + s * 0.45f, 1.6f * dp);
-        if (hints && d.dangerKind >= 0) {
-            String h = d.dangerKind == Duel.SWEEP ? "JUMP" : d.dangerKind == Duel.THRUST ? "STEP IN" : d.dangerKind == Duel.GRAB ? "DODGE" : "";
-            g.color(argb((int) (240 * fade), 255, 220, 210));
-            g.text(h, x, y - s - 8 * dp, 12 * dp, 0, false, 0.2f);
+        if (age < 0 || age > 1.6f || d.b.state != Duel.B_ATTACK || d.move < 0 || d.dangerKind < 0) return 0;
+        Duel.Move m = Duel.MOVE[d.move];
+        if (m.danger < 0) return 0;
+        float after = d.moveT - m.strikes[0].t;
+        return after <= 0 ? 1 : Math.max(0, 1 - after / 0.15f);
+    }
+
+    /**
+     * The red warning over Ren before a sweep, thrust or grab. Each has its own shape and carries the icon of the
+     * button that answers it: JUMP's arrow in a circle for a sweep; DODGE's arrows in a diamond for a thrust,
+     * pointing at her (step in); DODGE's arrows in a square for a grab, pointing away (get out).
+     */
+    private void danger(Gfx g, Duel d, float ox, float oy) {
+        float shown = dangerShown(d);
+        if (shown <= 0) return;
+        float age = d.time - d.dangerT;
+        float pop = Math.min(1, age / 0.1f);
+        float fade = shown;
+        int kind = d.dangerKind;
+        float toHer = Math.signum(d.b.x - d.p.x);
+        if (toHer == 0) toHer = 1;
+        float x = sx(br.headX) + ox, y = sy(br.headY + 44) + oy;
+        float s = 21 * dp * (0.6f + 0.4f * pop) * (age < 0.1f ? 1.25f - 0.25f * pop : 1);
+        float beat = 0.85f + 0.15f * (float) Math.sin(t * 16);
+        g.glow(x, y, s * 3, argb((int) (160 * fade * beat), 255, 30, 40));
+        int red = argb((int) (255 * fade), 222, 28, 44), white = argb((int) (255 * fade), 255, 236, 228);
+        float w = 3.2f * dp;
+        switch (kind) {
+            case Duel.SWEEP: {
+                // A circle with JUMP's arrow, over a low line (her blade along the ground)
+                g.color(red);
+                g.fillCircle(x, y, s);
+                g.color(white);
+                g.line(x - s * 0.45f, y + s * 0.02f, x, y - s * 0.42f, w);
+                g.line(x, y - s * 0.42f, x + s * 0.45f, y + s * 0.02f, w);
+                g.line(x - s * 0.5f, y + s * 0.45f, x + s * 0.5f, y + s * 0.45f, w * 0.8f);
+                break;
+            }
+            case Duel.THRUST: {
+                // A diamond with DODGE's arrows pointing at her: step in
+                g.color(red);
+                poly[0] = x; poly[1] = y - s * 1.18f; poly[2] = x + s * 1.18f; poly[3] = y;
+                poly[4] = x; poly[5] = y + s * 1.18f; poly[6] = x - s * 1.18f; poly[7] = y;
+                g.poly(poly, 4);
+                g.color(white);
+                chevrons(g, x, y, s * 0.42f, toHer, w);
+                break;
+            }
+            default: {
+                // A square with DODGE's arrows pointing away from her: get out of her reach
+                g.color(red);
+                g.roundRect(x - s * 0.95f, y - s * 0.95f, x + s * 0.95f, y + s * 0.95f, s * 0.22f);
+                g.color(white);
+                chevrons(g, x, y, s * 0.42f, -toHer, w);
+                break;
+            }
+        }
+        if (hints) {
+            String h = kind == Duel.SWEEP ? "JUMP" : kind == Duel.THRUST ? "STEP IN" : "DODGE AWAY";
+            g.color(argb((int) (245 * fade), 255, 222, 212));
+            g.text(h, x, y - s * 1.25f - 8 * dp, 13 * dp, 0, false, 0.2f);
+        }
+    }
+
+    /** DODGE's two arrows (as on its button), pointing [dir] (1 right, -1 left). */
+    private void chevrons(Gfx g, float x, float y, float s, float dir, float w) {
+        for (int k = 0; k < 2; k++) {
+            float cx = x + dir * (k == 0 ? -s * 0.45f : s * 0.55f);
+            g.line(cx - dir * s * 0.5f, y - s * 0.75f, cx + dir * s * 0.35f, y, w);
+            g.line(cx + dir * s * 0.35f, y, cx - dir * s * 0.5f, y + s * 0.75f, w);
         }
     }
 
@@ -2273,9 +2330,20 @@ public final class Painter {
 
     private void controls(Gfx g, Duel d, Controls c) {
         boolean finish = d.b.state == Duel.B_BROKEN && d.p.state != Duel.P_FINISH && d.lives > 0;
+        // A red warning up: the button that answers it glows red and beats with it
+        float warn = dangerShown(d);
+        int warnButton = warn > 0 ? (d.dangerKind == Duel.SWEEP ? Controls.JUMP : Controls.DODGE) : -1;
         for (int i = 0; i < Controls.COUNT; i++) {
             float x = c.x[i], y = c.y[i], r = c.r[i] * (c.down[i] ? 0.93f : 1);
             boolean off = i == Controls.HEAL && d.heals <= 0;
+            if (i == warnButton) {
+                float beat = 0.75f + 0.25f * (float) Math.sin(t * 16);
+                g.glow(x, y, r * 2.1f, argb((int) (170 * warn * beat), 255, 30, 40));
+                g.color(argb((int) (150 * warn), 200, 20, 36));
+                g.fillCircle(x, y, r);
+                g.color(argb((int) (255 * warn), 255, 70, 80));
+                g.strokeCircle(x, y, r * (1.06f + 0.06f * beat), 3 * dp);
+            }
             g.color(c.down[i] ? 0x66FFFFFF : 0x33000000);
             g.fillCircle(x, y, r);
             float since = t - c.pressT[i];
@@ -2300,6 +2368,19 @@ public final class Painter {
         }
         // The stick
         float bx = c.stickOn ? c.stickBaseX : c.stickX, by = c.stickOn ? c.stickBaseY : c.stickY;
+        if (warnButton == Controls.DODGE) {
+            // Which way to push it with the dodge: at her for a thrust, away from her for a grab
+            float toHer = Math.signum(d.b.x - d.p.x);
+            if (toHer == 0) toHer = 1;
+            float dir = d.dangerKind == Duel.THRUST ? toHer : -toHer;
+            float ax = bx + dir * c.stickR * 1.25f, beat = 0.75f + 0.25f * (float) Math.sin(t * 16);
+            g.glow(ax, by, c.stickR * 0.9f, argb((int) (150 * warn * beat), 255, 30, 40));
+            g.color(argb((int) (255 * warn), 236, 40, 56));
+            poly[0] = ax + dir * 14 * dp; poly[1] = by;
+            poly[2] = ax - dir * 6 * dp; poly[3] = by - 13 * dp;
+            poly[4] = ax - dir * 6 * dp; poly[5] = by + 13 * dp;
+            g.poly(poly, 3);
+        }
         g.color(c.stickOn ? 0x33FFFFFF : 0x1FFFFFFF);
         g.strokeCircle(bx, by, c.stickR, 1.5f * dp);
         float kx = c.stickOn ? Math.max(bx - c.stickR, Math.min(bx + c.stickR, c.stickKnobX)) : bx;
