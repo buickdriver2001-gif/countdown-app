@@ -13,8 +13,9 @@ object Haptics {
     /** In the order of Duel.H_* (the game asks for them by number). */
     enum class Kind(val timings: LongArray, val amps: IntArray) {
         TICK(longArrayOf(0, 18), intArrayOf(0, 110)),
-        DEFLECT(longArrayOf(0, 22), intArrayOf(0, 255)),
-        BLOCK(longArrayOf(0, 40), intArrayOf(0, 170)),
+        // A deflect: two crisp, sharp taps. A guard: one dull, heavier push that fades
+        DEFLECT(longArrayOf(0, 14, 28, 10), intArrayOf(0, 255, 0, 200)),
+        BLOCK(longArrayOf(0, 30, 10, 45), intArrayOf(0, 150, 0, 70)),
         HIT(longArrayOf(0, 90), intArrayOf(0, 240)),
         BREAK(longArrayOf(0, 60, 40, 160), intArrayOf(0, 255, 0, 200)),
         FINISH(longArrayOf(0, 40, 80, 320), intArrayOf(0, 255, 0, 230)),

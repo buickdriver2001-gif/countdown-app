@@ -6,6 +6,11 @@ import android.content.Context
 class Save(c: Context) {
     private val p = c.getSharedPreferences("steelwind", Context.MODE_PRIVATE)
 
+    init {
+        // (The old "Forgiving timing" setting is gone: the deflect window is the same for everyone)
+        if (p.contains("forgiving")) p.edit().remove("forgiving").apply()
+    }
+
     /** Fights started, won, and the quickest win (seconds; 0 = none yet). */
     var attempts: Int
         get() = p.getInt("attempts", 0)
@@ -33,10 +38,6 @@ class Save(c: Context) {
     var hints: Boolean
         get() = p.getBoolean("hints", true)
         set(v) = p.edit().putBoolean("hints", v).apply()
-    /** A wider deflect window and softer blows. */
-    var forgiving: Boolean
-        get() = p.getBoolean("forgiving", false)
-        set(v) = p.edit().putBoolean("forgiving", v).apply()
     /** Screen shake and flashes. */
     var effects: Boolean
         get() = p.getBoolean("effects", true)

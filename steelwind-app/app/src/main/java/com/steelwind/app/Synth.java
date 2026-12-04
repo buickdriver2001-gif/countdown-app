@@ -23,13 +23,34 @@ public final class Synth {
             case Duel.S_HEAVY: o = whoosh(r, 0.32, 600, 1900, 0.7); break;
             case Duel.S_DODGE: o = whoosh(r, 0.22, 500, 1400, 0.45); break;
             case Duel.S_JUMP: o = whoosh(r, 0.2, 700, 1600, 0.4); break;
-            case Duel.S_CLANG:
-                o = metal(r, 0.75, new double[]{1180, 2290, 3140, 4410, 5530, 6890}, new double[]{1, 0.8, 0.6, 0.45, 0.3, 0.2},
-                    new double[]{5, 7, 9, 12, 15, 19}, 0.5);
+            case Duel.S_CLANG: {
+                // A deflect: bright steel ringing on and on, with a shimmer (two tones beating) and a quick zing
+                float[] ring = metal(r, 1.25, new double[]{1960, 1972, 2980, 4110, 5240, 6470, 7720},
+                    new double[]{1, 0.55, 0.85, 0.7, 0.5, 0.35, 0.22}, new double[]{3.0, 3.2, 4.0, 5.5, 7, 9, 12}, 0.75);
+                float[] zing = new float[(int) (RATE * 0.12)];
+                double ph = 0;
+                for (int i = 0; i < zing.length; i++) {
+                    double t = (double) i / RATE;
+                    ph += (5600 - 2200 * t / 0.12) / RATE;
+                    zing[i] = (float) (Math.sin(TAU * ph) * Math.exp(-t * 28) * 0.35);
+                }
+                o = mix(ring, zing, 1f);
+                // (Squeezed a little, so the ring carries as loud as the strike)
+                for (int i = 0; i < o.length; i++) o[i] = (float) Math.tanh(o[i] * 2.2);
                 break;
-            case Duel.S_BLOCK:
-                o = metal(r, 0.35, new double[]{820, 1650, 2400, 3300}, new double[]{1, 0.6, 0.4, 0.2}, new double[]{14, 18, 24, 30}, 0.9);
+            }
+            case Duel.S_BLOCK: {
+                // A guard: a dull, heavy knock that dies at once (no ring)
+                float[] knock = metal(r, 0.3, new double[]{410, 645, 985, 1420}, new double[]{1, 0.7, 0.45, 0.25},
+                    new double[]{30, 38, 48, 62}, 0);
+                float[] thump = noise(r, 0.09, 0.09);
+                lowPass(thump, 900);
+                lowPass(thump, 900);
+                float[] clack = noise(r, 0.02, 0.02);
+                bandPass(clack, 1500);
+                o = mix(mix(knock, thump, 2.6f), clack, 1.4f);
                 break;
+            }
             case Duel.S_HIT: o = thud(r, 0.26, 260, 1500); break;
             case Duel.S_HURT: o = thud(r, 0.36, 230, 1100); break;
             case Duel.S_STEP: {

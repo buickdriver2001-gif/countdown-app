@@ -97,7 +97,12 @@ class Sound(context: Context) {
     // ------------------------------------------------------------------ setting up
 
     private fun prepare() {
-        val dir = File(app.cacheDir, "sound1")
+        val dir = File(app.cacheDir, "sound2")
+        // (The sounds before the parry and the guard were told apart: no longer used)
+        try {
+            File(app.cacheDir, "sound1").takeIf { it.isDirectory }?.deleteRecursively()
+        } catch (_: Exception) {
+        }
         if (!dir.isDirectory && !dir.mkdirs()) return
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_GAME)

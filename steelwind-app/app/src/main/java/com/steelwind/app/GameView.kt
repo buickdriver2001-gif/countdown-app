@@ -41,7 +41,6 @@ class GameView(context: Context, private val listener: Listener) : View(context)
             kick()
         }
     var audio: Sound? = null
-    var forgiving = false
     val painter = Painter()
 
     private val controls = Controls()
@@ -58,6 +57,8 @@ class GameView(context: Context, private val listener: Listener) : View(context)
     // Which finger is doing what: a button (0..4), the stick (STICK), or nothing (-1)
     private val role = IntArray(16) { -1 }
     private var stickPointer = -1
+    /** The finger on one of the choice's buttons after falling (it counts when it lifts on the same button). */
+    private var promptPointer = -1
 
     init {
         isFocusable = false
@@ -75,7 +76,7 @@ class GameView(context: Context, private val listener: Listener) : View(context)
     // ------------------------------------------------------------------ fights
 
     fun startFight() {
-        duel = Duel(this, System.nanoTime()).also { it.forgiving = forgiving }
+        duel = Duel(this, System.nanoTime())
         mode = Mode.FIGHT
         overSent = false
         painter.showHud = true
@@ -84,7 +85,7 @@ class GameView(context: Context, private val listener: Listener) : View(context)
     }
 
     fun startTraining() {
-        duel = Duel(this, System.nanoTime()).also { it.forgiving = forgiving }
+        duel = Duel(this, System.nanoTime())
         duel.startLesson(0)
         mode = Mode.TRAINING
         trainingSent = false
@@ -151,6 +152,8 @@ class GameView(context: Context, private val listener: Listener) : View(context)
                 overSent = true
                 post { listener.onFightOver(dd) }
             }
+            // (Falling: no fight controls stay held)
+            if (dd.p.state == Duel.P_FALLING && (stickPointer >= 0 || controls.down.any { it })) releaseFight()
             if (mode == Mode.TRAINING && dd.lessonDoneT >= 0 && dd.time - dd.lessonDoneT > 1.8f) {
                 if (dd.lesson + 1 < Duel.LESSONS) dd.startLesson(dd.lesson + 1) else finishTraining()
             }
@@ -188,6 +191,15 @@ class GameView(context: Context, private val listener: Listener) : View(context)
                     listener.onPauseRequested()
                     return true
                 }
+                if (duel.p.state == Duel.P_FALLING) {
+                    // The choice after falling: only its two buttons take a touch, and only once it's ready
+                    val c = painter.promptHit(x, y)
+                    if (c != 0 && promptPointer == -1) {
+                        promptPointer = id
+                        painter.promptPressed = c
+                    }
+                    return true
+                }
                 val b = controls.hit(x, y)
                 if (b >= 0) {
                     role[id] = b
@@ -212,8 +224,18 @@ class GameView(context: Context, private val listener: Listener) : View(context)
                     }
                 }
             }
-            MotionEvent.ACTION_POINTER_UP -> release(e.getPointerId(e.actionIndex))
-            MotionEvent.ACTION_UP -> release(e.getPointerId(e.actionIndex))
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
+                val i = e.actionIndex
+                val id = e.getPointerId(i)
+                if (id == promptPointer) {
+                    val chosen = painter.promptPressed
+                    promptPointer = -1
+                    painter.promptPressed = 0
+                    if (chosen != 0 && painter.promptHit(e.getX(i), e.getY(i)) == chosen && duel.p.state == Duel.P_FALLING) {
+                        if (chosen == 1) duel.chooseRevive() else duel.chooseGiveUp()
+                    }
+                } else release(id)
+            }
             MotionEvent.ACTION_CANCEL -> releaseAll()
         }
         return true
@@ -244,6 +266,12 @@ class GameView(context: Context, private val listener: Listener) : View(context)
     }
 
     private fun releaseAll() {
+        releaseFight()
+        promptPointer = -1
+        painter.promptPressed = 0
+    }
+
+    private fun releaseFight() {
         for (i in role.indices) role[i] = -1
         for (i in controls.down.indices) controls.down[i] = false
         stickPointer = -1

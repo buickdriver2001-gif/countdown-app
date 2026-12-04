@@ -35,7 +35,12 @@ public final class Duel {
 
     public static final int P_IDLE = 0, P_ATTACK = 1, P_GUARD = 2, P_STUN = 3, P_HIT = 4, P_DODGE = 5, P_AIR = 6,
         P_AIRATK = 7, P_HEAL = 8, P_BROKEN = 9, P_COUNTER = 10, P_FINISH = 11, P_DEAD = 12, P_THROWN = 13, P_RECOIL = 14,
-        P_WIN = 15;
+        P_WIN = 15, P_FALLING = 16, P_REVIVE = 17;
+    /** Falling the first time: down on one knee while you choose to rise again (once a fight) or give up. */
+    public int revives = 1;
+    /** Gave up (rather than falling a second time), for the picture. */
+    public boolean gaveUp;
+    public static final float REVIVE_TIME = 1.7f;
     public static final float P_HP = 100, P_POSTURE = 100;
     public static final int HEALS = 3;
 
@@ -86,14 +91,14 @@ public final class Duel {
     /** How much deflecting her blows (and stepping on her thrust, and the downstrike) cracks her posture. */
     public static float DEFLECT_K = 0.6f, RIPOSTE = 30, DOWNSTRIKE = 22;
     /** How hard she hits. */
-    public static float DMG_K = 1.4f;
+    public static float DMG_K = 1.9f;
 
     public final Fighter b = new Fighter();
     public int lives = 2, phase = 1;
     public int move = -1;
     /** Counts every technique she starts (so the picture knows a new one began, even the same again). */
     public int moveSerial;
-    public float moveT, moveSpeed = 1;
+    public float moveT, moveSpeed = 0.94f;
     public int strikeIdx;
     private float lungeLeft1, lungeLeft2;
     public float idleFor, staggerFor;
@@ -188,7 +193,24 @@ public final class Duel {
     public float shake;
     /** The screen whitens for a moment (a deflect: small, a finishing strike: big). */
     public float flash;
-    public boolean forgiving;
+    /**
+     * A hit-stop: for a moment after a blow lands (or a deflect rings out) everything all but stops, so the blow is
+     * felt. Real seconds left.
+     */
+    public float hitStop;
+
+    // Impacts, for the picture: where, which way, what kind, and how long ago (game seconds; -1 = none)
+    public static final int IMP_HIT = 0, IMP_PARRY = 1, IMP_PARRY_HEAVY = 2, IMP_GUARD = 3, IMP_HURT = 4, IMP_REN_GUARD = 5,
+        IMP_REN_PARRY = 6, IMP_FINISH = 7, IMP_STAMP = 8;
+    public static final int IMP_CAP = 6;
+    public final float[] impX = new float[IMP_CAP], impY = new float[IMP_CAP], impT = new float[IMP_CAP], impAng = new float[IMP_CAP],
+        impDir = new float[IMP_CAP];
+    public final int[] impKind = new int[IMP_CAP];
+    /** Which impact each slot holds (its number in {@link #impSerial}'s count). */
+    public final int[] impId = new int[IMP_CAP];
+    /** Counts every impact (so the picture can react once to each). */
+    public int impSerial;
+    private int impNext;
 
     // What happened (for the end of the fight, and for the training)
     public int deflects, blocks, hitsTaken, hitsLanded, ripostes, sweepsJumped, grabsDodged, finishers;
@@ -206,7 +228,7 @@ public final class Duel {
         fxLife = new float[FX_CAP], fxMax = new float[FX_CAP];
     public final int[] fxKind = new int[FX_CAP];
     public int fxN;
-    public static final int FX_SPARK = 0, FX_INK = 1, FX_DUST = 2, FX_WIND = 3, FX_PETAL = 4;
+    public static final int FX_SPARK = 0, FX_INK = 1, FX_DUST = 2, FX_WIND = 3, FX_PETAL = 4, FX_EMBER = 5, FX_MOTE = 6;
     /** A ring that spreads from a deflect (x, y, age) or -1 when none. */
     public float ringX, ringY, ringT = -1, ringBig;
 
@@ -261,7 +283,10 @@ public final class Duel {
     public void update(float dt) {
         if (dt <= 0) return;
         if (dt > 0.05f) dt = 0.05f;
+        if (hitStop > 0) { hitStop -= dt; dt *= 0.04f; }
         if (slowmo > 0) { slowmo -= dt; dt *= 0.3f; }
+        // (Falling: the world slows right down while you choose)
+        if (p.state == P_FALLING) dt *= 0.35f;
         time += dt;
         shake = Math.max(0, shake - dt * 2.5f);
         flash = Math.max(0, flash - dt * 3f);
@@ -276,6 +301,7 @@ public final class Duel {
         recoverPosture(dt);
         updateFx(dt);
         if (ringT >= 0) { ringT += dt; if (ringT > 0.5f) ringT = -1; }
+        for (int i = 0; i < IMP_CAP; i++) if (impT[i] >= 0) { impT[i] += dt; if (impT[i] > 0.6f) impT[i] = -1; }
 
         if (lesson >= 0) {
             if (lessonCount >= LESSON_GOAL[lesson] && lessonDoneT < 0) lessonDoneT = time;
@@ -290,6 +316,21 @@ public final class Duel {
 
     private void setP(int s) { p.state = s; p.stateT = 0; }
 
+    private void impact(int kind, float x, float y, float ang, float dir, float stop) {
+        int i = impNext;
+        impNext = (impNext + 1) % IMP_CAP;
+        impX[i] = x; impY[i] = y; impAng[i] = ang; impDir[i] = dir; impKind[i] = kind; impT[i] = 0;
+        impSerial++;
+        impId[i] = impSerial;
+        hitStop = Math.max(hitStop, stop);
+    }
+
+    // The Wanderer's three cuts: when each lands, when it's over, and how far the body carries forward with it
+    public static final float[] ATK_IMPACT = {0.25f, 0.25f, 0.34f}, ATK_END = {0.6f, 0.6f, 0.8f}, ATK_STEP = {22, 22, 30};
+    /** The angle each cut travels at as it lands (for the streak it leaves): down, up, down hard. */
+    private static final float[] ATK_ANGLE = {-38, 34, -62};
+    public static final float DODGE_TIME = 0.42f, HIT_TIME = 0.45f, HEAL_AT = 0.6f, HEAL_TIME = 1.1f, COUNTER_TIME = 0.6f;
+
     private boolean playerCanAct() {
         int s = p.state;
         return s == P_IDLE || s == P_GUARD;
@@ -300,7 +341,8 @@ public final class Duel {
         f.stateT += dt;
         float toBoss = Math.signum(b.x - f.x);
         if (toBoss == 0) toBoss = 1;
-        boolean frozen = f.state == P_FINISH || f.state == P_DEAD || f.state == P_THROWN || f.state == P_WIN || b.state == B_PHASE && b.stateT < 0.6f;
+        boolean frozen = f.state == P_FINISH || f.state == P_DEAD || f.state == P_THROWN || f.state == P_WIN || f.state == P_FALLING
+            || f.state == P_REVIVE || b.state == B_PHASE && b.stateT < 0.6f;
 
         // Always facing her (except when thrown or finishing)
         if (!frozen && f.state != P_DODGE) f.face = toBoss;
@@ -365,12 +407,17 @@ public final class Duel {
                 break;
             }
             case P_ATTACK: {
-                float impact = combo == 2 ? 0.22f : 0.15f, end = combo == 2 ? 0.55f : 0.42f;
-                if (take(bufAttack) && f.stateT > 0.1f) { comboQueued = true; bufAttack = -10; }
-                if (f.stateT < impact) f.x += f.face * 60 * dt;
+                float impact = ATK_IMPACT[combo], end = ATK_END[combo];
+                if (take(bufAttack) && f.stateT > 0.12f) { comboQueued = true; bufAttack = -10; }
+                // (The body carries forward with the cut, fastest just as it lands)
+                float s0 = impact - 0.16f, s1 = impact + 0.04f;
+                if (f.stateT > s0 && f.stateT < s1) {
+                    float k = (f.stateT - s0) / (s1 - s0);
+                    f.x += f.face * 2 * ATK_STEP[combo] / (s1 - s0) * (1 - Math.abs(2 * k - 1)) * dt;
+                }
                 if (f.stateT - dt < impact && f.stateT >= impact) playerStrike();
-                // Guard or dodge cancel the end of a swing
-                if (f.stateT > impact + 0.08f) {
+                // Guard or dodge cancel the end of a swing (and the heavy third cut, while it's still winding up)
+                if (f.stateT > impact + 0.08f || combo == 2 && f.stateT < 0.18f) {
                     if (take(bufGuard) || guardHeld) {
                         if (take(bufGuard)) { noteGuardPress(); bufGuard = -10; }
                         setP(P_GUARD);
@@ -378,7 +425,7 @@ public final class Duel {
                     }
                     if (take(bufDodge)) { bufDodge = -10; startDodge(); break; }
                 }
-                if (comboQueued && f.stateT >= impact + 0.12f && combo < 2) {
+                if (comboQueued && f.stateT >= impact + 0.15f && combo < 2) {
                     comboQueued = false;
                     startAttack(combo + 1);
                     break;
@@ -394,14 +441,14 @@ public final class Duel {
                 break;
             }
             case P_HIT:
-                if (f.stateT >= 0.42f) setP(P_IDLE);
+                if (f.stateT >= HIT_TIME) setP(P_IDLE);
                 break;
             case P_RECOIL:
                 // (Short: her answer can always be deflected; a guard pressed now counts when it ends)
                 if (f.stateT >= 0.22f) setP(guardHeld ? P_GUARD : P_IDLE);
                 break;
             case P_DODGE: {
-                float dur = 0.36f;
+                float dur = DODGE_TIME;
                 float k = f.stateT / dur;
                 float speed = 230 / dur * 2 * (1 - k);
                 f.x += dodgeDir * speed * dt;
@@ -424,22 +471,42 @@ public final class Duel {
                 break;
             }
             case P_HEAL: {
-                if (!healed && f.stateT >= 0.55f) {
+                if (!healed && f.stateT >= HEAL_AT) {
                     healed = true;
                     heals--;
                     f.hp = Math.min(f.hpMax, f.hp + 45);
                     ev.sound(S_HEAL, 0.7f, 1f);
                     ev.haptic(H_TICK);
+                    for (int i = 0; i < 14; i++) addFx(FX_MOTE, f.x + (rnd.nextFloat() - 0.5f) * 50, 20 + rnd.nextFloat() * 110,
+                        (rnd.nextFloat() - 0.5f) * 30, 40 + rnd.nextFloat() * 60, 0.7f + rnd.nextFloat() * 0.6f);
                 }
-                if (f.stateT >= 1.0f) setP(P_IDLE);
+                if (f.stateT >= HEAL_TIME) setP(P_IDLE);
                 break;
             }
             case P_BROKEN:
                 if (f.stateT >= 1.3f) { f.posture = f.postureMax * 0.6f; setP(P_IDLE); }
                 break;
             case P_COUNTER:
-                if (f.stateT >= 0.55f) setP(P_IDLE);
+                if (f.stateT >= COUNTER_TIME) setP(P_IDLE);
                 break;
+            case P_FALLING:
+                // (Waiting for the choice: rise again, or give up)
+                break;
+            case P_REVIVE: {
+                // Rising: health flows back, and nothing can touch you until you're up
+                float k = Math.min(1, f.stateT / 0.9f);
+                f.hp = Math.max(f.hp, f.hpMax * 0.5f * k);
+                if (f.stateT >= REVIVE_TIME) {
+                    setP(P_IDLE);
+                    if (b.state == B_WATCH) {
+                        b.state = B_IDLE;
+                        b.stateT = 0;
+                        idleFor = 0.8f;
+                        if (Math.abs(b.x - f.x) < 300) startMove(M_BACKSTEP);
+                    }
+                }
+                break;
+            }
             case P_FINISH:
                 finishing(dt);
                 break;
@@ -472,7 +539,7 @@ public final class Duel {
 
     /** How long after pressing guard a blow is still deflected (shorter when guard is being tapped over and over). */
     public float deflectWindow() {
-        float w = forgiving ? 0.3f : 0.21f;
+        float w = 0.21f;
         int recent = 0;
         for (int i = 0; i < guardPressN; i++) if (time - guardPresses[i] < 1.0f) recent++;
         if (recent >= 6) w *= 0.5f;
@@ -504,7 +571,7 @@ public final class Duel {
     }
 
     /** Invulnerable for a moment in the middle of a dodge. */
-    public boolean dodging() { return p.state == P_DODGE && p.stateT > 0.03f && p.stateT < 0.27f; }
+    public boolean dodging() { return p.state == P_DODGE && p.stateT > 0.04f && p.stateT < 0.31f; }
 
     private void playerStrike() {
         float reach = 174;
@@ -526,22 +593,27 @@ public final class Duel {
             if (rnd.nextFloat() < guardChance) {
                 guardStreak++;
                 if (guardStreak >= 3 && rnd.nextFloat() < 0.55f && lesson < 0) {
-                    // She deflects it and answers at once
+                    // She deflects it and answers at once: the bright ring of a deflect, on her side
                     guardStreak = 0;
                     setP(P_RECOIL);
                     addPosture(p, 12);
-                    p.vx = -p.face * 160;
-                    spark(b.x - b.face * 30, 108, 1f);
-                    ev.sound(S_CLANG, 0.8f, 0.9f);
-                    ev.haptic(H_BLOCK);
+                    p.vx = -p.face * 170;
+                    float cx = b.x - b.face * 34;
+                    spark(cx, 112, 1f, -b.face);
+                    impact(IMP_REN_PARRY, cx, 112, 70, -b.face, 0.06f);
+                    ev.sound(S_CLANG, 0.85f, 0.92f);
+                    ev.haptic(H_DEFLECT);
                     startMove(M_COUNTER);
                 } else {
+                    // She guards it: a dull knock
                     b.state = B_GUARD;
                     b.stateT = 0;
                     guardFor = 0.32f;
                     addPosture(b, GUARD_POST);
-                    spark(b.x - b.face * 30, 110, 0.5f);
-                    ev.sound(S_BLOCK, 0.7f, 1f);
+                    float cx = b.x - b.face * 34;
+                    ember(cx, 110, 0.6f, -b.face);
+                    impact(IMP_REN_GUARD, cx, 110, ATK_ANGLE[combo], p.face, 0.03f);
+                    ev.sound(S_BLOCK, 0.6f, 1.12f);
                 }
                 return;
             }
@@ -555,8 +627,13 @@ public final class Duel {
         addPosture(b, post);
         b.hurt = 0.15f;
         hitsLanded++;
-        ink(b.x - b.face * 12, 105, 8);
-        ev.sound(S_HIT, 0.75f, 0.95f + rnd.nextFloat() * 0.1f);
+        boolean air = p.state == P_AIRATK;
+        boolean heavy = !air && combo == 2;
+        ink(b.x - b.face * 12, 105, heavy ? 14 : 8);
+        impact(IMP_HIT, b.x - b.face * 8, air ? 120 : 112, air ? -70 : ATK_ANGLE[combo], p.face, heavy ? 0.085f : 0.055f);
+        // (Knocked back a little, unless she's in the middle of her own attack)
+        if (!armored) b.vx = p.face * (heavy ? 200 : 120);
+        ev.sound(S_HIT, heavy ? 0.9f : 0.75f, (heavy ? 0.85f : 0.95f) + rnd.nextFloat() * 0.1f);
         ev.haptic(H_TICK);
         // (Only the first blow in a while makes her flinch; after that she just takes it, or guards)
         if (!armored && b.state != B_STAGGER && b.state != B_BROKEN && time - lastFlinchT > 1.5f) {
@@ -578,7 +655,8 @@ public final class Duel {
             b.stateT = 0;
             staggerFor = 0.6f;
             move = -1;
-            spark(b.x, 150, 1f);
+            spark(b.x, 150, 1f, 0);
+            impact(IMP_STAMP, b.x, 150, -90, p.face, 0.1f);
             ev.sound(S_HEAVY, 0.9f, 1f);
             ev.haptic(H_DEFLECT);
             shake = Math.max(shake, 0.4f);
@@ -596,6 +674,7 @@ public final class Duel {
             flash = 1f;
             shake = 1f;
             ink(b.x, 110, 40);
+            impact(IMP_FINISH, b.x - b.face * 4, 118, -58, p.face, 0.16f);
             lives--;
             finishers++;
             if (lesson >= 0 && lesson == 4) lessonCount++;
@@ -624,13 +703,50 @@ public final class Duel {
     }
 
     private void die() {
-        setP(P_DEAD);
         p.hp = 0;
+        p.vx = 0;
         b.state = B_WATCH;
         b.stateT = 0;
         move = -1;
-        ev.sound(S_GONG, 1f, 0.8f);
+        waveOn = false;
         ev.haptic(H_FINISH);
+        if (revives > 0 && lesson < 0) {
+            // Down on one knee, propped on the sword: rise again, or give up
+            setP(P_FALLING);
+            ev.sound(S_GONG, 0.8f, 0.7f);
+            return;
+        }
+        setP(P_DEAD);
+        ev.sound(S_GONG, 1f, 0.8f);
+    }
+
+    /** From the choice after falling: rise again with half your health (once a fight). */
+    public void chooseRevive() {
+        if (p.state != P_FALLING || revives <= 0) return;
+        revives--;
+        setP(P_REVIVE);
+        p.posture = 0;
+        p.hurt = 0;
+        bufAttack = bufGuard = bufDodge = bufJump = bufHeal = -10;
+        ev.sound(S_GONG, 1f, 1.25f);
+        ev.sound(S_WIND, 0.9f, 1.1f);
+        ev.haptic(H_BREAK);
+        flash = Math.max(flash, 0.6f);
+        ringX = p.x; ringY = 80; ringT = 0; ringBig = 1;
+        for (int i = 0; i < 40; i++) {
+            double a = rnd.nextDouble() * Math.PI * 2;
+            float r = 60 + rnd.nextFloat() * 160;
+            addFx(FX_PETAL, p.x + (float) Math.cos(a) * r, 70 + (float) Math.sin(a) * r * 0.6f,
+                -(float) Math.cos(a) * r * 1.6f, -(float) Math.sin(a) * r * 0.9f, 0.6f + rnd.nextFloat() * 0.5f);
+        }
+    }
+
+    /** From the choice after falling: give up the fight. */
+    public void chooseGiveUp() {
+        if (p.state != P_FALLING) return;
+        gaveUp = true;
+        setP(P_DEAD);
+        ev.sound(S_GONG, 1f, 0.8f);
     }
 
     // ---------------------------------------------------------------- Ren
@@ -651,7 +767,7 @@ public final class Duel {
                 break;
             case B_IDLE: {
                 f.face = toP;
-                if (p.state == P_DEAD || p.state == P_FINISH) break;
+                if (p.state == P_DEAD || p.state == P_FINISH || p.state == P_FALLING || p.state == P_REVIVE) break;
                 float d = Math.abs(p.x - f.x);
                 // Keep a striking distance while she waits
                 float want = 195;
@@ -833,7 +949,7 @@ public final class Duel {
             return;
         }
         ev.sound(s.kind == HEAVY ? S_HEAVY : S_SLASH, s.kind == HEAVY ? 0.9f : 0.75f, s.kind == HEAVY ? 0.85f : 0.95f + rnd.nextFloat() * 0.1f);
-        if (p.state == P_DEAD || p.state == P_FINISH || p.state == P_THROWN) return;
+        if (p.state == P_DEAD || p.state == P_FINISH || p.state == P_THROWN || p.state == P_FALLING || p.state == P_REVIVE) return;
         float d = (p.x - b.x) * b.face;
         if (d < -30 || d > s.range + REACH) {
             // (Missed; a grab dodged clean out of her reach still counts as dodged)
@@ -846,6 +962,7 @@ public final class Duel {
     /** A blow reaching the player: dodged, jumped, deflected, blocked, countered, or taken. */
     private void hitPlayer(int kind, float dmg, float post, float dpost, boolean staggerOnDeflect, float atX) {
         float lessonMul = 1;
+        if (p.state == P_FALLING || p.state == P_REVIVE || p.state == P_DEAD) return;
         if (kind == SWEEP) {
             if (p.y > 28) { sweepsJumped++; sweepJumpT = time; if (lesson == 1) lessonCount++; return; }
             if (dodging()) return;
@@ -859,7 +976,7 @@ public final class Duel {
             p.vy = 0;
             p.hurt = 0.3f;
             hitsTaken++;
-            if (lesson < 0) p.hp -= dmg * DMG_K * (forgiving ? 0.75f : 1f);
+            if (lesson < 0) p.hp -= dmg * DMG_K;
             addPosture(p, 20);
             ink(p.x, 100, 14);
             ev.sound(S_HURT, 1f, 0.85f);
@@ -879,7 +996,9 @@ public final class Duel {
                 b.stateT = 0;
                 staggerFor = 1.0f;
                 move = -1;
-                spark(b.x + b.face * 50, 60, 1.4f);
+                spark(b.x + b.face * 50, 60, 1.4f, 0);
+                dust(p.x + p.face * 30, 8);
+                impact(IMP_STAMP, b.x + b.face * 50, 40, -90, p.face, 0.1f);
                 ev.sound(S_HEAVY, 1f, 1.1f);
                 ev.sound(S_CLANG, 0.8f, 0.8f);
                 ev.haptic(H_DEFLECT);
@@ -903,12 +1022,15 @@ public final class Duel {
             addPosture(p, post * 0.2f);
             p.vx = -p.face * 70;
             stun(0.14f, true);
-            spark(p.x + p.face * 38, 112, kind == HEAVY ? 1.3f : 1f);
-            ringX = p.x + p.face * 38; ringY = 112; ringT = 0; ringBig = kind == HEAVY ? 1 : 0;
-            flash = Math.max(flash, 0.25f);
-            ev.sound(S_CLANG, kind == HEAVY ? 1f : 0.85f, kind == HEAVY ? 0.85f : 1f + rnd.nextFloat() * 0.15f);
+            boolean big = kind == HEAVY;
+            float cx = p.x + p.face * 40;
+            spark(cx, 114, big ? 2.2f : 1.6f, p.face);
+            ringX = cx; ringY = 114; ringT = 0; ringBig = big ? 1 : 0;
+            impact(big ? IMP_PARRY_HEAVY : IMP_PARRY, cx, 114, 62, p.face, big ? 0.11f : 0.075f);
+            flash = Math.max(flash, big ? 0.45f : 0.3f);
+            ev.sound(S_CLANG, big ? 1f : 0.9f, big ? 0.88f : 1f + rnd.nextFloat() * 0.08f);
             ev.haptic(H_DEFLECT);
-            shake = Math.max(shake, kind == HEAVY ? 0.45f : 0.2f);
+            shake = Math.max(shake, big ? 0.45f : 0.22f);
             if (b.state == B_ATTACK && staggerOnDeflect && b.state != B_BROKEN && lesson != 0) {
                 b.state = B_STAGGER;
                 b.stateT = 0;
@@ -921,10 +1043,14 @@ public final class Duel {
             // Blocked
             blocks++;
             addPosture(p, post);
-            p.vx = -p.face * 140;
-            spark(p.x + p.face * 36, 110, 0.5f);
-            ev.sound(S_BLOCK, 0.85f, 1f);
+            p.vx = -p.face * 190;
+            float cx = p.x + p.face * 36;
+            ember(cx, 108, kind == HEAVY ? 1.2f : 0.8f, p.face);
+            dust(p.x - p.face * 10, kind == HEAVY ? 6 : 4);
+            impact(IMP_GUARD, cx, 108, 95, p.face, 0.04f);
+            ev.sound(S_BLOCK, kind == HEAVY ? 1f : 0.85f, kind == HEAVY ? 0.88f : 1f);
             ev.haptic(H_BLOCK);
+            shake = Math.max(shake, kind == HEAVY ? 0.3f : 0.15f);
             if (p.posture >= p.postureMax) {
                 setP(P_BROKEN);
                 if (lesson < 0) p.hp -= dmg * 0.3f;
@@ -947,10 +1073,11 @@ public final class Duel {
     private void takeHit(float dmg, float postK) {
         hitsTaken++;
         p.hurt = 0.3f;
-        if (lesson < 0) p.hp -= dmg * DMG_K * (forgiving ? 0.75f : 1f);
+        if (lesson < 0) p.hp -= dmg * DMG_K;
         addPosture(p, dmg * postK);
         p.vx = -p.face * 220;
         ink(p.x + p.face * 10, 100, 10);
+        impact(IMP_HURT, p.x + p.face * 6, 108, -40, -p.face, 0.08f);
         ev.sound(S_HURT, 0.9f, 1f);
         ev.haptic(H_HIT);
         shake = Math.max(shake, 0.45f);
@@ -965,7 +1092,7 @@ public final class Duel {
         float before = waveX;
         waveX += waveDir * speed * dt;
         if (rnd.nextFloat() < 0.6f) addFx(FX_WIND, waveX, 40 + rnd.nextFloat() * 120, -waveDir * 80, 20, 0.35f);
-        if ((before - p.x) * (waveX - p.x) <= 0 && p.state != P_DEAD && p.state != P_FINISH) {
+        if ((before - p.x) * (waveX - p.x) <= 0 && p.state != P_DEAD && p.state != P_FINISH && p.state != P_FALLING && p.state != P_REVIVE) {
             waveOn = false;
             hitPlayer(WAVE, waveDmg, wavePost, waveDp, false, waveX);
             return;
@@ -984,12 +1111,13 @@ public final class Duel {
         ev.sound(S_BREAK, 1f, 1f);
         ev.haptic(H_BREAK);
         shake = Math.max(shake, 0.6f);
-        spark(b.x, 120, 1.6f);
+        spark(b.x, 120, 1.6f, 0);
+        hitStop = Math.max(hitStop, 0.12f);
     }
 
     private void startPhase2() {
         phase = 2;
-        moveSpeed = 1.1f;
+        moveSpeed = 1.04f;
         b.hpMax = HP2;
         b.hp = b.hpMax;
         b.posture = 0;
@@ -1046,12 +1174,24 @@ public final class Duel {
         fxN++;
     }
 
-    private void spark(float x, float y, float k) {
-        int n = (int) (14 * k);
+    /** Bright sparks: a burst, thrown mostly toward [dir] (1 right, -1 left, 0 all round). */
+    private void spark(float x, float y, float k, float dir) {
+        int n = (int) (16 * k);
         for (int i = 0; i < n; i++) {
             double a = rnd.nextDouble() * Math.PI * 2;
-            float s = (180 + rnd.nextFloat() * 520) * (0.7f + 0.3f * k);
-            addFx(FX_SPARK, x, y, (float) Math.cos(a) * s, (float) Math.sin(a) * s + 120, 0.18f + rnd.nextFloat() * 0.25f);
+            float s = (220 + rnd.nextFloat() * 620) * (0.7f + 0.3f * k);
+            float vx = (float) Math.cos(a) * s, vy = (float) Math.sin(a) * s + 140;
+            if (dir != 0 && vx * dir < 0 && rnd.nextFloat() < 0.75f) vx = -vx;
+            addFx(FX_SPARK, x, y, vx, vy, 0.2f + rnd.nextFloat() * 0.3f);
+        }
+    }
+
+    /** Dull embers: a few slow, dim sparks that drop (a blow taken on the guard). */
+    private void ember(float x, float y, float k, float dir) {
+        int n = (int) (11 * k);
+        for (int i = 0; i < n; i++) {
+            float vx = (60 + rnd.nextFloat() * 160) * (rnd.nextFloat() < 0.7f ? dir : -dir), vy = 40 + rnd.nextFloat() * 160;
+            addFx(FX_EMBER, x + (rnd.nextFloat() - 0.5f) * 10, y + (rnd.nextFloat() - 0.5f) * 14, vx, vy, 0.25f + rnd.nextFloat() * 0.25f);
         }
     }
 
@@ -1078,12 +1218,12 @@ public final class Duel {
                 continue;
             }
             int k = fxKind[i];
-            float g = k == FX_SPARK ? 900 : k == FX_INK ? 700 : k == FX_DUST ? -20 : 0;
+            float g = k == FX_SPARK ? 900 : k == FX_INK ? 700 : k == FX_DUST ? -20 : k == FX_EMBER ? 1100 : k == FX_MOTE ? -30 : 0;
             fxVY[i] -= g * dt;
-            float drag = k == FX_DUST ? 0.05f : k == FX_WIND ? 0.4f : 0.6f;
+            float drag = k == FX_DUST ? 0.05f : k == FX_WIND || k == FX_MOTE ? 0.4f : k == FX_PETAL ? 0.15f : 0.6f;
             float m = (float) Math.pow(drag, dt);
             fxVX[i] *= m;
-            fxVY[i] *= k == FX_DUST || k == FX_WIND ? m : 1;
+            fxVY[i] *= k == FX_DUST || k == FX_WIND || k == FX_MOTE || k == FX_PETAL ? m : 1;
             fxX[i] += fxVX[i] * dt;
             fxY[i] += fxVY[i] * dt;
             if (fxY[i] < 0 && k != FX_WIND) { fxY[i] = 0; fxVY[i] = 0; fxVX[i] *= 0.5f; }

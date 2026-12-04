@@ -44,4 +44,22 @@ public interface Gfx {
 
     /** Forgets every kept shape. */
     void forgetShapes();
+
+    /** A rectangle shading from [left] to [right]. */
+    void hGradient(float l, float t, float r, float b, int left, int right);
+
+    /**
+     * Starts a picture kept off screen, [w] by [h] pixels (clear to begin with): everything drawn until
+     * {@link #endLayer()} goes into it instead of the screen. Returns its number, or -1 when there's no room for it
+     * (then nothing is redirected, and the caller should draw directly instead).
+     */
+    int beginLayer(int w, int h);
+
+    void endLayer();
+
+    /** Draws kept picture [id] with its top left corner at ([x], [y]), stretched by [scale], at [alpha] (0..255). */
+    void drawLayer(int id, float x, float y, float scale, int alpha);
+
+    /** Lets go of every kept picture. */
+    void forgetLayers();
 }

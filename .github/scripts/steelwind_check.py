@@ -69,6 +69,14 @@ def fight(seconds, label, look_for=None):
             p.alive(label)
             if look_for and p.ocr_find(look_for):
                 return True
+            # Fallen: the choice to rise again (once a fight) or give up, shown while the view closes in
+            if look_for and p.ocr_find("REVIVE"):
+                p.shot(f"{label}-fallen")
+                time.sleep(1.5)
+                p.shot(f"{label}-fallen-closer")
+                p.tap("REVIVE", 3)
+                p.shot(f"{label}-revived")
+                p.alive("reviving")
     return bool(look_for and p.ocr_find(look_for))
 
 

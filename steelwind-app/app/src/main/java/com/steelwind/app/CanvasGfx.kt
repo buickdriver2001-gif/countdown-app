@@ -45,13 +45,19 @@ class CanvasGfx : Gfx {
     private val glowPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val tints = SparseArray<PorterDuffColorFilter>()
 
-    // The few gradients in a frame (sky, mist, ground), kept while they don't change
-    private val gT = FloatArray(8)
-    private val gB = FloatArray(8)
-    private val gTop = IntArray(8)
-    private val gBottom = IntArray(8)
-    private val gShader = arrayOfNulls<LinearGradient>(8)
+    // The gradients in a frame (sky, mist, ground, shading), kept while they don't change
+    private val gT = FloatArray(G)
+    private val gB = FloatArray(G)
+    private val gTop = IntArray(G)
+    private val gBottom = IntArray(G)
+    private val gHor = BooleanArray(G)
+    private val gShader = arrayOfNulls<LinearGradient>(G)
     private var gNext = 0
+
+    // Pictures kept off screen (the far scenery, drawn once), and the screen's canvas while one is being drawn
+    private val layers = ArrayList<Bitmap?>()
+    private var screen: Canvas? = null
+    private val layerPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
     override fun width() = w
     override fun height() = h
@@ -119,22 +125,67 @@ class CanvasGfx : Gfx {
     }
 
     override fun vGradient(l: Float, t: Float, r: Float, b: Float, top: Int, bottom: Int) {
-        val c = canvas ?: return
         if (b <= t) return
+        gradient(l, t, r, b, t, b, top, bottom, false)
+    }
+
+    override fun hGradient(l: Float, t: Float, r: Float, b: Float, left: Int, right: Int) {
+        if (r <= l) return
+        gradient(l, t, r, b, l, r, left, right, true)
+    }
+
+    private fun gradient(l: Float, t: Float, r: Float, b: Float, from: Float, to: Float, c0: Int, c1: Int, hor: Boolean) {
+        val c = canvas ?: return
         var sh: LinearGradient? = null
-        for (i in 0 until 8) {
-            if (gShader[i] != null && gT[i] == t && gB[i] == b && gTop[i] == top && gBottom[i] == bottom) { sh = gShader[i]; break }
+        for (i in 0 until G) {
+            if (gShader[i] != null && gHor[i] == hor && gT[i] == from && gB[i] == to && gTop[i] == c0 && gBottom[i] == c1) { sh = gShader[i]; break }
         }
         if (sh == null) {
-            sh = LinearGradient(0f, t, 0f, b, top, bottom, Shader.TileMode.CLAMP)
+            sh = if (hor) LinearGradient(from, 0f, to, 0f, c0, c1, Shader.TileMode.CLAMP)
+                else LinearGradient(0f, from, 0f, to, c0, c1, Shader.TileMode.CLAMP)
             val i = gNext
-            gNext = (gNext + 1) % 8
-            gT[i] = t; gB[i] = b; gTop[i] = top; gBottom[i] = bottom; gShader[i] = sh
+            gNext = (gNext + 1) % G
+            gT[i] = from; gB[i] = to; gTop[i] = c0; gBottom[i] = c1; gHor[i] = hor; gShader[i] = sh
         }
         fill.color = Color.WHITE
         fill.shader = sh
         c.drawRect(l, t, r, b, fill)
         fill.shader = null
+    }
+
+    override fun beginLayer(w: Int, h: Int): Int {
+        if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || screen != null) return -1
+        val bmp = try {
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        } catch (e: OutOfMemoryError) {
+            return -1
+        } catch (e: RuntimeException) {
+            return -1
+        }
+        layers.add(bmp)
+        screen = canvas
+        canvas = Canvas(bmp)
+        return layers.size - 1
+    }
+
+    override fun endLayer() {
+        if (screen == null) return
+        canvas = screen
+        screen = null
+    }
+
+    override fun drawLayer(id: Int, x: Float, y: Float, scale: Float, alpha: Int) {
+        val c = canvas ?: return
+        val bmp = layers.getOrNull(id) ?: return
+        if (bmp.isRecycled) return
+        layerPaint.alpha = alpha.coerceIn(0, 255)
+        rect.set(x, y, x + bmp.width * scale, y + bmp.height * scale)
+        c.drawBitmap(bmp, null, rect, layerPaint)
+    }
+
+    override fun forgetLayers() {
+        for (b in layers) b?.recycle()
+        layers.clear()
     }
 
     override fun glow(x: Float, y: Float, r: Float, argb: Int) {
@@ -197,5 +248,9 @@ class CanvasGfx : Gfx {
 
     override fun forgetShapes() {
         shapes.clear()
+    }
+
+    private companion object {
+        const val G = 32
     }
 }

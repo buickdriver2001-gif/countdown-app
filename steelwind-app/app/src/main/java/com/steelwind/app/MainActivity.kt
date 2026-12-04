@@ -68,7 +68,6 @@ class MainActivity : Activity(), GameView.Listener {
 
         game = GameView(this, this)
         game.audio = a
-        game.forgiving = save.forgiving
         game.painter.hints = save.hints
         game.painter.effects = save.effects
 
@@ -164,7 +163,6 @@ class MainActivity : Activity(), GameView.Listener {
 
     private fun fight() {
         save.attempts = save.attempts + 1
-        game.forgiving = save.forgiving
         game.startFight()
         show(null)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -172,7 +170,6 @@ class MainActivity : Activity(), GameView.Listener {
     }
 
     private fun training() {
-        game.forgiving = save.forgiving
         game.startTraining()
         show(null)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -430,10 +427,6 @@ class MainActivity : Activity(), GameView.Listener {
             save.hints = on
             game.painter.hints = on
         })
-        col.addView(switchRow("Forgiving timing", "A wider moment to deflect, and her blows hurt less (from the next fight)", save.forgiving) { on ->
-            save.forgiving = on
-            game.forgiving = on
-        })
         col.addView(switchRow("Screen shake and flashes", "Turn off for a calmer screen", save.effects) { on ->
             save.effects = on
             game.painter.effects = on
@@ -476,7 +469,7 @@ class MainActivity : Activity(), GameView.Listener {
         col.addView(card("She has two lives. After the first finishing strike she rises in a storm stance, faster, with new techniques: a flurry of cuts, a blade of wind from afar, a leaping strike, a feint, and a grab."))
         col.addView(card("Attack when she's open: after a deflected heavy blow, after you step on her thrust, or when she pauses. Strike too often and she'll deflect you and answer at once."))
         col.addView(card("Tapping GUARD over and over makes deflecting harder. Watch her blade, and tap once."))
-        col.addView(card("Settings can turn on Forgiving timing (a wider moment to deflect) if the fight is too hard on a touch screen."))
+        col.addView(card("If you fall, you can rise again once a fight (with half your health), or give up. Fall a second time and the fight is lost."))
     }
 
     // ------------------------------------------------------------------ pause, result, training done
