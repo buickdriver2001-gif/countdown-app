@@ -101,6 +101,18 @@ def main():
         p.tap("Back", 1.5)
     p.alive("menus")
 
+    p.step("Watch it done: a master plays the fight, explaining as it goes")
+    if p.tap("Watch it done", 4):
+        for k in range(6):
+            time.sleep(6)
+            p.shot(f"watch-{(k + 1) * 6}s")
+        p.alive("watching")
+        tap("pause", 1.5)
+        p.shot("watch-paused")
+        if p.tap("Quit to title", 1.5):
+            p.tap("Leave", 3)
+        p.alive("leaving the demonstration")
+
     p.step("Training: each lesson, then skipping to the next")
     if p.tap("Training", 4):
         p.shot("lesson-1")

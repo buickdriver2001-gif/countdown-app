@@ -98,6 +98,12 @@ public final class Painter {
     /** Leaves out the petals, mist, rays, birds, grass and the sun's wide glow (for a phone that can't keep up). */
     public boolean lowQuality;
 
+    /** "Watch it done": the master playing, whose words are shown at the top (null otherwise). */
+    public Master demo;
+
+    /** The painter's own clock (real seconds while not paused), for the buttons' press animation. */
+    public float clock() { return t; }
+
     /** The choice after falling: where its two buttons are (screen pixels), and whether it takes a tap yet. */
     public float reviveL, reviveT, reviveR, reviveB, giveL, giveT, giveR, giveB;
     public boolean promptArmed;
@@ -129,16 +135,18 @@ public final class Painter {
         for (int l = 0; l < 3; l++) {
             double a1 = r.nextDouble() * 6, a2 = r.nextDouble() * 6, a3 = r.nextDouble() * 6;
             for (int i = 0; i < RIDGE; i++) {
-                double x = i / (double) (RIDGE - 1) * 1.5 / 1.6;
-                double h = 0.55 + 0.25 * Math.sin(x * (5 + l * 2) + a1) + 0.15 * Math.sin(x * (13 + l * 3) + a2) + 0.07 * Math.sin(x * (31 + l * 5) + a3);
+                // (Whole waves across the width, so the last point meets the first and the range tiles)
+                double x = Math.PI * 2 * i / (RIDGE - 1);
+                double h = 0.55 + 0.25 * Math.sin(x * (1 + (l == 2 ? 1 : 0)) + a1) + 0.15 * Math.sin(x * (3 + l) + a2)
+                    + 0.07 * Math.sin(x * (7 + 2 * l) + a3);
                 // A few sharp peaks
-                h += 0.18 * Math.max(0, Math.sin(x * (9 + l) + a3 * 2)) * Math.max(0, Math.sin(x * 17 + a1));
-                h += 0.025 * Math.sin(x * 97 + l);
+                h += 0.18 * Math.max(0, Math.sin(x * (2 + l) + a3 * 2)) * Math.max(0, Math.sin(x * 5 + a1));
+                h += 0.025 * Math.sin(x * 31 + l);
                 ridge[l][i] = (float) h;
             }
         }
         for (int i = 0; i < PETALS; i++) {
-            petX[i] = r.nextFloat() * 1600 - 50;
+            petX[i] = r.nextFloat() * 1600 - 800;
             petY[i] = 20 + r.nextFloat() * 380;
             petV[i] = 0.6f + r.nextFloat() * 0.8f;
             petPh[i] = r.nextFloat() * 6.28f;
@@ -212,8 +220,10 @@ public final class Painter {
     // ------------------------------------------------------------------ camera and poses
 
     private void camera(Duel d, float dt) {
-        float mid = (d.p.x + d.b.x) / 2 + camShift * camW0;
-        float want = Math.max(900, Math.min(1250, Math.abs(d.p.x - d.b.x) + 600));
+        float dx = d.b.x - d.p.x;
+        float want = Math.max(900, Math.min(1450, Math.abs(dx) + 600));
+        float keep = want / 2 - 260;
+        float mid = d.p.x + Math.max(-keep, Math.min(keep, dx / 2)) + camShift * camW0;
         if (!started) { camX0 = mid; camW0 = want; started = true; }
         float k = Math.min(1, dt * 3f);
         camX0 += (mid - camX0) * k;
@@ -239,7 +249,8 @@ public final class Painter {
         camX = camX0 + (focus - camX0) * e;
         camW = camW0 + (zoomW - camW0) * e;
         float half = camW / 2;
-        camX = Math.max(Duel.LEFT - 120 + half, Math.min(Duel.RIGHT + 120 - half, camX));
+        // (At either end of the pass the view goes on past the edge, so the drop and the broken bridge are in sight)
+        camX = Math.max(Duel.LEFT - 480 + half, Math.min(Duel.RIGHT + 480 - half, camX));
         sc = W / camW;
         groundY = H * 0.8f;
         // A short screen: zoom so the fighters (and a little sky over them) still fit (not while closing in on a fall)
@@ -589,13 +600,13 @@ public final class Painter {
     private float horizon() { return groundY - H * 0.045f; }
 
     /** How far the far scenery slides as the view moves (a fixed measure, so a close view doesn't swing it). */
-    private float bgShift(float par) { return -(camX - 750) * (W / 1000f) * par; }
+    private float bgShift(float par) { return -camX * (W / 1000f) * par; }
 
     private void scenery(Gfx g, Duel d, float dt, float ox, float oy) {
         if (g != layersFor || W != layersW || H != layersH || dp != layersDp) buildLayers(g);
         float hz = horizon();
         // The sky (with the sun, clouds and the first stars)
-        float skyX = -0.05f * W + bgShift(0.03f);
+        float skyX = -0.05f * W;
         if (skyLayer >= 0) g.drawLayer(skyLayer, skyX, 0, 1 / SKY_S, 255);
         else skyContent(g, 1, skyX + 0.05f * W, 0);
         // Phase two: the sky darkens and lightning walks the far peaks
@@ -606,10 +617,15 @@ public final class Painter {
             g.fillRect(0, 0, W, hz + 2);
         }
         if (!lowQuality) birds(g, ox);
+        float span = 1.5f * W;
         for (int l = 0; l < 3; l++) {
+            // (Each range is one picture, repeated side by side as far as the view goes)
             float left = -0.25f * W + bgShift(PAR[l]) + ox * PAR[l];
-            if (mLayer[l] >= 0) g.drawLayer(mLayer[l], left, mLayerTop[l], 1 / mLayerS[l], 255);
-            else mountainContent(g, l, 1, left, 0);
+            float start = left - (float) Math.ceil(left / span) * span;
+            for (float x = start; x < W; x += span) {
+                if (mLayer[l] >= 0) g.drawLayer(mLayer[l], x, mLayerTop[l], 1 / mLayerS[l], 255);
+                else mountainContent(g, l, 1, x, 0);
+            }
             if (l == 0) lightning(g, d, dt);
             if (l == 1 && !lowQuality) rays(g);
         }
@@ -620,21 +636,195 @@ public final class Painter {
         // The plain beyond the pass, in the haze
         g.vGradient(0, hz, W, groundY + 2, PLAIN_TOP, PLAIN_LOW);
         if (!lowQuality) g.vGradient(0, hz - H * 0.05f, W, hz + H * 0.03f, 0x00F4C09A, 0x66F4C09A);
-        // Things standing round the pass, nearer and nearer
-        gate(g, 330, ox, oy);
-        shrine(g, 1230, ox, oy);
+        // Things standing along the pass, nearer and nearer
+        landmarks(g, ox, oy);
         fence(g, ox, oy);
-        lantern(g, 470, d, ox, oy);
-        lantern(g, 1040, d, ox, oy);
+        lanterns(g, d, ox, oy);
         if (!lowQuality) farGrass(g, ox, oy);
         ground(g, ox, oy);
+        worldEnd(g, Duel.RIGHT, 1, ox, oy);
+        worldEnd(g, Duel.LEFT, -1, ox, oy);
         petals(g, d, dt, true);
-        banner(g, Duel.LEFT + 70, 0xFF2C3A5E, 0, ox, oy);
-        banner(g, Duel.RIGHT - 70, 0xFF6A1A26, 1, ox, oy);
-        pine(g, Duel.LEFT - 40, 1.0f, ox, oy);
-        pine(g, Duel.LEFT - 150, 0.8f, ox, oy);
-        pine(g, Duel.RIGHT + 50, 1.05f, ox, oy);
-        pine(g, Duel.RIGHT + 170, 0.85f, ox, oy);
+        bannersAndPines(g, ox, oy);
+    }
+
+    /** Whether a thing at [x] stands on the pass (not out past either end of it). */
+    private static boolean onPass(float x, float margin) { return x > Duel.LEFT + margin && x < Duel.RIGHT - margin; }
+
+    /** Gates, shrines, bell frames and watchtowers, one now and then along the pass (and open ground between). */
+    private void landmarks(Gfx g, float ox, float oy) {
+        float par = 0.82f, slot = 1100;
+        float reach = W * 0.7f / (sc * par) + 300;
+        int n0 = (int) Math.floor((camX - reach) / slot), n1 = (int) Math.floor((camX + reach) / slot);
+        for (int n = n0; n <= n1; n++) {
+            float x;
+            int kind;
+            if (n == 0) { x = -420; kind = 0; }
+            else if (n == 1) { x = 480; kind = 1; }
+            else {
+                x = n * slot + (hash(n * 3.17f + 0.5f) - 0.5f) * slot * 0.5f;
+                kind = (int) (hash(n * 7.31f + 2.2f) * 6);
+            }
+            if (!onPass(x, 500)) continue;
+            switch (kind) {
+                case 0: gate(g, x, ox, oy); break;
+                case 1: shrine(g, x, ox, oy); break;
+                case 2: bellFrame(g, x, ox, oy); break;
+                case 3: watchtower(g, x, ox, oy); break;
+                default: break; // (open ground)
+            }
+        }
+    }
+
+    private void lanterns(Gfx g, Duel d, float ox, float oy) {
+        float slot = 570;
+        float reach = W * 0.7f / (sc * 0.96f) + 100;
+        int n0 = (int) Math.floor((camX - reach - 290) / slot), n1 = (int) Math.floor((camX + reach - 290) / slot);
+        for (int n = n0; n <= n1; n++) {
+            float x = n * slot + 290;
+            if (n != 0 && n != -1 && hash(n * 5.7f + 1) < 0.35f) continue;
+            if (!onPass(x, 300)) continue;
+            lantern(g, x, d, ox, oy);
+        }
+    }
+
+    /** Banners on tall poles and old pines, every so often along the pass. */
+    private void bannersAndPines(Gfx g, float ox, float oy) {
+        float reach = camW * 0.8f + 300;
+        int n0 = (int) Math.floor((camX - reach) / 1700), n1 = (int) Math.floor((camX + reach) / 1700);
+        for (int n = n0; n <= n1; n++) {
+            float x = n * 1700 + 850;
+            if (!onPass(x, 400)) continue;
+            boolean blue = (n & 1) == 0;
+            banner(g, x, blue ? 0xFF2C3A5E : 0xFF6A1A26, blue ? 0 : 1, ox, oy);
+        }
+        n0 = (int) Math.floor((camX - reach) / 1300); n1 = (int) Math.floor((camX + reach) / 1300);
+        for (int n = n0; n <= n1; n++) {
+            float h = hash(n * 9.13f + 4);
+            if (h < 0.3f) continue;
+            float x = n * 1300 + 650 + (h - 0.5f) * 300;
+            if (!onPass(x, 400)) continue;
+            pine(g, x, 0.85f + 0.25f * h, ox, oy);
+            if (h > 0.65f) pine(g, x - 120, 0.7f + 0.15f * h, ox, oy);
+        }
+    }
+
+    /**
+     * Where the pass ends: the stone floor stops at a drop into the mist, and an old rope bridge that once crossed
+     * it hangs broken. [dir] 1 for the right end, -1 for the left.
+     */
+    private void worldEnd(Gfx g, float end, float dir, float ox, float oy) {
+        float e = end + dir * 25;
+        float ex = sx(e) + ox;
+        if (dir > 0 ? ex > W + 40 * dp : ex < -40 * dp) return;
+        float gy = groundY + oy, hz = horizon();
+        float l = dir > 0 ? ex : 0, r = dir > 0 ? W : ex;
+        // The drop: mist below, the far plain dimly beyond
+        g.vGradient(l, hz, r, H, 0xFF9A7088, 0xFF2A1A30);
+        if (!lowQuality) {
+            for (int i = 0; i < 4; i++) {
+                float mx = ex + dir * (120 + i * 140) * sc + (float) Math.sin(t * 0.3f + i) * 30 * sc;
+                g.glow(mx, gy + (40 + i * 25) * sc, 160 * sc, 0x40E8C0C8);
+            }
+        }
+        // The cut end of the stone floor
+        g.color(0xFF1A1220);
+        g.fillRect(Math.min(ex, ex - dir * 6 * dp), gy - 1 * dp, Math.max(ex, ex - dir * 6 * dp), H);
+        g.color(EDGE);
+        g.line(ex - dir * 6 * dp, gy - 1 * dp, ex, gy - 1 * dp, 2 * dp);
+        // Two posts, and the bridge: its ropes sag out over the drop, the planks give out, and the rest hangs
+        float postX = e - dir * 12;
+        for (int k = 0; k < 2; k++) {
+            float pxw = postX - dir * k * 14, top = 70 + k * 6;
+            g.color(0xFF22141C);
+            g.line(sx(pxw) + ox, gy, sx(pxw) + ox, sy(top) + oy, 7 * sc);
+            g.fillCircle(sx(pxw) + ox, sy(top) + oy, 5 * sc);
+        }
+        float sway = (float) Math.sin(t * 0.9f) * 6;
+        int n = 0;
+        for (int i = 0; i <= 10; i++) {
+            float u = i / 10f, x = postX + dir * u * 260, y = 62 - (float) Math.sin(u * Math.PI * 0.8f) * 46 - u * 20;
+            poly[n++] = sx(x) + ox; poly[n++] = sy(y) + oy;
+        }
+        // (Then it drops away: the end of the rope hanging down into the mist)
+        poly[n++] = sx(postX + dir * 268 + sway) + ox; poly[n++] = sy(-60) + oy;
+        poly[n++] = sx(postX + dir * 262 + sway * 1.6f) + ox; poly[n++] = sy(-170) + oy;
+        g.color(0xFFB49870);
+        g.polyline(poly, 13, 2.2f * sc);
+        // Planks along the first stretch
+        g.color(0xFF3A2A26);
+        for (int i = 1; i <= 6; i++) {
+            float u = i / 10f, x = postX + dir * u * 260, y = 62 - (float) Math.sin(u * Math.PI * 0.8f) * 46 - u * 20;
+            g.line(sx(x - dir * 8) + ox, sy(y - 3) + oy, sx(x + dir * 8) + ox, sy(y - 3) + oy, 4 * sc);
+        }
+        // A last plank dangling from the broken end
+        g.line(sx(postX + dir * 230) + ox, sy(18) + oy, sx(postX + dir * 236 + sway) + ox, sy(-20) + oy, 4 * sc);
+    }
+
+    /** A wooden frame with a bronze bell hanging in it. */
+    private void bellFrame(Gfx g, float x, float ox, float oy) {
+        float par = 0.82f, k = sc * 0.78f;
+        float cx = farX(x, par, ox), base = groundY - H * 0.018f + oy * 0.5f;
+        if (cx < -160 * k || cx > W + 160 * k) return;
+        int wood = 0xFF2E1A22, lit = 0xFFB87462;
+        g.color(wood);
+        g.line(cx - 60 * k, base, cx - 54 * k, base - 170 * k, 9 * k);
+        g.line(cx + 60 * k, base, cx + 54 * k, base - 170 * k, 9 * k);
+        // The roof over it
+        poly[0] = cx - 96 * k; poly[1] = base - 166 * k;
+        poly[2] = cx; poly[3] = base - 204 * k;
+        poly[4] = cx + 96 * k; poly[5] = base - 166 * k;
+        poly[6] = cx + 70 * k; poly[7] = base - 172 * k;
+        poly[8] = cx - 70 * k; poly[9] = base - 172 * k;
+        g.color(0xFF1C1018);
+        g.poly(poly, 5);
+        g.color(lit);
+        g.line(poly[0], poly[1], poly[2], poly[3], 1.5f * dp);
+        g.line(poly[2], poly[3], poly[4], poly[5], 1.5f * dp);
+        // The bell, swaying a little
+        float sw = (float) Math.sin(t * 0.8f + x) * 3 * k;
+        g.color(0xFF3A2A1A);
+        g.line(cx, base - 166 * k, cx + sw * 0.5f, base - 150 * k, 2.5f * k);
+        poly[0] = cx - 20 * k + sw; poly[1] = base - 150 * k;
+        poly[2] = cx + 20 * k + sw; poly[3] = base - 150 * k;
+        poly[4] = cx + 26 * k + sw; poly[5] = base - 92 * k;
+        poly[6] = cx - 26 * k + sw; poly[7] = base - 92 * k;
+        g.color(0xFF5A4A2E);
+        g.poly(poly, 4);
+        g.color(0x99E0B070);
+        g.line(cx + 18 * k + sw, base - 146 * k, cx + 24 * k + sw, base - 96 * k, 2 * k);
+        g.color(0xFF3A2A1A);
+        g.line(cx - 22 * k + sw, base - 112 * k, cx + 22 * k + sw, base - 112 * k, 2 * k);
+    }
+
+    /** A watchtower on stilts, a lamp lit at the top. */
+    private void watchtower(Gfx g, float x, float ox, float oy) {
+        float par = 0.82f, k = sc * 0.78f;
+        float cx = farX(x, par, ox), base = groundY - H * 0.018f + oy * 0.5f;
+        if (cx < -160 * k || cx > W + 160 * k) return;
+        int wood = 0xFF2A1820, lit = 0xFFB87462;
+        g.color(wood);
+        g.line(cx - 44 * k, base, cx - 34 * k, base - 230 * k, 7 * k);
+        g.line(cx + 44 * k, base, cx + 34 * k, base - 230 * k, 7 * k);
+        // Cross bracing
+        g.line(cx - 42 * k, base - 20 * k, cx + 38 * k, base - 120 * k, 3.5f * k);
+        g.line(cx + 42 * k, base - 20 * k, cx - 38 * k, base - 120 * k, 3.5f * k);
+        g.line(cx - 38 * k, base - 120 * k, cx + 38 * k, base - 220 * k, 3.5f * k);
+        g.line(cx + 38 * k, base - 120 * k, cx - 38 * k, base - 220 * k, 3.5f * k);
+        // The lookout and its roof
+        g.color(0xFF1C1018);
+        g.fillRect(cx - 50 * k, base - 262 * k, cx + 50 * k, base - 228 * k);
+        g.glow(cx, base - 246 * k, 50 * k, 0x55FFB060);
+        g.color(0xFFE8A04E);
+        g.fillRect(cx - 14 * k, base - 256 * k, cx + 14 * k, base - 236 * k);
+        poly[0] = cx - 70 * k; poly[1] = base - 258 * k;
+        poly[2] = cx; poly[3] = base - 300 * k;
+        poly[4] = cx + 70 * k; poly[5] = base - 258 * k;
+        g.color(0xFF1C1018);
+        g.poly(poly, 3);
+        g.color(lit);
+        g.line(poly[0], poly[1], poly[2], poly[3], 1.5f * dp);
+        g.line(poly[2], poly[3], poly[4], poly[5], 1.5f * dp);
     }
 
     private void buildLayers(Gfx g) {
@@ -779,7 +969,7 @@ public final class Painter {
             int dark = l == 2 ? 0xFF261A2E : 0xFF4A3550;
             g.color(dark);
             for (int k = 0; k < trees; k++) {
-                float fx = r.nextFloat() * span;
+                float fx = span * (0.02f + 0.96f * r.nextFloat());
                 int i = Math.min(RIDGE - 2, (int) (fx / step));
                 float u = fx / step - i;
                 float y = ry[i] + (ry[i + 1] - ry[i]) * u + r.nextFloat() * th * 0.6f;
@@ -832,7 +1022,7 @@ public final class Painter {
     /** Light falling from the low sun through the haze. */
     private void rays(Gfx g) {
         float hz = horizon();
-        float sx0 = W * 0.66f + bgShift(0.03f) - 0.0f, sy0 = hz * 0.62f;
+        float sx0 = W * 0.66f, sy0 = hz * 0.62f;
         for (int i = 0; i < 6; i++) {
             float a = (float) Math.toRadians(100 + i * 13 + 4 * Math.sin(t * 0.13f + i));
             float spread = (float) Math.toRadians(3.2f + (i % 3));
@@ -991,7 +1181,7 @@ public final class Painter {
         float first = (float) Math.floor((camX - camW) / 90) * 90;
         float prevX = Float.NaN;
         for (float x = first; x < camX + camW; x += 90) {
-            if (x < Duel.LEFT - 60 || x > Duel.RIGHT + 60) { prevX = Float.NaN; continue; }
+            if (!onPass(x, 60) || hash((float) Math.floor(x / 720) * 1.37f + 9) < 0.22f) { prevX = Float.NaN; continue; }
             float px = farX(x, par, ox);
             if (!Float.isNaN(prevX)) {
                 // The rope sagging between two posts, a paper streamer in the middle
@@ -1047,6 +1237,7 @@ public final class Painter {
         float base = groundY + oy * 0.8f;
         float first = (float) Math.floor((camX - camW * 0.7f) / 37) * 37;
         for (float x = first; x < camX + camW * 0.7f; x += 37) {
+            if (!onPass(x, 0)) continue;
             float px = farX(x, par, ox);
             float hsh = hash(x * 0.37f);
             if (hsh < 0.35f) continue;
@@ -1065,7 +1256,7 @@ public final class Painter {
         float gy = groundY + oy;
         g.vGradient(0, gy, W, H, GROUND, GROUND_LOW);
         // A warm sheen on the stones from the low sun
-        if (!lowQuality) g.glow(W * 0.66f + bgShift(0.03f), gy + (H - gy) * 0.15f, W * 0.35f, 0x30FFB088);
+        if (!lowQuality) g.glow(W * 0.66f, gy + (H - gy) * 0.15f, W * 0.35f, 0x30FFB088);
         // Paving stones in rows, each a slightly different shade, their seams and a few cracks
         float[] rows = {0, 0.14f, 0.36f, 0.66f, 1.05f};
         float step = 140;
@@ -1992,6 +2183,7 @@ public final class Painter {
                 }
                 posture(g, d.b.posture / d.b.postureMax, W / 2, by + 16 * dp, W * 0.17f, hudA);
             } else if (d.lessonDoneT < 0) lesson(g, d); // (the "well done" banner takes its place)
+            if (demo != null) demoCaption(g, d, hudA);
 
             // The Wanderer: health (top left) and the bead for rising again, posture (bottom middle)
             float hw = W * 0.24f, hx = pad, hy = 22 * dp;
@@ -2013,6 +2205,22 @@ public final class Painter {
             posture(g, d.p.posture / d.p.postureMax, W / 2, H - 22 * dp, W * 0.15f, hudA);
         }
 
+        // Ren beyond the edge of the view: a mark pointing to her
+        float bxs = sx(d.b.x);
+        if (hudA > 0.02f && d.b.state != Duel.B_DEAD && (bxs < -12 * dp || bxs > W + 12 * dp)) {
+            float side = bxs < 0 ? -1 : 1, mx = side < 0 ? 20 * dp : W - 20 * dp, my = H * 0.3f;
+            float pulse = 0.7f + 0.3f * (float) Math.sin(t * 5);
+            g.glow(mx, my, 26 * dp, argb((int) (120 * pulse * hudA), 255, 50, 60));
+            poly[0] = mx + side * 9 * dp; poly[1] = my;
+            poly[2] = mx - side * 5 * dp; poly[3] = my - 10 * dp;
+            poly[4] = mx - side * 1 * dp; poly[5] = my;
+            poly[6] = mx - side * 5 * dp; poly[7] = my + 10 * dp;
+            g.color(argb((int) (240 * hudA), 230, 50, 60));
+            g.poly(poly, 4);
+            g.color(argb((int) (200 * hudA), 240, 220, 210));
+            g.text("REN", mx - side * 2 * dp, my + 24 * dp, 9 * dp, 0, false, 0.15f);
+        }
+
         // Pause
         g.color(0x44000000);
         g.fillCircle(c.pauseX, c.pauseY, c.pauseR);
@@ -2021,6 +2229,25 @@ public final class Painter {
         g.roundRect(c.pauseX + 2 * dp, c.pauseY - 7 * dp, c.pauseX + 6 * dp, c.pauseY + 7 * dp, 1.5f * dp);
 
         if (!down) controls(g, d, c);
+    }
+
+    /** What the master is doing and why, under Ren's bars (not while a big banner says it already). */
+    private void demoCaption(Gfx g, Duel d, float a) {
+        Master m = demo;
+        if (m.title.isEmpty() || d.b.state == Duel.B_INTRO || d.b.state == Duel.B_PHASE || d.won || d.p.state == Duel.P_DEAD) return;
+        float age = d.time - m.saidAt;
+        float pop = Math.min(1, Math.max(0, age) / 0.18f);
+        a *= 0.4f + 0.6f * pop;
+        float bw = Math.min(W * 0.5f, 430 * dp), bx = W / 2 - bw / 2, by = 60 * dp, bh = 46 * dp;
+        g.color(argb((int) (165 * a), 0, 0, 0));
+        g.roundRect(bx, by, bx + bw, by + bh, 10 * dp);
+        // A small tag, then the title and the line
+        g.color(argb((int) (230 * a), 242, 198, 106));
+        g.text("WATCH", bx + 12 * dp, by + 17 * dp, 9 * dp, -1, false, 0.2f);
+        g.color(argb((int) (250 * a), 242, 232, 222));
+        g.text(m.title.toUpperCase(), W / 2, by + 19 * dp, 13.5f * dp, 0, true, 0.12f);
+        g.color(argb((int) (230 * a), 214, 202, 192));
+        g.text(m.line, W / 2, by + 37 * dp, 11.5f * dp, 0, false, 0.02f);
     }
 
     private static int fade(int argb, float a) {
@@ -2049,6 +2276,12 @@ public final class Painter {
             boolean off = i == Controls.HEAL && d.heals <= 0;
             g.color(c.down[i] ? 0x66FFFFFF : 0x33000000);
             g.fillCircle(x, y, r);
+            float since = t - c.pressT[i];
+            if (since >= 0 && since < 0.35f && c.pressT[i] > 0) {
+                float k = since / 0.35f;
+                g.color(argb((int) (200 * (1 - k)), 255, 236, 200));
+                g.strokeCircle(x, y, c.r[i] * (1 + 0.45f * k), 2.5f * dp * (1 - k) + 0.5f);
+            }
             int ring = i == Controls.ATTACK && finish ? argb((int) (180 + 75 * Math.sin(t * 10)), 255, 60, 60) : off ? 0x33FFFFFF : 0x88FFFFFF;
             g.color(ring);
             g.strokeCircle(x, y, r, (i == Controls.ATTACK && finish ? 3 : 1.5f) * dp);

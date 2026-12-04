@@ -7,7 +7,8 @@ import java.util.Random;
  * the Wanderer against Ren, Warden of the Pass. Health and posture (balance) for both; deflecting at the last
  * moment breaks her posture, and a broken posture opens her to a finishing strike. She has two lives.
  *
- * The ground is y = 0 and up is +y; the arena runs from {@link #LEFT} to {@link #RIGHT}.
+ * The ground is y = 0 and up is +y. The pass runs a long way, from {@link #LEFT} to {@link #RIGHT} (minutes of
+ * running end to end), and the fight starts in the middle of it, round x = 0.
  */
 public final class Duel {
 
@@ -22,7 +23,7 @@ public final class Duel {
         S_HEAVY = 15, SOUNDS = 16;
     public static final int H_TICK = 0, H_DEFLECT = 1, H_BLOCK = 2, H_HIT = 3, H_BREAK = 4, H_FINISH = 5, H_DANGER = 6;
 
-    public static final float LEFT = 0, RIGHT = 1500, MIN_GAP = 118, WALL = 40;
+    public static final float LEFT = -20000, RIGHT = 20000, MIN_GAP = 118, WALL = 40;
     /** How much further every blow of hers reaches than its listed range (they fight a blade's length apart). */
     public static final float REACH = 45;
     /** Her lunges stop this far from you (blades meet near the tip; bodies never closer than MIN_GAP). */
@@ -117,7 +118,7 @@ public final class Duel {
 
     // The wind blade (her ranged slash)
     public boolean waveOn;
-    public float waveX, waveDir, waveDmg, wavePost, waveDp;
+    public float waveX, waveDir, waveDmg, wavePost, waveDp, waveGone;
 
     // ---------------------------------------------------------------- moves
 
@@ -240,12 +241,12 @@ public final class Duel {
         rnd = new Random(seed);
         p.hp = p.hpMax = P_HP;
         p.postureMax = P_POSTURE;
-        p.x = 560;
+        p.x = -170;
         p.face = 1;
         b.hpMax = HP1;
         b.hp = b.hpMax;
         b.postureMax = 100;
-        b.x = 900;
+        b.x = 170;
         b.face = -1;
         b.state = B_INTRO;
         b.stateT = 0;
@@ -771,7 +772,8 @@ public final class Duel {
                 float d = Math.abs(p.x - f.x);
                 // Keep a striking distance while she waits
                 float want = 195;
-                float walk = phase == 2 ? 175 : 150;
+                // (Far behind, she runs to close the distance: you can't leave her behind on the long pass)
+                float walk = d > 620 ? 300 : phase == 2 ? 175 : 150;
                 if (d > want + 40) { f.x += toP * walk * dt; f.walk = toP * walk; }
                 else if (d < want - 50 && f.x - toP * 40 > LEFT + WALL && f.x - toP * 40 < RIGHT - WALL) { f.x -= toP * walk * 0.6f * dt; f.walk = -toP * walk * 0.6f; }
                 idleFor -= dt;
@@ -942,6 +944,7 @@ public final class Duel {
     private void resolve(Strike s) {
         if (s.kind == WAVE) {
             waveOn = true;
+            waveGone = 0;
             waveX = b.x + b.face * 50;
             waveDir = b.face;
             waveDmg = s.dmg; wavePost = s.post; waveDp = s.dpost;
@@ -963,9 +966,10 @@ public final class Duel {
     private void hitPlayer(int kind, float dmg, float post, float dpost, boolean staggerOnDeflect, float atX) {
         float lessonMul = 1;
         if (p.state == P_FALLING || p.state == P_REVIVE || p.state == P_DEAD) return;
+        // The red-warning blows can't be guarded or deflected: each has its own answer
         if (kind == SWEEP) {
+            // A low sweep: only a jump clears it (it goes under a guard, through a deflect, and catches a dodge along the ground)
             if (p.y > 28) { sweepsJumped++; sweepJumpT = time; if (lesson == 1) lessonCount++; return; }
-            if (dodging()) return;
             takeHit(dmg * lessonMul, 0.5f);
             return;
         }
@@ -1006,9 +1010,12 @@ public final class Duel {
                 if (b.hp <= 0) { b.hp = 0; breakBoss(); }
                 return;
             }
-            if (dodging()) return;
+            // Only stepping into it answers a thrust: it goes straight through a guard or a deflect, and a dodge's
+            // moment of safety doesn't slip it (only being out of its reach does)
+            takeHit(dmg, 0.35f);
+            return;
         }
-        if (kind != THRUST && dodging()) return;
+        if (dodging()) return;
         if (kind == WAVE && p.y > 70) return;
 
         boolean facing = Math.signum(b.x - p.x) == p.face || Math.abs(b.x - p.x) < 1;
@@ -1097,7 +1104,8 @@ public final class Duel {
             hitPlayer(WAVE, waveDmg, wavePost, waveDp, false, waveX);
             return;
         }
-        if (waveX < LEFT || waveX > RIGHT) waveOn = false;
+        waveGone += speed * dt;
+        if (waveX < LEFT || waveX > RIGHT || waveGone > 2600) waveOn = false;
     }
 
     private void breakBoss() {

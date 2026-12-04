@@ -44,6 +44,7 @@ class MainActivity : Activity(), GameView.Listener {
     private lateinit var titleStats: TextView
     private lateinit var pauseSkip: View
     private lateinit var pauseRestart: TextView
+    private lateinit var resultFight: TextView
     private lateinit var resultTitle: TextView
     private lateinit var resultSub: TextView
     private lateinit var resultStats: TextView
@@ -169,6 +170,14 @@ class MainActivity : Activity(), GameView.Listener {
         updateMusic()
     }
 
+    /** "Watch it done": a master plays the whole fight, explaining as it goes (it doesn't count as an attempt). */
+    private fun demo() {
+        game.startDemo()
+        show(null)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        updateMusic()
+    }
+
     private fun training() {
         game.startTraining()
         show(null)
@@ -180,11 +189,16 @@ class MainActivity : Activity(), GameView.Listener {
         if (game.mode == GameView.Mode.TITLE) return
         // (Once the fight is decided there's nothing to pause: the result comes up in a moment)
         val dd = game.duel
-        if (game.mode == GameView.Mode.FIGHT && (dd.p.state == Duel.P_DEAD || dd.won)) return
+        val fighting = game.mode == GameView.Mode.FIGHT || game.mode == GameView.Mode.DEMO
+        if (fighting && (dd.p.state == Duel.P_DEAD || dd.won)) return
         game.paused = true
         val training = game.mode == GameView.Mode.TRAINING
         pauseSkip.visibility = if (training) View.VISIBLE else View.GONE
-        pauseRestart.text = if (training) "Restart training" else "Restart the fight"
+        pauseRestart.text = when (game.mode) {
+            GameView.Mode.TRAINING -> "Restart training"
+            GameView.Mode.DEMO -> "Watch from the start"
+            else -> "Restart the fight"
+        }
         show(pausePanel)
     }
 
@@ -203,12 +217,20 @@ class MainActivity : Activity(), GameView.Listener {
     override fun onPauseRequested() = pauseGame()
 
     override fun onFightOver(d: Duel) {
-        if (isFinishing || game.mode != GameView.Mode.FIGHT) return
+        val watching = game.mode == GameView.Mode.DEMO
+        if (isFinishing || game.mode != GameView.Mode.FIGHT && !watching) return
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // (The panel has its own title: the game's banner behind it would show through twice)
         game.painter.showHud = false
         val secs = d.time
-        if (d.won) {
+        resultFight.text = if (watching) "Fight Ren" else "Fight again"
+        resultFight.contentDescription = resultFight.text
+        if (watching) {
+            // (Watching doesn't count toward your record)
+            resultTitle.text = if (d.won) "WARDEN FELLED" else "DEFEATED"
+            resultTitle.setTextColor(if (d.won) gold else 0xFFE0283A.toInt())
+            resultSub.text = if (d.won) "That's how it's done. Your turn." else "Even a master can fall."
+        } else if (d.won) {
             save.wins = save.wins + 1
             val best = save.bestTime
             val record = best <= 0f || secs < best
@@ -383,6 +405,7 @@ class MainActivity : Activity(), GameView.Listener {
         }
         col.addView(button("Fight Ren", primary = true) { fight() })
         col.addView(button("Training") { training() })
+        col.addView(button("Watch it done") { demo() })
         col.addView(button("How to play") { openFrom(titlePanel, howPanel) })
         col.addView(button("Settings") { openFrom(titlePanel, settingsPanel) })
         if (HubLink.installed(this)) col.addView(button("Back to NEXUS") { HubLink.open(this) })
@@ -465,10 +488,11 @@ class MainActivity : Activity(), GameView.Listener {
         col.addView(card("Move with the stick on the left (it appears where your thumb lands). On the right: GUARD, ATTACK, DODGE and JUMP. HEAL drinks from your gourd (three times a fight)."))
         col.addView(card("Deflect: tap GUARD just as her blade lands. No harm to you, and her posture cracks. Holding GUARD only blocks, and every block wears down your own posture."))
         col.addView(card("Posture: the bar under her health. Deflects fill it; it drains back when she isn't pressed, faster while she is unhurt. When it fills, she's open: ATTACK for the finishing strike."))
-        col.addView(card("Red warning: a blow you can't guard. A low sweep: JUMP (then ATTACK in the air to stamp down on her). A thrust: DODGE toward her just before it lands. A grab: DODGE away."))
+        col.addView(card("Red warning: a blow you can't guard or deflect. Only the right move answers it. A low sweep: JUMP (a dodge won't clear it; then ATTACK in the air to stamp down on her). A thrust: DODGE toward her just before it lands (it goes straight through a guard). A grab: DODGE or JUMP."))
         col.addView(card("She has two lives. After the first finishing strike she rises in a storm stance, faster, with new techniques: a flurry of cuts, a blade of wind from afar, a leaping strike, a feint, and a grab."))
         col.addView(card("Attack when she's open: after a deflected heavy blow, after you step on her thrust, or when she pauses. Strike too often and she'll deflect you and answer at once."))
         col.addView(card("Tapping GUARD over and over makes deflecting harder. Watch her blade, and tap once."))
+        col.addView(card("Stuck? \"Watch it done\" on the title screen shows a master fighting Ren from start to finish: what she does, and what to press and when."))
         col.addView(card("If you fall, you can rise again once a fight (with half your health), or give up. Fall a second time and the fight is lost."))
     }
 
@@ -484,7 +508,11 @@ class MainActivity : Activity(), GameView.Listener {
         col.addView(pauseSkip)
         pauseRestart = button("Restart the fight") {
             confirm("Start again?", "This fight starts over from the beginning.", "Start again") {
-                if (game.mode == GameView.Mode.TRAINING) training() else fight()
+                when (game.mode) {
+                    GameView.Mode.TRAINING -> training()
+                    GameView.Mode.DEMO -> demo()
+                    else -> fight()
+                }
             }
         }
         col.addView(pauseRestart)
@@ -506,7 +534,8 @@ class MainActivity : Activity(), GameView.Listener {
             setPadding(0, dp(8f), 0, dp(6f))
         }
         col.addView(resultStats, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        col.addView(button("Fight again", primary = true) { fight() })
+        resultFight = button("Fight again", primary = true) { fight() }
+        col.addView(resultFight)
         col.addView(button("Training") { training() })
         col.addView(button("Title screen") { toTitle() })
     }

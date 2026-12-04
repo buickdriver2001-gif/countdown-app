@@ -22,7 +22,7 @@ class GameView(context: Context, private val listener: Listener) : View(context)
         fun onTrainingDone()
     }
 
-    enum class Mode { TITLE, FIGHT, TRAINING }
+    enum class Mode { TITLE, FIGHT, TRAINING, DEMO }
 
     var mode = Mode.TITLE
         private set
@@ -59,6 +59,9 @@ class GameView(context: Context, private val listener: Listener) : View(context)
     private var stickPointer = -1
     /** The finger on one of the choice's buttons after falling (it counts when it lifts on the same button). */
     private var promptPointer = -1
+    /** "Watch it done": the master playing the Wanderer (null otherwise), and its last press already shown. */
+    private var master: Master? = null
+    private var shownPress = -10f
 
     init {
         isFocusable = false
@@ -77,6 +80,7 @@ class GameView(context: Context, private val listener: Listener) : View(context)
 
     fun startFight() {
         duel = Duel(this, System.nanoTime())
+        stopDemo()
         mode = Mode.FIGHT
         overSent = false
         painter.showHud = true
@@ -86,12 +90,32 @@ class GameView(context: Context, private val listener: Listener) : View(context)
 
     fun startTraining() {
         duel = Duel(this, System.nanoTime())
+        stopDemo()
         duel.startLesson(0)
         mode = Mode.TRAINING
         trainingSent = false
         painter.showHud = true
         painter.camShift = 0f
         paused = false
+    }
+
+    /** "Watch it done": a master plays the whole fight, saying what it does and why, its presses shown on the buttons. */
+    fun startDemo() {
+        val dd = Duel(this, System.nanoTime())
+        duel = dd
+        master = Master(dd).also { painter.demo = it }
+        shownPress = -10f
+        mode = Mode.DEMO
+        overSent = false
+        painter.showHud = true
+        painter.camShift = 0f
+        paused = false
+    }
+
+    private fun stopDemo() {
+        master = null
+        painter.demo = null
+        releaseAll()
     }
 
     /** Training: on to the next lesson (or done). */
@@ -102,6 +126,7 @@ class GameView(context: Context, private val listener: Listener) : View(context)
     }
 
     fun toTitle() {
+        stopDemo()
         duel = demoDuel()
         mode = Mode.TITLE
         painter.showHud = false
@@ -145,10 +170,16 @@ class GameView(context: Context, private val listener: Listener) : View(context)
         val live = !paused
         val dd = duel
         if (live && mode != Mode.TITLE) {
-            dd.moveX = controls.stickValue()
-            dd.guardHeld = controls.down[Controls.GUARD]
+            val m = master
+            if (mode == Mode.DEMO && m != null) {
+                m.step()
+                showHands(m, dd)
+            } else {
+                dd.moveX = controls.stickValue()
+                dd.guardHeld = controls.down[Controls.GUARD]
+            }
             dd.update(dt)
-            if (mode == Mode.FIGHT && dd.over && !overSent) {
+            if ((mode == Mode.FIGHT || mode == Mode.DEMO) && dd.over && !overSent) {
                 overSent = true
                 post { listener.onFightOver(dd) }
             }
@@ -171,6 +202,22 @@ class GameView(context: Context, private val listener: Listener) : View(context)
         if (running && !paused) postInvalidateOnAnimation() else lastNs = 0L
     }
 
+    /** The master's presses, shown on the buttons (and its walking on the stick). */
+    private fun showHands(m: Master, dd: Duel) {
+        if (m.pressedAt != shownPress) {
+            shownPress = m.pressedAt
+            if (m.pressed in 0 until Controls.COUNT) controls.pressT[m.pressed] = painter.clock()
+        }
+        for (i in 0 until Controls.COUNT) controls.down[i] = i == m.pressed && dd.time - m.pressedAt < 0.16f
+        controls.stickOn = dd.moveX != 0f
+        if (controls.stickOn) {
+            controls.stickBaseX = controls.stickX
+            controls.stickBaseY = controls.stickY
+            controls.stickKnobX = controls.stickX + dd.moveX * controls.stickR * 0.8f
+            controls.stickKnobY = controls.stickY
+        }
+    }
+
     // ------------------------------------------------------------------ thumbs
 
     @SuppressLint("ClickableViewAccessibility")
@@ -191,6 +238,8 @@ class GameView(context: Context, private val listener: Listener) : View(context)
                     listener.onPauseRequested()
                     return true
                 }
+                // (Watching: the master has the controls; only pause takes a touch)
+                if (mode == Mode.DEMO) return true
                 if (duel.p.state == Duel.P_FALLING) {
                     // The choice after falling: only its two buttons take a touch, and only once it's ready
                     val c = painter.promptHit(x, y)
@@ -204,6 +253,7 @@ class GameView(context: Context, private val listener: Listener) : View(context)
                 if (b >= 0) {
                     role[id] = b
                     controls.down[b] = true
+                    controls.pressT[b] = painter.clock()
                     press(b)
                 } else if (stickPointer == -1 && controls.inStickZone(x, y)) {
                     role[id] = STICK
@@ -286,7 +336,7 @@ class GameView(context: Context, private val listener: Listener) : View(context)
     }
 
     override fun haptic(kind: Int) {
-        if (mode == Mode.TITLE) return
+        if (mode == Mode.TITLE || mode == Mode.DEMO) return
         val now = SystemClock.uptimeMillis()
         if (kind == Duel.H_TICK && now - lastBuzz < 80) return
         lastBuzz = now
