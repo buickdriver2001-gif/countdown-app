@@ -102,7 +102,8 @@ def main():
     p.alive("menus")
 
     p.step("Watch it done: a master plays the fight, explaining as it goes")
-    if p.tap("Watch it done", 4):
+    # (The screen reader sometimes misses the three words over the lantern drawn behind them: the last word will do)
+    if p.tap("Watch it done", 4) or p.tap("done", 4):
         for k in range(6):
             time.sleep(6)
             p.shot(f"watch-{(k + 1) * 6}s")
