@@ -229,7 +229,9 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         }
         t += dt
         yaw += dt * 0.045f
-        adaptQuality(dt)
+        // (A frame held back on purpose to save work isn't a sign of a slow phone)
+        if (!pacedFrame) adaptQuality(dt)
+        pacedFrame = false
         val w = width.toFloat(); val h = height.toFloat()
         val intro = min(1f, t / introLen)
 
@@ -243,7 +245,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             else -> {
                 val tw = System.nanoTime()
                 drawHaze(c, dt, intro)
-                world.quality = quality
+                world.quality = shownQuality()
                 world.draw(c, width, height, dt, intro, 0.6f, if (ps2Menu) 0.62f else if (dataGrid) 0.7f else 0.8f)
                 perfWorld += System.nanoTime() - tw
             }
@@ -260,7 +262,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             val ckb = ck * (1f - 0.5f * boxesA * boxesVis)
             // (Should drawing them ever fail, they're left out rather than the home screen stopping)
             // (On a phone that's struggling, with less detail: see [adaptQuality])
-            crystals.quality = quality
+            crystals.quality = shownQuality()
             val to = System.nanoTime()
             if (ckb > 0.01f) try { crystals.draw(c, width, height, dt, ckb); perfObjects += System.nanoTime() - to } catch (e: Throwable) {
                 objectsFailed = true; try { LockTrace.log(context, "spinning objects left out: ${e.javaClass.simpleName}") } catch (_: Throwable) {}
@@ -305,12 +307,13 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             // phone puts everything into the change; carry on the moment the cover starts to lift
             if (!NexusAccessibility.homeHidden) ignoreHidden = false
             if (NexusAccessibility.homeHidden && launchFlash <= 0f && !ignoreHidden) { removeCallbacks(resumeAfterCover); postDelayed(resumeAfterCover, 50) }
-            // Nothing moving but the slow background, on a screen faster than 60 Hz: every other frame (it looks the
-            // same, for about half the work); a touch brings back every frame at once
+            // Nothing moving but the slow background: 30 frames a second (20 with battery saver on) whatever the
+            // screen's refresh rate (it looks the same, for a half to a quarter of the work); a touch brings back
+            // every frame at once
             else if (idle(intro)) {
                 // (One frame waiting at a time, so an extra redraw from elsewhere can't start a second chain)
                 val now = android.os.SystemClock.uptimeMillis()
-                if (!framePosted || now - framePostedAt > 100L) { framePosted = true; framePostedAt = now; postOnAnimation(nextFrame) }
+                if (!framePosted || now - framePostedAt > 250L) { framePosted = true; framePostedAt = now; pacedFrame = true; FramePace.idle(this, nextFrame) }
             }
             else postInvalidateOnAnimation()
         }
@@ -318,17 +321,16 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
 
     private var framePosted = false
     private var framePostedAt = 0L
+    /** The frame being drawn was paced on purpose (see [FramePace]). */
+    private var pacedFrame = false
     private val nextFrame = Runnable { framePosted = false; postInvalidateOnAnimation() }
     /** When the screen was last touched. */
     private var touchedAt = 0L
-    private var refreshHz = 60f
-    private var refreshAt = 0L
 
     /** Only the slow background is moving (no touch for a moment, no scrolling or animations of the menu itself). */
     private fun idle(intro: Float): Boolean {
         val now = android.os.SystemClock.uptimeMillis()
-        if (now - refreshAt > 2000L) { refreshAt = now; refreshHz = try { display?.refreshRate ?: 60f } catch (_: Throwable) { 60f } }
-        if (refreshHz < 75f || now - touchedAt < 2500L) return false
+        if (now - touchedAt < 2500L) return false
         if (intro < 1f || dragging || moveIndex >= 0 || scrollVel != 0f || homing || !snapTo.isNaN() || settling) return false
         if (launchFlash > 0f || enterFade > 0f || settle > 0f || pending != null) return false
         if (crystalK != 0f && crystalK != 1f) return false
@@ -471,6 +473,9 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
     private var frameAvg = 1f / 60f
     private var slowFor = 0f
     private var fastFor = 0f
+
+    /** The detail drawn: as much as the phone keeps up with, and at most medium while battery saver is on. */
+    private fun shownQuality(): Int = if (FramePace.saverOn(this)) min(quality, 1) else quality
 
     private fun adaptQuality(dt: Float) {
         if (dt <= 0f || dt > 0.25f) return // ignore pauses (screen off, app switch)

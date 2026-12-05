@@ -1006,8 +1006,19 @@ class LockView(private val a: LockActivity) : View(a) {
         if (intro < 1f) { fill.color = Color.argb(((1f - intro) * 255).toInt(), 0, 0, 0); c.drawRect(0f, 0f, w, h, fill) }
         // Unlocking under NEXUS's fade: hold this frame (the phone puts everything into showing your app)
         if (NexusAccessibility.coverBusy && !previewing) { removeCallbacks(resumeAfterCover); postDelayed(resumeAfterCover, 50) }
+        // Untouched, nothing but the background moving: 30 frames a second (20 with battery saver), see FramePace
+        else if (!previewing && !dragging && !swiping && dragY == 0f && introK >= 1f && android.os.SystemClock.uptimeMillis() - touchAt > 2000L) {
+            val nowMs = android.os.SystemClock.uptimeMillis()
+            if (!pacePosted || nowMs - pacePostedAt > 250L) { pacePosted = true; pacePostedAt = nowMs; FramePace.idle(this, paceFrame) }
+        }
         else postInvalidateOnAnimation()
     }
+
+    /** When the lock screen was last touched, and the paced frame waiting (one at a time). */
+    private var touchAt = 0L
+    private var pacePosted = false
+    private var pacePostedAt = 0L
+    private val paceFrame = Runnable { pacePosted = false; postInvalidateOnAnimation() }
 
     private val resumeAfterCover = object : Runnable {
         override fun run() { if (NexusAccessibility.coverBusy) postDelayed(this, 50) else invalidate() }
@@ -1083,6 +1094,7 @@ class LockView(private val a: LockActivity) : View(a) {
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        touchAt = android.os.SystemClock.uptimeMillis()
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downY = e.y; downX = e.x; downAt = e.eventTime; dragging = true

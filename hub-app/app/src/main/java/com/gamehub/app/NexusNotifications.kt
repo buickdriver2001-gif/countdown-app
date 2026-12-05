@@ -144,10 +144,17 @@ class NexusNotifications : NotificationListenerService() {
 
     override fun onListenerConnected() { instance = this; rebuild() }
     override fun onListenerDisconnected() { if (instance === this) instance = null; items = emptyList(); barIcons = emptyList(); homeItems = emptyList() }
-    override fun onDestroy() { again.removeCallbacks(againRun); if (instance === this) { instance = null; items = emptyList(); barIcons = emptyList(); homeItems = emptyList() }; super.onDestroy() }
-    override fun onNotificationPosted(sbn: StatusBarNotification?, rankingMap: RankingMap?) = rebuild()
-    override fun onNotificationRemoved(sbn: StatusBarNotification?, rankingMap: RankingMap?) = rebuild()
-    override fun onNotificationRankingUpdate(rankingMap: RankingMap?) = rebuild()
+    override fun onDestroy() { again.removeCallbacks(againRun); gather.removeCallbacks(gathered); gathering = false; if (instance === this) { instance = null; items = emptyList(); barIcons = emptyList(); homeItems = emptyList() }; super.onDestroy() }
+    // Apps can post many updates a second (a download's progress, a music player's position): they're gathered up
+    // and read once, at most about eight times a second, instead of every one being worked through
+    override fun onNotificationPosted(sbn: StatusBarNotification?, rankingMap: RankingMap?) = soon()
+    override fun onNotificationRemoved(sbn: StatusBarNotification?, rankingMap: RankingMap?) = soon()
+    override fun onNotificationRankingUpdate(rankingMap: RankingMap?) = soon()
+
+    private val gather = android.os.Handler(android.os.Looper.getMainLooper())
+    private var gathering = false
+    private val gathered = Runnable { gathering = false; rebuild() }
+    private fun soon() { if (!gathering) { gathering = true; gather.postDelayed(gathered, 120L) } }
 
     private val again = android.os.Handler(android.os.Looper.getMainLooper())
     private val againRun = Runnable { rebuild() }

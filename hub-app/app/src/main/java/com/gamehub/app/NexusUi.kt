@@ -364,8 +364,12 @@ object NexusUi {
             val cr = crystals ?: Crystals(context.applicationContext).also { crystals = it }
             // (Should drawing them ever fail, the panel goes on without them)
             if (!objectsFailed) try { cr.draw(cv, width, height, dt, k) } catch (_: Throwable) { objectsFailed = true }
-            postInvalidateOnAnimation()
+            // Once faded in, only the slow orbit moves: 30 frames a second (20 with battery saver), see FramePace
+            if (k < 1f) postInvalidateOnAnimation()
+            else if (!paced) { paced = true; FramePace.idle(this, next) }
         }
+        private var paced = false
+        private val next = Runnable { paced = false; postInvalidateOnAnimation() }
         @android.annotation.SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
             if (e.actionMasked == android.view.MotionEvent.ACTION_UP) onTap()
