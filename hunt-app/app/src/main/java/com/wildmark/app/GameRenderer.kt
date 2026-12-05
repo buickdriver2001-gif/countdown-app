@@ -662,6 +662,8 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
                 }
                 // A warm rim of sunset round the figures so they stand out against the stone
                 c += vec3(0.42, 0.22, 0.12) * pow(1.0 - max(dot(n, V), 0.0), 3.0) * uLocal * 0.7;
+                // Figures darken toward the ground they stand on (a soft contact shadow)
+                c *= 1.0 - uLocal * 0.3 * (1.0 - clamp(vWorld.y / 0.8, 0.0, 1.0));
                 c += uEmit;
                 c = mix(c, uFog, fogK);
                 gl_FragColor = vec4(c, uAlpha);

@@ -146,6 +146,8 @@ class Monster {
     var tick = 0f
     var hitMask = 0
     var walkPhase = 0f; var walkAmt = 0f; var turnRate = 0f
+    /** How fast it's turning (radians a second): it eases into and out of turns, heavy as it is. */
+    var yawVel = 0f; var turning = false
     var limp = 0f
     var hurtFlash = 0f
     var tx = 0f; var tz = 0f; var ty = 0f
@@ -1024,11 +1026,17 @@ class Hunt(seed: Int = 1) {
 
     private fun turnToward(yaw: Float, degPerSec: Float, dt: Float) {
         val m = mon
+        if (dt <= 0f) return
         val d = wrapAngle(yaw - m.yaw)
-        val step = (degPerSec * M4.DEG * dt * rate())
-        val turned = d.coerceIn(-step, step)
+        val maxV = degPerSec * M4.DEG * rate()
+        // Heavy: it gathers speed into a turn and slows as it comes round, never snapping
+        val wantV = (d * 5f).coerceIn(-maxV, maxV)
+        m.yawVel += (wantV - m.yawVel) * min(1f, dt * 9f)
+        var turned = m.yawVel * dt
+        if (abs(turned) > abs(d)) { turned = d; m.yawVel = d / dt * 0.5f }
         m.yaw = wrapAngle(m.yaw + turned)
-        m.turnRate += (turned / max(dt, 1e-4f) - m.turnRate) * min(1f, dt * 8f)
+        m.turning = true
+        m.turnRate += (turned / dt - m.turnRate) * min(1f, dt * 8f)
     }
 
     private fun walk(speed: Float, dt: Float) {
@@ -1053,6 +1061,8 @@ class Hunt(seed: Int = 1) {
         val h = hunter
         m.hurtFlash = max(0f, m.hurtFlash - dt * 4f)
         m.turnRate *= 1f - min(1f, dt * 4f)
+        if (!m.turning) m.yawVel *= 1f - min(1f, dt * 10f)
+        m.turning = false
         if (m.state != WState.DEAD && m.state != WState.AMBIENT) {
             m.fightT += dt
             if (m.leapCd > 0f) m.leapCd -= dt
@@ -1292,7 +1302,7 @@ class Hunt(seed: Int = 1) {
         when (m.move) {
             Monster.BITE -> {
                 if (t < 0.75f) turnToward(toH, 55f, dt)
-                if (t in 0.75f..0.98f) { m.x += sin(m.yaw) * 6f * dt; m.z += cos(m.yaw) * 6f * dt }
+                if (t in 0.75f..0.98f) { val v = 9.4f * sin((t - 0.75f) / 0.23f * PI.toFloat()); m.x += sin(m.yaw) * v * dt; m.z += cos(m.yaw) * v * dt }
                 if (t in 0.8f..1.02f) {
                     if (t - dt < 0.8f) event(E_BITE, rig.mouth[0], rig.mouth[1], rig.mouth[2])
                     bodyHit(1 shl Monster.HEAD or (1 shl Monster.NECK), 16f, false, 1)
@@ -1318,7 +1328,7 @@ class Hunt(seed: Int = 1) {
                 if (t < 1.0f) { turnToward(toH, 70f, dt); m.walkAmt *= 0.95f }
                 else if (t < 3.0f) {
                     if (t < 1.5f) turnToward(toH, 35f, dt)
-                    walk(11f, dt)
+                    walk(11f * (0.25f + 0.75f * ease((t - 1.0f) / 0.4f)), dt)
                     bodyHit(1 shl Monster.HEAD or (1 shl Monster.BODY) or (1 shl Monster.LEGS) or (1 shl Monster.NECK), 22f, true, 1)
                     for (tr in Land.TREES) {
                         val tx = tr[0] - m.x; val tz = tr[1] - m.z
@@ -1371,7 +1381,8 @@ class Hunt(seed: Int = 1) {
             Monster.HIP -> {
                 if (t in 0.65f..0.85f) {
                     val lx = cos(m.yaw); val lz = -sin(m.yaw)
-                    m.x += lx * m.side * 15f * dt; m.z += lz * m.side * 15f * dt
+                    val v = 23.5f * sin((t - 0.65f) / 0.2f * PI.toFloat())
+                    m.x += lx * m.side * v * dt; m.z += lz * m.side * v * dt
                     bodyHit(1 shl Monster.BODY or (1 shl Monster.LEGS) or (1 shl Monster.TAIL), 15f, true, 1)
                 }
                 if (t > 0.86f && t - dt <= 0.86f) footstep()

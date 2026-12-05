@@ -61,6 +61,10 @@ class Models {
     private val triM = FloatArray(16)
     private var lastState = HState.IDLE
     private var sinceRoll = 9f
+    /** For leaning into turns and against starts and stops. */
+    private var lastYaw = 0f; private var turnSm = 0f; private var lastSpeed = 0f; private var accelSm = 0f
+    /** The coat tails' swing (degrees back) and how fast it's swinging: a spring, so they lag and settle. */
+    private var coatA = 8f; private var coatV = 0f
     /** Where the blade's base and tip are this frame (for the sword trail). */
     val blade = FloatArray(6)
     var bladeActive = false
@@ -142,14 +146,29 @@ class Models {
     private fun hunterPose(g: Hunt, dt: Float) {
         val h = g.hunter
         val q = pose; q.reset()
-        val s = min(1f, h.speedNow / 6.2f)
+        val s = min(1f, h.speedNow / Hunter.RUN)
         val time = g.time
-        gait(q, h.walkPhase * 0.85f, s, 46f)
-        // Sword drawn: a ready stance, both hands on the grip, blade held out low
+        gait(q, h.walkPhase * 0.85f, s, 50f)
+        // Leaning into turns, and against the push of starting and stopping
+        if (dt > 0f) {
+            val tr = wrapAngle(h.yaw - lastYaw) / dt
+            turnSm += (tr.coerceIn(-12f, 12f) - turnSm) * min(1f, dt * 10f)
+            accelSm += (((h.speedNow - lastSpeed) / dt).coerceIn(-40f, 40f) - accelSm) * min(1f, dt * 8f)
+        }
+        lastYaw = h.yaw; lastSpeed = h.speedNow
+        if (h.state == HState.IDLE) {
+            q.rootRoll += (-turnSm * 3.2f * s).coerceIn(-14f, 14f)
+            q.lean += (accelSm * 0.35f).coerceIn(-10f, 12f)
+        }
         if (h.drawn && h.state != HState.ROLL) {
-            q.twoHand = 1f
-            q.armRPitch = -40f - sin(h.walkPhase * 0.85f) * 6f * s; q.armRYaw = 22f; q.elbowR = 50f; q.wristR = -40f
-            q.armLPitch = -45f; q.armLYaw = -30f; q.elbowL = 70f
+            // Sword drawn. Standing: both hands on the grip, the blade held out ready. Running: one hand, the blade
+            // trailing low behind, the free arm pumping
+            val run = ((s - 0.25f) / 0.45f).coerceIn(0f, 1f)
+            val sw = sin(h.walkPhase * 0.85f)
+            q.twoHand = 1f - run
+            q.armRPitch = lerp(-40f, 12f + sw * 10f, run); q.armRYaw = lerp(22f, 14f, run); q.elbowR = lerp(50f, 22f, run); q.wristR = lerp(-40f, 55f, run)
+            q.armLPitch = lerp(-45f, -15f + sw * 40f, run); q.armLYaw = lerp(-30f, 0f, run); q.elbowL = lerp(70f, 70f, run)
+            q.twist += -6f * run
             if (s < 0.3f) { val k = 1f - s / 0.3f; q.kneeL += 14f * k; q.kneeR += 10f * k; q.legL += 12f * k; q.legR -= 10f * k; q.lift -= 0.04f * k; q.twist += -12f * k }
         }
         val still = 1f - s
@@ -235,6 +254,12 @@ class Models {
             val k = min(1f, h.shockT / 0.3f)
             q.rootRoll += sin(g.time * 71f) * 3.5f * k; q.lean += sin(g.time * 53f) * 4f * k; q.headPitch += sin(g.time * 61f) * 6f * k
             q.armRPitch += sin(g.time * 67f) * 8f * k
+        }
+        // The coat tails: pushed back by speed and by the legs' swing, lagging behind and bouncing a little
+        if (dt > 0f) {
+            val want = 8f + h.speedNow * 6f + max(abs(shown.legL), abs(shown.legR)) * 0.35f - accelSm * 0.4f + (if (h.state == HState.ROLL) 60f else 0f)
+            coatV += ((want - coatA) * 120f - coatV * 14f) * min(dt, 0.05f)
+            coatA = (coatA + coatV * min(dt, 0.05f)).coerceIn(-10f, 85f)
         }
         if (!poseInit) shown.copyFrom(q)
         else shown.blendToward(q, 1f - exp(-dt * 24f))
@@ -365,7 +390,7 @@ class Models {
         val wind = sin(time * 2.3f) * 4f + sin(time * 3.7f) * 2f
         st.tr(0f, 0.92f + q.lift - q.kneel * 0.42f, 0f)
         st.rx(q.rootPitch); st.rz(q.rootRoll)
-        // Legs: trousers, knee guard, greave, boot with straps
+        // Legs: rounded trousers, a plated thigh, an iron knee cop, a greave over the shin, a fur-cuffed boot
         st.push(); st.ry(q.hipYaw)
         for (side in sides) {
             st.push()
@@ -373,43 +398,64 @@ class Models {
             val right = side < 0
             val a = if (right) q.legR - q.kneel * 10f else q.legL + q.kneel * 80f
             st.rx(-a)
-            p(Shapes.BOX, 0f, -0.23f, 0f, 0.19f, 0.48f, 0.21f, leatherDk)
-            p(Shapes.BOX, side * 0.02f, -0.2f, 0.08f, 0.15f, 0.34f, 0.05f, leather)
-            p(Shapes.BOX, 0f, -0.08f, -0.1f, 0.17f, 0.08f, 0.04f, padding)
+            p(Shapes.BALL, 0f, 0f, 0f, 0.115f, 0.1f, 0.115f, leatherDk)
+            p(Shapes.CYL, 0f, -0.46f, 0f, 0.1f, 0.46f, 0.108f, leatherDk)
+            p(Shapes.BOX, side * 0.015f, -0.2f, 0.085f, 0.15f, 0.3f, 0.05f, leather)
+            p(Shapes.BOX, side * 0.095f, -0.22f, 0f, 0.03f, 0.32f, 0.17f, leatherLt)
+            for (k in 0..1) p(Shapes.BOX, 0f, -0.1f - k * 0.18f, 0f, 0.225f, 0.025f, 0.225f, leather)
             st.push(); st.tr(0f, -0.47f, 0f)
-            p(Shapes.BOX, 0f, 0f, 0.07f, 0.17f, 0.14f, 0.1f, iron, Mat.METAL, 0.9f)
+            p(Shapes.BALL, 0f, 0f, 0f, 0.092f, 0.092f, 0.092f, leatherDk)
+            p(Shapes.BLOB, 0f, 0.0f, 0.07f, 0.075f, 0.07f, 0.045f, iron, Mat.METAL, 0.9f)
             val kneeA = (if (right) q.kneeR else q.kneeL) + q.kneel * (if (right) 85f else 80f)
             st.rx(kneeA)
-            p(Shapes.BOX, 0f, -0.2f, 0f, 0.17f, 0.42f, 0.19f, leather)
-            p(Shapes.BOX, 0f, -0.18f, 0.09f, 0.12f, 0.32f, 0.04f, leatherLt)
-            for (k in 0..2) p(Shapes.BOX, 0f, -0.08f - k * 0.11f, 0f, 0.19f, 0.025f, 0.21f, leatherDk)
+            p(Shapes.CYL, 0f, -0.41f, 0f, 0.084f, 0.41f, 0.09f, leather)
+            p(Shapes.BOX, 0f, -0.19f, 0.075f, 0.13f, 0.3f, 0.04f, iron, Mat.METAL, 1f)
+            p(Shapes.BOX, 0f, -0.19f, 0.097f, 0.03f, 0.28f, 0.01f, ironDk, Mat.METAL, 0.8f)
+            for (k in 0..2) p(Shapes.BOX, 0f, -0.07f - k * 0.11f, 0f, 0.19f, 0.022f, 0.2f, leatherDk)
             st.push(); st.tr(0f, -0.41f, 0f)
             st.rx((a - kneeA) * 0.8f)
-            p(Shapes.BOX, 0f, -0.02f, 0.05f, 0.18f, 0.1f, 0.3f, leatherDk)
-            p(Shapes.BOX, 0f, 0.08f, 0.0f, 0.19f, 0.1f, 0.2f, fur)
-            p(Shapes.BOX, 0f, -0.05f, 0.18f, 0.16f, 0.06f, 0.07f, leather)
+            p(Shapes.CYL, 0f, 0.02f, 0f, 0.1f, 0.09f, 0.105f, fur, Mat.HIDE, 0.05f)
+            p(Shapes.BLOB, 0f, -0.02f, 0.05f, 0.095f, 0.075f, 0.165f, leatherDk)
+            p(Shapes.BOX, 0f, -0.075f, 0.05f, 0.17f, 0.03f, 0.31f, ironDk, Mat.HIDE, 0.2f)
+            p(Shapes.BOX, 0f, -0.01f, 0.13f, 0.15f, 0.025f, 0.05f, leather)
             st.pop(); st.pop(); st.pop()
         }
-        // Fur-trimmed tasset skirt
-        p(Shapes.BOX, 0f, -0.08f, 0f, 0.46f, 0.22f, 0.32f, leather)
-        p(Shapes.BOX, 0f, -0.2f, 0.02f, 0.47f, 0.05f, 0.33f, furDk)
+        // Belt-hung tassets: four leather plates trimmed with fur, flaring a little with the stride
+        for (side in sides) for (fb in sides) {
+            st.push(); st.tr(side * 0.13f, -0.02f, fb * 0.12f)
+            st.rx(fb * (14f + abs(if (side < 0) q.legR else q.legL) * 0.25f)); st.rz(side * 8f)
+            p(Shapes.BOX, 0f, -0.11f, 0f, 0.17f, 0.22f, 0.03f, leather)
+            p(Shapes.BOX, 0f, -0.22f, 0f, 0.175f, 0.035f, 0.04f, furDk, Mat.HIDE, 0.05f)
+            st.pop()
+        }
         st.pop()
+        // Coat tails behind, swinging on a spring with the run and the wind
+        for (k in 0..1) {
+            st.push(); st.tr(0.08f - k * 0.16f, 0.02f, -0.16f); st.rx(coatA + wind * 0.8f + k * 3f); st.rz((k * 2 - 1) * 4f)
+            p(Shapes.BOX, 0f, -0.2f, 0f, 0.15f, 0.4f, 0.02f, leatherDk, Mat.HIDE, 0.1f)
+            p(Shapes.BOX, 0f, -0.39f, 0f, 0.155f, 0.03f, 0.025f, scarf, Mat.HIDE, 0.05f)
+            st.pop()
+        }
         // Upper body
         st.push()
         st.rx(q.lean); st.ry(q.twist); st.rz(q.sway)
+        p(Shapes.BLOB, 0f, 0.36f, 0f, 0.24f, 0.3f, 0.165f, padding)                         // the body under the armour
         p(Shapes.BOX, 0f, 0.08f, 0f, 0.46f, 0.12f, 0.3f, leatherDk)                      // belt
         p(Shapes.BOX, 0f, 0.08f, 0.155f, 0.09f, 0.08f, 0.02f, brass, Mat.METAL, 1f)       // buckle
         p(Shapes.BOX, 0.2f, 0.02f, 0.13f, 0.09f, 0.11f, 0.07f, leatherLt)                  // pouches
         p(Shapes.BOX, 0.24f, 0.02f, 0.0f, 0.06f, 0.11f, 0.1f, leatherLt)
-        p(Shapes.CYL, -0.22f, -0.04f, 0.1f, 0.035f, 0.11f, 0.035f, glass, Mat.PLAIN, 0.6f) // a potion vial at the hip
-        p(Shapes.BOX, 0f, 0.4f, 0f, 0.5f, 0.46f, 0.3f, padding)                            // shirt
-        p(Shapes.BOX, 0f, 0.42f, 0.13f, 0.46f, 0.36f, 0.06f, leather)                      // leather vest
-        p(Shapes.BOX, 0f, 0.42f, -0.13f, 0.46f, 0.38f, 0.05f, leather)
-        for (k in 0..3) p(Shapes.BOX, -0.12f + k * 0.08f, 0.5f - (k % 2) * 0.12f, 0.165f, 0.025f, 0.025f, 0.01f, iron, Mat.METAL, 1f) // studs
-        p(Shapes.BOX, 0.08f, 0.45f, 0.168f, 0.04f, 0.5f, 0.012f, leatherDk, Mat.HIDE, 0.2f) // strap across the chest
+        p(Shapes.BOX, -0.2f, 0.03f, 0.12f, 0.07f, 0.09f, 0.06f, leatherLt)
+        p(Shapes.CYL, -0.24f, -0.04f, 0.06f, 0.035f, 0.11f, 0.035f, glass, Mat.PLAIN, 0.6f) // a potion vial at the hip
+        for (k in 0..2) p(Shapes.BOX, 0f, 0.19f + k * 0.07f, 0f, 0.45f - k * 0.01f, 0.05f, 0.31f, leather)   // banded leather over the belly
+        p(Shapes.BLOB, 0f, 0.47f, 0.035f, 0.235f, 0.19f, 0.16f, leather)                   // chest
+        p(Shapes.BOX, 0f, 0.5f, 0.18f, 0.3f, 0.17f, 0.04f, iron, Mat.METAL, 1f)            // breastplate
+        p(Shapes.BOX, 0f, 0.5f, 0.202f, 0.04f, 0.15f, 0.012f, ironDk, Mat.METAL, 0.8f)     // its ridge
+        p(Shapes.BOX, 0f, 0.43f, -0.15f, 0.42f, 0.32f, 0.05f, leather)                    // back
+        for (k in 0..3) p(Shapes.BOX, -0.12f + k * 0.08f, 0.39f, 0.175f, 0.025f, 0.025f, 0.012f, brass, Mat.METAL, 1f) // studs
+        p(Shapes.BOX, 0.1f, 0.44f, 0.2f, 0.04f, 0.42f, 0.012f, leatherDk, Mat.HIDE, 0.2f)   // strap across the chest
         // Fur mantle around the shoulders
-        p(Shapes.BLOB, 0f, 0.66f, -0.02f, 0.34f, 0.1f, 0.22f, fur, Mat.HIDE, 0.05f)
-        for (side in sides) p(Shapes.BLOB, side * 0.24f, 0.62f, 0f, 0.14f, 0.1f, 0.18f, fur, Mat.HIDE, 0.05f)
+        p(Shapes.BLOB, 0f, 0.66f, -0.03f, 0.25f, 0.085f, 0.18f, fur, Mat.HIDE, 0.05f)
+        for (side in sides) p(Shapes.BLOB, side * 0.2f, 0.63f, -0.01f, 0.1f, 0.075f, 0.14f, fur, Mat.HIDE, 0.05f)
         // Scarf tails, blowing back
         for (k in 0..1) {
             st.push(); st.tr(0.06f - k * 0.1f, 0.7f, -0.16f); st.rx(25f + wind * (1.2f + k * 0.3f) + q.lean * 0.4f + h.speedNow * 3f)
@@ -417,45 +463,52 @@ class Models {
             st.pop()
         }
         // Scabbard on the back: hilt over the right shoulder, running down to the left hip
+        // (long enough to hold the whole blade: only the hilt shows, over the shoulder)
         st.push(); st.tr(0f, 0.38f, -0.2f); st.rz(-38f)
-        p(Shapes.BOX, 0f, -0.05f, 0f, 0.07f, 1.35f, 0.045f, sayaC, Mat.HIDE, 0.5f)
-        p(Shapes.BOX, 0f, -0.72f, 0f, 0.08f, 0.07f, 0.055f, brass, Mat.METAL, 1f)
-        p(Shapes.BOX, 0f, 0.62f, 0f, 0.08f, 0.04f, 0.055f, brass, Mat.METAL, 1f)
+        p(Shapes.BOX, 0f, -0.25f, 0f, 0.075f, 1.75f, 0.05f, sayaC, Mat.HIDE, 0.5f)
+        p(Shapes.BOX, 0f, -1.1f, 0f, 0.085f, 0.07f, 0.06f, brass, Mat.METAL, 1f)
+        p(Shapes.BOX, 0f, 0.0f, 0f, 0.082f, 0.04f, 0.056f, brass, Mat.METAL, 1f)
+        p(Shapes.BOX, 0f, 0.6f, 0f, 0.085f, 0.04f, 0.06f, brass, Mat.METAL, 1f)
         if (!h.drawn && h.state != HState.SWING) {
-            st.push(); st.tr(0f, 0.66f, 0f); st.rz(180f); sword(false); st.pop()
+            st.push(); st.tr(0f, 0.88f, 0f); sword(false); st.pop()
         }
         st.pop()
-        // Head: face, hair, a leather helm with a fur rim and two swept horns, scarf over the chin
+        // Head: a rounded face, a leather helm with a fur rim, an iron brow and two swept horns, the scarf over the chin
         st.push(); st.tr(0f, 0.72f, 0f); st.ry(q.headYaw); st.rx(q.headPitch)
-        p(Shapes.BOX, 0f, 0.14f, 0.01f, 0.22f, 0.27f, 0.24f, skin)
-        p(Shapes.BOX, 0f, 0.21f, 0.13f, 0.17f, 0.025f, 0.01f, hair)                         // brows
-        for (side in sides) p(Shapes.BOX, side * 0.05f, 0.17f, 0.126f, 0.035f, 0.02f, 0.01f, pupil)
-        p(Shapes.BOX, 0f, 0.05f, 0.08f, 0.24f, 0.1f, 0.2f, scarf)                            // scarf over the chin
-        p(Shapes.BOX, 0f, 0.29f, -0.01f, 0.26f, 0.12f, 0.27f, leather)                       // helm
-        p(Shapes.BOX, 0f, 0.23f, 0f, 0.27f, 0.05f, 0.28f, furDk)                             // fur rim
-        p(Shapes.BOX, 0f, 0.31f, 0.12f, 0.08f, 0.1f, 0.06f, iron, Mat.METAL, 1f)             // brow plate
+        p(Shapes.CYL, 0f, -0.04f, 0f, 0.06f, 0.08f, 0.06f, skin)                            // neck
+        p(Shapes.BLOB, 0f, 0.14f, 0.01f, 0.115f, 0.14f, 0.125f, skin)
+        p(Shapes.BOX, 0f, 0.2f, 0.115f, 0.15f, 0.022f, 0.012f, hair)                         // brows
         for (side in sides) {
-            st.push(); st.tr(side * 0.12f, 0.33f, 0.0f); st.rz(-side * 40f); st.rx(-35f)
+            p(Shapes.BALL, side * 0.045f, 0.17f, 0.118f, 0.018f, 0.015f, 0.008f, pupil, Mat.PLAIN, 0.4f)
+            p(Shapes.BLOB, side * 0.11f, 0.14f, 0f, 0.025f, 0.04f, 0.03f, skin)              // ears
+        }
+        p(Shapes.BOX, 0f, 0.115f, 0.13f, 0.03f, 0.05f, 0.03f, skin)                          // nose
+        p(Shapes.BLOB, 0f, 0.05f, 0.05f, 0.125f, 0.055f, 0.105f, scarf)                      // scarf over the chin
+        p(Shapes.BLOB, 0f, 0.255f, -0.01f, 0.138f, 0.09f, 0.145f, leather)                   // helm
+        p(Shapes.CYL, 0f, 0.2f, -0.005f, 0.14f, 0.045f, 0.148f, furDk, Mat.HIDE, 0.05f)       // fur rim
+        p(Shapes.BOX, 0f, 0.27f, 0.12f, 0.08f, 0.1f, 0.05f, iron, Mat.METAL, 1f)             // brow plate
+        p(Shapes.BOX, 0f, 0.33f, -0.01f, 0.03f, 0.05f, 0.24f, ironDk, Mat.METAL, 0.8f)       // crest
+        for (side in sides) {
+            st.push(); st.tr(side * 0.12f, 0.31f, 0.0f); st.rz(-side * 40f); st.rx(-35f)
             p(Shapes.CONE, 0f, 0f, 0f, 0.04f, 0.2f, 0.04f, bone, Mat.HIDE, 0.4f)
             st.pop()
         }
-        p(Shapes.BOX, 0f, 0.16f, -0.12f, 0.2f, 0.18f, 0.06f, hair)                           // hair at the back
+        p(Shapes.BLOB, 0f, 0.15f, -0.1f, 0.11f, 0.11f, 0.06f, hair)                          // hair at the back
         st.pop()
-        // Shoulder guards
+        // Shoulder guards: an iron cop over a leather one
         for (side in sides) {
-            p(Shapes.BOX, side * 0.32f, 0.6f, 0f, 0.2f, 0.1f, 0.28f, leather)
-            p(Shapes.BOX, side * 0.34f, 0.54f, 0f, 0.18f, 0.06f, 0.26f, leatherLt)
+            p(Shapes.BLOB, side * 0.32f, 0.61f, 0f, 0.1f, 0.065f, 0.11f, iron, Mat.METAL, 1f)
+            p(Shapes.BLOB, side * 0.34f, 0.55f, 0f, 0.095f, 0.05f, 0.105f, leather)
         }
         // Right arm and the sword
         st.push(); st.tr(-0.32f, 0.56f, 0f)
         st.ry(q.armRYaw); st.rx(q.armRPitch)
-        p(Shapes.BOX, 0f, -0.12f, 0f, 0.13f, 0.26f, 0.14f, padding)
+        arm()
         st.push(); st.tr(0f, -0.24f, 0f)
         st.rx(-q.elbowR)
-        p(Shapes.BOX, 0f, -0.1f, 0f, 0.12f, 0.22f, 0.13f, leather)                        // bracer
-        for (k in 0..1) p(Shapes.BOX, 0f, -0.05f - k * 0.1f, 0f, 0.13f, 0.02f, 0.14f, leatherDk)
+        forearm()
         st.push(); st.tr(0f, -0.22f, 0f); st.rx(q.wristR); st.ry(q.wristRoll)
-        p(Shapes.BOX, 0f, 0f, 0f, 0.1f, 0.1f, 0.11f, leatherDk)                           // glove
+        p(Shapes.BLOB, 0f, 0f, 0f, 0.058f, 0.06f, 0.062f, leatherDk)                       // glove
         if (h.drawn || h.state == HState.SWING) {
             sword(true)
         } else if (h.state == HState.CARVE) {
@@ -465,12 +518,11 @@ class Models {
         // Left arm: on the grip when two-handed, otherwise free (holding the potion when drinking)
         st.push(); st.tr(0.32f, 0.56f, 0f)
         st.ry(q.armLYaw); st.rx(q.armLPitch)
-        p(Shapes.BOX, 0f, -0.12f, 0f, 0.13f, 0.26f, 0.14f, padding)
+        arm()
         st.push(); st.tr(0f, -0.24f, 0f)
         st.rx(-q.elbowL)
-        p(Shapes.BOX, 0f, -0.1f, 0f, 0.12f, 0.22f, 0.13f, leather)
-        for (k in 0..1) p(Shapes.BOX, 0f, -0.05f - k * 0.1f, 0f, 0.13f, 0.02f, 0.14f, leatherDk)
-        p(Shapes.BOX, 0f, -0.25f, 0f, 0.1f, 0.1f, 0.11f, leatherDk)
+        forearm()
+        p(Shapes.BLOB, 0f, -0.24f, 0f, 0.058f, 0.06f, 0.062f, leatherDk)
         if (h.state == HState.DRINK && h.t < 1.0f) {
             p(Shapes.CYL, 0f, -0.42f, 0.06f, 0.05f, 0.16f, 0.05f, glass, Mat.PLAIN, 0.8f)
             val a = er; val b = eg; val c = eb
@@ -480,6 +532,21 @@ class Models {
         }
         st.pop(); st.pop()
         st.pop()
+    }
+
+    /** An upper arm: a rounded sleeve from the shoulder to the elbow. */
+    private fun arm() {
+        p(Shapes.BALL, 0f, 0f, 0f, 0.08f, 0.08f, 0.08f, padding)
+        p(Shapes.CYL, 0f, -0.24f, 0f, 0.064f, 0.24f, 0.068f, padding)
+        p(Shapes.CYL, 0f, -0.1f, 0f, 0.07f, 0.03f, 0.074f, leatherDk)
+        p(Shapes.BALL, 0f, -0.24f, 0f, 0.06f, 0.06f, 0.06f, leather)
+    }
+
+    /** A forearm in a strapped leather bracer, down to the wrist. */
+    private fun forearm() {
+        p(Shapes.CYL, 0f, -0.22f, 0f, 0.056f, 0.22f, 0.06f, leather)
+        p(Shapes.BOX, 0f, -0.12f, 0.03f, 0.1f, 0.17f, 0.08f, leatherLt)
+        for (k in 0..1) p(Shapes.CYL, 0f, -0.07f - k * 0.1f, 0f, 0.064f, 0.022f, 0.068f, leatherDk)
     }
 
     /** The long sword: a gently curved blade with a bright tempered edge, round guard, wrapped grip. */
@@ -559,6 +626,12 @@ class Models {
         for (k in 0 until 5) p(Shapes.BLOB, 0f, -0.15f + (k % 2) * 0.05f, -0.4f + k * 0.45f, 1.46f, 1.22f - k * 0.02f, 0.07f, fold, Mat.HIDE, 0.4f)
         for (k in 0 until 4) p(Shapes.BLOB, 0f, 1.1f - k * 0.04f, 0.8f - k * 0.5f, 0.22f, 0.16f, 0.28f, paleDk, Mat.HIDE, 0.5f) // rubbery bumps down the back
         vein(0.95f, 0.35f, 0.4f, 0.9f, 20f, 10f, 0f, ch); vein(-0.9f, 0.2f, 0.9f, 0.8f, -25f, -12f, 0f, ch)
+        // Rubbery warts scattered over the back and flanks
+        for (k in 0 until 12) {
+            val a = (k * 137.5f) * PI.toFloat() / 180f; val u = (k % 4) / 3f
+            val x = sin(a) * 1.25f; val y = 0.55f + cos(a) * 0.55f; val z = -0.6f + u * 2.2f
+            p(Shapes.BALL, x, y, z, 0.13f - (k % 3) * 0.025f, 0.08f, 0.13f - (k % 3) * 0.025f, if (k % 2 == 0) paleDk else fold, Mat.HIDE, 0.5f)
+        }
         // ---- chest: narrower than the hips, hunched
         st.load(f, R.CHEST * 16)
         p(Shapes.BLOB, 0f, -0.02f, 0f, 1.1f, 1.22f, 1.35f, pale, Mat.EARTH, 0.55f)
@@ -580,6 +653,8 @@ class Models {
             val rings = (1 + (nl / R.NECK_LEN).toInt()).coerceAtMost(4)
             for (k in 0 until rings) { val u = (k + 0.5f) / rings; p(Shapes.BLOB, 0f, 0f, nl * u, r * 1.08f - u * 0.04f, r * 1.04f, 0.05f, fold, Mat.HIDE, 0.4f) }
             vein(r * 0.7f, r * 0.3f, nl * 0.5f, nl * 0.4f, 0f, 0f, 30f, ch)
+            // Loose skin hanging under the neck, pulled taut when it stretches
+            p(Shapes.BLOB, 0f, -r * (0.85f - 0.25f * wp.stretch), nl * 0.5f, r * 0.45f, r * (0.42f - 0.2f * wp.stretch), nl * 0.55f, paleLt, Mat.HIDE, 0.55f)
         }
         // ---- head: eyeless, wrinkled, a wide mouth full of teeth
         st.load(f, R.HEAD * 16)
@@ -621,6 +696,8 @@ class Models {
         p(Shapes.BLOB, 0f, 0.04f, 1.0f, 0.52f, 0.44f, 0.6f, pale, Mat.EARTH, 0.6f)
         p(Shapes.BLOB, 0f, 0.3f, 0.75f, 0.4f, 0.2f, 0.5f, paleLt, Mat.EARTH, 0.6f)
         for (k in 0 until 4) p(Shapes.BLOB, 0f, 0.28f + k * 0.02f, 0.45f + k * 0.14f, 0.5f - k * 0.04f, 0.32f, 0.035f, fold, Mat.HIDE, 0.45f)
+        for (k in 0 until 5) p(Shapes.BALL, ((k * 3) % 5 - 2) * 0.09f, 0.5f - (k % 2) * 0.04f, 0.2f + k * 0.13f, 0.06f, 0.035f, 0.07f, paleDk, Mat.HIDE, 0.5f) // bumps on the crown
+        for (sd in sides) p(Shapes.BLOB, sd * 0.36f, -0.1f, 1.0f, 0.12f, 0.1f, 0.5f, paleDk, Mat.HIDE, 0.6f)            // thick rubbery lips
         for (sd in sides) {
             p(Shapes.BLOB, sd * 0.42f, 0.04f, 0.55f, 0.18f, 0.25f, 0.42f, paleDk, Mat.EARTH, 0.5f)       // cheek pouch
             for (k in 0 until 3) pr(Shapes.BOX, sd * 0.45f, 0.22f - k * 0.08f, 0.75f, sd * 8f, 0f, sd * (10f + k * 8f), 0.02f, 0.025f, 0.28f, fold, Mat.HIDE, 0.4f)

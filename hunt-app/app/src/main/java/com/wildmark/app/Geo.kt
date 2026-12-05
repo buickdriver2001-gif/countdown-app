@@ -142,16 +142,16 @@ object Shapes {
         val b = MeshBuilder()
         when (kind) {
             BOX -> b.box(0f, 0f, 0f, 1f, 1f, 1f, w)
-            BALL -> b.sphere(0f, 0f, 0f, 1f, 7, 10, w)
-            CONE -> b.cylinder(0f, 0f, 0f, 1f, 1f, 8, w, top = false, rTop = 0f, bottom = true)
-            CYL -> b.cylinder(0f, 0f, 0f, 1f, 1f, 10, w, top = true, bottom = true)
+            BALL -> b.sphere(0f, 0f, 0f, 1f, 9, 13, w)
+            CONE -> b.cylinder(0f, 0f, 0f, 1f, 1f, 10, w, top = false, rTop = 0f, bottom = true)
+            CYL -> b.cylinder(0f, 0f, 0f, 1f, 1f, 14, w, top = true, bottom = true)
             TRI -> {
                 b.vert(0f, 0f, 0f, 0f, 0f, 1f, w); b.vert(1f, 0f, 0f, 0f, 0f, 1f, w); b.vert(0f, 1f, 0f, 0f, 0f, 1f, w)
                 b.vert(0f, 0f, 0f, 0f, 0f, -1f, w); b.vert(0f, 1f, 0f, 0f, 0f, -1f, w); b.vert(1f, 0f, 0f, 0f, 0f, -1f, w)
             }
             DISC -> b.annulus(0f, 1f, 0f, 20, w)
             RING -> b.annulus(0.82f, 1f, 0f, 48, w)
-            BLOB -> b.sphere(0f, 0f, 0f, 1f, 10, 14, w)
+            BLOB -> b.sphere(0f, 0f, 0f, 1f, 13, 18, w)
         }
         return b
     }

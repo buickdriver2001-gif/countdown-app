@@ -250,7 +250,6 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         notes(c)
         intro(c)
         controls(c)
-        if (s.shocked && s.state == HState.STAGGER) { text.textSize = 14f * d; text.color = 0xFF9AD8FF.toInt(); c.drawText("PARALYSED", w / 2, hh * 0.72f, text) }
         if (s.state == HState.FAINT) { fill.color = Color.argb(140, 10, 0, 0); c.drawRect(0f, 0f, w, hh, fill); banner(c, "FAINTED", 0xFFFF8A6A.toInt(), "Carried back to camp...") }
         if (s.result == Hunt.RESULT_WON) won(c)
         if (s.result == Hunt.RESULT_FAILED) {
