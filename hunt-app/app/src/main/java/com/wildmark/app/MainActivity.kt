@@ -28,7 +28,7 @@ import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
 
-/** The 3D hunt with its touch overlay, and the menus over it (title, pause, settings, how to play, results). */
+/** The 3D duel with its touch overlay, and the menus over it (title, pause, settings, how to play, results). */
 class MainActivity : Activity() {
     private lateinit var glView: GLSurfaceView
     private lateinit var hud: HudView
@@ -48,6 +48,7 @@ class MainActivity : Activity() {
     private lateinit var resultTitle: TextView
     private lateinit var resultSub: TextView
     private lateinit var resultList: LinearLayout
+    private lateinit var retryButton: TextView
     private var shown: View? = null
     private var returnTo: View? = null
     private var wantMusic = 0
@@ -118,9 +119,10 @@ class MainActivity : Activity() {
         audio?.play(kind, vol)
         if (!save.vibration) return
         val (ms, amp) = when (kind) {
-            Hunt.E_HIT -> 18L to 70; Hunt.E_HIT_WEAK -> 26L to 110; Hunt.E_COUNTER -> 60L to 200; Hunt.E_HURT -> 45L to 150
-            Hunt.E_KNOCK -> 90L to 220; Hunt.E_ROAR -> 300L to 120; Hunt.E_BOOM -> 70L to 200; Hunt.E_BREAK, Hunt.E_TAILCUT -> 80L to 230
-            Hunt.E_TOPPLE, Hunt.E_CRASH -> 110L to 200; Hunt.E_STOMP -> if (vol > 0.6f) 15L to 60 else return
+            Hunt.E_HIT -> 18L to 70; Hunt.E_HIT_WEAK -> 26L to 110; Hunt.E_BLOCK -> 40L to 150; Hunt.E_GUARDBREAK -> 120L to 230
+            Hunt.E_HURT -> 45L to 150; Hunt.E_KNOCK -> 90L to 220; Hunt.E_ROAR -> 300L to 120; Hunt.E_BOOM -> 70L to 200
+            Hunt.E_BREAK, Hunt.E_TAILCUT -> 80L to 230; Hunt.E_TOPPLE, Hunt.E_CRASH -> 110L to 200; Hunt.E_LAND -> 140L to 200
+            Hunt.E_STOMP -> if (vol > 0.6f) 15L to 60 else return; Hunt.E_DIE -> 200L to 160
             Hunt.E_COMPLETE -> 160L to 180; else -> return
         }
         try { vibrator?.vibrate(VibrationEffect.createOneShot(ms, amp.coerceIn(1, 255))) } catch (_: Exception) {}
@@ -173,32 +175,51 @@ class MainActivity : Activity() {
         game.paused = true
         hud.active = false
         hud.releaseAll()
-        val rewards = synchronized(renderer.hud) { renderer.hud.rewards }
-        if (won) {
-            save.wins = save.wins + 1
-            val t = game.questT
-            if (save.best == 0f || t < save.best) save.best = t
-            save.addToBox(rewards)
-        }
-        resultTitle.text = if (won) "Quest complete" else "Quest failed"
-        resultTitle.setTextColor(if (won) gold else 0xFFE08A6A.toInt())
-        val mm = (game.questT / 60).toInt(); val ss = (game.questT % 60).toInt()
-        resultSub.text = if (won) String.format("Kaelos slain in %d:%02d · fainted %d time%s", mm, ss, game.hunter.faints, if (game.hunter.faints == 1) "" else "s")
-                         else if (game.hunter.faints >= Hunt.MAX_FAINTS) "You fainted three times." else "Time ran out."
+        val t = game.fightT
+        val mm = (t / 60).toInt(); val ss = (t % 60).toInt()
+        val used = Hunter.FLASKS - game.hunter.flasks
         resultList.removeAllViews()
         if (won) {
-            resultList.addView(text("REWARDS", 12f, gold).apply { letterSpacing = 0.15f; setPadding(0, dp(10f), 0, dp(2f)) })
-            val counts = LinkedHashMap<String, Int>()
-            for (r in rewards) counts[r] = (counts[r] ?: 0) + 1
-            if (counts.isEmpty()) resultList.addView(text("Nothing carved this time.", 14f, soft))
-            for ((k, v) in counts) resultList.addView(text(if (v > 1) "$k  ×$v" else k, 15f))
-            resultList.addView(text("MATERIALS BOX", 12f, gold).apply { letterSpacing = 0.15f; setPadding(0, dp(12f), 0, dp(2f)) })
-            val box = save.box()
-            resultList.addView(text(box.entries.joinToString("   ") { "${it.key} ${it.value}" }, 13f, soft))
+            save.wins = save.wins + 1
+            val newBest = save.best == 0f || t < save.best
+            if (newBest) save.best = t
+            resultTitle.text = "Victory"
+            resultTitle.setTextColor(gold)
+            resultSub.text = String.format("Kaelos fell in %d:%02d · %d flask%s drunk", mm, ss, used, if (used == 1) "" else "s")
+            if (newBest) resultList.addView(text("A new best time", 13f, gold).apply { gravity = Gravity.CENTER; setPadding(0, dp(6f), 0, 0) })
+            val parts = ArrayList<String>()
+            if (game.mon.headBroken) parts += "horns shattered"
+            if (game.mon.tailCut) parts += "tail severed"
+            val torn = game.mon.wingTorn.count { it }
+            if (torn > 0) parts += if (torn == 2) "both wings torn" else "a wing torn"
+            if (parts.isNotEmpty()) resultList.addView(text(parts.joinToString(" · ").replaceFirstChar { it.uppercase() }, 13f, soft).apply { gravity = Gravity.CENTER; setPadding(0, dp(4f), 0, 0) })
+        } else {
+            resultTitle.text = "You have fallen"
+            resultTitle.setTextColor(0xFFE0604A.toInt())
+            val left = (game.mon.hp / Monster.MAX_HP * 100).toInt().coerceIn(1, 100)
+            resultSub.text = String.format("%d:%02d against the dragon · Kaelos has %d%% of its strength left", mm, ss, left)
+            resultList.addView(text(hint(), 13f, soft).apply { gravity = Gravity.CENTER; setPadding(0, dp(8f), 0, 0) })
         }
+        retryButton.text = if (won) "Fight again" else "Rise again"
         show(resultPanel)
         wantMusic = 0
         updateMusic()
+    }
+
+    /** One piece of advice after a death, chosen by what did the most harm. */
+    private fun hint(): String {
+        val by = game.dmgBy
+        var worst = 0
+        for (i in by.indices) if (by[i] > by[worst]) worst = i
+        return when (worst - 1) {
+            Monster.FIRE, Monster.FIRE3, Monster.HOP_FIRE -> "Its fireballs burst where they land: roll sideways as it spits, and never block fire for long."
+            Monster.BREATH -> "When its chest glows it's drawing breath: get behind it or out to the side before the flames come."
+            Monster.CHARGE -> "It charges in a straight line: roll aside late, or lure it into a column to daze it."
+            Monster.SPIN, Monster.HIP -> "Behind it isn't safe for long: it whips its tail round and slams its hip. Watch it coil first."
+            Monster.FLY -> "In the air it dives or rains fire: keep moving, and roll the moment it drops toward you."
+            Monster.POUNCE -> "It leaps at you from a distance: roll forward under it as it comes down."
+            else -> "Your shield holds only while you have stamina. Strike once or twice, then be ready to roll."
+        }
     }
 
     override fun onPause() {
@@ -271,7 +292,7 @@ class MainActivity : Activity() {
 
     private fun pressable(primary: Boolean) = StateListDrawable().apply {
         addState(intArrayOf(android.R.attr.state_pressed), box(0xE66A4422.toInt(), 0xFFF2C66A.toInt()))
-        addState(intArrayOf(), if (primary) box(0xD95A3418.toInt(), 0xFFE0A070.toInt()) else box(0xC7141A12.toInt(), 0x80C9A08C.toInt()))
+        addState(intArrayOf(), if (primary) box(0xD95A2416.toInt(), 0xFFE0A070.toInt()) else box(0xC7181010.toInt(), 0x80C9A08C.toInt()))
     }
 
     private fun button(label: String, primary: Boolean = false, onClick: () -> Unit) = text(label, 16f).apply {
@@ -288,7 +309,7 @@ class MainActivity : Activity() {
 
     private fun card(body: String): View = text(body, 14f, 0xFFE6DCD4.toInt()).apply {
         setLineSpacing(dp(3f).toFloat(), 1f)
-        background = box(0xB3141A12.toInt(), 0x55C9A08C)
+        background = box(0xB3181010.toInt(), 0x55C9A08C)
         setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8f) }
     }
@@ -307,7 +328,7 @@ class MainActivity : Activity() {
             visibility = View.GONE
             isClickable = true
             isFocusable = true
-            setBackgroundColor(Color.argb(alpha, 8, 12, 8))
+            setBackgroundColor(Color.argb(alpha, 12, 6, 6))
         }
         val width = columnWidth()
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4f), dp(16f), dp(4f), dp(10f)) }
@@ -338,24 +359,25 @@ class MainActivity : Activity() {
 
     private fun refreshTitle() {
         val best = save.best
-        titleStats.text = if (save.wins > 0) String.format("Hunts won: %d · best time %d:%02d", save.wins, (best / 60).toInt(), (best % 60).toInt())
-                          else "A great wyvern has made its nest in the valley."
+        titleStats.text = if (save.wins > 0) String.format("Victories: %d · best time %d:%02d · attempts: %d", save.wins, (best / 60).toInt(), (best % 60).toInt(), save.hunts)
+                          else if (save.hunts > 0) String.format("Attempts: %d. The dragon still holds the castle.", save.hunts)
+                          else "A dragon has taken the old castle. No knight has come back."
     }
 
     // ------------------------------------------------------------------ menus
 
     private fun buildTitle(): View {
         val frame = FrameLayout(this).apply { visibility = View.GONE; isClickable = true; isFocusable = true }
-        // Darker toward the left, where the title sits; the valley shows through on the right
-        frame.background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xCC060A06.toInt(), 0x66060A06, 0x00000000))
+        // Darker toward the left, where the title sits; the castle shows through on the right
+        frame.background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xCC0A0404.toInt(), 0x660A0404, 0x00000000))
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(36f), dp(24f), dp(24f), dp(16f)) }
         col.addView(text("WILDMARK", 46f, 0xFFF5E1C8.toInt(), serif = true).apply { letterSpacing = 0.22f })
-        col.addView(text("HUNT: KAELOS, THE EMBER WYVERN", 13f, 0xFFE68C5A.toInt()).apply { letterSpacing = 0.2f; setPadding(dp(2f), 0, 0, dp(6f)) })
+        col.addView(text("KAELOS, THE EMBER DRAGON", 13f, 0xFFE68C5A.toInt()).apply { letterSpacing = 0.2f; setPadding(dp(2f), 0, 0, dp(6f)) })
         titleStats = text("", 13f, soft).apply { setPadding(dp(2f), 0, 0, dp(14f)) }
         col.addView(titleStats)
         val bw = dp(260f)
         fun add(v: View) = col.addView(v, LinearLayout.LayoutParams(bw, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6f) })
-        add(button("Begin the hunt", primary = true) { startHunt() })
+        add(button("Enter the courtyard", primary = true) { startHunt() })
         add(button("How to play") { openFrom(titlePanel, howPanel) })
         add(button("Settings") { openFrom(titlePanel, settingsPanel) })
         if (HubLink.installed(this)) add(button("Back to NEXUS") { HubLink.open(this) })
@@ -366,10 +388,10 @@ class MainActivity : Activity() {
 
     private fun buildPause(): View = panel(200, null) { col ->
         col.addView(heading("Paused"))
-        col.addView(button("Keep hunting", primary = true) { resume() })
+        col.addView(button("Keep fighting", primary = true) { resume() })
         col.addView(button("How to play") { openFrom(pausePanel, howPanel) })
         col.addView(button("Settings") { openFrom(pausePanel, settingsPanel) })
-        col.addView(button("Abandon the quest") { confirm("Abandon the quest?", "You'll return to the title screen. Nothing from this hunt is kept.", "Abandon") { toTitle() } })
+        col.addView(button("Leave the fight") { confirm("Leave the fight?", "You'll return to the title screen.", "Leave") { toTitle() } })
     }
 
     private fun buildSettings(): View = panel(220, { show(returnTo ?: titlePanel) }) { col ->
@@ -377,7 +399,7 @@ class MainActivity : Activity() {
         col.addView(switchRow("Sound effects", null, save.sound) { on -> save.sound = on; audio?.effectsOn = on })
         col.addView(switchRow("Music", "Stays off while other music or a video is playing", save.music) { on -> save.music = on; updateMusic() })
         col.addView(switchRow("Vibration", null, save.vibration) { on -> save.vibration = on })
-        col.addView(switchRow("Damage numbers", "How hard each cut lands (orange: a weak spot)", save.numbers) { on -> save.numbers = on; renderer.showNumbers = on })
+        col.addView(switchRow("Damage counter", "The damage you've just dealt, beside the dragon's health bar", save.numbers) { on -> save.numbers = on; renderer.showNumbers = on })
     }
 
     private fun switchRow(label: String, about: String?, initial: Boolean, changed: (Boolean) -> Unit): View {
@@ -404,14 +426,13 @@ class MainActivity : Activity() {
 
     private fun buildHow(): View = panel(230, { show(returnTo ?: titlePanel) }) { col ->
         col.addView(heading("How to play"))
-        col.addView(card("Your quest: slay Kaelos, the Ember Wyvern, within 30 minutes. Faint three times and the quest fails. Walk out of camp into the valley; it will notice you soon enough."))
-        col.addView(card("Move with the stick on the left (it appears where your thumb lands). Drag anywhere else on the right to turn the camera. LOCK keeps the camera on Kaelos."))
-        col.addView(card("ATTACK: overhead slash, thrust, rising slash, round and round. Every cut that lands fills your SPIRIT gauge. SPIRIT: three spirit slashes and a spinning roundslash. If the roundslash lands, your blade's level goes up (white, yellow, red), and every cut hits harder."))
-        col.addView(card("COUNTER: step back into a stance. If Kaelos strikes you in that moment, you're unharmed, your blade flashes straight back into it and your spirit gauge fills. Time it to its blows."))
-        col.addView(card("ROLL to dodge through attacks (you can't be hurt mid-roll). If you're set alight, roll to put the flames out. POTION heals you over a moment; your sword goes away while you drink. Health you just lost (the red part) comes back if you avoid being hit."))
-        col.addView(card("Where you cut matters. The head takes the most damage (orange numbers); legs and tail are easier to reach. Enough damage breaks its horns and tears its wings, and enough on the tail cuts it right off. Hurt its legs and it falls: hit hard while it's down."))
-        col.addView(card("Kaelos bites, spins its tail, charges (it may trip, or crash into a tree), spits fireballs, hops back, slams its hip, pounces and takes to the air. Its roar stops you in your tracks unless you roll through it. Angry, it's faster and fiercer; tired, its fire fizzles."))
-        col.addView(card("Hurt badly, it limps back to its nest to sleep. Your first cut on a sleeping wyvern does double damage. When it falls, carve its body (three times) and its severed tail for materials, then return to camp."))
+        col.addView(card("A dragon has taken the ruined castle. You have a sword, a shield, six flasks and your wits. Slay Kaelos, or fall trying."))
+        col.addView(card("Move with the stick on the left (it appears where your thumb lands). Drag on the right side of the screen to turn the camera. LOCK keeps the camera, and you, facing the dragon."))
+        col.addView(card("ATTACK: tap for a chain of three cuts (a slash, a backhand, then an overhead). HEAVY: a leaping smash with all your weight, slow but strong. Every swing, roll and blocked blow costs stamina (the green bar); it comes back when you stop."))
+        col.addView(card("BLOCK: hold to raise your shield. Blows from the front cost stamina instead of health; with no stamina left your guard breaks and you reel. Fire partly burns through. ROLL to dodge through attacks: you can't be hurt mid-roll."))
+        col.addView(card("FLASK: drink to heal (you move slowly while drinking, so pick your moment). You have six."))
+        col.addView(card("The head takes the most damage. Enough on the head shatters its horns, enough on a wing tears it, enough on the tail cuts it off, and enough on its legs knocks it down: hit hard while it's down. It can be lured into a column when it charges."))
+        col.addView(card("Kaelos bites, whips its tail, slams its hip, charges, pounces, spits fireballs, and when its chest glows, sweeps the ground with fire. It takes to the air to dive or rain fire. Its roar stops you in your tracks unless your shield is up. Hurt it badly enough and it becomes enraged: faster, fiercer, burning."))
     }
 
     private fun buildResult(): View = panel(220, null) { col ->
@@ -421,7 +442,8 @@ class MainActivity : Activity() {
         col.addView(resultSub, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         resultList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
         col.addView(resultList, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        col.addView(button("Hunt again", primary = true) { startHunt() })
+        retryButton = button("Rise again", primary = true) { startHunt() }
+        col.addView(retryButton)
         col.addView(button("Title screen") { toTitle() })
     }
 }

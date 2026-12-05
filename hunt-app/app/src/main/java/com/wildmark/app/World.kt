@@ -12,10 +12,12 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
- * The valley, built once: grass that sways, wildflowers, ferns and mushrooms, great old trees with roots and
- * hanging vines, a forest all round on rising hills, a pond with lilies and reeds fed by a waterfall, Kaelos's
- * nest, the hunters' camp, mountains and a smoking volcano far off, and the sky. Wind sway is stored per vertex:
- * up to 1 for plants, 2 marks falling water, 3 the pond's surface.
+ * The ruined castle, built once: a paved courtyard with a sunburst mosaic at its heart, broken columns, braziers,
+ * swords of the fallen standing in the stones; a curtain wall with battlements, buttresses, banners and two breaches;
+ * round towers (one burnt out), the gatehouse with its portcullis, an arcade with two kneeling stone knights before
+ * the keep's great door; and beyond, the mountain dropping away into a sea of cloud under a burning sky.
+ * Sway per vertex: up to 1 for things that move in the wind (weeds, banners, ivy); 4 marks things that glow
+ * with their own light (lit windows, coals, the sunset on the clouds).
  */
 object World {
     private val lattice = Random(7).let { r -> FloatArray(256) { r.nextFloat() } }
@@ -32,504 +34,744 @@ object World {
 
     private fun fbm(x: Float, z: Float) = noise(x, z) * 0.55f + noise(x * 2.1f, z * 2.1f) * 0.3f + noise(x * 4.3f, z * 4.3f) * 0.15f
 
-    /** Height of the land outside the fighting ground: hills rising to a forested rim, a cliff by the waterfall. */
-    fun height(x: Float, z: Float): Float {
-        val r = sqrt(x * x + z * z)
-        if (r < 57f) return 0f
-        val a = atan2(x, z)
-        val k = ((r - 57f) / 34f).coerceIn(0f, 1f)
-        val s = k * k * (3 - 2 * k)
-        var h = s * (9f + 13f * fbm(a * 3f + 10f, r * 0.05f))
-        // The cliff in the east, where the waterfall comes down
-        val ea = abs(wrapAngle(a - PI.toFloat() / 2f))
-        if (ea < 0.45f) h = max(h, ((r - 55.5f) / 2f).coerceIn(0f, 1f) * 15f * (1f - ea / 0.45f).coerceAtMost(1f).let { it * 0.6f + 0.4f })
-        // Higher hills behind the nest in the north
-        val na = abs(wrapAngle(a - 0f + 0.18f))
-        if (na < 0.5f) h += s * 8f * (1f - na / 0.5f)
-        return h
+    /** The courtyard is level. */
+    @Suppress("UNUSED_PARAMETER")
+    fun height(x: Float, z: Float): Float = 0f
+
+    /** Toward the sun from the courtyard: low in the west-north-west, burning. */
+    val SUN = normalize3(0.74f, 0.26f, 0.6f)
+    /** The dusk's light: violet sky fill, the low sun's orange, and the reddish haze that swallows distance. */
+    val AMB = floatArrayOf(0.46f, 0.36f, 0.42f)
+    val SUN_C = floatArrayOf(1.35f, 0.74f, 0.44f)
+    val FOG = floatArrayOf(0.5f, 0.27f, 0.24f)
+
+    /** Where the curtain wall is broken open (angle, half-width in radians). */
+    private val BREACHES = arrayOf(floatArrayOf(0.9f, 0.13f), floatArrayOf(-2.05f, 0.1f))
+    private const val GATE = PI.toFloat()
+    private val TOWERS = floatArrayOf(0.62f, -0.62f, 2.3f, -2.3f)
+    private const val WALL_R = 48f
+    private const val WALL_T = 3f
+
+    private fun breach(a: Float): Float {
+        var k = 0f
+        for (b in BREACHES) { val d = abs(wrapAngle(a - b[0])); if (d < b[1]) k = max(k, 1f - d / b[1]) }
+        return k
     }
 
-    private fun onPath(x: Float, z: Float): Float {
-        // A worn track from the camp up into the clearing
-        if (z < -50f || z > -8f) return 0f
-        val cx = sin(z * 0.08f) * 3f
-        return (1f - abs(x - cx) / 2.2f).coerceIn(0f, 1f)
-    }
+    // ------------------------------------------------------------------ colours
 
-    private fun inPond(x: Float, z: Float, pad: Float = 0f): Boolean {
-        val dx = x - Land.POND[0]; val dz = z - Land.POND[1]
-        return dx * dx + dz * dz < (Land.POND[2] + pad) * (Land.POND[2] + pad)
-    }
+    private val stone = rgb(0x8A8074); private val stoneDk = rgb(0x5E564E); private val stoneLt = rgb(0xA89C8C)
+    private val mortar = rgb(0x2E2824); private val moss = rgb(0x4E5A30); private val ivy = rgb(0x2C4422)
+    private val iron = rgb(0x2A2624); private val rust = rgb(0x5A3A28); private val slate = rgb(0x363844)
+    private val beam = rgb(0x261C16); private val banner = rgb(0x7A1A16); private val bannerDk = rgb(0x4E0E0C); private val gold = rgb(0xC9A048)
+    private val lit = rgb(0xFF9C48); private val coals = rgb(0xFF5A1E); private val soot = rgb(0x221C1A)
+    private val rock = rgb(0x4A4048); private val rockDk = rgb(0x2E2830); private val cloud = rgb(0x9C5A50)
+    private val weed = rgb(0x6A6A38); private val weedDry = rgb(0x8A7A48)
 
-    private fun nearTree(x: Float, z: Float, pad: Float): Boolean {
-        for (t in Land.TREES) { val dx = x - t[0]; val dz = z - t[1]; if (dx * dx + dz * dz < (t[2] + pad) * (t[2] + pad)) return true }
-        return false
-    }
-
-    private fun groundColor(x: Float, z: Float): FloatArray {
-        val n = fbm(x * 0.08f, z * 0.08f)
-        val n2 = noise(x * 0.5f, z * 0.5f)
-        var c = mix(rgb(0x4E7A2E), rgb(0x7FA046), n)
-        c = mix(c, rgb(0x5E8A36), n2 * 0.4f)
-        // Patches of bare earth, the track, the nest's trampled ground, mud at the pond
-        val bare = ((fbm(x * 0.05f + 30f, z * 0.05f) - 0.62f) * 4f).coerceIn(0f, 1f)
-        c = mix(c, rgb(0x7A6444), bare * 0.7f)
-        c = mix(c, rgb(0x8A7452), onPath(x, z) * 0.85f)
-        val nx = x - Land.NEST[0]; val nz = z - Land.NEST[1]
-        c = mix(c, rgb(0x6E5A3A), (1f - sqrt(nx * nx + nz * nz) / 9f).coerceIn(0f, 1f) * 0.8f)
-        val px = x - Land.POND[0]; val pz = z - Land.POND[1]
-        val pd = sqrt(px * px + pz * pz)
-        c = mix(c, rgb(0x4A3E2C), (1f - abs(pd - Land.POND[2]) / 1.6f).coerceIn(0f, 1f))
-        val cx = x - Land.CAMP[0]; val cz = z - Land.CAMP[1]
-        c = mix(c, rgb(0x8A7650), (1f - sqrt(cx * cx + cz * cz) / 6f).coerceIn(0f, 1f) * 0.7f)
-        return c
-    }
+    private fun vary(c: FloatArray, r: Random, amt: Float = 0.12f): FloatArray = shade(c, 1f - amt + r.nextFloat() * amt * 2f)
 
     // ------------------------------------------------------------------ building blocks
 
-    /** A tube from a to b, radius r0 at a narrowing to r1 at b (branches, logs, roots). */
-    private fun tube(b: MeshBuilder, ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float, r0: Float, r1: Float, sides: Int, c: FloatArray) {
-        val dx = bx - ax; val dy = by - ay; val dz = bz - az
-        val len = sqrt(dx * dx + dy * dy + dz * dz)
-        if (len < 1e-4f) return
-        val fx = dx / len; val fy = dy / len; val fz = dz / len
-        // Two directions across the tube
-        var ux = -fz; var uy = 0f; var uz = fx
-        if (abs(fy) > 0.9f) { ux = 1f; uy = 0f; uz = 0f }
-        val ul = sqrt(ux * ux + uy * uy + uz * uz); ux /= ul; uy /= ul; uz /= ul
-        val vx = fy * uz - fz * uy; val vy = fz * ux - fx * uz; val vz = fx * uy - fy * ux
+    private val rv = FloatArray(3)
+    /** Turns (x, y, z) by roll (about z), then pitch (about x), then yaw (about y), degrees, like the drawing matrices. */
+    private fun rot(x: Float, y: Float, z: Float, yaw: Float, pitch: Float, roll: Float): FloatArray {
+        val r = roll * M4.DEG; val p = pitch * M4.DEG; val w = yaw * M4.DEG
+        val x1 = x * cos(r) - y * sin(r); val y1 = x * sin(r) + y * cos(r); val z1 = z
+        val y2 = y1 * cos(p) - z1 * sin(p); val z2 = y1 * sin(p) + z1 * cos(p); val x2 = x1
+        rv[0] = x2 * cos(w) + z2 * sin(w); rv[1] = y2; rv[2] = -x2 * sin(w) + z2 * cos(w)
+        return rv
+    }
+
+    /** A box centred at (cx, cy, cz), sizes (sx, sy, sz), turned by yaw/pitch/roll (degrees). */
+    private fun ob(b: MeshBuilder, cx: Float, cy: Float, cz: Float, sx: Float, sy: Float, sz: Float, c: FloatArray,
+                   yaw: Float = 0f, pitch: Float = 0f, roll: Float = 0f) {
+        val ex = rot(1f, 0f, 0f, yaw, pitch, roll).copyOf()
+        val ey = rot(0f, 1f, 0f, yaw, pitch, roll).copyOf()
+        val ez = rot(0f, 0f, 1f, yaw, pitch, roll).copyOf()
+        val hx = sx / 2; val hy = sy / 2; val hz = sz / 2
+        val su = floatArrayOf(-1f, 1f, 1f, -1f); val sv = floatArrayOf(-1f, -1f, 1f, 1f)
+        fun face(n: FloatArray, sn: Float, u: FloatArray, hu: Float, v: FloatArray, hv: Float, hn: Float) {
+            val ox = cx + n[0] * sn * hn; val oy = cy + n[1] * sn * hn; val oz = cz + n[2] * sn * hn
+            val p = Array(4) { i -> floatArrayOf(ox + u[0] * su[i] * hu + v[0] * sv[i] * hv, oy + u[1] * su[i] * hu + v[1] * sv[i] * hv, oz + u[2] * su[i] * hu + v[2] * sv[i] * hv) }
+            b.quad(p, floatArrayOf(n[0] * sn, n[1] * sn, n[2] * sn), c)
+        }
+        for (sn in floatArrayOf(1f, -1f)) {
+            face(ex, sn, ey, hy, ez, hz, hx)
+            face(ey, sn, ex, hx, ez, hz, hy)
+            face(ez, sn, ex, hx, ey, hy, hz)
+        }
+    }
+
+    /** A box standing at height y0 around angle [a] of the courtyard, [r] out from the middle, its length along the ring. */
+    private fun ringBox(b: MeshBuilder, a: Float, r: Float, y0: Float, along: Float, h: Float, depth: Float, c: FloatArray) {
+        ob(b, sin(a) * r, y0 + h / 2, cos(a) * r, along, h, depth, c, a / M4.DEG)
+    }
+
+    /** An upright tube from y0 to y1, its faces shaded alternately (fluting, stone courses). */
+    private fun shaft(b: MeshBuilder, cx: Float, cz: Float, y0: Float, y1: Float, r0: Float, r1: Float, sides: Int, c: FloatArray, flute: Float = 0.88f) {
+        val dark = shade(c, flute)
         for (i in 0 until sides) {
-            val a0 = i * 2f * PI.toFloat() / sides; val a1 = (i + 1) * 2f * PI.toFloat() / sides
-            val c0 = cos(a0); val s0 = sin(a0); val c1 = cos(a1); val s1 = sin(a1)
-            val n0x = ux * c0 + vx * s0; val n0y = uy * c0 + vy * s0; val n0z = uz * c0 + vz * s0
-            val n1x = ux * c1 + vx * s1; val n1y = uy * c1 + vy * s1; val n1z = uz * c1 + vz * s1
-            val sw = b.sway
-            b.vert(ax + n0x * r0, ay + n0y * r0, az + n0z * r0, n0x, n0y, n0z, c, sw)
-            b.vert(ax + n1x * r0, ay + n1y * r0, az + n1z * r0, n1x, n1y, n1z, c, sw)
-            b.vert(bx + n1x * r1, by + n1y * r1, bz + n1z * r1, n1x, n1y, n1z, c, sw)
-            b.vert(ax + n0x * r0, ay + n0y * r0, az + n0z * r0, n0x, n0y, n0z, c, sw)
-            b.vert(bx + n1x * r1, by + n1y * r1, bz + n1z * r1, n1x, n1y, n1z, c, sw)
-            b.vert(bx + n0x * r1, by + n0y * r1, bz + n0z * r1, n0x, n0y, n0z, c, sw)
+            val a0 = (i.toFloat() / sides * 2 * PI).toFloat(); val a1 = ((i + 1).toFloat() / sides * 2 * PI).toFloat()
+            val am = (a0 + a1) / 2
+            val n = normalize3(sin(am), (r0 - r1) / (y1 - y0), cos(am))
+            b.quad(arrayOf(
+                floatArrayOf(cx + sin(a0) * r0, y0, cz + cos(a0) * r0), floatArrayOf(cx + sin(a1) * r0, y0, cz + cos(a1) * r0),
+                floatArrayOf(cx + sin(a1) * r1, y1, cz + cos(a1) * r1), floatArrayOf(cx + sin(a0) * r1, y1, cz + cos(a0) * r1)), n, if (i % 2 == 0) c else dark)
         }
     }
 
-    private val leaves = arrayOf(rgb(0x3E6A26), rgb(0x4A7A2C), rgb(0x2E5A22), rgb(0x5A8A34), rgb(0x36622A))
+    private fun lid(b: MeshBuilder, cx: Float, cz: Float, y: Float, r: Float, sides: Int, c: FloatArray) = b.annulus(0f, r, y, sides, c, cx, cz)
 
-    /** A great old tree: flared roots, a thick trunk with moss, branching limbs, clouds of leaves, hanging vines. */
-    private fun bigTree(b: MeshBuilder, x: Float, z: Float, r: Float, h: Float, rnd: Random) {
-        val bark = rgb(0x4A3626); val barkDk = rgb(0x33251A); val moss = rgb(0x4E6A2A)
-        b.sway = 0f
-        // Roots flaring into the ground
-        for (k in 0 until 7) {
-            val a = k * 0.9f + rnd.nextFloat() * 0.4f
-            val l = r * (1.8f + rnd.nextFloat() * 1.2f)
-            tube(b, x + sin(a) * r * 0.5f, 1.1f, z + cos(a) * r * 0.5f, x + sin(a) * l, 0f, z + cos(a) * l, r * 0.42f, r * 0.08f, 6, if (k % 2 == 0) bark else barkDk)
+    /** A pointed arch of voussoirs: two arcs from (±w/2, spring) meeting at the top, laid out by [place] (local x, y → world). */
+    private fun arch(w: Float, spring: Float, rise: Float, steps: Int, place: (x: Float, y: Float, len: Float, angDeg: Float, k: Int) -> Unit) {
+        for (sd in intArrayOf(-1, 1)) for (k in 0 until steps) {
+            val th0 = k / steps.toFloat() * 1.047f; val th1 = (k + 1) / steps.toFloat() * 1.047f
+            val x0 = sd * (w / 2 - w * (1f - cos(th0)) * 0.5f); val y0 = spring + w * sin(th0) * rise
+            val x1 = sd * (w / 2 - w * (1f - cos(th1)) * 0.5f); val y1 = spring + w * sin(th1) * rise
+            place((x0 + x1) / 2, (y0 + y1) / 2, sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)), atan2(y1 - y0, x1 - x0) / M4.DEG, k)
         }
-        // Trunk: a few lengths, leaning and twisting a little
-        var cx = x; var cz = z; var cy = 0f
-        val segs = 4
-        val trunkH = h * 0.55f
-        var lean = rnd.nextFloat() * 6.28f
-        for (s in 0 until segs) {
-            val nx = cx + sin(lean) * 0.35f; val nz = cz + cos(lean) * 0.35f; val ny = cy + trunkH / segs
-            tube(b, cx, cy, cz, nx, ny, nz, r * (1f - s * 0.13f), r * (1f - (s + 1) * 0.13f), 10, if (s % 2 == 0) bark else rgb(0x544030))
-            if (rnd.nextFloat() < 0.7f) b.box(cx + sin(lean + 1.5f) * r * 0.85f, cy + trunkH / segs * 0.5f, cz + cos(lean + 1.5f) * r * 0.85f, r * 0.5f, trunkH / segs * 0.7f, r * 0.2f, moss, (lean + 1.5f) / M4.DEG)
-            cx = nx; cz = nz; cy = ny; lean += 0.5f
-        }
-        // Limbs and leaves
-        val crowns = ArrayList<FloatArray>()
-        for (k in 0 until 5) {
-            val a = k * 1.26f + rnd.nextFloat() * 0.5f
-            val l = h * (0.22f + rnd.nextFloat() * 0.12f)
-            val ex = cx + sin(a) * l; val ez = cz + cos(a) * l; val ey = cy + l * (0.4f + rnd.nextFloat() * 0.4f)
-            tube(b, cx, cy - 0.5f, cz, ex, ey, ez, r * 0.45f, r * 0.12f, 6, bark)
-            crowns.add(floatArrayOf(ex, ey, ez))
-            // Vines hanging from the limb
-            if (k % 2 == 0) {
-                for (v in 0 until 3) {
-                    val vx = cx + (ex - cx) * (0.4f + v * 0.2f); val vz = cz + (ez - cz) * (0.4f + v * 0.2f); val vy = cy + (ey - cy) * (0.4f + v * 0.2f)
-                    val vl = 2.5f + rnd.nextFloat() * 4f
-                    b.sway = 0.0f
-                    b.vert(vx - 0.06f, vy, vz, 0f, 0f, 1f, moss, 0f); b.vert(vx + 0.06f, vy, vz, 0f, 0f, 1f, moss, 0f); b.vert(vx, vy - vl, vz, 0f, 0f, 1f, moss, 0.9f)
-                    b.vert(vx, vy, vz - 0.06f, 1f, 0f, 0f, moss, 0f); b.vert(vx, vy, vz + 0.06f, 1f, 0f, 0f, moss, 0f); b.vert(vx, vy - vl, vz, 1f, 0f, 0f, moss, 0.9f)
-                }
-            }
-        }
-        crowns.add(floatArrayOf(cx, cy + h * 0.2f, cz))
-        for (c in crowns) {
-            for (k in 0 until 4) {
-                val lr = h * (0.13f + rnd.nextFloat() * 0.07f)
-                b.sway = 0.35f
-                b.sphere(c[0] + (rnd.nextFloat() - 0.5f) * lr * 1.2f, c[1] + (rnd.nextFloat() - 0.3f) * lr * 0.7f, c[2] + (rnd.nextFloat() - 0.5f) * lr * 1.2f,
-                    lr, 5, 8, leaves[rnd.nextInt(leaves.size)], lr * 0.72f, lr)
-            }
-        }
-        b.sway = 0f
     }
 
-    /** A tree of the surrounding forest: tall firs and rounder broadleaves. */
-    private fun forestTree(b: MeshBuilder, x: Float, z: Float, rnd: Random) {
-        val y = height(x, z)
-        val h = 11f + rnd.nextFloat() * 10f
-        if (rnd.nextFloat() < 0.55f) {
-            b.sway = 0f
-            b.cylinder(x, y - 0.5f, z, 0.45f, h * 0.35f, 6, rgb(0x3A2A1E), top = false, rTop = 0.3f)
-            val dark = rgb(if (rnd.nextBoolean()) 0x24452A else 0x2C5030)
-            for (k in 0 until 4) {
-                b.sway = 0.25f
-                val r = h * (0.3f - k * 0.06f)
-                b.cylinder(x, y + h * (0.2f + k * 0.18f), z, r, h * 0.32f, 8, shade(dark, 0.9f + k * 0.07f), top = false, rTop = 0f, bottom = true)
-            }
-        } else {
-            b.sway = 0f
-            b.cylinder(x, y - 0.5f, z, 0.5f, h * 0.5f, 6, rgb(0x46342A), top = false, rTop = 0.35f)
-            for (k in 0 until 3) {
-                b.sway = 0.3f
-                val r = h * (0.2f + rnd.nextFloat() * 0.08f)
-                b.sphere(x + (rnd.nextFloat() - 0.5f) * 3f, y + h * (0.6f + rnd.nextFloat() * 0.2f), z + (rnd.nextFloat() - 0.5f) * 3f, r, 5, 8, leaves[rnd.nextInt(leaves.size)], r * 0.8f, r)
-            }
-        }
-        b.sway = 0f
-    }
-
-    // ------------------------------------------------------------------ the valley
+    // ------------------------------------------------------------------ the whole castle
 
     fun build(): MeshBuilder {
         val b = MeshBuilder()
-        val rnd = Random(21)
-        // Ground: rings out to the hills, coloured patch by patch
-        val rings = 34; val segs = 72
-        fun rr(i: Int): Float { val u = i.toFloat() / rings; return u * u * 70f + u * 50f }
-        for (i in 0 until rings) for (j in 0 until segs) {
-            val r0 = rr(i); val r1 = rr(i + 1)
-            val a0 = j * 2f * PI.toFloat() / segs; val a1 = (j + 1) * 2f * PI.toFloat() / segs
-            val pts = arrayOf(floatArrayOf(sin(a0) * r0, 0f, cos(a0) * r0), floatArrayOf(sin(a1) * r0, 0f, cos(a1) * r0),
-                floatArrayOf(sin(a1) * r1, 0f, cos(a1) * r1), floatArrayOf(sin(a0) * r1, 0f, cos(a0) * r1))
-            for (p in pts) p[1] = height(p[0], p[2])
-            for (tri in arrayOf(intArrayOf(0, 1, 2), intArrayOf(0, 2, 3))) {
-                val a = pts[tri[0]]; val c1 = pts[tri[1]]; val c2 = pts[tri[2]]
-                val ux = c1[0] - a[0]; val uy = c1[1] - a[1]; val uz = c1[2] - a[2]
-                val vx = c2[0] - a[0]; val vy = c2[1] - a[1]; val vz = c2[2] - a[2]
-                var nx = uy * vz - uz * vy; var ny = uz * vx - ux * vz; var nz = ux * vy - uy * vx
-                val l = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-6f); nx /= l; ny /= l; nz /= l
-                if (ny < 0f) { nx = -nx; ny = -ny; nz = -nz }
-                for (k in tri) {
-                    val p = pts[k]
-                    var c = groundColor(p[0], p[2])
-                    if (p[1] > 0.5f) c = mix(c, rgb(0x3E5A2A), (p[1] / 20f).coerceIn(0f, 0.6f))
-                    if (ny < 0.75f) c = mix(c, rgb(0x5A4A36), ((0.75f - ny) * 3f).coerceIn(0f, 1f))
-                    b.vert(p[0], p[1], p[2], nx, ny, nz, c, 0f)
-                }
-            }
-        }
-        // Grass: thousands of tufts, three blades each, the tips swaying
-        val grassC = arrayOf(rgb(0x5E8A30), rgb(0x76A23C), rgb(0x4E7A2A), rgb(0x88AE48))
-        repeat(4600) {
-            val a = rnd.nextFloat() * 6.283f; val r = sqrt(rnd.nextFloat()) * 62f
-            val x = sin(a) * r; val z = cos(a) * r
-            if (inPond(x, z, 0.5f) || nearTree(x, z, 1.2f) || onPath(x, z) > 0.5f) return@repeat
-            val y = height(x, z)
-            val c = grassC[rnd.nextInt(grassC.size)]
-            val tall = 0.35f + rnd.nextFloat() * 0.45f
-            for (k in 0 until 3) {
-                val ba = rnd.nextFloat() * 6.283f
-                val bx = x + (rnd.nextFloat() - 0.5f) * 0.3f; val bz = z + (rnd.nextFloat() - 0.5f) * 0.3f
-                val tx = bx + sin(ba) * 0.12f; val tz = bz + cos(ba) * 0.12f
-                b.vert(bx - cos(ba) * 0.05f, y, bz + sin(ba) * 0.05f, 0f, 1f, 0f, shade(c, 0.75f), 0f)
-                b.vert(bx + cos(ba) * 0.05f, y, bz - sin(ba) * 0.05f, 0f, 1f, 0f, shade(c, 0.75f), 0f)
-                b.vert(tx, y + tall * (0.8f + rnd.nextFloat() * 0.4f), tz, 0f, 1f, 0f, shade(c, 1.15f), 1f)
-            }
-        }
-        // Wildflowers in drifts
-        val petals = arrayOf(rgb(0xF2D84A), rgb(0xF4F0E6), rgb(0x9A6AD0), rgb(0xE85A4A), rgb(0xF29A3A))
-        repeat(70) {
-            val a = rnd.nextFloat() * 6.283f; val r = 6f + rnd.nextFloat() * 48f
-            val cx = sin(a) * r; val cz = cos(a) * r
-            val col = petals[rnd.nextInt(petals.size)]
-            repeat(12) {
-                val x = cx + (rnd.nextFloat() - 0.5f) * 4f; val z = cz + (rnd.nextFloat() - 0.5f) * 4f
-                if (inPond(x, z, 0.5f) || nearTree(x, z, 1f)) return@repeat
-                val y = height(x, z); val hh = 0.25f + rnd.nextFloat() * 0.25f
-                b.vert(x - 0.015f, y, z, 1f, 0f, 0f, rgb(0x4A7A2A), 0f); b.vert(x + 0.015f, y, z, 1f, 0f, 0f, rgb(0x4A7A2A), 0f); b.vert(x, y + hh, z, 1f, 0f, 0f, rgb(0x5A8A30), 0.8f)
-                b.sway = 0.8f
-                for (k in 0 until 4) {
-                    val pa = k * 1.57f + rnd.nextFloat() * 0.3f
-                    b.tri3(x, y + hh, z, x + sin(pa) * 0.07f, y + hh + 0.01f, z + cos(pa) * 0.07f, x + sin(pa + 0.8f) * 0.07f, y + hh + 0.01f, z + cos(pa + 0.8f) * 0.07f, col)
-                }
-                b.sway = 0f
-            }
-        }
-        // Ferns around the trees' feet and the forest edge
-        repeat(150) {
-            val t = Land.TREES[rnd.nextInt(Land.TREES.size)]
-            val near = rnd.nextFloat() < 0.6f
-            val a = rnd.nextFloat() * 6.283f
-            val r = if (near) t[2] + 1.5f + rnd.nextFloat() * 4f else 52f + rnd.nextFloat() * 5f
-            val x = if (near) t[0] + sin(a) * r else sin(a) * r; val z = if (near) t[1] + cos(a) * r else cos(a) * r
-            if (inPond(x, z, 0.5f)) return@repeat
-            val y = height(x, z)
-            val fc = rgb(if (rnd.nextBoolean()) 0x3E7028 else 0x4E8030)
-            for (k in 0 until 7) {
-                val fa = k * 0.9f + rnd.nextFloat() * 0.3f; val l = 0.7f + rnd.nextFloat() * 0.5f
-                val ex = x + sin(fa) * l; val ez = z + cos(fa) * l
-                b.tri3(x, y + 0.05f, z, ex - cos(fa) * 0.18f, y + 0.45f, ez + sin(fa) * 0.18f, ex, y + 0.25f, ez, fc, 0f, 0.7f, 1f)
-                b.tri3(x, y + 0.05f, z, ex, y + 0.25f, ez, ex + cos(fa) * 0.18f, y + 0.45f, ez - sin(fa) * 0.18f, shade(fc, 0.85f), 0f, 1f, 0.7f)
-            }
-        }
-        // Mushrooms by the trees
-        repeat(40) {
-            val t = Land.TREES[rnd.nextInt(Land.TREES.size)]
-            val a = rnd.nextFloat() * 6.283f; val r = t[2] + 0.8f + rnd.nextFloat() * 1.5f
-            val x = t[0] + sin(a) * r; val z = t[1] + cos(a) * r
-            val s = 0.08f + rnd.nextFloat() * 0.12f
-            b.cylinder(x, 0f, z, s * 0.3f, s * 1.4f, 5, rgb(0xE8DCC4))
-            val red = rnd.nextBoolean()
-            b.sphere(x, s * 1.4f, z, s, 3, 6, rgb(if (red) 0xC8382A else 0xB89A6A), s * 0.55f, s)
-            if (red) for (k in 0..2) b.box(x + sin(k * 2.1f) * s * 0.5f, s * 1.4f + s * 0.45f, z + cos(k * 2.1f) * s * 0.5f, s * 0.2f, s * 0.08f, s * 0.2f, rgb(0xF4F0E6))
-        }
-        // The great trees in the clearing
-        for (t in Land.TREES) bigTree(b, t[0], t[1], t[2], t[3], rnd)
-        // A fallen, hollow log, moss and mushrooms on it
-        tube(b, -6f, 0.55f, -24f, 2.5f, 0.45f, -21f, 0.6f, 0.5f, 9, rgb(0x4E3A28))
-        b.annulus(0f, 0.45f, 0f, 9, rgb(0x1E160E), -6f, -24f)
-        for (k in 0..4) b.box(-5f + k * 1.6f, 1.05f, -23.6f + k * 0.5f, 0.6f, 0.12f, 0.5f, rgb(0x4E6A2A), 18f)
-        for (k in 0..2) { val x = -3f + k * 1.8f; b.cylinder(x, 0.95f, -22.9f + k * 0.55f, 0.04f, 0.12f, 5, rgb(0xE8DCC4)); b.sphere(x, 1.08f, -22.9f + k * 0.55f, 0.11f, 3, 6, rgb(0xD8A040), 0.05f, 0.11f) }
-        // Bushes along the edge of the clearing
-        repeat(130) {
-            val a = rnd.nextFloat() * 6.283f; val r = 53f + rnd.nextFloat() * 6f
-            val x = sin(a) * r; val z = cos(a) * r
-            val ea = abs(wrapAngle(a - PI.toFloat() / 2f))
-            if (ea < 0.18f) return@repeat
-            val y = height(x, z)
-            val s = 1f + rnd.nextFloat() * 1.4f
-            b.sway = 0.3f
-            b.sphere(x, y + s * 0.5f, z, s, 4, 7, leaves[rnd.nextInt(leaves.size)], s * 0.7f, s)
-            b.sway = 0f
-        }
-        // The forest on the hills
-        repeat(150) {
-            val a = rnd.nextFloat() * 6.283f; val r = 58f + rnd.nextFloat() * 34f
-            val ea = abs(wrapAngle(a - PI.toFloat() / 2f))
-            if (ea < 0.12f && r < 64f) return@repeat
-            forestTree(b, sin(a) * r, cos(a) * r, rnd)
-        }
-        pond(b, rnd)
-        cliff(b, rnd)
-        nest(b, rnd)
-        camp(b)
+        val rnd = Random(11)
+        paving(b, rnd)
+        mosaic(b)
+        for ((i, c) in Land.TREES.withIndex()) column(b, c[0], c[1], c[2], c[3], i, rnd)
+        for (br in Land.BRAZIERS) brazier(b, br[0], br[1])
+        fallen(b, rnd)
+        wall(b, rnd)
+        for ((i, a) in TOWERS.withIndex()) tower(b, a, i == 2, rnd)
+        gatehouse(b, rnd)
+        north(b, rnd)
+        banners(b)
         far(b, rnd)
         return b
     }
 
-    private fun pond(b: MeshBuilder, rnd: Random) {
-        val px = Land.POND[0]; val pz = Land.POND[1]; val pr = Land.POND[2]
-        // The pond bed, darker toward the middle (seen through the water)
-        for (k in 0 until 4) b.annulus(pr * k / 4f, pr * (k + 1) / 4f, -0.05f + k * 0.01f, 32, mix(rgb(0x1E3A34), rgb(0x3A4A30), k / 4f), px, pz)
-        // Lily pads (each with a notch) and a few flowers
-        repeat(26) {
-            val a = rnd.nextFloat() * 6.283f; val r = sqrt(rnd.nextFloat()) * (pr - 1f)
-            val x = px + sin(a) * r; val z = pz + cos(a) * r
-            val s = 0.3f + rnd.nextFloat() * 0.35f
-            val rot = rnd.nextFloat() * 6.283f
-            for (k in 0 until 9) {
-                val a0 = rot + 0.3f + k * (6.0f / 9f); val a1 = rot + 0.3f + (k + 1) * (6.0f / 9f)
-                b.tri3(x, 0.05f, z, x + sin(a1) * s, 0.05f, z + cos(a1) * s, x + sin(a0) * s, 0.05f, z + cos(a0) * s, rgb(if (k % 2 == 0) 0x3E7A2E else 0x4A8A34))
+    /** Paving in running courses, worn and scorched, with missing flags and weeds in the cracks. */
+    private fun paving(b: MeshBuilder, rnd: Random) {
+        b.annulus(0f, 47.5f, -0.005f, 64, mortar)
+        val row = 1.55f
+        var z = -47f
+        var ri = 0
+        while (z < 47f) {
+            var x = -47f + (ri % 3) * 0.6f
+            while (x < 47f) {
+                val len = 1.3f + rnd.nextFloat() * 1.3f
+                val cx = x + len / 2; val cz = z + row / 2
+                x += len
+                val r = sqrt(cx * cx + cz * cz)
+                if (r > 46.6f || r < 8.0f) continue
+                if (Land.TREES.any { abs(cx - it[0]) < 2.1f && abs(cz - it[1]) < 2.1f }) continue
+                if (rnd.nextFloat() < 0.035f) continue // a flag missing: bare earth
+                var c = vary(stone, rnd, 0.14f)
+                // Scorched black where fire has burned, greener toward the walls
+                val scorch = (fbm(cx * 0.09f + 3f, cz * 0.09f) - 0.55f) * 3f
+                if (scorch > 0f) c = mix(c, soot, min(0.75f, scorch))
+                if (r > 41f) c = mix(c, moss, ((r - 41f) / 6f) * 0.45f * fbm(cx * 0.3f, cz * 0.3f))
+                val h = 0.04f + rnd.nextFloat() * 0.03f
+                val tilt = if (rnd.nextFloat() < 0.08f) (rnd.nextFloat() - 0.5f) * 4f else 0f
+                if (rnd.nextFloat() < 0.06f) {
+                    // Cracked across: two halves, one sunk a little
+                    ob(b, cx - len * 0.26f, h / 2, cz, len * 0.46f, h, row - 0.1f, c, 0f, tilt, 0f)
+                    ob(b, cx + len * 0.25f, h / 2 - 0.015f, cz, len * 0.46f, h, row - 0.1f, shade(c, 0.9f), 0f, 0f, 2f)
+                } else ob(b, cx, h / 2, cz, len - 0.08f, h, row - 0.08f, c, 0f, tilt, 0f)
             }
-            if (rnd.nextFloat() < 0.3f) for (k in 0 until 5) {
-                val fa = k * 1.256f
-                b.tri3(x, 0.08f, z, x + sin(fa) * 0.12f, 0.16f, z + cos(fa) * 0.12f, x + sin(fa + 0.6f) * 0.12f, 0.16f, z + cos(fa + 0.6f) * 0.12f, rgb(0xF2B8D0))
-            }
+            z += row; ri++
         }
-        // Reeds and cattails around the edge
-        repeat(160) {
-            val a = rnd.nextFloat() * 6.283f; val r = pr - 0.6f + rnd.nextFloat() * 1.8f
-            val x = px + sin(a) * r; val z = pz + cos(a) * r
-            val hh = 0.9f + rnd.nextFloat() * 1.0f
-            val c = rgb(if (rnd.nextBoolean()) 0x6A8A3A else 0x58783A)
-            val ba = rnd.nextFloat() * 6.283f
-            b.vert(x - cos(ba) * 0.03f, 0f, z + sin(ba) * 0.03f, 0f, 1f, 0f, c, 0f)
-            b.vert(x + cos(ba) * 0.03f, 0f, z - sin(ba) * 0.03f, 0f, 1f, 0f, c, 0f)
-            b.vert(x + sin(ba) * 0.15f, hh, z + cos(ba) * 0.15f, 0f, 1f, 0f, shade(c, 1.2f), 1f)
-            if (rnd.nextFloat() < 0.25f) { b.sway = 0.9f; b.box(x + sin(ba) * 0.12f, hh - 0.1f, z + cos(ba) * 0.12f, 0.06f, 0.22f, 0.06f, rgb(0x5A3A22)); b.sway = 0f }
+        // Weeds and dry grass pushing up between the stones, thicker toward the walls
+        for (i in 0 until 1300) {
+            val a = rnd.nextFloat() * 6.283f
+            val r = 8f + sqrt(rnd.nextFloat()) * 38.5f
+            if (rnd.nextFloat() > 0.35f + r / 60f) continue
+            val x = sin(a) * r; val z = cos(a) * r
+            val c = vary(if (rnd.nextFloat() < 0.5f) weed else weedDry, rnd, 0.15f)
+            val hgt = 0.15f + rnd.nextFloat() * 0.35f
+            for (k in 0 until 3) {
+                val ba = rnd.nextFloat() * 6.283f
+                val bx = x + sin(ba) * 0.08f; val bz = z + cos(ba) * 0.08f
+                val lean = (rnd.nextFloat() - 0.5f) * 0.25f
+                b.tri3(bx - 0.03f, 0.03f, bz, bx + 0.03f, 0.03f, bz, bx + lean, hgt, bz + lean * 0.6f, c, 0f, 0f, 0.6f)
+            }
         }
     }
 
-    /** The waterfall's cliff in the east: layered earth, moss on every ledge, vines down the face. */
-    private fun cliff(b: MeshBuilder, rnd: Random) {
-        val earth = arrayOf(rgb(0x5A4A38), rgb(0x6A5640), rgb(0x4E4032))
-        for (k in 0 until 26) {
-            val z = -10f + k * 1.6f
-            if (z in 7.5f..12.5f) continue
-            val top = 14f - abs(z - 10f) * 0.18f + rnd.nextFloat() * 1.5f
-            var y = 0f
-            var x = 55.5f
-            while (y < top) {
-                val lh = 1.4f + rnd.nextFloat() * 1.6f
-                b.box(x + 1.6f, y + lh / 2f, z, 3.4f, lh, 1.8f, earth[rnd.nextInt(earth.size)], rnd.nextFloat() * 8f - 4f)
-                b.box(x + 0.1f, y + lh, z, 0.7f, 0.18f, 1.7f, rgb(0x4E7030))
-                y += lh; x += 0.25f + rnd.nextFloat() * 0.3f
+    /** At the centre: a great sunburst of light and dark stone in rings, with a bronze heart. */
+    private fun mosaic(b: MeshBuilder) {
+        val rnd = Random(5)
+        val light = rgb(0xB6A68C); val dark = rgb(0x5A4E46); val bronze = rgb(0x9A7440)
+        b.annulus(0f, 1.3f, 0.065f, 24, bronze)
+        b.annulus(1.3f, 1.45f, 0.06f, 24, iron)
+        var r0 = 1.45f
+        var ring = 0
+        val up = floatArrayOf(0f, 1f, 0f)
+        while (r0 < 7.8f) {
+            val r1 = r0 + 0.82f
+            val n = ((r0 + r1) * PI / 1.25f).toInt().coerceAtLeast(8)
+            for (i in 0 until n) {
+                val a0 = i * 2f * PI.toFloat() / n + 0.012f; val a1 = (i + 1) * 2f * PI.toFloat() / n - 0.012f
+                val am = (a0 + a1) / 2
+                // Twelve rays of pale stone, widening outward; the last ring a dark border
+                val ray = abs(wrapAngle(am * 12f) / 12f) < 0.045f + 0.012f * ring
+                var c = if (r1 > 7.7f) dark else if (ray) light else if (ring % 2 == 0) stoneDk else shade(dark, 1.2f)
+                c = vary(c, rnd, 0.08f)
+                val y = 0.055f
+                val pIn0 = floatArrayOf(sin(a0) * (r0 + 0.04f), y, cos(a0) * (r0 + 0.04f)); val pIn1 = floatArrayOf(sin(a1) * (r0 + 0.04f), y, cos(a1) * (r0 + 0.04f))
+                val pOut0 = floatArrayOf(sin(a0) * (r1 - 0.04f), y, cos(a0) * (r1 - 0.04f)); val pOut1 = floatArrayOf(sin(a1) * (r1 - 0.04f), y, cos(a1) * (r1 - 0.04f))
+                b.quad(arrayOf(pIn0, pIn1, pOut1, pOut0), up, c)
+                b.quad(arrayOf(floatArrayOf(pOut0[0], 0f, pOut0[2]), floatArrayOf(pOut1[0], 0f, pOut1[2]), pOut1, pOut0), floatArrayOf(sin(am), 0f, cos(am)), shade(c, 0.7f))
             }
-            if (rnd.nextFloat() < 0.6f) {
-                val vl = 3f + rnd.nextFloat() * 5f
-                b.vert(x - 0.2f, top, z - 0.1f, -1f, 0f, 0f, rgb(0x3E6A26), 0f); b.vert(x - 0.2f, top, z + 0.1f, -1f, 0f, 0f, rgb(0x3E6A26), 0f)
-                b.vert(x - 0.4f, top - vl, z, -1f, 0f, 0f, rgb(0x4A7A2C), 0.8f)
-            }
+            r0 = r1; ring++
         }
-        // Behind the falling water: dark, wet rock face
-        b.box(57.5f, 7f, 10f, 1f, 14f, 6f, rgb(0x2A2622))
-        // Stream bed from the plunge pool to the pond
-        b.box(48f, -0.04f, 9f, 12f, 0.02f, 4f, rgb(0x2A3A34))
+        // A scorched ring where something huge has landed before
+        for (i in 0 until 40) {
+            val a = i / 40f * 6.283f
+            ob(b, sin(a) * 4.6f, 0.07f, cos(a) * 4.6f, 0.9f, 0.01f, 0.4f, soot, a / M4.DEG + 90f)
+        }
     }
 
-    /** Falling water, the plunge pool, the stream and the pond's surface (drawn see-through, after everything). */
-    fun water(): MeshBuilder {
-        val b = MeshBuilder()
-        val water = rgb(0x5A8AA0)
-        // The pond's surface
-        b.sway = 3f
-        b.annulus(0f, Land.POND[2], 0.03f, 40, water, Land.POND[0], Land.POND[1])
-        // The stream down to it
-        b.quad(arrayOf(floatArrayOf(55.5f, 0.04f, 8f), floatArrayOf(55.5f, 0.04f, 12f), floatArrayOf(41.5f, 0.04f, 10.5f), floatArrayOf(41.5f, 0.04f, 6f)), floatArrayOf(0f, 1f, 0f), water)
-        // The waterfall: a curtain of water from the cliff top
-        b.sway = 2f
-        val fall = rgb(0xCFE8F2)
-        for (k in 0 until 6) {
-            val z0 = 7.6f + k * 0.8f; val z1 = z0 + 0.8f
-            val bulge = sin(k / 5f * PI.toFloat()) * 0.25f
-            for (s in 0 until 8) {
-                val y0 = 14f - s * 1.75f; val y1 = y0 - 1.75f
-                val x0 = 56.6f - bulge - s * 0.1f; val x1 = x0 - 0.1f
-                b.quad(arrayOf(floatArrayOf(x0, y0, z0), floatArrayOf(x0, y0, z1), floatArrayOf(x1, y1, z1), floatArrayOf(x1, y1, z0)), floatArrayOf(-1f, 0f, 0f), fall)
-            }
-        }
-        b.sway = 0f
-        return b
-    }
-
-    private fun nest(b: MeshBuilder, rnd: Random) {
-        val nx = Land.NEST[0]; val nz = Land.NEST[1]
-        // A bowl of broken branches, straw inside, old bones and a clutch of eggs
-        b.annulus(0f, 4.6f, 0.03f, 24, rgb(0xB89A5A), nx, nz)
-        for (k in 0 until 90) {
-            val a = rnd.nextFloat() * 6.283f; val r = 4.2f + rnd.nextFloat() * 1.6f
-            val x = nx + sin(a) * r; val z = nz + cos(a) * r
-            val l = 2f + rnd.nextFloat() * 2.5f
-            b.box(x, 0.2f + rnd.nextFloat() * 0.6f, z, 0.16f, 0.16f, l, rgb(if (k % 3 == 0) 0x5A4430 else 0x6E5638), a / M4.DEG + 90f + (rnd.nextFloat() - 0.5f) * 40f, (rnd.nextFloat() - 0.5f) * 30f)
-        }
-        repeat(60) {
-            val a = rnd.nextFloat() * 6.283f; val r = sqrt(rnd.nextFloat()) * 4f
-            b.box(nx + sin(a) * r, 0.06f, nz + cos(a) * r, 0.04f, 0.03f, 0.6f, rgb(0xD8BC72), rnd.nextFloat() * 180f, 4f)
-        }
-        val boneC = rgb(0xE6DCC4)
-        for (k in 0 until 6) {
-            val a = rnd.nextFloat() * 6.283f; val r = 1.5f + rnd.nextFloat() * 2.5f
-            tube(b, nx + sin(a) * r, 0.1f, nz + cos(a) * r, nx + sin(a + 0.4f) * (r + 1.2f), 0.15f, nz + cos(a + 0.4f) * (r + 1.2f), 0.08f, 0.07f, 5, boneC)
-        }
-        // A big ribcage half buried
-        for (k in 0 until 5) {
-            val zz = nz + 2f + k * 0.45f
-            tube(b, nx + 2.5f, 0f, zz, nx + 3.1f, 1.2f, zz, 0.07f, 0.05f, 5, boneC)
-            tube(b, nx + 3.1f, 1.2f, zz, nx + 3.9f, 0.9f, zz, 0.05f, 0.04f, 5, boneC)
-        }
+    /** A column: stepped plinth, moulded base, fluted shaft; whole ones keep their capital, broken ones end jagged. */
+    private fun column(b: MeshBuilder, x: Float, z: Float, r: Float, h: Float, i: Int, rnd: Random) {
+        val c = vary(stone, rnd, 0.06f)
+        ob(b, x, 0.25f, z, 3.8f, 0.5f, 3.8f, shade(c, 0.85f))
+        ob(b, x, 0.68f, z, 3.2f, 0.36f, 3.2f, c)
+        shaft(b, x, z, 0.86f, 1.12f, r * 1.24f, r * 1.2f, 20, c, 0.95f)
+        shaft(b, x, z, 1.12f, 1.3f, r * 1.12f, r * 1.04f, 20, shade(c, 0.9f), 0.95f)
+        val broken = h < 6f
+        val top = if (broken) h - 0.7f else h - 1.1f
+        shaft(b, x, z, 1.3f, top, r, r * 0.93f, 20, c, 0.84f)
+        // Cracks and soot streaks down the shaft
         for (k in 0 until 3) {
-            val ex = nx - 0.8f + k * 0.7f; val ez = nz - 0.4f + (k % 2) * 0.6f
-            b.sphere(ex, 0.38f, ez, 0.3f, 6, 8, rgb(0xEFE6D0), 0.4f, 0.3f)
-            for (s in 0..2) b.box(ex + (s - 1) * 0.12f, 0.45f + s * 0.08f, ez + 0.25f, 0.07f, 0.05f, 0.04f, rgb(0x8A6A4A))
+            val a = rnd.nextFloat() * 6.283f
+            ob(b, x + sin(a) * (r * 0.96f), 1.3f + (top - 1.3f) * (0.3f + k * 0.2f), z + cos(a) * (r * 0.96f), 0.04f, (top - 1.3f) * 0.35f, 0.04f, soot, a / M4.DEG, 0f, (rnd.nextFloat() - 0.5f) * 20f)
+        }
+        if (!broken) {
+            shaft(b, x, z, top, top + 0.55f, r * 0.93f, r * 1.32f, 20, shade(c, 1.05f), 0.95f)
+            ob(b, x, top + 0.8f, z, 3.4f, 0.5f, 3.4f, shade(c, 1.08f))
+            ob(b, x, top + 1.12f, z, 3.0f, 0.16f, 3.0f, shade(c, 0.9f))
+            // A stub of the fallen lintel still resting on top
+            if (i % 2 == 0) ob(b, x, top + 1.6f, z, 4.2f, 0.8f, 1.6f, shade(c, 0.95f), atan2(x, z) / M4.DEG + 90f)
+        } else {
+            // A jagged break: wedges of differing height around the top
+            lid(b, x, z, top, r * 0.93f, 20, shade(c, 0.75f))
+            for (k in 0 until 7) {
+                val a = k / 7f * 6.283f + rnd.nextFloat() * 0.3f
+                val hh = 0.2f + rnd.nextFloat() * 0.9f
+                ob(b, x + sin(a) * r * 0.6f, top + hh / 2, z + cos(a) * r * 0.6f, r * 0.75f, hh, r * 0.55f, shade(c, 0.85f + rnd.nextFloat() * 0.2f), a / M4.DEG, (rnd.nextFloat() - 0.5f) * 14f, (rnd.nextFloat() - 0.5f) * 14f)
+            }
+        }
+        // Ivy climbing some of them
+        if (i % 3 == 0) {
+            b.sway = 0.25f
+            for (k in 0 until 26) {
+                val a = 0.4f + rnd.nextFloat() * 1.6f + i
+                val y = 1.3f + rnd.nextFloat() * (top - 1.6f) * (1f - rnd.nextFloat() * 0.5f)
+                ob(b, x + sin(a) * (r * 0.97f), y, z + cos(a) * (r * 0.97f), 0.5f + rnd.nextFloat() * 0.4f, 0.4f + rnd.nextFloat() * 0.5f, 0.06f, vary(ivy, rnd, 0.2f), a / M4.DEG)
+            }
+            b.sway = 0f
         }
     }
 
-    private fun camp(b: MeshBuilder) {
-        val cx = Land.CAMP[0]; val cz = Land.CAMP[1]
-        val canvas = rgb(0xD8C8A0); val canvasDk = rgb(0xB8A880); val wood = rgb(0x6E5236); val woodDk = rgb(0x4A3624)
-        // Tent: an A-frame of canvas on poles, guy ropes pegged down
-        val tx = cx - 5f; val tz = cz - 2f
-        b.quad(arrayOf(floatArrayOf(tx - 1.6f, 0f, tz - 1.8f), floatArrayOf(tx, 2.4f, tz - 1.8f), floatArrayOf(tx, 2.4f, tz + 1.8f), floatArrayOf(tx - 1.6f, 0f, tz + 1.8f)), normalize3(-0.83f, 0.55f, 0f), canvas)
-        b.quad(arrayOf(floatArrayOf(tx + 1.6f, 0f, tz - 1.8f), floatArrayOf(tx, 2.4f, tz - 1.8f), floatArrayOf(tx, 2.4f, tz + 1.8f), floatArrayOf(tx + 1.6f, 0f, tz + 1.8f)), normalize3(0.83f, 0.55f, 0f), canvasDk)
-        b.tri(floatArrayOf(tx - 1.6f, 0f, tz - 1.8f), floatArrayOf(tx + 1.6f, 0f, tz - 1.8f), floatArrayOf(tx, 2.4f, tz - 1.8f), floatArrayOf(0f, 0f, -1f), canvasDk)
-        b.box(tx, 1.25f, tz + 1.85f, 0.08f, 2.5f, 0.08f, woodDk); b.box(tx, 1.25f, tz - 1.85f, 0.08f, 2.5f, 0.08f, woodDk)
-        b.box(tx, 2.45f, tz, 0.08f, 0.08f, 3.9f, woodDk)
-        b.box(tx, 0.06f, tz, 1.4f, 0.1f, 2.6f, rgb(0x7A4A3A))
-        // Supply crate with iron bands
-        for ((ox, oz) in arrayOf(3.5f to -1.5f, 4.4f to -0.4f)) {
-            b.box(cx + ox, 0.45f, cz + oz, 1.1f, 0.9f, 0.8f, wood, 12f)
-            b.box(cx + ox, 0.45f, cz + oz, 1.13f, 0.08f, 0.83f, rgb(0x4A4A50), 12f)
-            b.box(cx + ox, 0.92f, cz + oz, 1.15f, 0.06f, 0.85f, woodDk, 12f)
+    /** A brazier: a stone pedestal, an iron bowl on claws, the coals glowing in it. */
+    private fun brazier(b: MeshBuilder, x: Float, z: Float) {
+        ob(b, x, 0.12f, z, 1.3f, 0.24f, 1.3f, stoneDk)
+        ob(b, x, 0.6f, z, 0.9f, 0.8f, 0.9f, stone)
+        ob(b, x, 1.06f, z, 1.15f, 0.14f, 1.15f, stoneLt)
+        for (k in 0 until 4) {
+            val a = k * PI.toFloat() / 2 + PI.toFloat() / 4
+            ob(b, x + sin(a) * 0.36f, 1.25f, z + cos(a) * 0.36f, 0.08f, 0.4f, 0.08f, iron, a / M4.DEG)
         }
-        // Campfire ringed with logs, embers glowing in the middle
-        for (k in 0 until 7) {
-            val a = k * 0.9f
-            b.box(cx + sin(a) * 0.75f, 0.12f, cz + 3f + cos(a) * 0.75f, 0.22f, 0.22f, 0.7f, woodDk, a / M4.DEG)
-        }
-        for (k in 0 until 4) b.box(cx + (k - 1.5f) * 0.15f, 0.25f, cz + 3f, 0.1f, 0.1f, 0.9f, rgb(0x2A1A10), k * 45f, 25f)
-        b.cylinder(cx, 0.02f, cz + 3f, 0.45f, 0.06f, 10, rgb(0xFF8A2A))
-        // Bedroll, a weapon rack, a lantern on a post, the guild's banner
-        b.box(cx - 2f, 0.12f, cz + 0.5f, 0.8f, 0.2f, 2f, rgb(0x5A3A4A))
-        b.box(cx + 2.5f, 0.75f, cz + 1.5f, 1.6f, 0.08f, 0.08f, wood); b.box(cx + 1.8f, 0.5f, cz + 1.5f, 0.08f, 1f, 0.08f, wood); b.box(cx + 3.2f, 0.5f, cz + 1.5f, 0.08f, 1f, 0.08f, wood)
-        b.box(cx + 4f, 1.2f, cz + 3f, 0.1f, 2.4f, 0.1f, woodDk)
-        b.box(cx + 4f, 2.35f, cz + 3f, 0.3f, 0.35f, 0.3f, rgb(0xFFD27A))
-        b.box(cx - 3f, 2f, cz + 4f, 0.12f, 4f, 0.12f, woodDk)
-        b.sway = 1f
-        b.quad(arrayOf(floatArrayOf(cx - 3f, 3.9f, cz + 4f), floatArrayOf(cx - 3f, 2.6f, cz + 4f), floatArrayOf(cx - 1.4f, 2.7f, cz + 4.1f), floatArrayOf(cx - 1.3f, 3.85f, cz + 4.1f)), floatArrayOf(0f, 0f, 1f), rgb(0x9A2A22))
+        shaft(b, x, z, 1.25f, 1.62f, 0.32f, 0.62f, 14, iron, 0.8f)
+        shaft(b, x, z, 1.6f, 1.66f, 0.66f, 0.66f, 14, rust, 0.9f)
+        b.sway = 4f
+        lid(b, x, z, 1.56f, 0.58f, 14, coals)
         b.sway = 0f
-        b.box(cx - 2.2f, 3.25f, cz + 4.08f, 0.5f, 0.5f, 0.02f, rgb(0xE8C26A))
+        // Soot blackening the stones round it
+        b.annulus(0.9f, 2.1f, 0.075f, 18, soot, x, z)
     }
 
-    /** Mountains, a smoking volcano, and the clouds. */
-    private fun far(b: MeshBuilder, rnd: Random) {
-        repeat(26) {
-            val a = it / 26f * 6.283f + rnd.nextFloat() * 0.2f
-            val d = 170f + rnd.nextFloat() * 90f
-            val h = 45f + rnd.nextFloat() * 70f
-            val r = h * (0.9f + rnd.nextFloat() * 0.5f)
-            val x = sin(a) * d; val z = cos(a) * d
-            b.cylinder(x, -5f, z, r, h, 9, rgb(0x5A6A78), top = false, rTop = r * 0.08f)
-            b.cylinder(x, -5f + h * 0.72f, z, r * 0.3f, h * 0.3f, 9, rgb(0xE8EEF4), top = false, rTop = r * 0.02f)
+    /** Swords of the knights who came before, standing where they fell; their shields lying near. */
+    private fun fallen(b: MeshBuilder, rnd: Random) {
+        val blade = rgb(0x6E6A66)
+        var made = 0
+        var tries = 0
+        while (made < 14 && tries < 200) {
+            tries++
+            val a = rnd.nextFloat() * 6.283f
+            val r = 10f + rnd.nextFloat() * 21f
+            val x = sin(a) * r; val z = cos(a) * r
+            if (Land.TREES.any { (x - it[0]) * (x - it[0]) + (z - it[1]) * (z - it[1]) < 16f }) continue
+            if (abs(x) < 3f && z < -10f) continue // (not in the way in)
+            made++
+            val yaw = rnd.nextFloat() * 360f; val tilt = 8f + rnd.nextFloat() * 18f
+            val c = vary(blade, rnd, 0.15f)
+            val up = rot(0f, 1f, 0f, yaw, tilt, 0f).copyOf()
+            fun at(d: Float) = floatArrayOf(x + up[0] * d, up[1] * d, z + up[2] * d)
+            val m = at(0.42f); ob(b, m[0], m[1], m[2], 0.07f, 0.85f, 0.015f, c, yaw, tilt, 0f)
+            val g = at(0.88f); ob(b, g[0], g[1], g[2], 0.3f, 0.04f, 0.05f, iron, yaw, tilt, 0f)
+            val gr = at(1.0f); ob(b, gr[0], gr[1], gr[2], 0.035f, 0.2f, 0.035f, beam, yaw, tilt, 0f)
+            val pm = at(1.13f); ob(b, pm[0], pm[1], pm[2], 0.07f, 0.06f, 0.07f, rust, yaw, tilt, 0f)
+            if (rnd.nextFloat() < 0.45f) {
+                // A shield fallen face-up beside it, its paint long faded
+                val sa = rnd.nextFloat() * 6.283f
+                val sx = x + sin(sa) * 1.1f; val sz = z + cos(sa) * 1.1f
+                val sc = vary(if (rnd.nextBoolean()) rgb(0x5A3A30) else rgb(0x3A4250), rnd, 0.1f)
+                ob(b, sx, 0.09f, sz, 0.6f, 0.04f, 0.5f, sc, rnd.nextFloat() * 360f, (rnd.nextFloat() - 0.5f) * 10f, (rnd.nextFloat() - 0.5f) * 10f)
+                ob(b, sx, 0.11f, sz, 0.12f, 0.04f, 0.12f, iron)
+            }
         }
-        // The volcano to the north-east, its crater glowing
-        val vx = 120f; val vz = 190f
-        b.cylinder(vx, -5f, vz, 95f, 85f, 12, rgb(0x3A3634), top = false, rTop = 18f)
-        b.cylinder(vx, 79f, vz, 18f, 2f, 12, rgb(0xFF6A2A), top = true, rTop = 14f)
-        for (k in 0 until 6) b.sphere(vx + k * 6f, 95f + k * 14f, vz + k * 3f, 14f + k * 4f, 5, 8, rgb(0x5A5652), 9f + k * 3f, 14f + k * 4f)
     }
 
-    /** The sky: a dome from warm haze at the horizon to deep blue overhead, the sun, and drifting clouds. */
+    /** The curtain wall: thick, battlemented, buttressed, with stone courses, arrow slits and ivy; broken open in two places. */
+    private fun wall(b: MeshBuilder, rnd: Random) {
+        val n = 48
+        val segLen = (2 * PI * WALL_R / n).toFloat() + 0.12f
+        for (i in 0 until n) {
+            val a = (i + 0.5f) / n * 2 * PI.toFloat()
+            if (abs(wrapAngle(a - GATE)) < 0.2f) continue // the gatehouse stands here
+            val br = breach(a)
+            val c = vary(stone, rnd, 0.07f)
+            val full = 11f + fbm(a * 3f, 2f) * 2.5f
+            if (br > 0f) {
+                // Broken open: a ragged stub, stones stepping down into the gap
+                val stub = full * (1f - br) * 0.7f + 0.8f
+                for (k in 0 until 4) {
+                    val hh = stub * (0.6f + rnd.nextFloat() * 0.6f)
+                    val off = (k - 1.5f) / 4f * segLen
+                    val ta = a + off / WALL_R
+                    ringBox(b, ta, WALL_R + (rnd.nextFloat() - 0.5f) * 0.6f, 0f, segLen / 4f + 0.1f, hh, WALL_T * (0.7f + rnd.nextFloat() * 0.3f), shade(c, 0.85f + rnd.nextFloat() * 0.2f))
+                }
+                continue
+            }
+            ringBox(b, a, WALL_R, 0f, segLen, full, WALL_T, c)
+            // The wall-walk's inner parapet and the merlons along the outer edge
+            ringBox(b, a, WALL_R - WALL_T / 2 + 0.25f, full, segLen, 0.9f, 0.5f, shade(c, 0.95f))
+            for (k in 0 until 3) {
+                val ta = a + ((k - 1f) / 3f * segLen) / WALL_R
+                ringBox(b, ta, WALL_R + WALL_T / 2 - 0.35f, full, segLen / 3f * 0.55f, 1.5f, 0.7f, shade(c, 0.9f + rnd.nextFloat() * 0.15f))
+            }
+            ringBox(b, a, WALL_R + WALL_T / 2 - 0.35f, full, segLen, 0.35f, 0.75f, shade(c, 0.85f))
+            // On the courtyard face: courses of darker stone, an arrow slit, and a buttress every other length
+            val face = WALL_R - WALL_T / 2
+            for (k in 1..3) ringBox(b, a, face - 0.02f, k * 2.9f, segLen, 0.16f, 0.1f, shade(c, 0.72f))
+            ringBox(b, a, face - 0.04f, 0f, segLen, 0.5f, 0.2f, stoneDk)
+            if (i % 2 == 0) {
+                ringBox(b, a, face - 0.6f, 0f, 1.6f, full * 0.62f, 1.3f, shade(c, 0.92f))
+                ringBox(b, a, face - 0.35f, full * 0.62f, 1.3f, full * 0.22f, 0.8f, shade(c, 0.95f))
+                ob(b, sin(a) * (face - 0.75f), full * 0.62f, cos(a) * (face - 0.75f), 1.62f, 0.3f, 1.0f, shade(c, 0.8f), a / M4.DEG, -35f, 0f)
+            } else {
+                ringBox(b, a, face - 0.03f, 5.2f, 0.28f, 1.6f, 0.1f, mortar)
+                ringBox(b, a, face - 0.03f, 6.85f, 0.5f, 0.12f, 0.1f, stoneDk)
+            }
+            // Ivy creeping up from the ground
+            if (rnd.nextFloat() < 0.45f) {
+                b.sway = 0.18f
+                val base = rnd.nextFloat() * segLen - segLen / 2
+                for (k in 0 until 10) {
+                    val ta = a + (base + (rnd.nextFloat() - 0.5f) * 2.4f) / WALL_R
+                    val y = rnd.nextFloat() * full * (0.3f + rnd.nextFloat() * 0.5f)
+                    ringBox(b, ta, face - 0.06f, y, 0.5f + rnd.nextFloat() * 0.7f, 0.4f + rnd.nextFloat() * 0.6f, 0.07f, vary(ivy, rnd, 0.25f))
+                }
+                b.sway = 0f
+            }
+        }
+        // Moss along the foot of the wall all round, where it meets the paving
+        b.annulus(45.6f, 46.8f, 0.03f, 96, mix(mortar, moss, 0.3f))
+    }
+
+    /** A round tower on the wall: banded stone, slit windows (a few lit), battlements, a slate roof; one burnt out and open. */
+    private fun tower(b: MeshBuilder, a: Float, ruined: Boolean, rnd: Random) {
+        val r = 5.2f
+        val tx = sin(a) * (WALL_R + 0.5f); val tz = cos(a) * (WALL_R + 0.5f)
+        val h = if (ruined) 17f else 21f + rnd.nextFloat() * 4f
+        val c = vary(stone, rnd, 0.05f)
+        shaft(b, tx, tz, 0f, 1.5f, r * 1.12f, r * 1.04f, 22, shade(c, 0.85f), 0.93f)
+        var y = 1.5f
+        var band = 0
+        while (y < h - 0.01f) {
+            val y1 = min(h, y + 3.2f)
+            shaft(b, tx, tz, y, y1, r, r, 22, if (band % 2 == 0) c else shade(c, 0.94f), 0.9f)
+            if (y1 < h) shaft(b, tx, tz, y1 - 0.15f, y1 + 0.05f, r * 1.03f, r * 1.03f, 22, shade(c, 0.75f), 1f)
+            y = y1; band++
+        }
+        // Slit windows round it, some glowing from fires within
+        for (k in 0 until 10) {
+            val wa = k / 10f * 6.283f + a
+            for (lvl in 0..1) {
+                val wy = 6f + lvl * 7f + (k % 2) * 1.2f
+                if (wy > h - 2f) continue
+                val glow = !ruined && rnd.nextFloat() < 0.35f
+                if (glow) b.sway = 4f
+                ob(b, tx + sin(wa) * (r + 0.01f), wy, tz + cos(wa) * (r + 0.01f), 0.35f, 1.5f, 0.08f, if (glow) lit else mortar, wa / M4.DEG)
+                b.sway = 0f
+                ob(b, tx + sin(wa) * (r + 0.03f), wy + 0.85f, tz + cos(wa) * (r + 0.03f), 0.6f, 0.2f, 0.12f, shade(c, 0.8f), wa / M4.DEG)
+            }
+        }
+        if (!ruined) {
+            // A corbelled crown, merlons, then the roof
+            shaft(b, tx, tz, h, h + 0.8f, r, r * 1.14f, 22, shade(c, 0.88f), 0.9f)
+            lid(b, tx, tz, h + 0.8f, r * 1.14f, 22, shade(c, 0.7f))
+            for (k in 0 until 16) {
+                val ma = k / 16f * 6.283f
+                ob(b, tx + sin(ma) * r * 1.08f, h + 1.5f, tz + cos(ma) * r * 1.08f, 1.0f, 1.4f, 0.5f, shade(c, 0.9f + (k % 3) * 0.05f), ma / M4.DEG)
+            }
+            shaft(b, tx, tz, h + 0.8f, h + 10.5f, r * 0.98f, 0.05f, 22, slate, 0.86f)
+            // Dormers with lit windows, and an iron finial
+            for (k in 0 until 4) {
+                val da = k / 4f * 6.283f + a + 0.4f
+                ob(b, tx + sin(da) * r * 0.62f, h + 3.6f, tz + cos(da) * r * 0.62f, 0.9f, 1.4f, 1.4f, shade(slate, 1.15f), da / M4.DEG, -20f, 0f)
+                b.sway = 4f
+                ob(b, tx + sin(da) * r * 0.75f, h + 3.5f, tz + cos(da) * r * 0.75f, 0.4f, 0.7f, 0.05f, lit, da / M4.DEG, -20f, 0f)
+                b.sway = 0f
+            }
+            shaft(b, tx, tz, h + 10.3f, h + 12.5f, 0.12f, 0.02f, 6, iron, 1f)
+        } else {
+            // Burnt out: no roof, the top broken in steps, charred beams standing out against the sky
+            for (k in 0 until 14) {
+                val ma = k / 14f * 6.283f
+                val hh = rnd.nextFloat() * 2.8f
+                ob(b, tx + sin(ma) * r * 0.92f, h + hh / 2, tz + cos(ma) * r * 0.92f, 2.4f, hh + 0.01f, 0.9f, shade(c, 0.6f + rnd.nextFloat() * 0.3f), ma / M4.DEG + 90f)
+            }
+            for (k in 0 until 6) {
+                val ba = rnd.nextFloat() * 6.283f
+                ob(b, tx + sin(ba) * r * 0.5f, h - 0.5f + rnd.nextFloat() * 2f, tz + cos(ba) * r * 0.5f, 0.3f, 0.3f, r * 1.7f, beam, ba / M4.DEG, (rnd.nextFloat() - 0.5f) * 40f, (rnd.nextFloat() - 0.5f) * 30f)
+            }
+            for (k in 0 until 8) {
+                val sa = rnd.nextFloat() * 6.283f
+                ob(b, tx + sin(sa) * (r + 0.02f), h - 1f - rnd.nextFloat() * 6f, tz + cos(sa) * (r + 0.02f), 1.2f + rnd.nextFloat(), 3f + rnd.nextFloat() * 3f, 0.05f, soot, sa / M4.DEG)
+            }
+        }
+    }
+
+    /** The gatehouse behind you: two square towers and a pointed archway, the portcullis half raised over the dark. */
+    private fun gatehouse(b: MeshBuilder, rnd: Random) {
+        val a = GATE
+        val c = vary(stone, rnd, 0.05f)
+        val yaw = a / M4.DEG
+        for (sd in intArrayOf(-1, 1)) {
+            val ta = a + sd * 0.15f
+            val x = sin(ta) * (WALL_R + 0.5f); val z = cos(ta) * (WALL_R + 0.5f)
+            ob(b, x, 12f, z, 8f, 24f, 8f, c, yaw)
+            ob(b, x, 0.6f, z, 8.6f, 1.2f, 8.6f, shade(c, 0.85f), yaw)
+            ob(b, x, 24.4f, z, 8.8f, 0.8f, 8.8f, shade(c, 0.9f), yaw)
+            for (k in 0 until 4) for (side in 0 until 4) {
+                val along = (k - 1.5f) * 2.1f
+                val lx = if (side < 2) along else (if (side == 2) -4.1f else 4.1f)
+                val lz = if (side < 2) (if (side == 0) -4.1f else 4.1f) else along
+                val p = rot(lx, 0f, lz, yaw, 0f, 0f)
+                ob(b, x + p[0], 25.5f, z + p[2], 1.1f, 1.4f, 1.1f, shade(c, 0.9f), yaw)
+            }
+            for (lvl in 0..2) {
+                val p = rot(0f, 0f, 4.02f, yaw + 180f, 0f, 0f)
+                if (lvl == 2) b.sway = 4f
+                ob(b, x + p[0], 8f + lvl * 5.5f, z + p[2], 0.6f, 2f, 0.1f, if (lvl == 2) lit else mortar, yaw)
+                b.sway = 0f
+            }
+        }
+        // The block over the gate, the passage dark beneath, a pointed arch of voussoirs round the opening
+        val gx = sin(a) * WALL_R; val gz = cos(a) * WALL_R
+        ob(b, gx, 15f, gz, 9f, 12f, WALL_T + 0.6f, c, yaw)
+        ob(b, gx, 4.5f, gz - cos(a) * 0.3f, 6f, 9f, WALL_T, mortar, yaw)
+        val front = -WALL_T / 2 - 0.35f
+        arch(6.8f, 5.6f, 0.62f, 7) { x, y, len, ang, k ->
+            val p = rot(x, 0f, front, yaw, 0f, 0f)
+            ob(b, gx + p[0], y, gz + p[2], len + 0.1f, 0.7f, 0.5f, shade(c, if (k % 2 == 0) 1.05f else 0.92f), yaw, 0f, ang)
+        }
+        for (sd in intArrayOf(-1, 1)) { val p = rot(sd * 3.4f, 0f, front, yaw, 0f, 0f); ob(b, gx + p[0], 2.8f, gz + p[2], 0.7f, 5.6f, 0.5f, shade(c, 0.95f), yaw) }
+        // The portcullis, half raised: iron bars, cross bars, points at the bottom
+        for (k in 0 until 7) {
+            val p = rot(-2.7f + k * 0.9f, 0f, -WALL_T / 2 + 0.2f, yaw, 0f, 0f)
+            ob(b, gx + p[0], 7.4f, gz + p[2], 0.14f, 4.4f, 0.14f, iron, yaw)
+            ob(b, gx + p[0], 5.0f, gz + p[2], 0.14f, 0.4f, 0.14f, rust, yaw, 0f, 45f)
+        }
+        for (k in 0 until 4) { val p = rot(0f, 0f, -WALL_T / 2 + 0.2f, yaw, 0f, 0f); ob(b, gx + p[0], 5.8f + k * 1.2f, gz + p[2], 6.2f, 0.14f, 0.14f, iron, yaw) }
+    }
+
+    /** The north side: an arcade along the wall, the keep's great door between two kneeling stone knights, the keep above. */
+    private fun north(b: MeshBuilder, rnd: Random) {
+        val c = vary(stoneLt, rnd, 0.04f)
+        // Arcade: piers and pointed arches along the inside of the wall
+        val r = 45.3f
+        val step = 0.1f
+        var a = -0.6f
+        while (a <= 0.601f) {
+            if (abs(a) < 0.17f) { a += step; continue }
+            val x = sin(a) * r; val z = cos(a) * r
+            ob(b, x, 0.3f, z, 1.0f, 0.6f, 1.0f, shade(c, 0.85f), a / M4.DEG)
+            ob(b, x, 2.7f, z, 0.7f, 4.4f, 0.7f, c, a / M4.DEG)
+            ob(b, x, 5.05f, z, 0.95f, 0.3f, 0.95f, shade(c, 1.05f), a / M4.DEG)
+            val a2 = a + step
+            if (a2 <= 0.601f && abs(a2) >= 0.17f) {
+                val span = step * r
+                val am = a + step / 2
+                arch(span, 5.2f, 0.5f, 4) { lx, y, len, ang, _ ->
+                    val pa = am + lx / r
+                    ob(b, sin(pa) * r, y, cos(pa) * r, len + 0.05f, 0.45f, 0.6f, shade(c, 0.96f), am / M4.DEG, 0f, ang)
+                }
+                ringBox(b, am, r, 7.4f, span + 0.2f, 1.0f, 0.8f, shade(c, 0.9f))
+                ringBox(b, am, 46.45f, 0f, span, 7.2f, 0.05f, shade(mortar, 1.3f))
+            }
+            a += step
+        }
+        // The great door into the keep: a tall pointed opening, its depths lit by a dull glow
+        ob(b, 0f, 9f, 46.4f, 9.5f, 18f, 1.4f, shade(c, 0.95f))
+        ob(b, 0f, 4.2f, 45.75f, 5.2f, 8.4f, 0.2f, mortar)
+        b.sway = 4f
+        ob(b, 0f, 2.2f, 45.86f, 3.2f, 4.4f, 0.05f, shade(lit, 0.32f))
+        b.sway = 0f
+        arch(5.8f, 7.2f, 0.6f, 7) { x, y, len, ang, k -> ob(b, x, y, 45.55f, len + 0.1f, 0.6f, 0.5f, shade(c, if (k % 2 == 0) 1.06f else 0.94f), 0f, 0f, ang) }
+        for (sd in intArrayOf(-1, 1)) ob(b, sd * 2.9f, 3.6f, 45.55f, 0.6f, 7.2f, 0.5f, c)
+        // The two kneeling knights in stone, heads bowed over their swords (one's head long since broken away)
+        for (sd in intArrayOf(-1, 1)) statue(b, sd * 7.4f, 43.6f, sd < 0, rnd)
+        for (k in 0 until 3) ob(b, 0f, 0.12f + k * 0.2f, 44.6f + k * 0.4f, 8f - k * 0.8f, 0.24f, 1.2f, shade(c, 0.9f - k * 0.04f))
+        // The keep beyond the wall: buttressed, tall lit windows, a rose window, corner turrets, a spire
+        val kz = 68f
+        val kc = shade(stone, 0.9f)
+        ob(b, 0f, 18f, kz, 34f, 36f, 18f, kc)
+        ob(b, 0f, 36.6f, kz, 35f, 1.2f, 19f, shade(kc, 0.85f))
+        for (k in 0 until 12) ob(b, -15.5f + k * 2.82f, 38.2f, kz - 9.2f, 1.4f, 2f, 0.9f, shade(kc, 0.9f))
+        for (k in 0 until 5) {
+            val x = -13f + k * 6.5f
+            ob(b, x, 14f, kz - 9.6f, 1.6f, 28f, 1.6f, shade(kc, 0.95f))
+            if (k < 4) {
+                b.sway = 4f
+                ob(b, x + 3.25f, 22f, kz - 9.05f, 1.4f, 7f, 0.1f, lit)
+                b.sway = 0f
+                ob(b, x + 3.25f, 26f, kz - 9.1f, 2f, 0.5f, 0.3f, shade(kc, 0.8f))
+            }
+        }
+        b.sway = 4f
+        for (k in 0 until 16) {
+            val ra = k / 16f * 6.283f
+            ob(b, sin(ra) * 2.2f, 30f + cos(ra) * 2.2f, kz - 9.05f, 0.9f, 1.4f, 0.1f, if (k % 2 == 0) lit else shade(lit, 0.7f), 0f, 0f, ra / M4.DEG)
+        }
+        b.sway = 0f
+        for (k in 0 until 8) ob(b, 0f, 30f, kz - 9.15f, 0.25f, 5f, 0.12f, iron, 0f, 0f, k * 22.5f)
+        for (sx in intArrayOf(-1, 1)) for (sz in intArrayOf(-1, 1)) {
+            val x = sx * 17f; val z = kz + sz * 9f
+            shaft(b, x, z, 0f, 44f, 3.4f, 3.2f, 16, kc, 0.92f)
+            for (k in 0 until 10) { val ma = k / 10f * 6.283f; ob(b, x + sin(ma) * 3.3f, 44.7f, z + cos(ma) * 3.3f, 1f, 1.4f, 0.5f, shade(kc, 0.92f), ma / M4.DEG) }
+            shaft(b, x, z, 44f, 53f, 3.5f, 0.05f, 16, slate, 0.86f)
+        }
+        shaft(b, 0f, kz + 2f, 36f, 46f, 4f, 4f, 12, kc, 0.9f)
+        b.sway = 4f
+        for (k in 0 until 4) { val ba = k / 4f * 6.283f + 0.4f; ob(b, sin(ba) * 4.01f, 42f, kz + 2f + cos(ba) * 4.01f, 1.2f, 3f, 0.1f, lit, ba / M4.DEG) }
+        b.sway = 0f
+        shaft(b, 0f, kz + 2f, 46f, 64f, 4.3f, 0.05f, 12, slate, 0.86f)
+    }
+
+    /** A knight kneeling in stone on a plinth, both hands on the pommel of a sword set point-down before him. */
+    private fun statue(b: MeshBuilder, x: Float, z: Float, headless: Boolean, rnd: Random) {
+        val c = rgb(0x8C867A)
+        val dk = shade(c, 0.8f)
+        ob(b, x, 0.7f, z, 3.6f, 1.4f, 3.6f, shade(c, 0.85f))
+        ob(b, x, 1.5f, z, 3.2f, 0.2f, 3.2f, dk)
+        val y0 = 1.6f
+        // He faces into the courtyard (toward -z)
+        ob(b, x - 0.5f, y0 + 0.45f, z + 0.3f, 0.7f, 0.9f, 1.8f, c)
+        ob(b, x + 0.55f, y0 + 0.75f, z - 0.35f, 0.7f, 1.5f, 0.7f, c)
+        ob(b, x + 0.55f, y0 + 1.45f, z + 0.1f, 0.72f, 0.6f, 1.3f, c)
+        ob(b, x, y0 + 2.6f, z + 0.35f, 1.7f, 2.2f, 1.1f, c, 0f, -8f, 0f)
+        ob(b, x, y0 + 1.65f, z + 0.35f, 1.8f, 0.6f, 1.2f, dk)
+        for (sd in intArrayOf(-1, 1)) ob(b, x + sd * 1.0f, y0 + 3.4f, z + 0.35f, 0.75f, 0.5f, 1.1f, dk)
+        for (sd in intArrayOf(-1, 1)) ob(b, x + sd * 0.55f, y0 + 2.6f, z - 0.35f, 0.4f, 1.3f, 0.45f, c, 0f, -35f, sd * 10f)
+        ob(b, x, y0 + 2.0f, z - 0.75f, 0.55f, 0.45f, 0.5f, c)
+        ob(b, x, y0 + 2.45f, z - 0.75f, 0.2f, 0.4f, 0.2f, dk)
+        ob(b, x, y0 + 1.75f, z - 0.75f, 1.3f, 0.18f, 0.25f, dk)
+        ob(b, x, y0 + 0.8f, z - 0.75f, 0.32f, 1.7f, 0.1f, shade(c, 1.05f))
+        if (!headless) {
+            ob(b, x, y0 + 4.0f, z + 0.15f, 0.7f, 0.8f, 0.8f, c, 0f, 25f, 0f)
+            ob(b, x, y0 + 4.45f, z + 0.25f, 0.12f, 0.4f, 0.9f, dk, 0f, 25f, 0f)
+        } else ob(b, x, y0 + 3.75f, z + 0.25f, 0.5f, 0.25f, 0.5f, shade(c, 0.7f))
+        b.sway = 0.1f
+        for (k in 0 until 8) ob(b, x + (rnd.nextFloat() - 0.5f) * 1.8f, y0 + rnd.nextFloat() * 3f, z - 0.6f + rnd.nextFloat() * 0.2f, 0.3f, 0.2f, 0.05f, vary(moss, rnd, 0.2f))
+        b.sway = 0f
+    }
+
+    /** Long banners hanging from the battlements: crimson, gold-bordered, a sunburst device, their ends torn. */
+    private fun banners(b: MeshBuilder) {
+        val at = floatArrayOf(0.34f, -0.34f, 1.45f, -1.45f, 2.7f, -2.7f, 0.25f + PI.toFloat() / 2, -0.25f - PI.toFloat() / 2)
+        for (a in at) {
+            if (breach(a) > 0f || abs(wrapAngle(a - GATE)) < 0.25f) continue
+            val r = WALL_R - WALL_T / 2 - 0.25f
+            val cx = sin(a) * r; val cz = cos(a) * r
+            val tx = cos(a); val tz = -sin(a)   // along the wall
+            val ox = -sin(a) * 0.03f; val oz = -cos(a) * 0.03f
+            val w = 1.8f; val top = 10.6f; val len = 6.5f
+            ob(b, cx, top + 0.1f, cz, 2.4f, 0.15f, 0.15f, iron, a / M4.DEG)
+            val rows = 6
+            for (row in 0 until rows) {
+                val u0 = row / rows.toFloat(); val u1 = (row + 1) / rows.toFloat()
+                val y0 = top - u0 * len; val y1 = top - u1 * len
+                val s0 = u0 * 0.9f; val s1 = u1 * 0.9f
+                for (col in 0 until 3) {
+                    val v0 = col / 3f - 0.5f; val v1 = (col + 1) / 3f - 0.5f
+                    val c = if (col == 1) banner else shade(banner, 0.9f)
+                    // The last row ragged: the middle torn shorter
+                    val yb = if (row == rows - 1) y1 + (if (col == 1) 0.6f else 0.15f * col) else y1
+                    b.tri3(cx + tx * v0 * w, y0, cz + tz * v0 * w, cx + tx * v1 * w, y0, cz + tz * v1 * w, cx + tx * v1 * w, yb, cz + tz * v1 * w, c, s0, s0, s1)
+                    b.tri3(cx + tx * v0 * w, y0, cz + tz * v0 * w, cx + tx * v1 * w, yb, cz + tz * v1 * w, cx + tx * v0 * w, y1, cz + tz * v0 * w, c, s0, s1, s1)
+                }
+                for (sd in intArrayOf(-1, 1)) {
+                    val e = sd * 0.47f * w
+                    b.tri3(cx + tx * e + ox, y0, cz + tz * e + oz, cx + tx * (e + sd * 0.07f) + ox, y0, cz + tz * (e + sd * 0.07f) + oz, cx + tx * e + ox, y1, cz + tz * e + oz, gold, s0, s0, s1)
+                    b.tri3(cx + tx * (e + sd * 0.07f) + ox, y0, cz + tz * (e + sd * 0.07f) + oz, cx + tx * (e + sd * 0.07f) + ox, y1, cz + tz * (e + sd * 0.07f) + oz, cx + tx * e + ox, y1, cz + tz * e + oz, gold, s0, s1, s1)
+                }
+            }
+            // The sunburst device, just in front of the cloth
+            val dy = top - len * 0.32f
+            for (k in 0 until 12) {
+                val ra = k / 12f * 6.283f
+                val rr = if (k % 2 == 0) 0.62f else 0.42f
+                val x0 = sin(ra - 0.12f) * 0.18f; val y0 = cos(ra - 0.12f) * 0.18f
+                val x1 = sin(ra + 0.12f) * 0.18f; val y1 = cos(ra + 0.12f) * 0.18f
+                val x2 = sin(ra) * rr; val y2 = cos(ra) * rr
+                b.tri3(cx + tx * x0 + ox, dy + y0, cz + tz * x0 + oz, cx + tx * x1 + ox, dy + y1, cz + tz * x1 + oz, cx + tx * x2 + ox, dy + y2, cz + tz * x2 + oz, gold, 0.28f, 0.28f, 0.3f)
+            }
+            // The banner's shadow on the stones behind it
+            ringBox(b, a, WALL_R - WALL_T / 2 - 0.02f, top - len, w * 1.05f, len, 0.02f, bannerDk)
+        }
+    }
+
+    /** Beyond the walls: the crag falling away beneath, a sea of cloud, far peaks, and a burning city on a ridge. */
+    private fun far(b: MeshBuilder, rnd: Random) {
+        val n = 36
+        for (i in 0 until n) {
+            val a0 = i / n.toFloat() * 6.283f; val a1 = (i + 1) / n.toFloat() * 6.283f
+            val r0 = 50.5f + fbm(a0 * 4f, 1f) * 3f; val r1 = 50.5f + fbm(a1 * 4f, 1f) * 3f
+            val o0 = 64f + fbm(a0 * 3f, 5f) * 14f; val o1 = 64f + fbm(a1 * 3f, 5f) * 14f
+            val c = vary(rock, rnd, 0.12f)
+            b.quad(arrayOf(floatArrayOf(sin(a0) * r0, 0f, cos(a0) * r0), floatArrayOf(sin(a1) * r1, 0f, cos(a1) * r1),
+                floatArrayOf(sin(a1) * o1, -70f, cos(a1) * o1), floatArrayOf(sin(a0) * o0, -70f, cos(a0) * o0)),
+                normalize3(sin((a0 + a1) / 2), 0.35f, cos((a0 + a1) / 2)), c)
+            b.quad(arrayOf(floatArrayOf(sin(a0) * 46.8f, 0f, cos(a0) * 46.8f), floatArrayOf(sin(a1) * 46.8f, 0f, cos(a1) * 46.8f),
+                floatArrayOf(sin(a1) * r1, 0f, cos(a1) * r1), floatArrayOf(sin(a0) * r0, 0f, cos(a0) * r0)), floatArrayOf(0f, 1f, 0f), mix(rock, moss, 0.3f))
+        }
+        // The cloud sea, lit from beneath by the sunset
+        val rings = floatArrayOf(60f, 140f, 280f, 520f, 820f)
+        fun cc(a: Float, r: Float): FloatArray {
+            val toSun = (sin(a) * SUN[0] + cos(a) * SUN[2]) * 0.5f + 0.5f
+            return mix(shade(cloud, 0.5f), rgb(0xE88A5A), toSun * toSun * (r / 820f).coerceIn(0.25f, 1f))
+        }
+        b.sway = 4f
+        for (ri in 0 until rings.size - 1) {
+            val seg = 48
+            val r0 = rings[ri]; val r1 = rings[ri + 1]
+            for (i in 0 until seg) {
+                val a0 = i / seg.toFloat() * 6.283f; val a1 = (i + 1) / seg.toFloat() * 6.283f
+                val y0 = -42f + fbm(a0 * 5f, r0 * 0.02f) * 6f; val y1 = -42f + fbm(a1 * 5f, r0 * 0.02f) * 6f
+                val q0 = -42f + fbm(a0 * 5f, r1 * 0.02f) * 6f; val q1 = -42f + fbm(a1 * 5f, r1 * 0.02f) * 6f
+                b.vert(sin(a0) * r0, y0, cos(a0) * r0, 0f, 1f, 0f, cc(a0, r0)); b.vert(sin(a1) * r0, y1, cos(a1) * r0, 0f, 1f, 0f, cc(a1, r0)); b.vert(sin(a1) * r1, q1, cos(a1) * r1, 0f, 1f, 0f, cc(a1, r1))
+                b.vert(sin(a0) * r0, y0, cos(a0) * r0, 0f, 1f, 0f, cc(a0, r0)); b.vert(sin(a1) * r1, q1, cos(a1) * r1, 0f, 1f, 0f, cc(a1, r1)); b.vert(sin(a0) * r1, q0, cos(a0) * r1, 0f, 1f, 0f, cc(a0, r1))
+            }
+        }
+        b.sway = 0f
+        // Far peaks standing out of the clouds: ranges of jagged summits, each a cluster of crags
+        for (i in 0 until 18) {
+            val a = i / 18f * 6.283f + rnd.nextFloat() * 0.25f
+            val d = 280f + rnd.nextFloat() * 260f
+            val h = 60f + rnd.nextFloat() * 130f
+            val cx = sin(a) * d; val cz = cos(a) * d
+            for (k in 0 until 4) {
+                val oa = rnd.nextFloat() * 6.283f; val od = if (k == 0) 0f else 25f + rnd.nextFloat() * 45f
+                val hh = if (k == 0) h else h * (0.4f + rnd.nextFloat() * 0.45f)
+                val px = cx + sin(oa) * od; val pz = cz + cos(oa) * od
+                val base = 35f + rnd.nextFloat() * 35f
+                // Rough flanks: a broad base, a narrower body, a sharp tip leaning a little
+                shaft(b, px, pz, -45f, hh * 0.45f, base, base * 0.5f, 7, vary(rockDk, rnd, 0.18f), 0.7f)
+                shaft(b, px + (rnd.nextFloat() - 0.5f) * 6f, pz + (rnd.nextFloat() - 0.5f) * 6f, hh * 0.45f - 1f, hh, base * 0.5f, 1.5f, 6, vary(rock, rnd, 0.15f), 0.7f)
+            }
+        }
+        // A city on a far ridge, burning: dark spires with lit windows
+        val ca = 2.4f; val cd = 330f
+        val cx = sin(ca) * cd; val cz = cos(ca) * cd
+        shaft(b, cx, cz, -45f, 22f, 70f, 30f, 12, rockDk, 0.8f)
+        for (k in 0 until 14) {
+            val ox = (rnd.nextFloat() - 0.5f) * 50f; val oz = (rnd.nextFloat() - 0.5f) * 50f
+            val h = 8f + rnd.nextFloat() * 22f
+            ob(b, cx + ox, 22f + h / 2, cz + oz, 4f, h, 4f, rockDk)
+            shaft(b, cx + ox, cz + oz, 22f + h, 30f + h, 2.6f, 0.1f, 6, rockDk, 0.9f)
+            b.sway = 4f
+            for (w in 0 until 3) ob(b, cx + ox - sin(ca) * 2.05f, 24f + w * h / 3.5f, cz + oz - cos(ca) * 2.05f, 1.2f, 1.6f, 0.1f, lit, ca / M4.DEG)
+            b.sway = 0f
+        }
+    }
+
+    // ------------------------------------------------------------------ sky
+
+    /** The dusk: a burning horizon round the sun, crimson rising to violet, banks of cloud lit beneath, the first stars. */
     fun sky(): MeshBuilder {
         val b = MeshBuilder()
-        val rings = 12; val segs = 32
-        val horizon = rgb(0xDCE6EA); val mid = rgb(0x9CC0DE); val top = rgb(0x4A7EC0)
-        fun col(u: Float) = if (u < 0.3f) mix(horizon, mid, u / 0.3f) else mix(mid, top, (u - 0.3f) / 0.7f)
+        val R = 700f
+        val sunA = atan2(SUN[0], SUN[2]); val sunE = kotlin.math.asin(SUN[1])
+        val deep = rgb(0x2E1630); val top = rgb(0x140E22)
+        fun col(e: Float, a: Float): FloatArray {
+            val toSun = cos(a - sunA) * 0.5f + 0.5f
+            val glow = toSun * toSun * toSun
+            val u = (e / (PI.toFloat() / 2)).coerceIn(0f, 1f)
+            val horizon = mix(rgb(0x8A3A34), rgb(0xFF7A2E), glow)
+            val mid = mix(rgb(0x5A2034), rgb(0xB8442E), glow * 0.7f)
+            return if (u < 0.12f) mix(horizon, mid, u / 0.12f) else if (u < 0.5f) mix(mid, deep, (u - 0.12f) / 0.38f) else mix(deep, top, (u - 0.5f) / 0.5f)
+        }
+        val rings = 18; val segs = 48
+        fun pt(e: Float, a: Float) = floatArrayOf(cos(e) * sin(a) * R, sin(e) * R, cos(e) * cos(a) * R)
         for (i in 0 until rings) for (j in 0 until segs) {
-            val e0 = i.toFloat() / rings * 1.5708f - 0.15f; val e1 = (i + 1).toFloat() / rings * 1.5708f - 0.15f
-            val a0 = j * 6.283f / segs; val a1 = (j + 1) * 6.283f / segs
-            val R = 420f
-            fun pt(e: Float, a: Float) = floatArrayOf(cos(e) * sin(a) * R, sin(e) * R, cos(e) * cos(a) * R)
-            val p0 = pt(e0, a0); val p1 = pt(e0, a1); val p2 = pt(e1, a1); val p3 = pt(e1, a0)
-            val c0 = col(max(0f, e0) / 1.5708f); val c1 = col(max(0f, e1) / 1.5708f)
-            for ((p, c) in arrayOf(p0 to c0, p1 to c0, p2 to c1, p0 to c0, p2 to c1, p3 to c1)) b.vert(p[0], p[1], p[2], 0f, -1f, 0f, c, 0f)
+            val e0 = if (i == 0) -0.35f else ((i.toFloat() / rings).let { it * it } * PI.toFloat() / 2)
+            val e1 = (((i + 1).toFloat() / rings).let { it * it } * PI.toFloat() / 2)
+            val a0 = j.toFloat() / segs * 2 * PI.toFloat(); val a1 = (j + 1).toFloat() / segs * 2 * PI.toFloat()
+            val p00 = pt(e0, a0); val p01 = pt(e0, a1); val p11 = pt(e1, a1); val p10 = pt(e1, a0)
+            val c00 = col(max(0f, e0), a0); val c01 = col(max(0f, e0), a1); val c11 = col(e1, a1); val c10 = col(e1, a0)
+            for ((p, c) in arrayOf(p00 to c00, p01 to c01, p11 to c11, p00 to c00, p11 to c11, p10 to c10)) b.vert(p[0], p[1], p[2], 0f, 0f, 0f, c)
         }
-        // The sun, with a soft halo
-        val sd = normalize3(-0.45f, 0.62f, -0.64f)
-        // Two directions across the sun's face
-        var ux = -sd[2]; var uz = sd[0]; val ul = sqrt(ux * ux + uz * uz); ux /= ul; uz /= ul
-        val vx = -sd[1] * uz; val vy = sd[0] * uz - sd[2] * ux; val vz = sd[1] * ux
-        for ((r, c) in arrayOf(46f to rgb(0xF4ECD8), 22f to rgb(0xFFF6E0), 12f to rgb(0xFFFFFF))) {
-            val cx = sd[0] * (400f - r * 0.1f); val cy = sd[1] * (400f - r * 0.1f); val cz = sd[2] * (400f - r * 0.1f)
-            for (k in 0 until 16) {
-                val a0 = k * 6.283f / 16; val a1 = (k + 1) * 6.283f / 16
-                b.vert(cx, cy, cz, 0f, -1f, 0f, c, 0f)
-                b.vert(cx + (ux * cos(a0) + vx * sin(a0)) * r, cy + vy * sin(a0) * r, cz + (uz * cos(a0) + vz * sin(a0)) * r, 0f, -1f, 0f, c, 0f)
-                b.vert(cx + (ux * cos(a1) + vx * sin(a1)) * r, cy + vy * sin(a1) * r, cz + (uz * cos(a1) + vz * sin(a1)) * r, 0f, -1f, 0f, c, 0f)
+        // The sun: a great swollen disc low over the mountains, a halo round it
+        fun disc(e: Float, a: Float, rad: Float, c: FloatArray, cEdge: FloatArray, dist: Float) {
+            val n = 28
+            val cx = cos(e) * sin(a) * dist; val cy = sin(e) * dist; val cz = cos(e) * cos(a) * dist
+            val ux = cos(a); val uz = -sin(a)
+            val vx = -sin(e) * sin(a); val vy = cos(e); val vz = -sin(e) * cos(a)
+            for (k in 0 until n) {
+                val t0 = k / n.toFloat() * 6.283f; val t1 = (k + 1) / n.toFloat() * 6.283f
+                b.vert(cx, cy, cz, 0f, 0f, 0f, c)
+                b.vert(cx + (ux * cos(t0) + vx * sin(t0)) * rad, cy + vy * sin(t0) * rad, cz + (uz * cos(t0) + vz * sin(t0)) * rad, 0f, 0f, 0f, cEdge)
+                b.vert(cx + (ux * cos(t1) + vx * sin(t1)) * rad, cy + vy * sin(t1) * rad, cz + (uz * cos(t1) + vz * sin(t1)) * rad, 0f, 0f, 0f, cEdge)
             }
         }
-        // Clouds: soft heaps of flattened puffs
-        val rnd = Random(5)
-        repeat(18) {
-            val a = rnd.nextFloat() * 6.283f; val d = 230f + rnd.nextFloat() * 120f; val y = 70f + rnd.nextFloat() * 70f
-            val cx = sin(a) * d; val cz = cos(a) * d
-            repeat(6) { k ->
-                val s = 14f + rnd.nextFloat() * 16f
-                b.sphere(cx + (k - 2.5f) * s * 0.7f, y + rnd.nextFloat() * 6f, cz + (rnd.nextFloat() - 0.5f) * s, s, 4, 8, mix(rgb(0xFFFFFF), rgb(0xD6E0EA), rnd.nextFloat() * 0.5f), s * 0.42f, s * 0.8f)
+        disc(sunE, sunA, 130f, rgb(0xC85A30), rgb(0x9A3E30), R * 0.985f)
+        disc(sunE, sunA, 56f, rgb(0xFFD08A), rgb(0xFF9A4A), R * 0.98f)
+        // Cloud banks: long dark streaks, their undersides catching the light toward the sun
+        val rnd = Random(3)
+        for (k in 0 until 34) {
+            val a = rnd.nextFloat() * 6.283f
+            val e = 0.03f + rnd.nextFloat() * 0.3f
+            val len = 0.25f + rnd.nextFloat() * 0.5f
+            val th = 0.012f + rnd.nextFloat() * 0.03f
+            val toSun = (cos(a - sunA) * 0.5f + 0.5f).let { it * it }
+            val cTop = mix(rgb(0x2A1424), rgb(0x5A2430), toSun)
+            val under = mix(rgb(0x5A2A30), rgb(0xFF8A44), toSun)
+            val d = R * 0.97f
+            val steps = 6
+            fun q(aa: Float, ee: Float) = floatArrayOf(cos(ee) * sin(aa) * d, sin(ee) * d, cos(ee) * cos(aa) * d)
+            for (s in 0 until steps) {
+                val aa0 = a + (s / steps.toFloat() - 0.5f) * len; val aa1 = a + ((s + 1) / steps.toFloat() - 0.5f) * len
+                val tp0 = sin((s / steps.toFloat()) * PI.toFloat()).coerceAtLeast(0.15f); val tp1 = sin(((s + 1) / steps.toFloat()) * PI.toFloat()).coerceAtLeast(0.15f)
+                val p0 = q(aa0, e - th * tp0); val p1 = q(aa1, e - th * tp1); val p2 = q(aa1, e + th * tp1); val p3 = q(aa0, e + th * tp0)
+                for ((p, c) in arrayOf(p0 to under, p1 to under, p2 to cTop, p0 to under, p2 to cTop, p3 to cTop)) b.vert(p[0], p[1], p[2], 0f, 0f, 0f, c)
             }
+        }
+        // The first stars, high in the violet away from the sun
+        for (k in 0 until 140) {
+            val a = rnd.nextFloat() * 6.283f
+            if (cos(a - sunA) > 0.2f) continue
+            val e = 0.6f + rnd.nextFloat() * 0.9f
+            val s = 0.9f + rnd.nextFloat() * 1.6f
+            val c = shade(rgb(0xFFF4E0), 0.5f + rnd.nextFloat() * 0.5f)
+            val d = R * 0.96f
+            val cx = cos(e) * sin(a) * d; val cy = sin(e) * d; val cz = cos(e) * cos(a) * d
+            b.vert(cx - s, cy, cz, 0f, 0f, 0f, c); b.vert(cx + s, cy, cz, 0f, 0f, 0f, c); b.vert(cx, cy + s * 1.2f, cz, 0f, 0f, 0f, c)
+            b.vert(cx - s, cy, cz, 0f, 0f, 0f, c); b.vert(cx + s, cy, cz, 0f, 0f, 0f, c); b.vert(cx, cy - s * 1.2f, cz, 0f, 0f, 0f, c)
         }
         return b
     }

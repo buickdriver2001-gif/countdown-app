@@ -26,8 +26,8 @@ public final class Synth {
             case Hunt.E_SWING: o = whoosh(r, 0.32, 900, 3200, 0.55); break;
             case Hunt.E_HIT: o = mix(thud(r, 0.28, 210, 1400), slice(r, 0.18, 2600), 0.7f); break;
             case Hunt.E_HIT_WEAK: o = mix(mix(thud(r, 0.3, 240, 2000), slice(r, 0.22, 3400), 1f), crunch(r, 0.12), 0.6f); break;
-            case Hunt.E_COUNTER: o = mix(metal(r, 1.2, new double[]{1180, 1730, 2650, 3900}, new double[]{1, 0.7, 0.5, 0.3}, new double[]{3, 4, 6, 8}, 0.9), whoosh(r, 0.4, 1200, 4200, 0.7), 0.8f); break;
-            case Hunt.E_ROLL: o = rustle(r, 0.45, 0.5); break;
+            case Hunt.E_BLOCK: o = mix(metal(r, 0.7, new double[]{620, 985, 1530, 2210}, new double[]{1, 0.7, 0.45, 0.3}, new double[]{6, 8, 11, 14}, 0.7), thud(r, 0.3, 230, 1300), 0.9f); break;
+            case Hunt.E_ROLL: o = mix(rustle(r, 0.45, 0.5), metal(r, 0.25, new double[]{2100, 3300, 4400}, new double[]{0.25, 0.18, 0.12}, new double[]{18, 24, 30}, 0.15), 0.6f); break;
             case Hunt.E_STOMP: o = mix(thud(r, 0.5, 205, 520), rustle(r, 0.3, 0.25), 0.5f); break;
             case Hunt.E_ROAR: o = roar(r, 2.3, 1.0, 1.0); break;
             case Hunt.E_BITE: o = mix(thud(r, 0.2, 320, 1800), noise(r, 0.05, 0.05), 0.6f); break;
@@ -40,18 +40,18 @@ public final class Synth {
             case Hunt.E_BREAK: o = mix(crunch(r, 0.35), thud(r, 0.4, 240, 1600), 0.6f); break;
             case Hunt.E_TAILCUT: o = mix(mix(slice(r, 0.35, 3000), crunch(r, 0.25), 0.8f), thud(r, 0.6, 230, 900), 0.7f); break;
             case Hunt.E_TOPPLE: o = mix(thud(r, 0.9, 200, 600), rustle(r, 0.8, 0.5), 0.6f); break;
-            case Hunt.E_CARVE: o = mix(slice(r, 0.25, 1800), squelch(r, 0.3), 0.7f); break;
+            case Hunt.E_GUARDBREAK: o = mix(mix(metal(r, 1.1, new double[]{470, 760, 1190, 1840, 2600}, new double[]{1, 0.8, 0.6, 0.4, 0.25}, new double[]{3, 4, 6, 8, 10}, 1.0), crunch(r, 0.3), 0.8f), thud(r, 0.5, 210, 900), 0.8f); break;
             case Hunt.E_COMPLETE: o = fanfare(r); break;
             case Hunt.E_FAILED: o = failed(r); break;
-            case Hunt.E_FAINT: o = mix(thud(r, 0.7, 210, 700), tone(1.2, 440, 220, 0.25), 0.6f); break;
-            case Hunt.E_LEVEL: o = chime(new double[]{880, 1320, 1760}, 0.9); break;
-            case Hunt.E_SHEATHE: o = mix(scrape(r, 0.35, 2800), metal(r, 0.15, new double[]{2400, 3600}, new double[]{0.6, 0.4}, new double[]{30, 40}, 0.3), 0.7f); break;
-            case Hunt.E_DRAW: o = mix(scrape(r, 0.3, 3400), metal(r, 0.9, new double[]{1650, 2480, 3720}, new double[]{0.6, 0.45, 0.3}, new double[]{5, 7, 9}, 0.2), 0.8f); break;
+            case Hunt.E_DIE: o = mix(mix(thud(r, 0.8, 200, 700), metal(r, 0.6, new double[]{900, 1400, 2100}, new double[]{0.5, 0.35, 0.2}, new double[]{7, 9, 12}, 0.4), 0.7f), gong(4.0, 110), 0.9f); break;
+            case Hunt.E_PHASE: o = mix(roar(r, 2.8, 1.0, 0.78), boom(r, 2.2), 0.55f); break;
+            case Hunt.E_HEAVY: o = whoosh(r, 0.6, 420, 1600, 1.0); break;
+            case Hunt.E_LAND: o = mix(mix(boom(r, 1.6), rustle(r, 1.2, 0.7), 0.6f), thud(r, 0.9, 200, 600), 0.8f); break;
             case Hunt.E_CRASH: o = mix(mix(crunch(r, 0.5), thud(r, 0.8, 210, 700), 0.9f), rustle(r, 1.4, 0.8), 0.7f); break;
-            case Hunt.E_SPLASH: o = splash(r, 0.35); break;
+            case Hunt.E_BREATH: o = mix(mix(whoosh(r, 2.1, 380, 1500, 1.0), crackle(r, 2.1, 55, 0.45), 0.9f), roar(r, 1.6, 0.35, 0.7), 0.5f); break;
             case Hunt.E_GROWL: o = roar(r, 0.9, 0.6, 0.85); break;
-            case Hunt.E_COUGH: o = cough(r); break;
-            case Hunt.E_STEP: o = rustle(r, 0.12, 0.25); break;
+            case Hunt.E_INHALE: o = inhale(r, 0.95); break;
+            case Hunt.E_STEP: o = mix(rustle(r, 0.12, 0.22), metal(r, 0.12, new double[]{2600, 3900}, new double[]{0.18, 0.12}, new double[]{40, 50}, 0.05), 0.6f); break;
             case Hunt.E_SPIN: o = whoosh(r, 0.75, 250, 1100, 1.0); break;
             default: o = new float[RATE / 20];
         }
@@ -266,6 +266,38 @@ public final class Synth {
         return o;
     }
 
+    /** A great breath drawn in: airy noise rising in pitch and swelling, then cut off. */
+    private static float[] inhale(Random r, double len) {
+        float[] o = new float[(int) (RATE * len)];
+        double lp = 0, lp2 = 0;
+        for (int i = 0; i < o.length; i++) {
+            double t = (double) i / RATE, u = t / len;
+            double k = 0.04 + 0.2 * u * u;
+            double w = (r.nextFloat() - 0.5) * 2;
+            lp += k * (w - lp); lp2 += k * 0.6 * (lp - lp2);
+            double e = Math.pow(u, 1.6) * Math.min(1, (len - t) / 0.04);
+            o[i] = (float) ((lp - lp2) * 3.2 * e + Math.sin(TAU * (70 + 50 * u) * t) * 0.15 * e);
+        }
+        return o;
+    }
+
+    /** A crow, far off: two or three harsh caws. */
+    private static void caw(float[] o, Random r, double start, double amp) {
+        int n = 2 + r.nextInt(2);
+        for (int c = 0; c < n; c++) {
+            int s = (int) ((start + c * 0.36) * RATE), m = (int) (0.22 * RATE);
+            double ph = 0;
+            for (int i = 0; i < m && s + i < o.length; i++) {
+                double t = (double) i / RATE;
+                ph += (620 - 260 * t / 0.22) / RATE;
+                double v = 0;
+                for (int k = 1; k <= 6; k++) v += Math.sin(TAU * k * ph) / k;
+                v = Math.tanh(v * 2.5) + (r.nextFloat() - 0.5) * 0.5;
+                o[s + i] += (float) (v * Math.sin(Math.PI * t / 0.22) * amp);
+            }
+        }
+    }
+
     private static float[] tone(double len, double f0, double f1, double amp) {
         float[] o = new float[(int) (RATE * len)];
         double ph = 0;
@@ -406,88 +438,89 @@ public final class Synth {
     }
 
     /**
-     * The hunt: taiko drums driving under running strings, horns holding the chords, and a brass melody that
-     * climbs and calls (D minor, 128 beats a minute, sixteen bars, looped).
+     * The duel: a tolling bell, war drums, low strings driving an ostinato, a choir holding dark chords and horns
+     * crying a slow, menacing line over it all (D minor, 96 beats a minute, twelve bars, looped).
      */
     public static short[] hunt() {
         int n = HUNT_SAMPLES;
         float[] o = new float[n * 2];
-        Random r = new Random(128);
-        double beat = 60.0 / 128, bar = beat * 4, e8 = beat / 2;
-        // Chords, one per bar: Dm Dm Bb C | Dm Dm F C | Bb C Dm A | Bb C Dm Dm
+        Random r = new Random(96);
+        double beat = 60.0 / 96, bar = beat * 4, e8 = beat / 2;
+        // Dm Dm Bb A | Dm Dm Gm A | Bb C A A
         double[][] chords = {
-            {293.66, 349.23, 440.0}, {293.66, 349.23, 440.0}, {233.08, 293.66, 349.23}, {261.63, 329.63, 392.0},
-            {293.66, 349.23, 440.0}, {293.66, 349.23, 440.0}, {349.23, 440.0, 523.25}, {261.63, 329.63, 392.0},
-            {233.08, 293.66, 349.23}, {261.63, 329.63, 392.0}, {293.66, 349.23, 440.0}, {220.0, 277.18, 329.63},
-            {233.08, 293.66, 349.23}, {261.63, 329.63, 392.0}, {293.66, 349.23, 440.0}, {293.66, 349.23, 440.0}};
-        // The melody: (beat from the start of bar 4, beats long, frequency)
+            {293.66, 349.23, 440.0}, {293.66, 349.23, 440.0}, {233.08, 293.66, 349.23}, {220.0, 277.18, 329.63},
+            {293.66, 349.23, 440.0}, {293.66, 349.23, 440.0}, {196.0, 233.08, 293.66}, {220.0, 277.18, 329.63},
+            {233.08, 293.66, 349.23}, {261.63, 329.63, 392.0}, {220.0, 277.18, 329.63}, {220.0, 277.18, 329.63}};
+        // The horns' line from bar 5: (beat from the start of bar 5, beats long, frequency)
         double[][] mel = {
-            {0, 1.5, 587.33}, {1.5, 0.5, 659.25}, {2, 1, 698.46}, {3, 1, 659.25},
-            {4, 1.5, 587.33}, {5.5, 0.5, 523.25}, {6, 2, 440.0},
-            {8, 1.5, 698.46}, {9.5, 0.5, 783.99}, {10, 1, 880.0}, {11, 1, 783.99},
-            {12, 3, 659.25}, {15, 1, 554.37},
-            {16, 1.5, 587.33}, {17.5, 0.5, 659.25}, {18, 1, 698.46}, {19, 1, 783.99},
-            {20, 1.5, 880.0}, {21.5, 0.5, 783.99}, {22, 1, 698.46}, {23, 1, 659.25},
-            {24, 1, 698.46}, {25, 1, 659.25}, {26, 1, 587.33}, {27, 1, 554.37},
-            {28, 4, 587.33}};
+            {0, 3, 587.33}, {3, 1, 523.25}, {4, 2, 466.16}, {6, 2, 440.0},
+            {8, 3, 392.0}, {11, 1, 440.0}, {12, 4, 554.37},
+            {16, 3, 587.33}, {19, 1, 698.46}, {20, 3, 659.25}, {23, 1, 587.33},
+            {24, 2, 554.37}, {26, 2, 659.25}, {28, 4, 440.0}};
         for (int rep = 0; rep < 2; rep++) {
             double base = rep * 30.0;
-            for (int b = 0; b < 16; b++) {
+            for (int b = 0; b < 12; b++) {
                 double t0 = base + b * bar;
                 double[] ch = chords[b];
-                // Horns hold the chord
-                for (double f : ch) brass(o, t0, bar + 0.05, f * 0.5 > 200 ? f * 0.5 : f, 0.05, r);
-                // Strings run in eighths: root, fifth, octave, fifth...
-                double[] run = {ch[0], ch[2], ch[0] * 2, ch[2], ch[1] * 2, ch[2], ch[0] * 2, ch[2]};
-                for (int k = 0; k < 8; k++) stringNote(o, t0 + k * e8, e8 * 0.9, run[k], k % 2 == 0 ? 0.07 : 0.05);
-                // Taiko: big hits on one and three, smaller ones between, a roll into every fourth bar
-                drum(o, r, t0, 1.0, 1.0);
-                drum(o, r, t0 + beat * 1.5, 0.45, 1.2);
-                drum(o, r, t0 + beat * 2, 0.85, 0.95);
-                drum(o, r, t0 + beat * 3, 0.5, 1.15);
-                drum(o, r, t0 + beat * 3.5, 0.4, 1.25);
-                if (b % 4 == 3) for (int k = 0; k < 6; k++) drum(o, r, t0 + beat * 2.5 + k * beat / 4, 0.3 + k * 0.08, 1.3);
+                // The choir: the chord held the whole bar, voiced low
+                pad(o, t0, bar + 0.4, new double[]{ch[0], ch[1], ch[2], ch[0] * 2}, 0.016);
+                // Low strings drive in eighths on the root with a turn at the end of the bar
+                double root = ch[0] < 260 ? ch[0] : ch[0] / 2;
+                double[] run = {root, root, root * 2, root, root, root * 1.5, root * 2, root * 1.189};
+                for (int k = 0; k < 8; k++) stringNote(o, t0 + k * e8, e8 * 0.85, run[k], k == 0 ? 0.09 : 0.06);
+                // Horns stab the downbeat
+                for (double f : ch) brass(o, t0, beat * 0.55, f * 0.5 > 190 ? f * 0.5 : f, 0.07, r);
+                // War drums: a heavy one on one, answers on the and of two and on four; a roll into each fourth bar
+                drum(o, r, t0, 1.1, 0.8);
+                drum(o, r, t0 + beat * 1.5, 0.55, 1.0);
+                drum(o, r, t0 + beat * 2, 0.7, 0.85);
+                drum(o, r, t0 + beat * 3, 0.6, 1.05);
+                drum(o, r, t0 + beat * 3.5, 0.45, 1.15);
+                if (b % 4 == 3) for (int k = 0; k < 8; k++) drum(o, r, t0 + beat * 2 + k * beat / 4, 0.25 + k * 0.07, 1.25);
+                // A bell tolls at the head of every four bars
+                if (b % 4 == 0) { float[] g = gong(3.2, 146.83); int s0 = (int) (t0 * RATE); for (int i = 0; i < g.length && s0 + i < o.length; i++) o[s0 + i] += g[i] * 0.55f; }
             }
-            // The melody comes in from the fourth bar
             double mStart = base + 4 * bar;
             for (double[] m : mel) {
                 double st = mStart + m[0] * beat;
                 if (st >= base + 30.0) continue;
-                brass(o, st, m[1] * beat * 0.98, m[2], 0.16, r);
-                brass(o, st, m[1] * beat * 0.98, m[2] * 0.5 > 200 ? m[2] * 0.5 : m[2], 0.07, r);
+                brass(o, st, m[1] * beat * 0.97, m[2], 0.14, r);
+                brass(o, st, m[1] * beat * 0.97, m[2] * 0.5 > 190 ? m[2] * 0.5 : m[2], 0.08, r);
             }
         }
         return finish(o, n, 0.13);
     }
 
-    /** The valley: a slow, warm pad, a harp picking out a gentle line, birds now and then. */
+    /** The courtyard before the fight: wind over the battlements, fires crackling, a low drone, a far bell, crows. */
     public static short[] calm() {
         int n = CALM_SAMPLES;
         float[] o = new float[n * 2];
         Random r = new Random(24);
-        double[][] chords = {{392.0, 493.88, 587.33}, {329.63, 392.0, 493.88}, {261.63, 329.63, 392.0}, {293.66, 369.99, 440.0}};
-        double[] harp = {587.33, 659.25, 783.99, 880.0, 987.77, 783.99, 659.25, 587.33, 493.88, 587.33, 659.25, 739.99};
+        // Wind: noise through a slowly opening and closing filter
+        double lp = 0, lp2 = 0;
+        for (int i = 0; i < o.length; i++) {
+            double t = (double) i / RATE;
+            double gust = 0.45 + 0.35 * Math.sin(TAU * t / 12.0) + 0.2 * Math.sin(TAU * t / 4.3 + 1);
+            double k = 0.02 + 0.05 * gust;
+            lp += k * ((r.nextFloat() - 0.5) * 2 - lp); lp2 += k * (lp - lp2);
+            o[i] += (float) ((lp - lp2 * 0.6) * 1.4 * gust);
+        }
         for (int rep = 0; rep < 2; rep++) {
             double base = rep * 24.0;
-            for (int c = 0; c < 4; c++) pad(o, base + c * 6.0, 6.6, chords[c], 0.025);
-            for (int k = 0; k < 24; k++) pluck(o, base + k * 1.0 + (k % 3 == 2 ? 0.5 : 0), 2.5, harp[k % harp.length], 0.12);
-            // Birds: quick rising chirps in twos and threes
-            for (int b = 0; b < 7; b++) {
-                double st = base + 1.5 + b * 3.3 + r.nextDouble();
-                int chirps = 2 + r.nextInt(2);
-                double f0 = 2400 + r.nextDouble() * 1400;
-                for (int c = 0; c < chirps; c++) {
-                    int s = (int) ((st + c * 0.12) * RATE), m = (int) (0.07 * RATE);
-                    double ph = 0;
-                    for (int i = 0; i < m && s + i < o.length; i++) {
-                        double t = (double) i / RATE;
-                        ph += (f0 + 1800 * t / 0.07) / RATE;
-                        o[s + i] += (float) (Math.sin(TAU * ph) * Math.sin(Math.PI * t / 0.07) * 0.06);
-                    }
-                }
-            }
+            // A low drone: D and A, barely moving
+            pad(o, base, 12.4, new double[]{293.66, 440.0}, 0.012);
+            pad(o, base + 12.0, 12.4, new double[]{293.66, 466.16}, 0.012);
+            // Fires crackling near
+            float[] cr = crackle(r, 24.0, 9, 0.12);
+            int s0 = (int) (base * RATE);
+            for (int i = 0; i < cr.length && s0 + i < o.length; i++) o[s0 + i] += cr[i];
+            // A far bell, twice
+            for (double bt : new double[]{3.0, 15.0}) { float[] g = gong(5.0, 196.0); int s1 = (int) ((base + bt) * RATE); for (int i = 0; i < g.length && s1 + i < o.length; i++) o[s1 + i] += g[i] * 0.22f; }
+            // Crows
+            caw(o, r, base + 7.5, 0.035);
+            caw(o, r, base + 19.2, 0.03);
         }
-        return finish(o, n, 0.07);
+        return finish(o, n, 0.06);
     }
 
     private static short[] finish(float[] o, int n, double rmsWanted) {

@@ -75,12 +75,14 @@ class WyvernRig {
         const val FRAMES = 39
         const val PELVIS_H = 3.1f
         const val NECK_LEN = 0.82f
-        val NECK_BASE = floatArrayOf(-34f, 12f, 11f, 9f)
+        val NECK_BASE = floatArrayOf(-46f, 10f, 12f, 13f)
         val TAIL_LEN = floatArrayOf(0.92f, 0.86f, 0.8f, 0.75f, 0.7f, 0.66f, 0.62f, 0.58f, 0.55f, 0.52f)
         val TAIL_R = floatArrayOf(0.95f, 0.84f, 0.74f, 0.65f, 0.57f, 0.5f, 0.43f, 0.37f, 0.32f, 0.28f)
         const val THIGH = 1.5f; const val SHIN = 1.3f; const val META = 0.8f
         const val ARM = 1.9f; const val FORE = 2.5f
         val FINGER = floatArrayOf(4.7f, 4.2f, 3.4f)
+        /** The whole dragon is built at this size (a knight stands about to its knee). */
+        const val SCALE = 1.35f
     }
 
     private fun save(i: Int) = System.arraycopy(tmp.m, tmp.off, f, i * 16, 16)
@@ -101,7 +103,7 @@ class WyvernRig {
         lookPitch += ((lookPitchT * p.look).coerceIn(-25f, 35f) - lookPitch) * ky
         // Root
         s.reset()
-        s.tr(x, y, z); s.ry(yawRad / M4.DEG)
+        s.tr(x, y, z); s.ry(yawRad / M4.DEG); s.sc(SCALE, SCALE, SCALE)
         s.rx(p.bodyPitch); s.rz(-p.bodyRoll)
         save(ROOT)
         // Hips: bob twice a stride, roll with each step (more when limping)

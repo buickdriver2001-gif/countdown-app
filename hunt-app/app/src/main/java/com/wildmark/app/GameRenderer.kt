@@ -13,20 +13,17 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** What the touch overlay shows, copied from the hunt once a frame (so the two threads never share lists). */
+/** What the touch overlay shows, copied from the fight once a frame (so the two threads never share lists). */
 class HudState {
-    var mode = 0; var result = 0; var resultT = 0f
-    var hp = 0f; var red = 0f; var stamina = 0f; var spirit = 0f; var level = 0; var potions = 0; var burning = false
-    var faints = 0; var questT = 0f; var introCard = -1f; var carve = 0
-    var enraged = false; var tired = false; var limping = false; var sleeping = false; var dead = false
+    var mode = 0; var result = 0; var resultT = 0f; var fightT = 0f
+    var hp = 0f; var stamina = 0f; var flasks = 0; var healing = false
+    var introCard = -1f; var barShown = false; var bossHp = 0f; var phase2 = false; var bossDead = false
+    var comboDmg = 0f; var comboT = 9f
     var lockX = 0f; var lockY = 0f; var lockVisible = false; var locked = false
-    var hurtFlash = 0f; var counterFlash = 0f; var flash = 0f
-    var drawn = false; var state = HState.IDLE; var noticed = false
-    val numX = FloatArray(24); val numY = FloatArray(24); val numV = IntArray(24); val numWeak = BooleanArray(24); val numT = FloatArray(24)
-    var numN = 0
+    var hurtFlash = 0f; var flash = 0f
+    var state = HState.IDLE; var blocking = false
     val notes = arrayOfNulls<String>(4); val noteColor = IntArray(4); val noteT = FloatArray(4)
     var noteN = 0
-    var rewards: List<String> = emptyList()
 }
 
 class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
@@ -42,7 +39,6 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
 
     private lateinit var world: Mesh
     private lateinit var sky: Mesh
-    private lateinit var water: Mesh
     private val shapes = arrayOfNulls<Mesh>(Shapes.COUNT)
     private val models = Models()
 
@@ -54,14 +50,15 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
     private var lastNs = 0L
     private var smoothDt = 0f; private var timeDebt = 0f; private var frameDt = 0f
     private var texId = 0
-    private val fog = floatArrayOf(0.86f, 0.9f, 0.92f)
-    private val lightDir = normalize3(0.45f, -0.62f, 0.64f)
-    private val plPos = FloatArray(6); private val plCol = FloatArray(6)
+    private val fog = World.FOG
+    private val lightDir = floatArrayOf(-World.SUN[0], -World.SUN[1], -World.SUN[2])
+    private val plPos = FloatArray(9); private val plCol = FloatArray(9)
     private val tmp4 = FloatArray(4); private val out4 = FloatArray(4)
     private val evPos = FloatArray(3)
     val hud = HudState()
     /** Sound and vibration for each event in the hunt (set by the activity). */
     @Volatile var onEvent: ((Int, Float) -> Unit)? = null
+    /** Show the damage dealt beside the dragon's health bar. */
     @Volatile var showNumbers = true
 
     private var pts: FloatBuffer = ByteBuffer.allocateDirect(8 * 4 * 1600).order(ByteOrder.nativeOrder()).asFloatBuffer()
@@ -97,7 +94,6 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         for (k in 0 until Shapes.COUNT) shapes[k] = Mesh(Shapes.build(k))
         world = Mesh(World.build())
         sky = Mesh(World.sky())
-        water = Mesh(World.water())
         Matrix.setIdentityM(ident, 0)
         GLES20.glClearColor(fog[0], fog[1], fog[2], 1f)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
@@ -170,8 +166,8 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         GLES20.glUniform3f(uLight, lightDir[0], lightDir[1], lightDir[2])
         GLES20.glUniform3f(uCam, g.camX, g.camY, g.camZ)
         GLES20.glUniform3f(uFog, fog[0], fog[1], fog[2])
-        GLES20.glUniform3f(uAmb, 0.42f, 0.46f, 0.54f)
-        GLES20.glUniform3f(uSun, 1.0f, 0.93f, 0.8f)
+        GLES20.glUniform3f(uAmb, World.AMB[0], World.AMB[1], World.AMB[2])
+        GLES20.glUniform3f(uSun, World.SUN_C[0], World.SUN_C[1], World.SUN_C[2])
         GLES20.glUniform1f(uTime, g.time)
         GLES20.glUniform1f(uWind, 1f)
         GLES20.glUniform1f(uAlpha, 1f)
@@ -190,7 +186,7 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         GLES20.glEnable(GLES20.GL_DEPTH_TEST); GLES20.glDepthMask(true)
         GLES20.glUniform1f(uSky, 0f)
 
-        // The valley
+        // The castle
         GLES20.glUniform1f(uMat, Mat.EARTH.toFloat()); curMat = Mat.EARTH.toFloat()
         GLES20.glUniform1f(uLocal, 0f); curLocal = 0f
         GLES20.glUniform1f(uSpec, 0.08f)
@@ -205,24 +201,12 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         // Everything that moves (no wind on them)
         GLES20.glDisableVertexAttribArray(aSway)
         GLES20.glVertexAttrib1f(aSway, 0f)
-        if (g.mon.state != WState.DEAD || g.mon.t < 9999f) models.drawKaelos(sink, g)
+        models.drawKaelos(sink, g)
         models.drawTail(sink, g)
         models.drawHunter(sink, g, frameDt)
         models.drawFire(sink, g)
         models.drawLife(sink, g)
-
-        // Water, see-through, over the pond bed
-        GLES20.glUniform1f(uMat, Mat.PLAIN.toFloat()); curMat = Mat.PLAIN.toFloat()
-        GLES20.glUniform1f(uLocal, 0f); curLocal = 0f
-        GLES20.glUniform1f(uSpec, 1.6f)
-        GLES20.glUniform1f(uAlpha, 0.62f)
-        GLES20.glUniform3f(uTint, 1f, 1f, 1f); GLES20.glUniform3f(uEmit, 0.02f, 0.03f, 0.05f)
-        GLES20.glUniformMatrix4fv(uMVP, 1, false, vp, 0)
-        GLES20.glUniformMatrix4fv(uModel, 1, false, ident, 0)
-        GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA); GLES20.glDepthMask(false)
-        water.draw(aPos, aNor, aCol, aSway)
-        GLES20.glDepthMask(true); GLES20.glDisable(GLES20.GL_BLEND)
-        GLES20.glUniform1f(uAlpha, 1f); GLES20.glUniform3f(uEmit, 0f, 0f, 0f)
+        GLES20.glUniform3f(uEmit, 0f, 0f, 0f)
 
         trail.commit(g.time, frameDt, models.bladeActive, models.blade, 6f, 12f)
         drawTrail(g)
@@ -244,21 +228,33 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         }
     }
 
-    /** A campfire's glow, and Kaelos's fire (its breath, fireballs, burning ground). */
+    /** The two braziers nearest the knight, and Kaelos's fire (its breath, fireballs, burning ground, its smouldering chest). */
     private fun lights(g: Hunt) {
         val t = g.time
+        val px = if (g.mode == Hunt.MODE_TITLE) g.camX else g.hunter.x; val pz = if (g.mode == Hunt.MODE_TITLE) g.camZ else g.hunter.z
+        var b0 = 0; var b1 = 1; var d0 = 1e9f; var d1 = 1e9f
+        for ((i, b) in Land.BRAZIERS.withIndex()) {
+            val d = (b[0] - px) * (b[0] - px) + (b[1] - pz) * (b[1] - pz)
+            if (d < d0) { d1 = d0; b1 = b0; d0 = d; b0 = i } else if (d < d1) { d1 = d; b1 = i }
+        }
+        for ((slot, bi) in intArrayOf(b0, b1).withIndex()) {
+            val flick = 0.82f + 0.18f * sin(t * 9f + bi) * sin(t * 13.7f + bi * 2f)
+            plPos[slot * 3] = Land.BRAZIERS[bi][0]; plPos[slot * 3 + 1] = 2.1f; plPos[slot * 3 + 2] = Land.BRAZIERS[bi][1]
+            plCol[slot * 3] = 1.6f * flick; plCol[slot * 3 + 1] = 0.72f * flick; plCol[slot * 3 + 2] = 0.26f * flick
+        }
         val flick = 0.85f + 0.15f * sin(t * 9f) * sin(t * 13.7f)
-        plPos[0] = Land.CAMP[0]; plPos[1] = 1f; plPos[2] = Land.CAMP[1] + 3f
-        plCol[0] = 1.4f * flick; plCol[1] = 0.65f * flick; plCol[2] = 0.25f * flick
         var fx = 0f; var fy = -50f; var fz = 0f; var k = 0f
         val fb = g.fireballs.firstOrNull()
-        if (fb != null) { fx = fb.x; fy = fb.y; fz = fb.z; k = 2.2f }
-        else if (g.fires.isNotEmpty()) { val p = g.fires[0]; fx = p.x; fy = 0.8f; fz = p.z; k = 1.6f * (1f - p.t / 4f) }
-        else if (g.mon.enraged && g.mon.state != WState.DEAD) { fx = g.rig.mouth[0]; fy = g.rig.mouth[1]; fz = g.rig.mouth[2]; k = 0.8f * flick }
-        plPos[3] = fx; plPos[4] = fy; plPos[5] = fz
-        plCol[3] = k; plCol[4] = k * 0.45f; plCol[5] = k * 0.12f
-        GLES20.glUniform3fv(uPL, 2, plPos, 0)
-        GLES20.glUniform3fv(uPC, 2, plCol, 0)
+        val m = g.mon
+        val breathing = m.state == WState.MOVE && (m.move == Monster.BREATH && m.t in 0.9f..2.9f || m.move == Monster.FLY && m.sub == 2 && m.t in 2.2f..4.6f)
+        if (fb != null) { fx = fb.x; fy = fb.y; fz = fb.z; k = 2.4f }
+        else if (breathing) { fx = g.rig.mouth[0]; fy = g.rig.mouth[1] - 1f; fz = g.rig.mouth[2]; k = 3.2f * flick }
+        else if (g.fires.isNotEmpty()) { val p = g.fires[g.fires.size - 1]; fx = p.x; fy = 0.8f; fz = p.z; k = 1.8f * (1f - p.t / p.life) }
+        else if (m.state != WState.DEAD && g.mode == Hunt.MODE_HUNT) { g.rig.at(WyvernRig.CHEST, 0f, -1.4f, 1.2f, evPos); fx = evPos[0]; fy = evPos[1]; fz = evPos[2]; k = (if (m.phase2) 1.1f else 0.35f) * flick }
+        plPos[6] = fx; plPos[7] = fy; plPos[8] = fz
+        plCol[6] = k; plCol[7] = k * 0.42f; plCol[8] = k * 0.1f
+        GLES20.glUniform3fv(uPL, 3, plPos, 0)
+        GLES20.glUniform3fv(uPC, 3, plCol, 0)
     }
 
     /** Soft dark patches under the hunter and under Kaelos's body, feet and tail (fainter the higher it flies). */
@@ -289,7 +285,7 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         Matrix.multiplyMM(mvp, 0, vp, 0, shadowM, 0)
         GLES20.glUniformMatrix4fv(uMVP, 1, false, mvp, 0)
         GLES20.glUniformMatrix4fv(uModel, 1, false, shadowM, 0)
-        GLES20.glUniform3f(uTint, 0.05f, 0.06f, 0.04f)
+        GLES20.glUniform3f(uTint, 0.04f, 0.02f, 0.03f)
         shapes[Shapes.DISC]!!.draw(aPos, aNor, aCol, aSway)
     }
 
@@ -357,12 +353,8 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         trailBuf.position(0)
         GLES20.glUseProgram(tProg)
         GLES20.glUniformMatrix4fv(tVP, 1, false, vp, 0)
-        // White at first, then the spirit level's colour: yellow, red
-        when (g.hunter.level) {
-            2 -> GLES20.glUniform3f(tColor, 1f, 0.85f, 0.35f)
-            3 -> GLES20.glUniform3f(tColor, 1f, 0.35f, 0.25f)
-            else -> GLES20.glUniform3f(tColor, 0.85f, 0.93f, 1f)
-        }
+        // Pale steel for the slashes, a hot orange streak for the heavy smash
+        if (models.bladeHeavy) GLES20.glUniform3f(tColor, 1f, 0.62f, 0.3f) else GLES20.glUniform3f(tColor, 0.95f, 0.9f, 0.85f)
         GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE); GLES20.glDepthMask(false)
         GLES20.glEnableVertexAttribArray(tPos)
         GLES20.glVertexAttribPointer(tPos, 4, GLES20.GL_FLOAT, false, 16, trailBuf)
@@ -396,16 +388,14 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
                     Hunt.P_SPARK -> { r = 1f; gg = 0.85f; b = 0.5f; a = life; size = 1.2f }
                     Hunt.P_EMBER -> { r = 1f; gg = 0.45f; b = 0.12f; a = life; size = 1.0f }
                     Hunt.P_FLAME -> { r = 1f; gg = 0.4f + 0.4f * life; b = 0.1f; a = life * 0.9f; size = 3.2f * (0.5f + life) }
-                    Hunt.P_HEAL -> { r = 0.5f; gg = 1f; b = 0.6f; a = life; size = 1.6f }
+                    Hunt.P_HEAL -> { r = 1f; gg = 0.72f; b = 0.32f; a = life; size = 1.6f }
                     Hunt.P_STAR -> { r = 1f; gg = 0.95f; b = 0.5f; a = life; size = 1.8f }
-                    Hunt.P_SMOKE -> { r = 0.35f; gg = 0.33f; b = 0.32f; a = life * 0.45f; size = 7f * (1.6f - life) }
-                    Hunt.P_DUST -> { r = 0.72f; gg = 0.64f; b = 0.5f; a = life * 0.4f; size = 6f * (1.4f - life * 0.6f) }
-                    Hunt.P_POLLEN -> { r = 1f; gg = 0.97f; b = 0.8f; a = 0.7f * min(1f, life * 4f); size = 0.6f }
+                    Hunt.P_SMOKE -> { r = 0.2f; gg = 0.17f; b = 0.17f; a = life * 0.5f; size = 7f * (1.6f - life) }
+                    Hunt.P_DUST -> { r = 0.55f; gg = 0.44f; b = 0.38f; a = life * 0.4f; size = 6f * (1.4f - life * 0.6f) }
+                    Hunt.P_ASH -> { r = 0.42f; gg = 0.38f; b = 0.37f; a = 0.65f * min(1f, life * 3f); size = 0.7f }
                     Hunt.P_DROP -> { r = 0.75f; gg = 0.88f; b = 1f; a = life * 0.8f; size = 0.9f }
                     Hunt.P_LEAF -> { r = 0.35f; gg = 0.55f; b = 0.2f; a = min(1f, life * 3f); size = 1.3f }
                     Hunt.P_BLOOD -> { r = 0.75f; gg = 0.16f; b = 0.12f; a = life; size = 1.1f }
-                    Hunt.P_ZZZ -> { r = 0.9f; gg = 0.95f; b = 1f; a = life * 0.8f; size = 2f }
-                    Hunt.P_MIST -> { r = 0.92f; gg = 0.96f; b = 1f; a = life * 0.25f; size = 9f }
                     else -> { r = 1f; gg = 1f; b = 1f; a = life; size = 1f }
                 }
                 pts.put(s.x).put(s.y).put(s.z).put(r).put(gg).put(b).put(a).put(size)
@@ -440,29 +430,18 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
     private fun fillHud(g: Hunt) {
         val h = g.hunter; val m = g.mon
         synchronized(hud) {
-            hud.mode = g.mode; hud.result = g.result; hud.resultT = g.resultT
-            hud.hp = h.hp; hud.red = h.red; hud.stamina = h.stamina; hud.spirit = h.spirit; hud.level = h.level
-            hud.potions = h.potions; hud.burning = h.burnT > 0f; hud.faints = h.faints; hud.questT = g.questT
-            hud.introCard = g.introCard; hud.carve = g.carveTarget()
-            hud.enraged = m.enraged && m.state != WState.DEAD; hud.tired = m.tired && m.state != WState.DEAD
-            hud.limping = m.state == WState.LIMP; hud.sleeping = m.state == WState.SLEEP; hud.dead = m.state == WState.DEAD
-            hud.hurtFlash = h.hurtFlash; hud.counterFlash = g.counterFlash; hud.flash = g.flash
-            hud.drawn = h.drawn; hud.state = h.state; hud.locked = g.locked; hud.noticed = m.noticed
+            hud.mode = g.mode; hud.result = g.result; hud.resultT = g.resultT; hud.fightT = g.fightT
+            hud.hp = h.hp; hud.stamina = h.stamina; hud.flasks = h.flasks; hud.healing = h.healLeft > 0f
+            hud.introCard = g.introCard; hud.barShown = g.barShown; hud.bossHp = m.hp; hud.phase2 = m.phase2; hud.bossDead = m.state == WState.DEAD
+            hud.comboDmg = if (showNumbers) g.comboDmg else 0f; hud.comboT = g.comboT
+            hud.hurtFlash = h.hurtFlash; hud.flash = g.flash
+            hud.state = h.state; hud.blocking = h.state == HState.BLOCK; hud.locked = g.locked
             g.rig.at(WyvernRig.CHEST, 0f, 0f, 0f, evPos)
             hud.lockVisible = project(evPos[0], evPos[1], evPos[2])
             hud.lockX = out4[0]; hud.lockY = out4[1]
-            var n = 0
-            if (showNumbers) for (d in g.nums) {
-                if (n >= 24) break
-                if (!project(d.x, d.y + d.t * 0.9f, d.z)) continue
-                hud.numX[n] = out4[0]; hud.numY[n] = out4[1]; hud.numV[n] = d.value; hud.numWeak[n] = d.weak; hud.numT[n] = d.t
-                n++
-            }
-            hud.numN = n
             var k = 0
             for (note in g.notes) { if (k >= 4) break; hud.notes[k] = note.text; hud.noteColor[k] = note.color; hud.noteT[k] = note.t; k++ }
             hud.noteN = k
-            if (g.result != Hunt.RESULT_NONE && hud.rewards.size != g.rewards.size) hud.rewards = ArrayList(g.rewards)
         }
     }
 
@@ -535,8 +514,8 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
             uniform vec3 uAmb;
             uniform vec3 uSun;
             uniform float uAlpha;
-            uniform vec3 uPL[2];
-            uniform vec3 uPC[2];
+            uniform vec3 uPL[3];
+            uniform vec3 uPC[3];
             uniform sampler2D uTex;
             uniform float uMat;
             uniform float uLocal;
@@ -553,12 +532,14 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
             varying float vSway;
             void main() {
                 if (uSky > 0.5) { gl_FragColor = vec4(vCol, 1.0); return; }
-                vec3 n = normalize(vNor);
-                if (vSway > 2.5) {
-                    // The pond: little ripples that catch the sun
-                    n = normalize(vec3(sin(vWorld.x * 2.1 + uTime * 1.7) * 0.07 + sin(vWorld.z * 3.3 - uTime * 1.3) * 0.05, 1.0,
-                                       cos(vWorld.z * 1.9 + uTime * 1.5) * 0.07 + cos(vWorld.x * 2.7 - uTime * 1.1) * 0.05));
+                float fogK = clamp((length(vWorld - uCam) - 45.0) / 260.0, 0.0, 0.85);
+                if (vSway > 3.5) {
+                    // Lit from within (windows, coals, the sunset on the clouds): a slow flicker, half lost in the haze
+                    vec3 e = vCol * (1.04 + 0.1 * sin(uTime * 4.0 + vWorld.x * 1.3 + vWorld.z * 0.7));
+                    gl_FragColor = vec4(mix(e, uFog, fogK * 0.6), uAlpha);
+                    return;
                 }
+                vec3 n = normalize(vNor);
                 float m = 0.75;
                 if (uMat < 2.5) {
                     vec3 p = mix(vWorld * uTexK, vLocal, uLocal);
@@ -576,18 +557,17 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
                 vec3 c = base * (uAmb * skyK + uSun * dif);
                 vec3 H = normalize(V - uLight);
                 c += uSun * pow(max(dot(n, H), 0.0), 28.0) * uSpec * (0.3 + m) * dif;
-                for (int i = 0; i < 2; i++) {
+                for (int i = 0; i < 3; i++) {
                     vec3 L = uPL[i] - vWorld;
                     float d = length(L);
                     vec3 l = L / d;
                     float att = 1.0 / (1.0 + d * d * 0.05);
                     c += base * uPC[i] * max(dot(n, l), 0.0) * att;
                 }
-                // A warm rim around the figures so they stand out against the grass
-                c += vec3(0.22, 0.2, 0.16) * pow(1.0 - max(dot(n, V), 0.0), 3.0) * uLocal * 0.6;
+                // A warm rim of sunset round the figures so they stand out against the stone
+                c += vec3(0.42, 0.22, 0.12) * pow(1.0 - max(dot(n, V), 0.0), 3.0) * uLocal * 0.7;
                 c += uEmit;
-                float f = clamp((length(vWorld - uCam) - 45.0) / 260.0, 0.0, 0.85);
-                c = mix(c, uFog, f);
+                c = mix(c, uFog, fogK);
                 gl_FragColor = vec4(c, uAlpha);
             }
         """
