@@ -47,13 +47,16 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
     private lateinit var world: Mesh
     private lateinit var sky: Mesh
     private val shapes = arrayOfNulls<Mesh>(Shapes.COUNT)
+    /** Plainer round shapes for whatever is far from the camera (most of Vorrun, most of the time). */
+    private val lowShapes = arrayOfNulls<Mesh>(Shapes.COUNT)
+    private var eyeX = 0f; private var eyeY = 0f; private var eyeZ = 0f
 
     /**
      * What the graphics card is given: the castle, the shapes and the texture. Made on a background thread, so the
      * screen never waits on it (Android waits for the first frame before it lets the app answer a touch), and kept,
      * so if the graphics are ever lost they come back at once.
      */
-    private class Built(val texture: IntArray, val shapes: Array<MeshBuilder>, val world: MeshBuilder, val sky: MeshBuilder)
+    private class Built(val texture: IntArray, val shapes: Array<MeshBuilder>, val low: Array<MeshBuilder?>, val world: MeshBuilder, val sky: MeshBuilder)
     @Volatile private var built: Built? = null
     private val buildStarted = java.util.concurrent.atomic.AtomicBoolean(false)
     private var uploaded = false
@@ -97,7 +100,8 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         val t = Thread({
             try {
                 fun trim(m: MeshBuilder) = m.also { it.data = it.data.copyOf(it.size) }
-                built = Built(TextureGen.build(), Array(Shapes.COUNT) { trim(Shapes.build(it)) }, trim(World.build()), trim(World.sky()))
+                built = Built(TextureGen.build(), Array(Shapes.COUNT) { trim(Shapes.build(it)) }, Array(Shapes.COUNT) { Shapes.buildLow(it)?.let { m -> trim(m) } },
+                    trim(World.build()), trim(World.sky()))
             } catch (e: Throwable) {
                 android.util.Log.e("Wildmark", "Couldn't build the castle", e)
                 buildStarted.set(false)
@@ -119,7 +123,7 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_REPEAT)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_REPEAT)
         GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
-        for (k in 0 until Shapes.COUNT) shapes[k] = Mesh(b.shapes[k])
+        for (k in 0 until Shapes.COUNT) { shapes[k] = Mesh(b.shapes[k]); lowShapes[k] = b.low[k]?.let { Mesh(it) } }
         world = Mesh(b.world)
         sky = Mesh(b.sky)
     }
@@ -171,13 +175,16 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
             GLES20.glUniformMatrix4fv(uModel, 1, false, m, mo)
             GLES20.glUniform3f(uTint, r, g, b)
             GLES20.glUniform3f(uEmit, er, eg, eb)
+            // Far from the camera, a round shape is drawn with fewer facets (nobody can see the difference there)
+            val dx = m[mo + 12] - eyeX; val dy = m[mo + 13] - eyeY; val dz = m[mo + 14] - eyeZ
+            val mesh = (if (dx * dx + dy * dy + dz * dz > 16f * 16f) lowShapes[kind] else null) ?: shapes[kind]!!
             if (alpha < 0.999f) {
                 GLES20.glUniform1f(uAlpha, alpha)
                 GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA); GLES20.glDepthMask(false)
-                shapes[kind]!!.draw(aPos, aNor, aCol, aSway)
+                mesh.draw(aPos, aNor, aCol, aSway)
                 GLES20.glDepthMask(true); GLES20.glDisable(GLES20.GL_BLEND)
                 GLES20.glUniform1f(uAlpha, 1f)
-            } else shapes[kind]!!.draw(aPos, aNor, aCol, aSway)
+            } else mesh.draw(aPos, aNor, aCol, aSway)
         }
     }
 
@@ -224,6 +231,7 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         GLES20.glUniform1f(uTexK, 0.35f)
         GLES20.glUniform3f(uLight, lightDir[0], lightDir[1], lightDir[2])
         GLES20.glUniform3f(uCam, g.camX, g.camY, g.camZ)
+        eyeX = g.camX; eyeY = g.camY; eyeZ = g.camZ
         GLES20.glUniform3f(uFog, fog[0], fog[1], fog[2])
         GLES20.glUniform3f(uAmb, World.AMB[0], World.AMB[1], World.AMB[2])
         GLES20.glUniform3f(uSun, World.SUN_C[0], World.SUN_C[1], World.SUN_C[2])

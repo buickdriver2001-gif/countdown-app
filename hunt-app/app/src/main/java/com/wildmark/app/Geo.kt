@@ -137,6 +137,19 @@ object Shapes {
     const val BLOB = 7     // a smoother ball, for the big body parts
     const val COUNT = 8
 
+    /** A plainer version of the round shapes, for things far from the camera (null: the shape has none). */
+    fun buildLow(kind: Int): MeshBuilder? {
+        val w = floatArrayOf(1f, 1f, 1f)
+        val b = MeshBuilder()
+        when (kind) {
+            BALL -> b.sphere(0f, 0f, 0f, 1f, 6, 8, w)
+            CYL -> b.cylinder(0f, 0f, 0f, 1f, 1f, 8, w, top = true, bottom = true)
+            BLOB -> b.sphere(0f, 0f, 0f, 1f, 8, 11, w)
+            else -> return null
+        }
+        return b
+    }
+
     fun build(kind: Int): MeshBuilder {
         val w = floatArrayOf(1f, 1f, 1f)
         val b = MeshBuilder()
