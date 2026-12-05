@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Plays Wildmark on the virtual phone like a person would (sideways): the menus, then a hunt with thumbs on the stick
-and the buttons, walking out of camp toward Vorrun, turning the camera, attacking, rolling, countering, drinking a
-potion; pausing, leaving and coming back, and abandoning the quest. Screenshots along the way, and a check for
-crashes after every step.
+Plays Wildmark on the virtual phone like a person would (sideways): the menus; the camp (tent, item box, meals,
+the forge, the quest board); then a hunt with thumbs on the stick and the buttons: into the tent mid-hunt, out of
+camp toward the monster, turning the camera, attacking, rolling, countering, drinking a potion; pausing, leaving
+and coming back, and abandoning the quest. Screenshots along the way, and a check for crashes after every step.
 
     python3 hunt_check.py Wildmark.apk OUT_DIR
 """
@@ -106,9 +106,46 @@ def main():
         p.tap("Back", 1.5)
     p.alive("menus")
 
-    p.step("The hunt: out of camp toward Vorrun")
-    p.tap("Begin the hunt", 3)
+    p.step("Camp: the tent (equipment, item box, a meal), the forge, the quest board")
+    p.tap("Enter camp", 3)
     p.shot("camp")
+    if p.tap("Tent", 2.5):
+        p.shot("tent-equipment")
+        if p.tap("Item box", 2.5):
+            p.shot("tent-item-box")
+        if p.tap("Meal", 1.5):
+            p.tap("Hearty stew", 1.5)
+            p.shot("tent-meal")
+        p.tap("Back", 2)
+    if p.tap("Forge", 3):
+        p.shot("forge")
+        p.tap("Palethunder Longblade", 1.5)
+        p.shot("forge-not-enough")
+        p.tap("Back", 2)
+    p.alive("camp")
+    if p.tap("Quest board", 2.5):
+        p.shot("quest-board")
+
+    p.step("The hunt: into the tent, then out of camp toward the monster")
+    if not p.tap("Depart", 3):
+        p.tap("Enter camp", 3)
+        p.tap("Quest board", 2.5)
+        p.tap("Depart", 3)
+    p.shot("hunt-start")
+    # Over to the tent (behind and to the left of where you start), then TENT
+    walk(900, 0.48, 0.88)
+    time.sleep(0.6)
+    p.shot("by-the-tent")
+    p.tap_xy(90 * p.D, p.H - 211 * p.D, 2)
+    if p.find("Rest"):
+        p.shot("tent-mid-hunt")
+        p.tap("Rest", 1.2)
+        p.tap("Rest a while", 1.2)
+        p.shot("rested")
+        p.tap("Back", 2)
+    else:
+        p.log("  (the TENT button wasn't reached this time)")
+    p.alive("tent mid-hunt")
     p.sh(f"dumpsys gfxinfo {PKG} reset")
     for k in range(6):
         walk(2500, 0, -1)
@@ -146,8 +183,9 @@ def main():
     tap("pause", 1.5)
     if p.tap("Abandon the quest", 1.5):
         p.tap("Abandon", 3)
-    p.shot("title-again")
+    p.shot("camp-again")
     p.key("BACK", 2)
+    p.shot("title-again")
     p.alive("abandoning")
 
 

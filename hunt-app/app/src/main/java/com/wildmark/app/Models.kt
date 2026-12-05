@@ -50,10 +50,10 @@ class Pose {
  * tests draw exactly the same thing.
  */
 class Models {
-    private val st = MStack()
-    private lateinit var sink: Sink
-    private var er = 0f; private var eg = 0f; private var eb = 0f
-    private var alpha = 1f
+    internal val st = MStack()
+    internal lateinit var sink: Sink
+    internal var er = 0f; internal var eg = 0f; internal var eb = 0f
+    internal var alpha = 1f
     private val pose = Pose()
     private val shown = Pose()
     private var poseInit = false
@@ -80,7 +80,7 @@ class Models {
             val wx = st.m[st.off + 12] - fx0; val wy = st.m[st.off + 13] - fy0; val wz = st.m[st.off + 14] - fz0
             val k = ((wx * fdx + wy * fdy + wz * fdz) / fLen2).coerceIn(0f, 1f)
             val ex = wx - fdx * k; val ey = wy - fdy * k; val ez = wz - fdz * k
-            val r = max(sx, max(sy, sz)) * WyvernRig.SCALE + 0.35f
+            val r = max(sx, max(sy, sz)) * fadeScale + 0.35f
             if (k > 0.02f && k < 0.97f && ex * ex + ey * ey + ez * ez < r * r) a = min(a, 0.28f)
         }
         sink.shape(kind, st.m, st.off, c[0], c[1], c[2], mat, spec, er, eg, eb, a, sx, sy, sz)
@@ -88,20 +88,21 @@ class Models {
 
     /** See-through parts: on while drawing Vorrun; the line from the camera (fx0..) to the hunter's chest. */
     private var fade = false
+    private var fadeScale = 1.35f
     private var fx0 = 0f; private var fy0 = 0f; private var fz0 = 0f; private var fdx = 0f; private var fdy = 0f; private var fdz = 0f; private var fLen2 = 1f
 
     /** A shape centred at (x, y, z) in the current frame, sized (sx, sy, sz). */
-    private fun p(kind: Int, x: Float, y: Float, z: Float, sx: Float, sy: Float, sz: Float, c: FloatArray, mat: Int = Mat.HIDE, spec: Float = 0.15f) {
+    internal fun p(kind: Int, x: Float, y: Float, z: Float, sx: Float, sy: Float, sz: Float, c: FloatArray, mat: Int = Mat.HIDE, spec: Float = 0.15f) {
         st.push(); st.tr(x, y, z); st.sc(sx, sy, sz); put(kind, c, mat, spec, sx, sy, sz); st.pop()
     }
 
     /** The same, turned (yaw, pitch, roll in degrees) before sizing. */
-    private fun pr(kind: Int, x: Float, y: Float, z: Float, ry: Float, rx: Float, rz: Float, sx: Float, sy: Float, sz: Float, c: FloatArray, mat: Int = Mat.HIDE, spec: Float = 0.15f) {
+    internal fun pr(kind: Int, x: Float, y: Float, z: Float, ry: Float, rx: Float, rz: Float, sx: Float, sy: Float, sz: Float, c: FloatArray, mat: Int = Mat.HIDE, spec: Float = 0.15f) {
         st.push(); st.tr(x, y, z); st.ry(ry); st.rx(rx); st.rz(rz); st.sc(sx, sy, sz); put(kind, c, mat, spec, sx, sy, sz); st.pop()
     }
 
     /** Something glowing (eyes, embers): its own light on top. */
-    private fun glow(kind: Int, x: Float, y: Float, z: Float, sx: Float, sy: Float, sz: Float, r: Float, g: Float, b: Float) {
+    internal fun glow(kind: Int, x: Float, y: Float, z: Float, sx: Float, sy: Float, sz: Float, r: Float, g: Float, b: Float) {
         val a = er; val bb = eg; val c = eb
         er = a + r; eg = bb + g; eb = c + b
         p(kind, x, y, z, sx, sy, sz, cBlack, Mat.PLAIN, 0f)
@@ -109,7 +110,7 @@ class Models {
     }
 
     /** A triangle between three world points (wing membranes), seen from both sides. */
-    private fun tri(ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float, cx: Float, cy: Float, cz: Float, c: FloatArray, spec: Float = 0.1f) {
+    internal fun tri(ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float, cx: Float, cy: Float, cz: Float, c: FloatArray, spec: Float = 0.1f) {
         val ux = bx - ax; val uy = by - ay; val uz = bz - az
         val vx = cx - ax; val vy = cy - ay; val vz = cz - az
         var nx = uy * vz - uz * vy; var ny = uz * vx - ux * vz; var nz = ux * vy - uy * vx
@@ -132,7 +133,7 @@ class Models {
     private val padding = rgb(0xB8A27E); private val fur = rgb(0xC9BDA6); private val furDk = rgb(0x8C7F6A)
     private val skin = rgb(0xC48E6A); private val hair = rgb(0x2A1C14); private val scarf = rgb(0x9A2A22)
     private val iron = rgb(0x6E7480); private val ironDk = rgb(0x3E434C); private val brass = rgb(0xB8913E)
-    private val bladeC = rgb(0xDCE3EC); private val hamon = rgb(0xF4F8FF); private val gripC = rgb(0x1E2A44); private val gripLt = rgb(0x6A7898)
+    private val bladeC = rgb(0xDCE3EC); private val hamon = rgb(0xF4F8FF); private val trimC = rgb(0xB8913E); private val gripC = rgb(0x1E2A44); private val gripLt = rgb(0x6A7898)
     private val sayaC = rgb(0x2A1412); private val bone = rgb(0xE0D2B4); private val potionC = rgb(0x4ADA6A); private val glass = rgb(0xBFE8E0)
     // Vorrun: pale, rubbery, veined
     private val pale = rgb(0xE6D8D2); private val paleLt = rgb(0xF2E8E2); private val paleDk = rgb(0xC8B2AC); private val fold = rgb(0xC2ACA6)
@@ -384,6 +385,7 @@ class Models {
     fun drawHunter(s: Sink, g: Hunt, dt: Float) {
         sink = s
         val h = g.hunter
+        setWeapon(g.weapon)
         hunterPose(g, dt)
         val q = shown
         val flash = h.hurtFlash
@@ -394,11 +396,12 @@ class Models {
         st.tr(h.x, 0f, h.z)
         st.ry(deg(h.yaw) - roundSpin(h))
         bladeActive = h.state == HState.SWING || h.state == HState.COUNTER
+        weaponPulse = g.time * 5f
         body(q, h, g)
         er = 0f; eg = 0f; eb = 0f
     }
 
-    private val sides = intArrayOf(-1, 1)
+    internal val sides = intArrayOf(-1, 1)
 
     private fun body(q: Pose, h: Hunter, g: Hunt) {
         val time = g.time
@@ -564,8 +567,23 @@ class Models {
         for (k in 0..1) p(Shapes.CYL, 0f, -0.07f - k * 0.1f, 0f, 0.064f, 0.022f, 0.068f, leatherDk)
     }
 
+    /** The weapon's own colours: its blade (and the bright edge, a little lighter), its fittings, a glow for its element. */
+    private var weaponId = ""
+    private var weaponPulse = 0f
+    private var elemGlow = 0f; private var elemR = 0f; private var elemG = 0f; private var elemB = 0f
+    private fun setWeapon(w: WeaponDef) {
+        if (w.id == weaponId) return
+        weaponId = w.id
+        val lin = rgb(w.blade); val tr = rgb(w.trim)
+        for (i in 0..2) { bladeC[i] = lin[i]; hamon[i] = lin[i] * 0.45f + 0.55f }
+        trimC[0] = tr[0]; trimC[1] = tr[1]; trimC[2] = tr[2]
+        elemGlow = if (w.element == Gear.NONE) 0f else 0.18f
+        when (w.element) { Gear.FIRE -> { elemR = 1f; elemG = 0.4f; elemB = 0.1f }; Gear.THUNDER -> { elemR = 0.6f; elemG = 0.75f; elemB = 1f }; Gear.ICE -> { elemR = 0.5f; elemG = 0.8f; elemB = 1f } }
+    }
+
     /** The long sword: a gently curved blade with a bright tempered edge, round guard, wrapped grip. */
     private fun sword(capture: Boolean) {
+        val brass = trimC
         p(Shapes.BOX, 0f, 0.13f, 0f, 0.045f, 0.035f, 0.045f, brass, Mat.METAL, 1f)          // pommel cap
         p(Shapes.BOX, 0f, -0.04f, 0f, 0.04f, 0.32f, 0.04f, gripC)                            // grip
         for (k in 0 until 5) p(Shapes.BOX, 0f, 0.09f - k * 0.065f, 0f, 0.046f, 0.022f, 0.046f, gripLt, Mat.HIDE, 0.3f)
@@ -575,7 +593,14 @@ class Models {
         st.push(); st.tr(0f, -0.26f, 0f)
         for (seg in 0 until 3) {
             p(Shapes.BOX, 0f, -0.26f, 0f, 0.022f, 0.52f, 0.06f, bladeC, Mat.METAL, 1.8f)
-            p(Shapes.BOX, 0f, -0.26f, 0.027f, 0.024f, 0.52f, 0.012f, hamon, Mat.METAL, 2.2f)
+            if (elemGlow > 0f) {
+                // The edge glows faintly with the weapon's element
+                val a = er; val b = eg; val c = eb
+                val k = elemGlow * (0.8f + 0.2f * sin(seg * 1.7f + weaponPulse))
+                er += elemR * k; eg += elemG * k; eb += elemB * k
+                p(Shapes.BOX, 0f, -0.26f, 0.027f, 0.024f, 0.52f, 0.012f, hamon, Mat.METAL, 2.2f)
+                er = a; eg = b; eb = c
+            } else p(Shapes.BOX, 0f, -0.26f, 0.027f, 0.024f, 0.52f, 0.012f, hamon, Mat.METAL, 2.2f)
             st.tr(0f, -0.52f, 0f); st.rx(-3.2f)
         }
         st.rx(30f)
@@ -589,27 +614,6 @@ class Models {
 
     // ------------------------------------------------------------------ Vorrun
 
-    /** How strongly lightning is lit through its body right now (charging, supercharged, spitting): 0.. about 1.5. */
-    private fun charge(m: Monster): Float {
-        if (m.state == WState.DEAD) return 0f
-        var k = if (m.enraged) 0.45f + 0.15f * sin(m.t * 9f) else 0f
-        if (m.state == WState.MOVE) {
-            val t = m.t
-            k = max(k, when (m.move) {
-                Monster.SHOCK -> {
-                    val a = ease(t / 1.05f) * (1f - ease((t - 1.15f) / 0.25f))
-                    val b = if (m.enraged) ease((t - 1.5f) / 0.38f) * (1f - ease((t - 1.95f) / 0.25f)) else 0f
-                    1.5f * max(a, b)
-                }
-                Monster.BOLT, Monster.BOLT3, Monster.HOP_BOLT -> 0.7f * ease((t - 0.3f) / 0.6f) * (1f - ease((t - 1.1f) / 0.3f))
-                Monster.LEAP -> if (m.enraged) ease((t - 1.4f) / 0.6f) * (1f - ease((t - 2.2f) / 0.4f)) * 1.2f else 0f
-                Monster.SWING -> 0.35f * ease((t - 0.6f) / 0.4f) * (1f - ease((t - 1.5f) / 0.4f))
-                else -> 0f
-            })
-        }
-        return k
-    }
-
     /** A vein: a thin dark line on the pale, glowing blue-white when lightning runs through the body. */
     private fun vein(x: Float, y: Float, z: Float, len: Float, ry: Float, rx: Float, rz: Float, k: Float) {
         if (k <= 0.05f && !fine) return
@@ -620,22 +624,32 @@ class Models {
         } else pr(Shapes.BOX, x, y, z, ry, rx, rz, 0.05f, 0.05f, len, veinC, Mat.HIDE, 0.3f)
     }
 
+    /** The monster of this hunt (parts of it between the camera and the hunter see-through). */
     fun drawBoss(s: Sink, g: Hunt) {
         sink = s
+        alpha = 1f
+        fade = g.mode == Hunt.MODE_HUNT
+        fadeScale = g.rig.spec.scale
+        fx0 = g.camX; fy0 = g.camY; fz0 = g.camZ
+        fdx = g.hunter.x - fx0; fdy = 1.2f - fy0; fdz = g.hunter.z - fz0
+        fLen2 = (fdx * fdx + fdy * fdy + fdz * fdz).coerceAtLeast(0.01f)
+        when (g.species.id) {
+            else -> drawVorrun(g)
+        }
+        er = 0f; eg = 0f; eb = 0f
+        fade = false
+    }
+
+    private fun drawVorrun(g: Hunt) {
         val m = g.mon
         val rig = g.rig
         val wp = g.pose
         val f = rig.f
         val time = g.time
         val dead = m.state == WState.DEAD
-        val ch = charge(m)
+        val ch = g.species.glow(m)
         // Hurt: a flush of red. Charged: a cold blue-white light through the pale pale
         er = m.hurtFlash * 0.45f + 0.08f * ch; eg = m.hurtFlash * 0.1f + 0.12f * ch; eb = m.hurtFlash * 0.1f + 0.22f * ch
-        alpha = 1f
-        fade = g.mode == Hunt.MODE_HUNT
-        fx0 = g.camX; fy0 = g.camY; fz0 = g.camZ
-        fdx = g.hunter.x - fx0; fdy = 1.2f - fy0; fdz = g.hunter.z - fz0
-        fLen2 = (fdx * fdx + fdy * fdy + fdz * fdz).coerceAtLeast(0.01f)
         val R = WyvernRig
         // ---- hips and belly: smooth, soft, folds of loose pale
         st.load(f, R.PELVIS * 16)
@@ -670,7 +684,7 @@ class Models {
             val r2 = 0.86f - (i + 1) * 0.085f
             tube(r, r2, nl, pale)
             p(Shapes.BLOB, 0f, -r * 0.4f, nl * 0.5f, r * 0.74f, r * 0.56f, nl * 0.68f, paleLt, Mat.HIDE, 0.5f)
-            val rings = (1 + (nl / R.NECK_LEN).toInt()).coerceAtMost(4)
+            val rings = (1 + (nl / rig.spec.neckLen).toInt()).coerceAtMost(4)
             for (k in 0 until rings) { val u = (k + 0.5f) / rings; p(Shapes.BLOB, 0f, 0f, nl * u, r * 1.08f - u * 0.04f, r * 1.04f, 0.05f, fold, Mat.HIDE, 0.4f) }
             vein(r * 0.7f, r * 0.3f, nl * 0.5f, nl * 0.4f, 0f, 0f, 30f, ch)
             // Loose skin hanging under the neck, pulled taut when it stretches
@@ -694,21 +708,19 @@ class Models {
         }
         for (k in 0 until 3) p(Shapes.BLOB, 0f, -0.18f, 0.2f + k * 0.28f, 0.46f - k * 0.05f, 0.08f, 0.04f, fold, Mat.HIDE, 0.4f) // folds under the chin
         // ---- tail: thick and soft, ending blunt
-        val tailN = if (m.tailCut) 5 else R.TAIL_N
+        val tailN = if (m.tailCut) g.species.tailCutAt else R.TAIL_N
         for (i in 0 until tailN) {
             st.load(f, (R.TAIL0 + i) * 16)
             tailSegment(i, ch)
         }
         if (m.tailCut) {
-            st.load(f, (R.TAIL0 + 5) * 16)
-            p(Shapes.BLOB, 0f, 0f, 0f, R.TAIL_R[5] * 1.05f, R.TAIL_R[5] * 0.95f, 0.06f, flesh, Mat.HIDE, 0.6f)
+            st.load(f, (R.TAIL0 + tailN) * 16)
+            p(Shapes.BLOB, 0f, 0f, 0f, rig.spec.tailR[tailN] * 1.05f, rig.spec.tailR[tailN] * 0.95f, 0.06f, flesh, Mat.HIDE, 0.6f)
         }
         // ---- legs
         for (b in intArrayOf(R.LEG_L, R.LEG_R)) leg(f, b)
         // ---- wings
         for (side in 0..1) wing(g, side, m.wingTorn[side], ch)
-        er = 0f; eg = 0f; eb = 0f
-        fade = false
     }
 
     private fun head(m: Monster, wp: WPose, ch: Float, dead: Boolean) {
@@ -739,15 +751,15 @@ class Models {
             p(Shapes.BOX, 0f, 0.46f, 0.3f, 0.3f, 0.04f, 0.06f, flesh, Mat.HIDE, 0.7f)
         }
         // Lightning in its throat: when it's about to spit, or always a little when supercharged
-        val spitting = m.state == WState.MOVE && (m.move == Monster.BOLT || m.move == Monster.BOLT3 || m.move == Monster.HOP_BOLT || m.move == Monster.SHOCK)
+        val spitting = m.state == WState.MOVE && (m.move == Vorrun.BOLT || m.move == Vorrun.BOLT3 || m.move == Vorrun.HOP_BOLT || m.move == Vorrun.SHOCK)
         val throat = max(ch * 0.6f, wp.jaw * (if (spitting) 1.3f else 0.15f))
         if (throat > 0.05f && !dead) glow(Shapes.BALL, 0f, -0.12f, 0.85f, 0.26f, 0.13f, 0.45f, 0.8f * throat, 1.2f * throat, 1.9f * throat)
     }
 
     private fun tailSegment(i: Int, ch: Float) {
-        val R = WyvernRig
-        val len = R.TAIL_LEN[i]; val r = R.TAIL_R[i] * 1.12f
-        val r2 = (if (i + 1 < R.TAIL_N) R.TAIL_R[i + 1] else R.TAIL_R[i]) * 1.12f
+        val R = WyvernRig; val sp = Species.VORRUN_RIG
+        val len = sp.tailLen[i]; val r = sp.tailR[i] * 1.12f
+        val r2 = (if (i + 1 < R.TAIL_N) sp.tailR[i + 1] else sp.tailR[i]) * 1.12f
         tube(r, r2, len, pale)
         p(Shapes.BLOB, 0f, -r * 0.4f, len * 0.5f, r * 0.8f, r * 0.56f, len * 0.62f, paleLt, Mat.HIDE, 0.5f)
         if (i % 2 == 0) p(Shapes.BLOB, 0f, 0f, len * 0.5f, r * 1.05f, r * 1.01f, 0.04f, fold, Mat.HIDE, 0.4f)
@@ -761,7 +773,7 @@ class Models {
     }
 
     /** One bone's length of a smooth body: a tapered tube along +z with a ball at its joint, so bones join seamlessly. */
-    private fun tube(r0: Float, r1: Float, len: Float, c: FloatArray) {
+    internal fun tube(r0: Float, r1: Float, len: Float, c: FloatArray) {
         p(Shapes.BLOB, 0f, 0f, 0f, r0 * 1.06f, r0, r0 * 1.0f, c, Mat.EARTH, 0.55f)
         val steps = 3
         for (k in 0 until steps) {
@@ -798,15 +810,16 @@ class Models {
         val base = if (side == 0) R.WING_L else R.WING_R
         // Bones under pale pale, a stubby thumb claw, three long fingers
         st.load(f, base * 16)
-        p(Shapes.BLOB, R.ARM * 0.5f, 0f, 0f, R.ARM * 0.58f, 0.38f, 0.42f, pale, Mat.EARTH, 0.55f)
+        val sp = g.rig.spec
+        p(Shapes.BLOB, sp.arm * 0.5f, 0f, 0f, sp.arm * 0.58f, 0.38f, 0.42f, pale, Mat.EARTH, 0.55f)
         st.load(f, (base + 1) * 16)
-        p(Shapes.BLOB, R.FORE * 0.5f, 0f, 0f, R.FORE * 0.55f, 0.27f, 0.29f, pale, Mat.EARTH, 0.55f)
+        p(Shapes.BLOB, sp.fore * 0.5f, 0f, 0f, sp.fore * 0.55f, 0.27f, 0.29f, pale, Mat.EARTH, 0.55f)
         st.load(f, (base + 2) * 16)
         p(Shapes.BLOB, 0f, 0f, 0f, 0.3f, 0.26f, 0.3f, paleDk, Mat.EARTH, 0.5f)
         pr(Shapes.CONE, 0.05f, 0f, 0.15f, 0f, 75f, 0f, 0.09f, 0.4f, 0.09f, claw, Mat.HIDE, 0.7f)
         for (k in 0 until 3) {
             st.load(f, (base + 3 + k) * 16)
-            val L = R.FINGER[k]
+            val L = sp.finger[k]
             pr(Shapes.BOX, L * 0.5f, 0f, 0f, 0f, 0f, 0f, L, 0.11f - k * 0.02f, 0.11f - k * 0.02f, paleDk, Mat.EARTH, 0.5f)
             p(Shapes.BALL, L * 0.33f, 0f, 0f, 0.1f, 0.1f, 0.1f, paleDk, Mat.EARTH, 0.5f)
         }
@@ -847,57 +860,109 @@ class Models {
 
     // ------------------------------------------------------------------ the severed tail, the lightning
 
+    /** The severed tail, lying where it fell (twitching for a few seconds). */
     fun drawTail(s: Sink, g: Hunt) {
         sink = s
         val tp = g.tail ?: return
         val R = WyvernRig
+        val sp = g.rig.spec
+        val from = g.species.tailCutAt
         er = 0f; eg = 0f; eb = 0f; alpha = 1f
         st.reset()
         st.tr(tp.x, 0.34f, tp.z); st.ry(deg(tp.yaw))
         st.rz(-25f)
+        st.sc(sp.scale, sp.scale, sp.scale)
         val wig = if (tp.t < 4f) (1f - tp.t / 4f) else 0f
-        p(Shapes.BLOB, 0f, 0f, 0f, R.TAIL_R[5] * 1.15f, R.TAIL_R[5] * 1.05f, 0.06f, flesh, Mat.HIDE, 0.6f)
-        for (i in 5 until R.TAIL_N) {
-            tailSegment(i, 0f)
-            st.tr(0f, 0f, R.TAIL_LEN[i])
+        p(Shapes.BLOB, 0f, 0f, 0f, sp.tailR[from] * 1.15f, sp.tailR[from] * 1.05f, 0.06f, flesh, Mat.HIDE, 0.6f)
+        for (i in from until R.TAIL_N) {
+            tailPiece(g, i)
+            st.tr(0f, 0f, sp.tailLen[i])
             st.ry(sin(g.time * 9f + i) * 14f * wig + 6f)
             st.rx(-2f)
         }
     }
 
+    /** One joint of the monster's tail (for the severed tail). */
+    private fun tailPiece(g: Hunt, i: Int) {
+        when (g.species.id) {
+            else -> tailSegment(i, 0f)
+        }
+    }
+
     private val boltRnd = java.util.Random()
 
-    /** The lightning: orbs rolling over the stones in straight lines. */
+    /** What monsters spit and throw (lightning and ice rolling over the stones, fireballs, mud) and burning ground. */
     fun drawStorm(s: Sink, g: Hunt) {
         sink = s
         alpha = 1f
         val t = g.time
-        for (o in g.orbs) {
+        for (o in g.shots) {
             er = 0f; eg = 0f; eb = 0f
-            // A streak along the ground behind it: it runs straight, it doesn't follow you
-            val v = sqrt(o.vx * o.vx + o.vz * o.vz).coerceAtLeast(0.1f)
-            for (k in 1..4) {
-                val back = k * 0.55f
-                st.reset(); st.tr(o.x - o.vx / v * back, 0.06f, o.z - o.vz / v * back)
-                alpha = 0.32f * (1f - k / 5f)
-                glow(Shapes.DISC, 0f, 0f, 0f, 0.55f - k * 0.08f, 1f, 0.55f - k * 0.08f, 0.4f, 0.7f, 1.5f)
-            }
-            alpha = 1f
-            st.reset(); st.tr(o.x, o.y, o.z)
-            glow(Shapes.BALL, 0f, 0f, 0f, 0.32f, 0.32f, 0.32f, 1.6f, 1.9f, 2.4f)
-            alpha = 0.5f
-            val pulse = 1f + 0.18f * sin(t * 47f + o.x)
-            glow(Shapes.BALL, 0f, 0f, 0f, 0.7f * pulse, 0.7f * pulse, 0.7f * pulse, 0.45f, 0.75f, 1.6f)
-            alpha = 1f
-            // Arcs flickering round it
-            boltRnd.setSeed((t * 30f).toLong() * 31 + (o.x * 7f).toLong())
-            for (k in 0 until 4) {
-                st.push(); st.ry(boltRnd.nextFloat() * 360f); st.rx(boltRnd.nextFloat() * 360f)
-                glow(Shapes.BOX, 0f, 0f, 0.55f, 0.03f, 0.03f, 0.6f + boltRnd.nextFloat() * 0.4f, 1.0f, 1.3f, 1.9f)
-                st.pop()
+            when (o.kind) {
+                Shot.ORB, Shot.ICE -> {
+                    val ice = o.kind == Shot.ICE
+                    // A streak along the ground behind it: it runs straight, it doesn't follow you
+                    val v = sqrt(o.vx * o.vx + o.vz * o.vz).coerceAtLeast(0.1f)
+                    for (k in 1..4) {
+                        val back = k * 0.55f
+                        st.reset(); st.tr(o.x - o.vx / v * back, 0.06f, o.z - o.vz / v * back)
+                        alpha = 0.32f * (1f - k / 5f)
+                        if (ice) glow(Shapes.DISC, 0f, 0f, 0f, 0.6f - k * 0.08f, 1f, 0.6f - k * 0.08f, 0.6f, 0.85f, 1.2f)
+                        else glow(Shapes.DISC, 0f, 0f, 0f, 0.55f - k * 0.08f, 1f, 0.55f - k * 0.08f, 0.4f, 0.7f, 1.5f)
+                    }
+                    alpha = 1f
+                    st.reset(); st.tr(o.x, o.y, o.z)
+                    if (ice) {
+                        // A tumbling ball of ice, frost smoking off it
+                        st.ry(t * 300f); st.rx(t * 410f)
+                        p(Shapes.BLOB, 0f, 0f, 0f, 0.55f, 0.5f, 0.55f, iceC, Mat.METAL, 1.5f)
+                        for (k in 0 until 5) pr(Shapes.CONE, 0f, 0f, 0f, k * 72f, 40f + k * 25f, 0f, 0.12f, 0.75f, 0.12f, iceLt, Mat.METAL, 1.6f)
+                    } else {
+                        glow(Shapes.BALL, 0f, 0f, 0f, 0.32f, 0.32f, 0.32f, 1.6f, 1.9f, 2.4f)
+                        alpha = 0.5f
+                        val pulse = 1f + 0.18f * sin(t * 47f + o.x)
+                        glow(Shapes.BALL, 0f, 0f, 0f, 0.7f * pulse, 0.7f * pulse, 0.7f * pulse, 0.45f, 0.75f, 1.6f)
+                        alpha = 1f
+                        // Arcs flickering round it
+                        boltRnd.setSeed((t * 30f).toLong() * 31 + (o.x * 7f).toLong())
+                        for (k in 0 until 4) {
+                            st.push(); st.ry(boltRnd.nextFloat() * 360f); st.rx(boltRnd.nextFloat() * 360f)
+                            glow(Shapes.BOX, 0f, 0f, 0.55f, 0.03f, 0.03f, 0.6f + boltRnd.nextFloat() * 0.4f, 1.0f, 1.3f, 1.9f)
+                            st.pop()
+                        }
+                    }
+                }
+                Shot.FIRE -> {
+                    // A ball of flame with a bright core, flickering
+                    st.reset(); st.tr(o.x, o.y, o.z)
+                    val f = 1f + 0.15f * sin(t * 39f + o.z)
+                    glow(Shapes.BALL, 0f, 0f, 0f, 0.38f * f, 0.38f * f, 0.38f * f, 2.2f, 1.6f, 0.6f)
+                    alpha = 0.55f
+                    glow(Shapes.BALL, 0f, 0f, 0f, 0.75f * f, 0.7f * f, 0.75f * f, 1.8f, 0.7f, 0.15f)
+                    alpha = 1f
+                }
+                else -> {
+                    // A clod of mud and stone
+                    st.reset(); st.tr(o.x, o.y, o.z); st.ry(t * 200f)
+                    p(Shapes.BLOB, 0f, 0f, 0f, 0.6f, 0.5f, 0.55f, mudC, Mat.EARTH, 0.2f)
+                    p(Shapes.BLOB, 0.25f, 0.2f, 0f, 0.3f, 0.25f, 0.3f, mudDk, Mat.EARTH, 0.2f)
+                }
             }
         }
+        for (pa in g.patches) {
+            st.reset(); st.tr(pa.x, 0.03f, pa.z)
+            val left = (1f - pa.t / pa.life).coerceIn(0f, 1f)
+            er = 0f; eg = 0f; eb = 0f
+            alpha = 0.5f * left + 0.15f
+            p(Shapes.DISC, 0f, 0f, 0f, pa.r, 1f, pa.r, rgb(0x16120F), Mat.PLAIN, 0f)
+            alpha = 0.45f * left * (0.7f + 0.3f * sin(t * 23f + pa.x))
+            if (pa.kind == Shot.FIRE) glow(Shapes.DISC, 0f, 0.01f, 0f, pa.r * 0.8f, 1f, pa.r * 0.8f, 1.6f, 0.6f, 0.1f)
+            else glow(Shapes.DISC, 0f, 0.01f, 0f, pa.r * 0.8f, 1f, pa.r * 0.8f, 0.5f, 0.8f, 1.2f)
+            alpha = 1f
+        }
     }
+
+    private val iceC = rgb(0xCFEFFF); private val iceLt = rgb(0xF2FBFF); private val mudC = rgb(0x5A4632); private val mudDk = rgb(0x3E3022)
 
     private val crow = rgb(0x16120F)
     private val ironC = rgb(0x2A2622)

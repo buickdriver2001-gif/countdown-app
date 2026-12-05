@@ -7,7 +7,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
-/** How Vorrun holds itself this moment (angles in degrees, distances in metres). */
+/** How a monster holds itself this moment (angles in degrees, distances in metres). */
 class WPose {
     var crouch = 0f        // pelvis lowered
     var bodyPitch = 0f     // whole body tips nose-down (+) or rears up (-)
@@ -19,14 +19,15 @@ class WPose {
     var jaw = 0f           // 0 shut .. 1 wide open
     var tailPitch = 0f     // whole tail raised (+) or dropped
     var tailYaw = 0f       // tail curled to one side
-    var wingOpen = 0f      // 0 folded along the body .. 1 spread wide
-    var wingFlap = 0f      // arms raised (+) or beaten down (-)
-    var wingFwd = 0f       // arms swept forward (roars, buffets)
+    var wingOpen = 0f      // 0 folded along the body .. 1 spread wide (four-legged: front legs spread apart)
+    var wingFlap = 0f      // arms raised (+) or beaten down (-) (four-legged: front legs raised forward)
+    var wingFwd = 0f       // arms swept forward (roars, buffets) (four-legged: front legs reaching forward)
     var legL = 0f; var legR = 0f       // thighs swing forward (+)
     var kneeL = 0f; var kneeR = 0f     // extra bend at the knees
     var look = 1f          // how much the head follows the hunter
     var shake = 0f         // head shaking (roars)
     var stretch = 0f       // the neck drawn out long (0 normal .. 1 at full stretch)
+    var armL = 0f; var armR = 0f       // four-legged: one front leg raised (a swipe), 0..1
 
     fun blendToward(o: WPose, k: Float) {
         fun l(a: Float, b: Float) = a + (b - a) * k
@@ -35,7 +36,7 @@ class WPose {
         headPitch = l(headPitch, o.headPitch); jaw = l(jaw, o.jaw); tailPitch = l(tailPitch, o.tailPitch); tailYaw = l(tailYaw, o.tailYaw)
         wingOpen = l(wingOpen, o.wingOpen); wingFlap = l(wingFlap, o.wingFlap); wingFwd = l(wingFwd, o.wingFwd)
         legL = l(legL, o.legL); legR = l(legR, o.legR); kneeL = l(kneeL, o.kneeL); kneeR = l(kneeR, o.kneeR)
-        look = l(look, o.look); shake = l(shake, o.shake); stretch = l(stretch, o.stretch)
+        look = l(look, o.look); shake = l(shake, o.shake); stretch = l(stretch, o.stretch); armL = l(armL, o.armL); armR = l(armR, o.armR)
     }
 
     fun copyFrom(o: WPose) = blendToward(o, 1f)
@@ -43,21 +44,52 @@ class WPose {
     fun reset() {
         crouch = 0f; bodyPitch = 0f; bodyRoll = 0f; chestPitch = 0f; neckPitch = 0f; neckYaw = 0f; headPitch = 0f; jaw = 0f
         tailPitch = 0f; tailYaw = 0f; wingOpen = 0f; wingFlap = 0f; wingFwd = 0f; legL = 0f; legR = 0f; kneeL = 0f; kneeR = 0f
-        look = 1f; shake = 0f; stretch = 0f
+        look = 1f; shake = 0f; stretch = 0f; armL = 0f; armR = 0f
     }
 }
 
 /**
- * The boss's skeleton: a heavy, low body (hips and chest), a thick four-part neck that can stretch, a blunt head and
- * jaw, a ten-part tail that drags, two short stubby hind legs, and two small wings folded at its sides (arm,
- * forearm, three fingers). Each bone is a matrix (local +z along neck and tail,
- * -y down the legs, +x out along the left wing; the right wing is the left one mirrored). The tail lags and
- * swings on its own, so it trails through turns.
+ * A monster's build: how long each bone is and how it carries itself. Each species has its own (a heavy pale cave
+ * wyvern, a long-legged bird wyvern, a great fire wyvern, a wingless brute, a four-legged beast).
+ */
+class RigSpec(
+    val pelvisH: Float,
+    val neckLen: Float,
+    /** How much longer the neck gets at full stretch (1 + this, times its length). */
+    val stretch: Float,
+    /** The neck's rest bend at each of its four joints. */
+    val neckBase: FloatArray,
+    val tailLen: FloatArray,
+    val tailR: FloatArray,
+    val thigh: Float, val shin: Float, val meta: Float,
+    val arm: Float, val fore: Float, val finger: FloatArray,
+    /** The whole beast is built at this size. */
+    val scale: Float,
+    val chestY: Float = 0.18f, val chestZ: Float = 2.3f,
+    val neckY: Float = 0.22f, val neckZ: Float = 1.0f,
+    val mouthY: Float = -0.08f, val mouthZ: Float = 2.25f,
+    val tailY: Float = 0.12f, val tailZ: Float = -0.75f,
+    val tailPitch0: Float = 10f, val tailPitchN: Float = 3.2f,
+    val legX: Float = 0.85f, val legY: Float = -0.25f, val legZ: Float = 0.1f,
+    val legSwing: Float = 24f, val legLift: Float = 30f,
+    /** How much the hips roll and sway with each step, and the chest leans against it. */
+    val waddle: Float = 3f, val sway: Float = 0f, val counter: Float = 0f,
+    /** Four-legged: the "wing" bones are front legs instead (arm = upper leg, fore = lower leg, hand = paw). */
+    val quad: Boolean = false,
+    val shoulderX: Float = 0.72f, val shoulderY: Float = 0.58f, val shoulderZ: Float = 0.35f,
+)
+
+/**
+ * A monster's skeleton: hips, chest, a four-part neck, head and jaw, a ten-part tail, two hind legs, and two wings
+ * (arm, forearm, three fingers) or, for a four-legged beast, two front legs. Each bone is a matrix (local +z along
+ * neck and tail, -y down the legs, +x out along the left wing; the right side is the left mirrored). The tail lags
+ * and swings on its own, so it trails through turns. Proportions come from the [spec].
  */
 class WyvernRig {
+    var spec: RigSpec = Species.VORRUN_RIG
     val f = FloatArray(16 * FRAMES)
     /** Each neck bone's length this frame (it stretches for the long bite). */
-    var neckLen = NECK_LEN
+    var neckLen = spec.neckLen
     /** Each tail joint's current bend (degrees), springing toward where the body wants it. */
     val tailYawNow = FloatArray(TAIL_N)
     val tailPitchNow = FloatArray(TAIL_N)
@@ -74,22 +106,9 @@ class WyvernRig {
         const val HEAD = 7; const val JAW = 8; const val TAIL0 = 9; const val TAIL_N = 10
         // Legs: hip (thigh), knee (shin), ankle (foot bone), toes; left then right
         const val LEG_L = 19; const val LEG_R = 23
-        // Wings: arm, forearm, hand, three fingers; left then right
+        // Wings: arm, forearm, hand, three fingers; left then right (four-legged: upper leg, lower leg, paw, claws)
         const val WING_L = 27; const val WING_R = 33
         const val FRAMES = 39
-        const val PELVIS_H = 2.25f
-        const val NECK_LEN = 0.64f
-        /** How much longer the neck gets at full stretch (3.1 times its length: loose skin, folded up at rest). */
-        const val STRETCH = 2.1f
-        /** The neck's rest bend at each joint: out of the shoulders a little upward, then carried forward and low. */
-        val NECK_BASE = floatArrayOf(-30f, 2f, 11f, 14f)
-        val TAIL_LEN = floatArrayOf(0.68f, 0.64f, 0.6f, 0.56f, 0.52f, 0.49f, 0.46f, 0.43f, 0.41f, 0.39f)
-        val TAIL_R = floatArrayOf(1.05f, 0.94f, 0.83f, 0.73f, 0.64f, 0.56f, 0.49f, 0.43f, 0.38f, 0.34f)
-        const val THIGH = 1.05f; const val SHIN = 0.95f; const val META = 0.5f
-        const val ARM = 1.3f; const val FORE = 1.7f
-        val FINGER = floatArrayOf(2.6f, 2.3f, 1.9f)
-        /** The whole beast is built at this size (a hunter stands about to its hip). */
-        const val SCALE = 1.35f
     }
 
     private fun save(i: Int) = System.arraycopy(tmp.m, tmp.off, f, i * 16, 16)
@@ -101,6 +120,7 @@ class WyvernRig {
      */
     fun evaluate(x: Float, y: Float, z: Float, yawRad: Float, p: WPose, walk: Float, walkAmt: Float, time: Float, dt: Float,
                  turn: Float, lookYawT: Float, lookPitchT: Float, limp: Float, tailCut: Boolean) {
+        val sp = spec
         val s = tmp
         val wk = min(1.5f, walkAmt)
         val sn = sin(walk); val cs = cos(walk)
@@ -110,38 +130,36 @@ class WyvernRig {
         lookPitch += ((lookPitchT * p.look).coerceIn(-25f, 35f) - lookPitch) * ky
         // Root
         s.reset()
-        s.tr(x, y, z); s.ry(yawRad / M4.DEG); s.sc(SCALE, SCALE, SCALE)
+        s.tr(x, y, z); s.ry(yawRad / M4.DEG); s.sc(sp.scale, sp.scale, sp.scale)
         s.rx(p.bodyPitch); s.rz(-p.bodyRoll)
         save(ROOT)
-        // Hips: a heavy waddle, rolling from side to side with each step (more when limping), bobbing twice a stride
-        val bob = 0.1f * wk * abs(sn) - 0.04f * wk
+        // Hips: rolling (and swaying) from side to side with each step, more when limping; bobbing twice a stride
+        val bob = 0.12f * wk * abs(sn) - 0.045f * wk
         s.push()
-        s.tr(sn * 0.12f * wk, PELVIS_H - p.crouch + bob, 0f)
-        s.rz(sn * (7f + 6f * limp) * wk)
+        s.tr(sn * sp.sway * wk, sp.pelvisH - p.crouch + bob, 0f)
+        s.rz(sn * (sp.waddle + 6f * limp) * wk)
         save(PELVIS)
-        // Chest and neck (the chest leans against the hips' roll, so the head stays steadier)
+        // Chest and neck
         s.push()
         s.rx(p.chestPitch + 2f * wk * cs)
-        s.rz(-sn * 4f * wk)
-        s.tr(0f, 0.2f, 2.0f)
+        s.rz(-sn * sp.counter * wk)
+        s.tr(0f, sp.chestY, sp.chestZ)
         save(CHEST)
         s.push()
-        s.tr(0f, 0.3f, 0.9f)
+        s.tr(0f, sp.neckY, sp.neckZ)
         val shake = p.shake * sin(time * 38f)
-        neckLen = NECK_LEN * (1f + p.stretch * STRETCH)
+        neckLen = sp.neckLen * (1f + p.stretch * sp.stretch)
         for (i in 0 until NECK_N) {
-            // Rises at the base, levels out toward the head
-            val base = NECK_BASE[i]
-            s.ry((lookYaw + p.neckYaw) / NECK_N + shake * 0.6f - sn * 2.5f * wk)
-            s.rx(base + (p.neckPitch - lookPitch * 0.6f) / NECK_N + 2f * wk * sn)
+            s.ry((lookYaw + p.neckYaw) / NECK_N + shake * 0.6f - sn * sp.counter * 0.6f * wk)
+            s.rx(sp.neckBase[i] + (p.neckPitch - lookPitch * 0.6f) / NECK_N + 2f * wk * sn)
             save(NECK0 + i)
             s.tr(0f, 0f, neckLen)
         }
         // Head: levels itself against the neck's bend, then its own tilt
-        val neckSum = NECK_BASE.sum() + p.neckPitch - lookPitch * 0.6f
+        val neckSum = sp.neckBase.sum() + p.neckPitch - lookPitch * 0.6f
         s.rx(-neckSum + p.headPitch - lookPitch * 0.4f + shake * 1.2f)
         save(HEAD)
-        M4.point(s.m, s.off, 0f, -0.15f, 1.85f, mouth)
+        M4.point(s.m, s.off, 0f, sp.mouthY, sp.mouthZ, mouth)
         s.push()
         s.tr(0f, -0.2f, 0.25f)
         s.rx(p.jaw * 38f)
@@ -151,68 +169,69 @@ class WyvernRig {
         s.pop() // pelvis level
         // Tail: each joint springs toward its target (wagging gently, swinging out through turns), the tip lagging most
         s.push()
-        s.tr(0f, 0.1f, -0.85f)
+        s.tr(0f, sp.tailY, sp.tailZ)
         s.ry(180f)
         for (i in 0 until TAIL_N) {
             val u = i / (TAIL_N - 1f)
             val wag = sin(time * 1.25f - i * 0.55f) * (2.2f + 3f * u) * (1f - 0.5f * min(1f, wk))
             val swing = (turn * (6f + 10f * u)).coerceIn(-14f, 14f)
             val ty = wag + swing - p.tailYaw / TAIL_N * 1.6f
-            val tp = (if (i == 0) 17f else 2.6f) - p.tailPitch / TAIL_N * 1.5f + sin(time * 0.9f - i * 0.4f) * 0.8f
+            val tp = (if (i == 0) sp.tailPitch0 else sp.tailPitchN) - p.tailPitch / TAIL_N * 1.5f + sin(time * 0.9f - i * 0.4f) * 0.8f
             val k = 1f - exp(-dt * (9f - 5f * u))
             tailYawNow[i] += (ty - tailYawNow[i]) * k
             tailPitchNow[i] += (tp - tailPitchNow[i]) * k
             s.ry(tailYawNow[i])
             s.rx(tailPitchNow[i])
             save(TAIL0 + i)
-            s.tr(0f, 0f, TAIL_LEN[i])
+            s.tr(0f, 0f, sp.tailLen[i])
         }
         s.pop()
-        // Legs
+        // Hind legs
         for (side in 0..1) {
             val sg = if (side == 0) 1f else -1f
             val ph = if (side == 0) walk else walk + 3.14159f
-            val swing = sin(ph) * 20f * wk
-            val lift = max(0f, cos(ph)) * 34f * wk
+            val swing = sin(ph) * sp.legSwing * wk
+            val lift = max(0f, cos(ph)) * sp.legLift * wk
             val limpK = if (side == 1) limp else 0f
             val leg = if (side == 0) p.legL else p.legR
             val knee = if (side == 0) p.kneeL else p.kneeR
             val base = if (side == 0) LEG_L else LEG_R
             s.push()
-            s.tr(sg * 0.95f, -0.3f, 0.2f)
+            s.tr(sg * sp.legX, sp.legY, sp.legZ)
             s.rx(-(30f + swing * (1f - limpK * 0.6f) + leg))
             save(base)
-            s.tr(0f, -THIGH, 0f)
+            s.tr(0f, -sp.thigh, 0f)
             s.rx(70f + lift + knee + limpK * 12f)
             save(base + 1)
-            s.tr(0f, -SHIN, 0f)
+            s.tr(0f, -sp.shin, 0f)
             s.rx(-(40f + lift * 0.4f + knee * 0.5f))
             save(base + 2)
-            s.tr(0f, -META, 0f)
+            s.tr(0f, -sp.meta, 0f)
             // Toes stay level with the ground
             s.rx((30f + swing + leg) - (70f + lift + knee + limpK * 12f) + (40f + lift * 0.4f + knee * 0.5f) - lift * 0.5f)
             save(base + 3)
             s.pop()
         }
         s.pop() // root
+        if (sp.quad) { frontLegs(p, walk, wk); return }
         // Wings (built for the left, mirrored for the right)
         val w = p.wingOpen
         fun lerp(a: Float, b: Float) = a + (b - a) * w
         for (side in 0..1) {
             val base = if (side == 0) WING_L else WING_R
             s.load(f, CHEST * 16)
-            s.tr(if (side == 0) 0.72f else -0.72f, 0.58f, 0.35f)
+            s.tr(if (side == 0) sp.shoulderX else -sp.shoulderX, sp.shoulderY, sp.shoulderZ)
             if (side == 1) s.sc(-1f, 1f, 1f)
             s.ry(lerp(62f, 8f) - p.wingFwd * 45f)
             s.rz(lerp(16f, 12f) + p.wingFlap)
             save(base)
             point(base, 0f, 0f, 0f, side, 0)
-            s.tr(ARM, 0f, 0f)
+            s.tr(sp.arm, 0f, 0f)
             s.ry(lerp(-150f, -12f) + p.wingFwd * 20f)
             s.rz(lerp(-22f, -2f) + p.wingFlap * 0.35f)
             save(base + 1)
             point(base + 1, 0f, 0f, 0f, side, 1)
-            s.tr(FORE, 0f, 0f)
+            s.tr(sp.fore, 0f, 0f)
             save(base + 2)
             point(base + 2, 0f, 0f, 0f, side, 2)
             for (k in 0 until 3) {
@@ -220,12 +239,45 @@ class WyvernRig {
                 s.ry(lerp(-158f + k * 7f, 22f + k * 26f))
                 s.rz(lerp(-6f - k * 5f, -6f - k * 4f) - p.wingFlap * 0.45f)
                 save(base + 3 + k)
-                point(base + 3 + k, FINGER[k], 0f, 0f, side, 3 + k)
+                point(base + 3 + k, sp.finger[k], 0f, 0f, side, 3 + k)
                 s.pop()
             }
             // Where the membrane meets the body: the flank behind the hips, and the top of the thigh
             M4.point(f, PELVIS * 16, if (side == 0) 0.9f else -0.9f, 0.35f, -0.6f, wingPts, (side * 8 + 6) * 3)
             M4.point(f, PELVIS * 16, if (side == 0) 0.8f else -0.8f, 0.6f, 0.9f, wingPts, (side * 8 + 7) * 3)
+        }
+    }
+
+    /**
+     * A four-legged beast's front legs, on the wing bones: shoulder to elbow (arm), elbow to wrist (fore), the paw
+     * (hand), its claws (fingers, at the paw). They step opposite the hind legs on the same side; one can be raised for
+     * a swipe ([WPose.armL]/[WPose.armR]) and both reach forward or rise for a slam ([WPose.wingFwd]/[WPose.wingFlap]).
+     */
+    private fun frontLegs(p: WPose, walk: Float, wk: Float) {
+        val sp = spec
+        val s = tmp
+        for (side in 0..1) {
+            val sg = if (side == 0) 1f else -1f
+            val base = if (side == 0) WING_L else WING_R
+            val ph = if (side == 0) walk + 3.14159f else walk
+            val swing = sin(ph) * sp.legSwing * wk
+            val lift = max(0f, cos(ph)) * sp.legLift * wk
+            val raise = (if (side == 0) p.armL else p.armR)
+            s.load(f, CHEST * 16)
+            s.tr(sg * sp.shoulderX * (1f + 0.3f * p.wingOpen), sp.shoulderY, sp.shoulderZ)
+            s.rz(sg * 18f * p.wingOpen)
+            val shoulder = swing + p.wingFwd * 50f + p.wingFlap * 70f + raise * 95f
+            val elbow = lift * 0.9f - raise * 25f + p.wingFlap * 20f
+            s.rx(-shoulder)
+            save(base)
+            s.tr(0f, -sp.arm, 0f)
+            s.rx(elbow)
+            save(base + 1)
+            s.tr(0f, -sp.fore, 0f)
+            // The paw kept flat to the ground (curled a little as it lifts, claws out when raised)
+            s.rx(shoulder - elbow + lift * 0.3f - raise * 30f)
+            save(base + 2)
+            for (k in 0 until 3) save(base + 3 + k)
         }
     }
 

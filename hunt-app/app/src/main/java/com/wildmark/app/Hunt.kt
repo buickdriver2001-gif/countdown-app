@@ -31,7 +31,7 @@ fun wrapAngle(a: Float): Float {
     return v
 }
 
-private fun ease(x: Float) = x.coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
+internal fun ease(x: Float) = x.coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
 
 /** The hunting ground, a ruined castle: its size, the camp by the gate, the lair by the keep doors, the columns, the braziers. */
 object Land {
@@ -50,6 +50,17 @@ object Land {
         }
         list.toTypedArray()
     }
+    /** The camp's tent, the quest board, the item box (a supply crate), the smith's forge and anvil, and where she stands at it. */
+    val TENT = floatArrayOf(CAMP[0] - 4.5f, CAMP[1] - 2.2f)
+    val BOARD = floatArrayOf(CAMP[0] + 1.8f, CAMP[1] - 4.6f)
+    val CRATE = floatArrayOf(CAMP[0] + 4.6f, CAMP[1] - 2.4f)
+    val FORGE = floatArrayOf(CAMP[0] - 8.6f, CAMP[1] - 3.9f)
+    val ANVIL = floatArrayOf(CAMP[0] - 7.4f, CAMP[1] - 1.5f)
+    val SMITH = floatArrayOf(CAMP[0] - 7.4f, CAMP[1] - 2.22f)
+    /** Things in camp you walk round, not through: x, z, radius. */
+    val PROPS = arrayOf(floatArrayOf(FORGE[0], FORGE[1], 1.3f), floatArrayOf(ANVIL[0], ANVIL[1], 0.55f), floatArrayOf(SMITH[0], SMITH[1], 0.35f),
+        floatArrayOf(CAMP[0] - 9.2f, CAMP[1] - 1.8f, 0.55f),
+        floatArrayOf(BOARD[0], BOARD[1], 0.9f), floatArrayOf(CRATE[0], CRATE[1], 0.85f), floatArrayOf(CRATE[0] + 1.4f, CRATE[1] + 0.4f, 0.45f))
     /** Braziers burning round the courtyard: x, z (set either side of the gate and the keep door, not in front of them). */
     val BRAZIERS = Array(8) { i -> val a = ((i + 0.5) / 8.0 * 2 * PI).toFloat(); floatArrayOf(sin(a) * 41.5f, cos(a) * 41.5f) }
 }
@@ -93,6 +104,10 @@ class Hunter {
     var fadeX = 0f; var fadeZ = 0f
     /** The spirit level the helm breaker spent (it hits harder the higher it was). */
     var helmLevel = 0
+    /** Burning, chilled (slowed), poisoned: seconds left of each, and the clock for their ticks. */
+    var burnT = 0f; var frostT = 0f; var poisonT = 0f; var statusTick = 0f
+    /** Health and stamina caps for this hunt (a meal raises them). */
+    var maxHp = MAX_HP; var maxStamina = MAX_STAMINA
 
     companion object {
         const val MAX_HP = 150f
@@ -107,6 +122,8 @@ class Hunter {
         const val ROLL_SAFE = 0.38f
         const val PERFECT = 0.24f
         const val ROLL_COST = 16f
+        // What a blow can leave on you
+        const val ST_NONE = 0; const val ST_SHOCK = 1; const val ST_BURN = 2; const val ST_FROST = 3; const val ST_POISON = 4
         // The long sword's cuts
         const val DRAW = 0; const val OVER = 1; const val THRUST = 2; const val RISE = 3
         const val S1 = 4; const val S2 = 5; const val S3 = 6; const val ROUND = 7; const val CUT_BACK = 8; const val COUNTER_CUT = 9
@@ -130,17 +147,17 @@ class Hunter {
 
 enum class WState { AMBIENT, ROAR, IDLE, MOVE, FLINCH, TOPPLE, DAZED, LIMP, SLEEP, DEAD }
 
-class Monster {
+class Monster(val maxHp: Float = 11500f) {
     var x = 4f; var y = 0f; var z = 14f; var yaw = PI.toFloat() * 0.8f
-    var hp = MAX_HP
+    var hp = maxHp
     var state = WState.AMBIENT; var t = 0f
     var move = -1; var side = 1f
     var cooldown = 1f
     var noticed = false
     var enraged = false; var rageT = 0f; var rageDmg = 0f
     var tired = false; var tiredT = 0f; var fightT = 0f
-    /** Seconds until it may make its big leap again. */
-    var leapCd = 25f
+    /** Seconds until it may make its big move again (a leap, a flight). */
+    var bigCd = 25f
     /** Sniffing the air between blows (it's blind: it finds you by smell), seconds left. */
     var sniffT = 0f
     var tick = 0f
@@ -168,30 +185,8 @@ class Monster {
     val wingTorn = BooleanArray(2)
 
     companion object {
-        const val MAX_HP = 11500f
-        const val NAME = "VORRUN"
-        const val TITLE = "THE PALE THUNDER"
         const val HEAD = 0; const val NECK = 1; const val BODY = 2; const val WING_L = 3; const val WING_R = 4; const val LEGS = 5; const val TAIL = 6
         const val PARTS = 7
-        /** How well a blade bites each part (1 = fully). The head and the tail's pad are its weak points (the neck too, while stretched). */
-        val HITZONE = floatArrayOf(0.8f, 0.5f, 0.4f, 0.45f, 0.45f, 0.5f, 0.6f)
-        /** The neck, drawn out long for the stretching bite: soft and open. */
-        const val NECK_STRETCHED = 0.8f
-        /** What a part is called on the lock-on mark. */
-        val PART_NAME = arrayOf("HEAD", "NECK", "BODY", "LEFT WING", "RIGHT WING", "LEGS", "TAIL")
-        // Moves
-        const val BITE = 0; const val STRETCH = 1
-        /** The neck swung out sideways and swept across in front of it. */
-        const val SWING = 2
-        const val CHARGE = 3; const val BOLT = 4; const val BOLT3 = 5
-        const val HOP_BOLT = 6; const val HIP = 7; const val POUNCE = 8
-        /** A big, clumsy leap that lands body-first (supercharged, with a discharge as it lands). */
-        const val LEAP = 9
-        const val SHOCK = 10; const val TURN = 11
-        /** Tired, it tries to discharge or spit and only sputters. */
-        const val FIZZLE = 12
-        const val MOVES = 13
-        val MOVE_LEN = floatArrayOf(1.9f, 2.6f, 2.4f, 4.3f, 2.6f, 2.8f, 2.6f, 1.9f, 2.5f, 3.8f, 3.6f, 1.1f, 3.2f)
     }
 }
 
@@ -200,8 +195,18 @@ class Spark(var x: Float, var y: Float, var z: Float, var vx: Float, var vy: Flo
 }
 
 class DmgNum(val x: Float, val y: Float, val z: Float, val value: Int, val weak: Boolean) { var t = 0f }
-/** A ball of lightning rolling along the ground in a straight line, the way its head pointed when it spat. */
-class Orb(var x: Float, var z: Float, val vx: Float, val vz: Float, val life: Float) { var t = 0f; val y = 0.75f }
+/**
+ * Something a monster spits or throws: a ball of lightning or ice rolling along the ground in a straight line, a
+ * fireball flying in a slight arc (it bursts where it lands and leaves the stones burning), a clod of mud lobbed high.
+ */
+class Shot(val kind: Int, var x: Float, var y: Float, var z: Float, var vx: Float, var vy: Float, var vz: Float, val life: Float,
+           val dmg: Float, val radius: Float) {
+    var t = 0f
+    companion object { const val ORB = 0; const val FIRE = 1; const val ICE = 2; const val MUD = 3 }
+}
+
+/** Ground left burning (or frozen) where a fireball (or ice) burst. */
+class Patch(val kind: Int, val x: Float, val z: Float, val r: Float, val life: Float) { var t = 0f; var tick = 0f }
 class Note(val text: String, val color: Int) { var t = 0f }
 class TailPiece(val x: Float, val z: Float, val yaw: Float) { var t = 0f; var carved = false }
 
@@ -226,7 +231,12 @@ class Hunt(seed: Int = 1) {
 
     val sparks = ArrayList<Spark>()
     val nums = ArrayList<DmgNum>()
-    val orbs = ArrayList<Orb>()
+    val shots = ArrayList<Shot>()
+    val patches = ArrayList<Patch>()
+    /** The monster this hunt is against, the weapon in your hands, the meal you ate (-1 none). */
+    var species: Species = Vorrun
+    var weapon: WeaponDef = Gear.STARTERS[0]
+    var meal = -1
     /** Once it's enraged: seconds to the next flash of far lightning. */
     private var skyFlashT = 6f
     val notes = ArrayList<Note>()
@@ -259,9 +269,9 @@ class Hunt(seed: Int = 1) {
 
     // Hit spheres on Vorrun (worked out from the skeleton every frame)
     val hsN get() = hsCount
-    private var hsCount = 0
+    internal var hsCount = 0
     val hsX = FloatArray(32); val hsY = FloatArray(32); val hsZ = FloatArray(32); val hsR = FloatArray(32); val hsP = IntArray(32)
-    private val tmp3 = FloatArray(3)
+    internal val tmp3 = FloatArray(3)
 
     // Events for sounds and vibration: kind, then where
     private val evKind = IntArray(128); private val evPos = FloatArray(128 * 3)
@@ -269,6 +279,20 @@ class Hunt(seed: Int = 1) {
 
     companion object {
         const val MODE_TITLE = 0; const val MODE_HUNT = 1; const val MODE_DONE = 2
+        /** At camp between hunts: the camera on one corner of it ([campView]), the hunter walking to it. */
+        const val MODE_CAMP = 3
+        const val VIEW_CAMP = 0; const val VIEW_BOARD = 1; const val VIEW_TENT = 2; const val VIEW_FORGE = 3; const val VIEW_BOX = 4
+        /** For each view: where the hunter stands and faces, where the camera is and what it looks at (x, z, yaw, cx, cy, cz, lx, ly, lz). */
+        private val VIEWS = arrayOf(
+            floatArrayOf(0.8f, 0.2f, 0.4f, 4.0f, 3.0f, 8.0f, -4.0f, 1.0f, -6.0f),
+            floatArrayOf(1.0f, -3.3f, 2.77f, 3.0f, 1.75f, -0.6f, 1.4f, 1.45f, -4.6f),
+            floatArrayOf(-2.4f, -0.5f, -2.86f, 1.5f, 1.7f, 0.5f, -6.0f, 1.0f, -3.0f),
+            floatArrayOf(-9.9f, -0.9f, 2.06f, -10.5f, 1.8f, 2.0f, -8.0f, 1.15f, -2.3f),
+            floatArrayOf(3.2f, -1.9f, 1.89f, 3.6f, 1.8f, 1.6f, 4.6f, 0.8f, -2.4f))
+        /** The camp's menus sit on the left of the screen: each view turns a little left, so what it shows is on the right. */
+        private const val VIEW_SHIFT = 0.42f
+        /** The smith's hammer: one blow every so many seconds. */
+        const val SMITH_BEAT = 1.35f
         const val RESULT_NONE = 0; const val RESULT_WON = 1; const val RESULT_FAILED = 2
         const val QUEST_TIME = 1800f
         const val MAX_FAINTS = 3
@@ -282,11 +306,17 @@ class Hunt(seed: Int = 1) {
         const val E_CHARGE = 30; const val E_THUNDER = 31; const val E_LAND = 32
         /** A perfect dodge. */
         const val E_DODGE = 33
-        const val EVENTS = 34
+        /** A fireball or clod bursting where it lands; fire breath; ice cracking; a shield blocking; a shield bash;
+         *  a charged cut reaching its next level; demon mode. */
+        const val E_BURST = 34; const val E_FLAME = 35; const val E_ICE = 36; const val E_GUARD = 37; const val E_BASH = 38
+        const val E_CHARGE_UP = 39; const val E_DEMON = 40
+        /** The smith's hammer on the anvil; a weapon forged. */
+        const val E_ANVIL = 41; const val E_FORGED = 42
+        const val EVENTS = 43
         // Particle kinds
         const val P_SPARK = 0; const val P_EMBER = 1; const val P_DUST = 2; const val P_SMOKE = 3; const val P_ASH = 4
         const val P_DROP = 5; const val P_FLAME = 6; const val P_LEAF = 7; const val P_HEAL = 8; const val P_STAR = 9; const val P_ZZZ = 10
-        const val P_MIST = 11; const val P_BLOOD = 12; const val P_ZAP = 13
+        const val P_MIST = 11; const val P_BLOOD = 12; const val P_ZAP = 13; const val P_POISON = 14
     }
 
     fun event(kind: Int, x: Float, y: Float, z: Float) {
@@ -307,10 +337,134 @@ class Hunt(seed: Int = 1) {
 
     fun note(text: String, color: Int = 0xFFF2E6C8.toInt()) { notes.add(Note(text, color)); if (notes.size > 4) notes.removeAt(0) }
 
-    fun startHunt() {
+    // ------------------------------------------------------------------ camp
+
+    var campView = VIEW_CAMP
+    /** The smith: time into her hammering, blows left on a weapon she's forging, how far she's turned to talk (0..1). */
+    var smithT = 0f; var smithForging = 0; var smithTalk = 0f
+    /** Her latest blow on the anvil (the time), for the glow on the metal. */
+    var smithStruck = -9f
+
+    /** Back to camp from the title or after a hunt: the hunter by the fire, the camera on the whole camp. */
+    fun toCamp(sp: Species = species, w: WeaponDef = weapon) {
+        species = sp; weapon = w; rig.spec = sp.rig
+        hunter = Hunter(); mon = Monster(sp.maxHp)
+        mon.x = 0f; mon.z = 60f
+        sparks.clear(); nums.clear(); shots.clear(); patches.clear(); notes.clear(); rewards.clear()
+        tail = null; introCard = -1f; hsCount = 0
+        mode = MODE_CAMP; result = RESULT_NONE; resultT = 0f; paused = false; unlock()
+        input.clear()
+        campView = VIEW_CAMP
+        val v = VIEWS[VIEW_CAMP]
+        hunter.x = Land.CAMP[0] + v[0]; hunter.z = Land.CAMP[1] + v[1]; hunter.yaw = v[2]
+        updateCamp(0f)
+        stopT = 0f; slowT = 0f
+    }
+
+    /** Turns the camera to one corner of camp; the hunter walks over. */
+    fun showCamp(view: Int) { if (view in VIEWS.indices) campView = view }
+
+    /** The smith forges a weapon: a few more blows, then she turns back. */
+    fun smithForge() { smithForging = 4 }
+
+    /** Changes weapon (at camp, or in the tent during a hunt). */
+    fun equip(w: WeaponDef) {
+        weapon = w
+        if (hunter.state == HState.IDLE) hunter.drawn = false
+    }
+
+    /** Close enough to the tent to use it, during a hunt (and not in the middle of anything). */
+    fun nearTent(): Boolean {
+        if (mode != MODE_HUNT || result != RESULT_NONE || paused) return false
+        val h = hunter
+        if (h.state != HState.IDLE && h.state != HState.DRINK) return false
+        val dx = h.x - (Land.TENT[0] + 2.2f); val dz = h.z - Land.TENT[1]
+        return dx * dx + dz * dz < 3.4f * 3.4f
+    }
+
+    /** A rest in the tent: health and stamina back, ailments gone, potions topped up from the supplies. */
+    fun restAtTent() {
+        val h = hunter
+        h.hp = h.maxHp; h.red = h.maxHp; h.stamina = h.maxStamina; h.healLeft = 0f
+        h.burnT = 0f; h.frostT = 0f; h.poisonT = 0f; h.shockT = 0f
+        h.potions = Hunter.POTIONS
+    }
+
+    /** A meal in the tent during a hunt (only one meal a hunt). */
+    fun eatMeal(no: Int): Boolean {
+        val ml = Gear.MEALS.getOrNull(no) ?: return false
+        if (meal >= 0) return false
+        meal = no
+        val h = hunter
+        h.maxHp += ml.hp; h.hp += ml.hp; h.red = max(h.red, h.hp)
+        h.maxStamina += ml.stamina; h.stamina = h.maxStamina
+        return true
+    }
+
+    private fun updateCamp(dt: Float) {
+        val h = hunter
+        val v = VIEWS[campView]
+        // The hunter walks to where this view wants them, then turns to face it
+        val tx = Land.CAMP[0] + v[0]; val tz = Land.CAMP[1] + v[1]
+        val dx = tx - h.x; val dz = tz - h.z
+        val d = sqrt(dx * dx + dz * dz)
+        // (close enough is close enough: a prop in the way mustn't leave the hunter treading on the spot)
+        val sp = if (d > 0.2f) min(5.2f, 0.6f + d * 2.2f) else 0f
+        val wvx = if (sp > 0f) dx / d * sp else 0f; val wvz = if (sp > 0f) dz / d * sp else 0f
+        val kk = min(1f, dt * 8f)
+        h.vx += (wvx - h.vx) * kk; h.vz += (wvz - h.vz) * kk
+        h.x += h.vx * dt; h.z += h.vz * dt
+        for (pr in Land.PROPS) push(h, pr[0], pr[1], pr[2] + Hunter.RADIUS, true)
+        h.speedNow = sqrt(h.vx * h.vx + h.vz * h.vz)
+        val face = if (h.speedNow > 0.5f) atan2(h.vx, h.vz) else v[2]
+        h.yaw += wrapAngle(face - h.yaw) * min(1f, dt * 7f)
+        val prevPhase = h.walkPhase
+        h.walkPhase += h.speedNow * dt * 1.9f
+        if ((prevPhase / PI.toFloat()).toInt() != (h.walkPhase / PI.toFloat()).toInt() && h.speedNow > 1f) event(E_STEP, h.x, 0f, h.z)
+        h.t += dt
+        // The camera glides to this view
+        val k = if (dt <= 0f) 1f else 1f - exp(-dt * 3.2f)
+        var wx = Land.CAMP[0] + v[6]; val wy = v[7]; var wz = Land.CAMP[1] + v[8]
+        val cx = Land.CAMP[0] + v[3]; val cz = Land.CAMP[1] + v[5]
+        val fx = wx - cx; val fz = wz - cz; val fd = sqrt(fx * fx + fz * fz).coerceAtLeast(0.01f)
+        // (screen right is (-fz, fx); the look point moves the other way)
+        wx += fz / fd * VIEW_SHIFT * fd; wz -= fx / fd * VIEW_SHIFT * fd
+        camX += (cx - camX) * k; camY += (v[4] - camY) * k; camZ += (cz - camZ) * k
+        lookX += (wx - lookX) * k; lookY += (wy - lookY) * k; lookZ += (wz - lookZ) * k
+        camYaw = atan2(lookX - camX, lookZ - camZ)
+    }
+
+    /** The smith at her anvil: hammering, or turned to talk while you're at the forge. */
+    private fun updateSmith(dt: Float) {
+        val talk = mode == MODE_CAMP && campView == VIEW_FORGE && smithForging == 0
+        smithTalk += ((if (talk) 1f else 0f) - smithTalk) * min(1f, dt * 3.5f)
+        if (smithTalk > 0.5f && smithForging == 0) return
+        val before = smithT
+        smithT += dt
+        // The blow lands just past the middle of each beat
+        if (((before / SMITH_BEAT) + 0.45f).toInt() != ((smithT / SMITH_BEAT) + 0.45f).toInt()) {
+            smithStruck = time
+            if (smithForging > 0) smithForging--
+            val ax = Land.ANVIL[0]; val az = Land.ANVIL[1]
+            val cdx = camX - ax; val cdz = camZ - az
+            if (cdx * cdx + cdz * cdz < 22f * 22f) event(E_ANVIL, ax, 0.9f, az)
+            if (cdx * cdx + cdz * cdz < 40f * 40f) repeat(12) {
+                val a = rnd.nextFloat() * 6.283f; val s = 1.5f + rnd.nextFloat() * 2.5f
+                sparks.add(Spark(ax, 0.95f, az + 0.1f, sin(a) * s, 1.2f + rnd.nextFloat() * 2.5f, cos(a) * s, 0.25f + rnd.nextFloat() * 0.3f, P_SPARK))
+            }
+        }
+    }
+
+    fun startHunt(sp: Species = species, w: WeaponDef = weapon, mealNo: Int = -1) {
+        species = sp; weapon = w; meal = mealNo
+        rig.spec = sp.rig
         hunter = Hunter()
-        mon = Monster()
-        sparks.clear(); nums.clear(); orbs.clear(); notes.clear(); rewards.clear(); skyFlashT = 6f
+        mon = Monster(sp.maxHp)
+        Gear.MEALS.getOrNull(mealNo)?.let { ml ->
+            hunter.maxHp += ml.hp; hunter.hp = hunter.maxHp; hunter.red = hunter.maxHp
+            hunter.maxStamina += ml.stamina; hunter.stamina = hunter.maxStamina
+        }
+        sparks.clear(); nums.clear(); shots.clear(); patches.clear(); notes.clear(); rewards.clear(); skyFlashT = 6f
         tail = null; introCard = -1f; carvesLeft = 3
         mode = MODE_HUNT; questT = 0f; result = RESULT_NONE; resultT = 0f
         camYaw = 0f; unlock(); dodgeFlash = 0f
@@ -323,9 +477,10 @@ class Hunt(seed: Int = 1) {
     }
 
     /** Back to the title screen: a fresh valley, Vorrun wandering, the camera circling. */
-    fun toTitle() {
-        hunter = Hunter(); mon = Monster()
-        sparks.clear(); nums.clear(); orbs.clear(); notes.clear()
+    fun toTitle(sp: Species = species) {
+        species = sp; rig.spec = sp.rig
+        hunter = Hunter(); mon = Monster(sp.maxHp)
+        sparks.clear(); nums.clear(); shots.clear(); patches.clear(); notes.clear()
         tail = null; introCard = -1f
         mode = MODE_TITLE; result = RESULT_NONE; resultT = 0f; paused = false; unlock()
         input.clear()
@@ -344,6 +499,12 @@ class Hunt(seed: Int = 1) {
         time += dt
         flash = max(0f, flash - raw * 3f)
         counterFlash = max(0f, counterFlash - raw * 2.5f)
+        updateSmith(dt)
+        if (mode == MODE_CAMP) {
+            updateCamp(raw)
+            updateParticles(dt)
+            return
+        }
         if (mode == MODE_TITLE) {
             camYaw += raw * 0.06f
             monsterAmbient(dt)
@@ -447,9 +608,11 @@ class Hunt(seed: Int = 1) {
 
     /** Is the locked part a weak point right now (the head, the tail's pad, the neck while it's stretched)? */
     fun lockWeak(): Boolean = locked && hitzone(lockPart) >= 0.6f
+    /** What the locked part is called on the mark. */
+    fun lockName(): String = if (lockPart in 0 until Monster.PARTS) species.partNames[lockPart] else ""
 
     /** How well a blade bites this part right now. */
-    fun hitzone(part: Int): Float = if (part == Monster.NECK && pose.stretch > 0.35f) Monster.NECK_STRETCHED else Monster.HITZONE[part.coerceIn(0, Monster.PARTS - 1)]
+    fun hitzone(part: Int): Float = species.hitzoneNow(this, part.coerceIn(0, Monster.PARTS - 1))
 
     /** Where the locked part is: the middle of its hit spheres (the nearer leg; the end of the tail, where the pad is). */
     private fun updateLockPoint() {
@@ -496,11 +659,24 @@ class Hunt(seed: Int = 1) {
 
         // Stamina, the recoverable (red) part of health, potions taking effect, the spirit gauge and level wearing off
         if (h.staminaDelay > 0f) h.staminaDelay -= dt
-        else if (h.state != HState.ROLL && h.state != HState.COUNTER) h.stamina = min(Hunter.MAX_STAMINA, h.stamina + 38f * dt)
+        else if (h.state != HState.ROLL && h.state != HState.COUNTER) h.stamina = min(h.maxStamina, h.stamina + 38f * dt * (if (h.frostT > 0f) 0.5f else 1f))
         if (h.sinceHit > 2f && h.hp < h.red && h.state != HState.FAINT) h.hp = min(h.red, h.hp + 1.6f * dt)
         if (h.healLeft > 0f) {
             val a = min(h.healLeft, 40f * dt)
-            h.healLeft -= a; h.hp = min(Hunter.MAX_HP, h.hp + a); h.red = max(h.red, h.hp)
+            h.healLeft -= a; h.hp = min(h.maxHp, h.hp + a); h.red = max(h.red, h.hp)
+        }
+        // Burning, chilled, poisoned: burning and poison wear you down; a chill slows you and your stamina
+        if (h.state != HState.FAINT && (h.burnT > 0f || h.poisonT > 0f || h.frostT > 0f)) {
+            h.burnT = max(0f, h.burnT - dt); h.poisonT = max(0f, h.poisonT - dt); h.frostT = max(0f, h.frostT - dt)
+            h.statusTick -= dt
+            if (h.statusTick <= 0f) {
+                h.statusTick = 0.5f
+                val tick = (if (h.burnT > 0f) 2.5f else 0f) + (if (h.poisonT > 0f) 1.8f else 0f)
+                if (tick > 0f && result == RESULT_NONE) { h.hp -= tick; h.red = max(h.red, h.hp); h.sinceHit = 0f; if (h.hp <= 0f) faint() }
+            }
+            if (h.burnT > 0f && rnd.nextFloat() < dt * 18f) sparks.add(Spark(h.x + (rnd.nextFloat() - 0.5f) * 0.5f, 0.4f + rnd.nextFloat() * 1.2f, h.z + (rnd.nextFloat() - 0.5f) * 0.5f, 0f, 1.4f, 0f, 0.5f, P_FLAME))
+            if (h.frostT > 0f && rnd.nextFloat() < dt * 10f) sparks.add(Spark(h.x + (rnd.nextFloat() - 0.5f) * 0.6f, 0.3f + rnd.nextFloat() * 1.4f, h.z + (rnd.nextFloat() - 0.5f) * 0.6f, 0f, -0.3f, 0f, 0.7f, P_MIST))
+            if (h.poisonT > 0f && rnd.nextFloat() < dt * 8f) sparks.add(Spark(h.x + (rnd.nextFloat() - 0.5f) * 0.5f, 1.6f + rnd.nextFloat() * 0.4f, h.z + (rnd.nextFloat() - 0.5f) * 0.5f, 0f, 0.5f, 0f, 0.8f, P_POISON))
         }
         if (h.shockT > 0f && h.state != HState.FAINT) {
             h.shockT -= dt
@@ -536,7 +712,7 @@ class Hunt(seed: Int = 1) {
                 bufCounter > 0f && useStamina(h, 15f) -> startCounter(h, monYaw, nearMon)
                 bufSpirit > 0f -> startSwing(h, Hunter.S1, monYaw, nearMon, wx, wz, stick)
                 bufAttack > 0f -> startSwing(h, if (!h.drawn) Hunter.DRAW else if (backStick) Hunter.FADE else Hunter.OVER, monYaw, nearMon, wx, wz, stick)
-                bufItem > 0f && h.potions > 0 && h.hp < Hunter.MAX_HP -> {
+                bufItem > 0f && h.potions > 0 && h.hp < h.maxHp -> {
                     bufItem = 0f; h.state = HState.DRINK; h.t = 0f; h.potions--
                     if (h.drawn) event(E_SHEATHE, h.x, 1f, h.z)
                     h.drawn = false
@@ -598,7 +774,7 @@ class Hunt(seed: Int = 1) {
                 if (h.t > 0.75f && h.t - dt <= 0.75f) {
                     event(E_CARVE, h.x, 0.8f, h.z)
                     repeat(8) { sparks.add(Spark(h.x + sin(h.yaw) * 0.9f, 0.6f, h.z + cos(h.yaw) * 0.9f, (rnd.nextFloat() - 0.5f) * 2f, rnd.nextFloat() * 2f, (rnd.nextFloat() - 0.5f) * 2f, 0.5f, P_BLOOD)) }
-                    val item = if (h.swing == 1) { carvesLeft--; roll(BODY_TABLE) } else { tail?.carved = true; roll(TAIL_TABLE) }
+                    val item = if (h.swing == 1) { carvesLeft--; pickWeighted(species.carves, rnd) } else { tail?.carved = true; pickWeighted(species.tailCarves, rnd) }
                     rewards.add(item)
                     note("Carved: $item", 0xFFF0C878.toInt())
                 }
@@ -770,7 +946,10 @@ class Hunt(seed: Int = 1) {
         if (best < 0) return false
         val part = hsP[best]
         val zone = hitzone(part)
-        var dmg = mv * 1.8f * zone
+        // The weapon's strength, and its element against what this monster is weak to (more on soft parts)
+        val w = weapon
+        var dmg = mv * 1.8f * zone * (w.attack / 100f) * (1f + (Gear.MEALS.getOrNull(meal)?.attack ?: 0f))
+        if (w.element != Gear.NONE) dmg += w.elemValue * 0.11f * species.weak[w.element] * (0.5f + zone)
         dmg *= when (h.level) { 1 -> 1.05f; 2 -> 1.1f; 3 -> 1.2f; else -> 1f }
         if (h.swing == Hunter.HELM) dmg *= 1f + 0.3f * h.helmLevel
         if (sw.cost > 0f && h.spirit <= 0f) dmg *= 0.75f
@@ -799,15 +978,6 @@ class Hunt(seed: Int = 1) {
         return true
     }
 
-    private val BODY_TABLE = listOf("Pale Hide" to 30, "Rubbery Skin" to 26, "Thunder Sac" to 16, "Vorrun Fang" to 14, "Pale Webbing" to 10, "Pale Tail Pad" to 4)
-    private val TAIL_TABLE = listOf("Vorrun Tail" to 50, "Pale Hide" to 25, "Thunder Sac" to 15, "Pale Tail Pad" to 10)
-
-    private fun roll(table: List<Pair<String, Int>>): String {
-        var r = rnd.nextInt(table.sumOf { it.second })
-        for ((n, w) in table) { if (r < w) return n; r -= w }
-        return table[0].first
-    }
-
     private fun faint() {
         val h = hunter
         if (h.state == HState.FAINT) return
@@ -826,22 +996,28 @@ class Hunt(seed: Int = 1) {
             note("Fainted (${h.faints}/$MAX_FAINTS): carried back to camp", 0xFFFF8A6A.toInt())
             // Back at camp, rested
             h.x = Land.CAMP[0]; h.z = Land.CAMP[1] + 2f; h.yaw = 0f; h.vx = 0f; h.vz = 0f
-            h.hp = Hunter.MAX_HP; h.red = Hunter.MAX_HP; h.stamina = Hunter.MAX_STAMINA
+            h.hp = h.maxHp; h.red = h.maxHp; h.stamina = h.maxStamina; h.burnT = 0f; h.frostT = 0f; h.poisonT = 0f
             h.state = HState.IDLE; h.t = 0f; h.drawn = false
             camYaw = 0f
         }
     }
 
     /** One of Vorrun's blows reaches the hunter. [heavy] throws you down; [shock] paralyses you for a moment. */
-    private fun hurtHunter(dmg0: Float, fromX: Float, fromZ: Float, heavy: Boolean, shock: Boolean = false): Boolean {
+    internal fun hurtHunter(dmg0: Float, fromX: Float, fromZ: Float, heavy: Boolean, status: Int = Hunter.ST_NONE): Boolean {
+        val shock = status == Hunter.ST_SHOCK
         val h = hunter
         if (h.state == HState.FAINT || result != RESULT_NONE && result != RESULT_WON) return false
         if (h.state == HState.COUNTER && h.t in 0.04f..0.5f) { counterSuccess(fromX, fromZ); return false }
         if (h.state == HState.ROLL && h.t <= Hunter.ROLL_SAFE) { dodged(h); return false }
         if (invulnerable) return false
-        val dmg = dmg0 * (if (mon.enraged) 1.1f else 1f)
+        val dmg = dmg0 * (if (mon.enraged) 1.1f else 1f) * (1f - (Gear.MEALS.getOrNull(meal)?.defense ?: 0f))
         dmgBy[(mon.move + 1).coerceIn(0, 13)] += dmg
-        h.hp -= dmg; h.red = min(Hunter.MAX_HP, h.hp + dmg * 0.6f)
+        h.hp -= dmg; h.red = min(h.maxHp, h.hp + dmg * 0.6f)
+        when (status) {
+            Hunter.ST_BURN -> h.burnT = 5f
+            Hunter.ST_FROST -> h.frostT = 6f
+            Hunter.ST_POISON -> h.poisonT = 9f
+        }
         h.hurtFlash = 1f; h.sinceHit = 0f
         shake = max(shake, if (heavy) 0.45f else 0.25f)
         val dx = h.x - fromX; val dz = h.z - fromZ
@@ -878,7 +1054,7 @@ class Hunt(seed: Int = 1) {
         slowT = 0.3f; slowK = 0.35f
         dodgeFlash = 1f
         h.spirit = min(100f, h.spirit + 20f); h.sinceCut = 0f
-        h.stamina = min(Hunter.MAX_STAMINA, h.stamina + 10f)
+        h.stamina = min(h.maxStamina, h.stamina + 10f)
         event(E_DODGE, h.x, 1f, h.z)
         note("Perfect dodge", 0xFFBFE8FF.toInt())
         repeat(18) { val a = rnd.nextFloat() * 6.283f; sparks.add(Spark(h.x, 0.4f + rnd.nextFloat(), h.z, sin(a) * 3f, rnd.nextFloat() * 1.5f, cos(a) * 3f, 0.35f, P_ZAP)) }
@@ -900,7 +1076,7 @@ class Hunt(seed: Int = 1) {
 
     // ------------------------------------------------------------------ Vorrun
 
-    private fun rate(): Float = (if (mon.enraged) 1.1f else 1f) * (if (mon.tired) 0.8f else 1f)
+    internal fun rate(): Float = (if (mon.enraged) 1.1f else 1f) * (if (mon.tired) 0.8f else 1f)
 
     private fun damageMonster(dmg: Float, part: Int, x: Float, y: Float, z: Float, weak: Boolean) {
         val m = mon
@@ -913,21 +1089,22 @@ class Hunt(seed: Int = 1) {
         if (!m.noticed) notice()
         if (m.hp <= 0f) { kill(); return }
         if (wasSleeping) {
-            note("Vorrun wakes, crackling with fury!", 0xFF9AD8FF.toInt())
+            note("${species.display} wakes in a fury!", 0xFFFF9A6A.toInt())
             m.enraged = true; m.rageT = 60f
             startRoar(); return
         }
         // Breaks
-        if (part == Monster.HEAD && !m.headBroken && m.partDmg[part] >= 450f) {
-            m.headBroken = true; breakPart("Head broken!", x, y, z); topple(3.2f); return
+        val sp = species
+        if (part == Monster.HEAD && !m.headBroken && m.partDmg[part] >= sp.headBreak) {
+            m.headBroken = true; breakPart(part, x, y, z); topple(3.2f); return
         }
-        if ((part == Monster.WING_L || part == Monster.WING_R) && !m.wingTorn[part - Monster.WING_L] && m.partDmg[part] >= 380f) {
-            m.wingTorn[part - Monster.WING_L] = true; breakPart(if (part == Monster.WING_L) "Left wing torn!" else "Right wing torn!", x, y, z); flinch(); return
+        if ((part == Monster.WING_L || part == Monster.WING_R) && !m.wingTorn[part - Monster.WING_L] && m.partDmg[part] >= sp.wingBreak) {
+            m.wingTorn[part - Monster.WING_L] = true; breakPart(part, x, y, z); flinch(); return
         }
-        if (part == Monster.TAIL && !m.tailCut && m.partDmg[part] >= 520f) { severTail(); return }
+        if (part == Monster.TAIL && sp.canCutTail && !m.tailCut && m.partDmg[part] >= sp.tailBreak) { severTail(); return }
         if (part == Monster.LEGS && m.partDmg[part] >= m.legTopple) {
             m.partDmg[part] = 0f; m.legTopple *= 1.25f
-            note("Vorrun stumbles and falls!", 0xFFF0D890.toInt()); topple(4.5f); return
+            note("${sp.display} stumbles and falls!", 0xFFF0D890.toInt()); topple(4.5f); return
         }
         // Enough damage in one place makes it flinch
         val fl = if (part == Monster.HEAD) 230f else 330f
@@ -935,7 +1112,7 @@ class Hunt(seed: Int = 1) {
         // Angered
         if (!m.enraged && m.rageDmg > 950f && (m.state == WState.IDLE || m.state == WState.MOVE && m.t > MOVE_END_SAFE)) {
             m.enraged = true; m.rageT = 55f; m.rageDmg = 0f; m.tired = false
-            note("Vorrun is supercharged!", 0xFF9AD8FF.toInt())
+            note(species.rageText, 0xFFFF9A6A.toInt())
             event(E_GROWL, m.x, 3f, m.z)
             startRoar()
         }
@@ -943,10 +1120,10 @@ class Hunt(seed: Int = 1) {
 
     private val MOVE_END_SAFE = 99f
 
-    private fun breakPart(text: String, x: Float, y: Float, z: Float) {
-        note(text, 0xFFFFD27A.toInt())
+    private fun breakPart(part: Int, x: Float, y: Float, z: Float) {
+        note(species.breakText(part), 0xFFFFD27A.toInt())
         event(E_BREAK, x, y, z)
-        rewards.add(when { text.startsWith("Head") -> "Vorrun Fang"; text.contains("wing") -> "Vorrun Wing"; else -> "Pale Hide" })
+        rewards.add(species.breakReward(part, rnd))
         repeat(30) { sparks.add(Spark(x, y, z, (rnd.nextFloat() - 0.5f) * 8f, rnd.nextFloat() * 6f, (rnd.nextFloat() - 0.5f) * 8f, 0.7f, P_SPARK)) }
         flash = 0.5f
     }
@@ -954,7 +1131,7 @@ class Hunt(seed: Int = 1) {
     private fun severTail() {
         val m = mon
         m.tailCut = true
-        rig.at(WyvernRig.TAIL0 + 5, 0f, 0f, 0f, tmp3)
+        rig.at(WyvernRig.TAIL0 + species.tailCutAt, 0f, 0f, 0f, tmp3)
         val yaw = m.yaw + PI.toFloat() + rig.tailYawNow[3] * M4.DEG
         tail = TailPiece(tmp3[0], tmp3[2], yaw)
         note("Tail severed!", 0xFFFFD27A.toInt())
@@ -964,15 +1141,15 @@ class Hunt(seed: Int = 1) {
         topple(2.8f)
     }
 
-    private fun flinch() {
+    internal fun flinch() {
         val m = mon
         if (m.state == WState.TOPPLE || m.state == WState.DAZED || m.state == WState.SLEEP || m.state == WState.DEAD) return
-        if (m.move == Monster.LEAP && m.y > 1.5f) { note("Vorrun crashes to the ground!", 0xFFF0D890.toInt()); m.move = -1; topple(4.5f); return }
+        if (m.state == WState.MOVE && species.airborne(m)) { note("${species.display} crashes to the ground!", 0xFFF0D890.toInt()); m.move = -1; topple(4.5f); return }
         m.state = WState.FLINCH; m.t = 0f; m.move = -1; m.y = 0f
         event(E_GROWL, m.x, 3f, m.z)
     }
 
-    private fun topple(len: Float) {
+    internal fun topple(len: Float) {
         val m = mon
         if (m.state == WState.DEAD) return
         m.state = WState.TOPPLE; m.t = 0f; m.move = -1; m.downLen = len
@@ -984,7 +1161,7 @@ class Hunt(seed: Int = 1) {
         val m = mon
         m.hp = 0f
         m.state = WState.DEAD; m.t = 0f; m.move = -1; m.y = 0f
-        orbs.clear()
+        shots.clear(); patches.clear()
         slowT = 1.4f; slowK = 0.35f
         result = RESULT_WON; resultT = 0f
         event(E_COMPLETE, m.x, 2f, m.z)
@@ -1024,7 +1201,7 @@ class Hunt(seed: Int = 1) {
         } else m.walkAmt += (0f - m.walkAmt) * min(1f, dt * 3f)
     }
 
-    private fun turnToward(yaw: Float, degPerSec: Float, dt: Float) {
+    internal fun turnToward(yaw: Float, degPerSec: Float, dt: Float) {
         val m = mon
         if (dt <= 0f) return
         val d = wrapAngle(yaw - m.yaw)
@@ -1039,7 +1216,7 @@ class Hunt(seed: Int = 1) {
         m.turnRate += (turned / dt - m.turnRate) * min(1f, dt * 8f)
     }
 
-    private fun walk(speed: Float, dt: Float) {
+    internal fun walk(speed: Float, dt: Float) {
         val m = mon
         val v = speed * rate()
         m.x += sin(m.yaw) * v * dt; m.z += cos(m.yaw) * v * dt
@@ -1049,7 +1226,7 @@ class Hunt(seed: Int = 1) {
         if ((prev / PI.toFloat()).toInt() != (m.walkPhase / PI.toFloat()).toInt()) footstep()
     }
 
-    private fun footstep() {
+    internal fun footstep() {
         val m = mon
         event(E_STOMP, m.x, 0f, m.z)
         if (m.walkAmt > 0.8f) shake = max(shake, 0.05f * m.walkAmt)
@@ -1065,21 +1242,17 @@ class Hunt(seed: Int = 1) {
         m.turning = false
         if (m.state != WState.DEAD && m.state != WState.AMBIENT) {
             m.fightT += dt
-            if (m.leapCd > 0f) m.leapCd -= dt
+            if (m.bigCd > 0f) m.bigCd -= dt
             if (m.enraged) { m.rageT -= dt; if (m.rageT <= 0f) { m.enraged = false; m.rageDmg = 0f } }
             if (m.tired) { m.tiredT -= dt; if (m.tiredT <= 0f) { m.tired = false; m.fightT = 0f } }
-            else if (!m.enraged && m.fightT > 170f) { m.tired = true; m.tiredT = 40f; note("Vorrun is tired", 0xFFB8D8FF.toInt()) }
+            else if (!m.enraged && m.fightT > 170f) { m.tired = true; m.tiredT = 40f; note("${species.display} is tired", 0xFFB8D8FF.toInt()) }
         }
         val dx = h.x - m.x; val dz = h.z - m.z
         val dist = sqrt(dx * dx + dz * dz)
         val toH = atan2(dx, dz)
         val rel = wrapAngle(toH - m.yaw)
-        // Static crawling over its pale hide when it's supercharged; drool when it's tired
-        if (m.state != WState.DEAD && mode == MODE_HUNT) {
-            if (m.enraged && rnd.nextFloat() < dt * 24f && hsCount > 4) { val i = rnd.nextInt(hsCount); zapAt(hsX[i], hsY[i], hsZ[i], hsR[i], 3) }
-            if (m.enraged && rnd.nextFloat() < dt * 6f) zapAt(rig.mouth[0], rig.mouth[1], rig.mouth[2], 0.4f, 2)
-            if (m.tired && rnd.nextFloat() < dt * 4f) sparks.add(Spark(rig.mouth[0], rig.mouth[1] - 0.2f, rig.mouth[2], 0f, -0.5f, 0f, 1.2f, P_DROP))
-        }
+        // Its element showing through it (sparks, smoke, frost), drool when it's tired
+        if (m.state != WState.DEAD && mode == MODE_HUNT) species.ambient(this, dt)
         // While it's supercharged the sky answers: far lightning now and then
         if (m.enraged && m.state != WState.DEAD && result == RESULT_NONE && mode == MODE_HUNT) {
             skyFlashT -= dt
@@ -1110,9 +1283,9 @@ class Hunt(seed: Int = 1) {
             WState.IDLE -> {
                 if (h.state == HState.FAINT) { m.walkAmt *= 1f - min(1f, dt * 3f); return }
                 // Weak and hurt: limps away to its nest to sleep
-                if (m.hp < Monster.MAX_HP * 0.18f && m.limp == 0f) {
+                if (m.hp < m.maxHp * 0.18f && m.limp == 0f) {
                     m.limp = 1f; m.state = WState.LIMP; m.t = 0f
-                    note("Vorrun is limping...", 0xFFD8C8A8.toInt())
+                    note("${species.display} is limping...", 0xFFD8C8A8.toInt())
                     return
                 }
                 m.cooldown -= dt * rate()
@@ -1126,7 +1299,7 @@ class Hunt(seed: Int = 1) {
                 if (dist > 22f) walk(4.6f, dt)
                 else if (dist > 10f && abs(rel) < 1f) walk(2.6f, dt)
                 else m.walkAmt += (0f - m.walkAmt) * min(1f, dt * 4f)
-                if (m.cooldown <= 0f) chooseMove(dist, rel)
+                if (m.cooldown <= 0f) species.chooseMove(this, dist, rel)
             }
             WState.MOVE -> updateMove(dt, dist, toH)
             WState.FLINCH -> { m.walkAmt *= 0.9f; if (m.t > 1.1f) toIdle(0.5f) }
@@ -1142,7 +1315,7 @@ class Hunt(seed: Int = 1) {
             WState.LIMP -> {
                 val nx = Land.NEST[0] - m.x; val nz = Land.NEST[1] - m.z
                 val nd = sqrt(nx * nx + nz * nz)
-                if (nd < 2.5f) { m.state = WState.SLEEP; m.t = 0f; m.nestHeal = Monster.MAX_HP * 0.06f; note("Vorrun has fallen asleep by the keep doors", 0xFFB8D8FF.toInt()); return }
+                if (nd < 2.5f) { m.state = WState.SLEEP; m.t = 0f; m.nestHeal = m.maxHp * 0.06f; note("${species.display} has fallen asleep by the keep doors", 0xFFB8D8FF.toInt()); return }
                 turnToward(atan2(nx, nz), 50f, dt)
                 walk(2.0f, dt)
                 // Struck while limping: sometimes it turns and fights
@@ -1150,7 +1323,7 @@ class Hunt(seed: Int = 1) {
             }
             WState.SLEEP -> {
                 m.walkAmt *= 0.9f
-                if (m.nestHeal > 0f) { val a = min(m.nestHeal, 18f * dt); m.nestHeal -= a; m.hp = min(Monster.MAX_HP, m.hp + a) }
+                if (m.nestHeal > 0f) { val a = min(m.nestHeal, 18f * dt); m.nestHeal -= a; m.hp = min(m.maxHp, m.hp + a) }
                 if (rnd.nextFloat() < dt * 0.9f) { rig.at(WyvernRig.HEAD, 0f, 1f, 0.8f, tmp3); sparks.add(Spark(tmp3[0], tmp3[1], tmp3[2], 0.2f, 0.6f, 0f, 2.2f, P_ZZZ)) }
             }
             WState.DEAD -> { m.walkAmt = 0f; m.y = max(0f, m.y - dt * 9f) }
@@ -1158,7 +1331,7 @@ class Hunt(seed: Int = 1) {
     }
 
     /** Between blows: a pause (longer when calm), now and then spent sniffing the air. */
-    private fun toIdle(cool: Float = -1f) {
+    internal fun toIdle(cool: Float = -1f) {
         val m = mon
         m.state = WState.IDLE; m.t = 0f; m.move = -1; m.y = 0f
         m.cooldown = if (cool >= 0f) cool else (if (m.enraged) 0.6f else 1.0f) + rnd.nextFloat() * (if (m.enraged) 0.7f else 1.2f)
@@ -1166,87 +1339,45 @@ class Hunt(seed: Int = 1) {
         if (cool < 0f && !m.enraged && rnd.nextFloat() < 0.3f) { m.sniffT = 1.5f; m.cooldown += 0.6f }
     }
 
-    private fun startMove(mv: Int) {
+    /** Starts move [mv]; the species sets up the rest (its target, which side, a sound) and may change it. */
+    internal fun startMove(mv: Int) {
         val m = mon
         m.state = WState.MOVE; m.move = mv; m.t = 0f; m.hitMask = 0; m.shots = 0; m.trip = false
         m.fromX = m.x; m.fromZ = m.z
         m.lastMove = mv
         val h = hunter
         m.tx = h.x; m.tz = h.z
-        when (mv) {
-            Monster.SWING, Monster.HIP -> m.side = if (wrapAngle(atan2(h.x - m.x, h.z - m.z) - m.yaw) > 0f) 1f else -1f
-            Monster.LEAP -> m.leapCd = if (m.enraged) 20f else 30f
-            Monster.CHARGE -> m.trip = rnd.nextFloat() < 0.3f
-            Monster.SHOCK -> event(E_CHARGE, m.x, 2f, m.z)
-            Monster.BOLT, Monster.BOLT3 -> event(E_CHARGE, rig.mouth[0], rig.mouth[1], rig.mouth[2])
-        }
         m.tick = 0f
-        // Tired, its charge won't come: it only sputters
-        if (m.tired && (mv == Monster.SHOCK || mv == Monster.BOLT || mv == Monster.BOLT3)) { m.move = Monster.FIZZLE; m.lastMove = Monster.FIZZLE }
+        species.onStartMove(this, mv)
     }
 
-    private fun chooseMove(dist: Float, rel: Float) {
+    /** Picks one of [w]'s moves by weight (not the same one twice running, unless it's a turn: [turn]). */
+    internal fun pickMove(w: FloatArray, turn: Int, fallback: Int) {
         val m = mon
-        val ar = abs(rel)
-        val w = FloatArray(Monster.MOVES)
-        val rage = m.enraged
-        val leap = m.leapCd <= 0f && !m.tired && m.fightT > 25f
-        if (ar > 2.1f && dist < 13f) {
-            // Behind it: it turns, bumps you with its hip, or discharges
-            w[Monster.TURN] = 1.6f; w[Monster.HIP] = 0.6f; w[Monster.SHOCK] = if (rage) 2.4f else 1.6f
-        } else if (ar > 1.0f && dist < 9f) {
-            // At its side: the neck swings round at you
-            w[Monster.SWING] = 2.0f; w[Monster.HIP] = 1.6f; w[Monster.TURN] = 1.0f; w[Monster.SHOCK] = if (rage) 1.5f else 1.0f
-        } else if (dist < 9.5f) {
-            w[Monster.BITE] = 2.0f; w[Monster.STRETCH] = 0.8f; w[Monster.SWING] = 0.6f; w[Monster.HOP_BOLT] = 0.9f; w[Monster.POUNCE] = 0.3f
-            w[Monster.SHOCK] = if (rage) 1.4f else 0.9f
-        } else if (dist < 21f) {
-            w[Monster.BOLT] = 1.3f; w[Monster.BOLT3] = if (rage) 1.5f else 0.8f; w[Monster.CHARGE] = 1.4f; w[Monster.POUNCE] = 1.2f
-            w[Monster.STRETCH] = if (dist < 15f) 2.0f else 0.3f
-            if (leap) w[Monster.LEAP] = 0.9f
-        } else {
-            w[Monster.CHARGE] = 2.2f; w[Monster.BOLT] = 1.3f; w[Monster.BOLT3] = if (rage) 1.0f else 0.5f; w[Monster.POUNCE] = 0.5f
-            if (leap) w[Monster.LEAP] = 1.0f
-        }
-        if (ar > 0.7f && dist >= 9.5f) { w[Monster.TURN] += 1.6f; w[Monster.CHARGE] *= 0.4f; w[Monster.BOLT] *= 0.5f; w[Monster.BOLT3] *= 0.3f; w[Monster.POUNCE] *= 0.4f; w[Monster.STRETCH] *= 0.3f; w[Monster.LEAP] *= 0.3f }
-        if (m.tired) { w[Monster.BOLT3] *= 0.3f; w[Monster.LEAP] = 0f }
-        // Not the same thing twice running (turning aside)
-        if (m.lastMove >= 0 && m.lastMove != Monster.TURN) w[m.lastMove] *= 0.25f
+        if (m.lastMove >= 0 && m.lastMove < w.size && m.lastMove != turn) w[m.lastMove] *= 0.25f
         val total = w.sum()
         if (total <= 0f) { toIdle(0.5f); return }
         var r = rnd.nextFloat() * total
         for (i in w.indices) { if (r < w[i]) { startMove(i); return }; r -= w[i] }
-        startMove(Monster.BITE)
+        startMove(fallback)
     }
 
-    /**
-     * A ball of lightning spat to the ground beneath its jaws. It rolls in a straight line the way its head points
-     * (turned by [yawOffset] for the fan of three): it never follows you, so step out of its line.
-     */
-    private fun spawnOrb(yawOffset: Float = 0f) {
-        val m = mon
-        val sx = rig.mouth[0]; val sz = rig.mouth[2]
-        val a = m.yaw + yawOffset
-        val sp = if (m.enraged) 10.5f else 9f
-        orbs.add(Orb(sx, sz, sin(a) * sp, cos(a) * sp, 2.6f))
-        event(E_FIRE, sx, 1f, sz)
-        // The spit: a crackling streak from its mouth down to where the orb lands
-        for (k in 0 until 10) {
-            val u = k / 9f
-            sparks.add(Spark(sx, rig.mouth[1] * (1f - u) + 0.7f * u, sz, (rnd.nextFloat() - 0.5f) * 3f, (rnd.nextFloat() - 0.5f) * 3f, (rnd.nextFloat() - 0.5f) * 3f, 0.3f, P_ZAP))
-        }
-    }
+    /** Something spat or thrown. */
+    internal fun shoot(sh: Shot) { shots.add(sh) }
 
-    /** A few sparks crawling on the surface of a sphere (one of its hit spheres, so they follow the body). */
-    private fun zapAt(x: Float, y: Float, z: Float, r: Float, n: Int) {
+    /** A few sparks (of [kind]) crawling on the surface of a sphere (one of its hit spheres, so they follow the body). */
+    internal fun crawl(x: Float, y: Float, z: Float, r: Float, n: Int, kind: Int) {
         repeat(n) {
             val a = rnd.nextFloat() * 6.283f; val e = (rnd.nextFloat() - 0.5f) * 3.1f
             val px = x + cos(e) * sin(a) * r; val py = y + sin(e) * r; val pz = z + cos(e) * cos(a) * r
-            sparks.add(Spark(px, py, pz, (rnd.nextFloat() - 0.5f) * 2.5f, (rnd.nextFloat() - 0.5f) * 2.5f, (rnd.nextFloat() - 0.5f) * 2.5f, 0.18f + rnd.nextFloat() * 0.15f, P_ZAP))
+            sparks.add(Spark(px, py, pz, (rnd.nextFloat() - 0.5f) * 2.5f, (rnd.nextFloat() - 0.5f) * 2.5f, (rnd.nextFloat() - 0.5f) * 2.5f, 0.18f + rnd.nextFloat() * 0.15f, kind))
         }
     }
 
-    private fun bodyHit(mask: Int, dmg: Float, heavy: Boolean, bit: Int, shock: Boolean = false): Boolean {
+    internal fun zapAt(x: Float, y: Float, z: Float, r: Float, n: Int) = crawl(x, y, z, r, n, P_ZAP)
+
+    /** A blow from the parts in [mask] (one bit per part), landing once per move ([bit]). */
+    internal fun bodyHit(mask: Int, dmg: Float, heavy: Boolean, bit: Int, status: Int = Hunter.ST_NONE): Boolean {
         val m = mon
         if (m.hitMask and bit != 0) return false
         val h = hunter
@@ -1257,36 +1388,17 @@ class Hunt(seed: Int = 1) {
             if (dx * dx + dz * dz > rr * rr) continue
             if (hsY[i] - hsR[i] > 2.0f || hsY[i] + hsR[i] < 0f) continue
             m.hitMask = m.hitMask or bit
-            hurtHunter(dmg, m.x, m.z, heavy, shock)
+            hurtHunter(dmg, m.x, m.z, heavy, status)
             return true
         }
         return false
     }
 
-    /** Where the middle of its body is, on the ground (the discharge spreads from here). */
-    private fun bodyCentre() { rig.at(WyvernRig.PELVIS, 0f, 0f, 1.4f, tmp3) }
-
-    /** The discharge: lightning bursts out from its whole body across the stones. Rolling through it, or distance, saves you. */
-    private fun discharge(radius: Float, dmg: Float, bit: Int) {
-        val m = mon; val h = hunter
-        if (m.hitMask and bit != 0) return
-        m.hitMask = m.hitMask or bit
-        bodyCentre()
-        val cx = tmp3[0]; val cz = tmp3[2]
-        event(E_SHOCK, cx, 2f, cz)
-        shake = max(shake, 0.55f); flash = max(flash, 0.3f)
-        repeat(110) {
-            val a = rnd.nextFloat() * 6.283f
-            val sp = radius * (1.7f + rnd.nextFloat() * 0.5f)
-            sparks.add(Spark(cx + sin(a) * 1.5f, 0.2f + rnd.nextFloat() * 0.5f, cz + cos(a) * 1.5f, sin(a) * sp, rnd.nextFloat() * 1.5f, cos(a) * sp, 0.42f + rnd.nextFloat() * 0.12f, P_ZAP))
-        }
-        for (i in 0 until hsCount) zapAt(hsX[i], hsY[i], hsZ[i], hsR[i], 6)
-        val dx = h.x - cx; val dz = h.z - cz
-        if (dx * dx + dz * dz < radius * radius) hurtHunter(dmg, cx, cz, false, shock = true)
-    }
+    /** Where the middle of its body is, on the ground (a discharge spreads from here). */
+    internal fun bodyCentre() { rig.at(WyvernRig.PELVIS, 0f, 0f, 1.4f, tmp3) }
 
     /** Lands from a jump: a thump of dust, and a blow to anyone under it. */
-    private fun landHit(radius: Float, dmg: Float, ahead: Float) {
+    internal fun landHit(radius: Float, dmg: Float, ahead: Float) {
         val m = mon; val h = hunter
         footstep(); event(E_LAND, m.x, 0f, m.z); shake = max(shake, 0.5f)
         val fx = m.x + sin(m.yaw) * ahead; val fz = m.z + cos(m.yaw) * ahead
@@ -1295,205 +1407,82 @@ class Hunt(seed: Int = 1) {
         repeat(34) { val a = rnd.nextFloat() * 6.283f; sparks.add(Spark(fx + sin(a) * 2f, 0.1f, fz + cos(a) * 2f, sin(a) * 5.5f, 0.8f, cos(a) * 5.5f, 1.1f, P_DUST)) }
     }
 
+    /** A blast of something (fire, frost) spreading from a point: hurts within [radius]. */
+    internal fun blast(x: Float, z: Float, radius: Float, dmg: Float, heavy: Boolean, status: Int, bit: Int): Boolean {
+        val m = mon
+        if (bit != 0 && m.hitMask and bit != 0) return false
+        if (bit != 0) m.hitMask = m.hitMask or bit
+        val dx = hunter.x - x; val dz = hunter.z - z
+        return dx * dx + dz * dz < radius * radius && hurtHunter(dmg, x, z, heavy, status)
+    }
+
     private fun updateMove(dt: Float, dist: Float, toH: Float) {
         val m = mon
-        val h = hunter
-        val t = m.t
-        when (m.move) {
-            Monster.BITE -> {
-                if (t < 0.75f) turnToward(toH, 55f, dt)
-                if (t in 0.75f..0.98f) { val v = 9.4f * sin((t - 0.75f) / 0.23f * PI.toFloat()); m.x += sin(m.yaw) * v * dt; m.z += cos(m.yaw) * v * dt }
-                if (t in 0.8f..1.02f) {
-                    if (t - dt < 0.8f) event(E_BITE, rig.mouth[0], rig.mouth[1], rig.mouth[2])
-                    bodyHit(1 shl Monster.HEAD or (1 shl Monster.NECK), 16f, false, 1)
-                }
-            }
-            Monster.STRETCH -> {
-                // Draws its head back, then the neck shoots out to more than twice its length and snaps shut
-                if (t < 0.95f) turnToward(toH, 60f, dt)
-                if (t in 1.02f..1.3f) {
-                    if (t - dt < 1.02f) event(E_BITE, rig.mouth[0], rig.mouth[1], rig.mouth[2])
-                    bodyHit(1 shl Monster.HEAD, 20f, false, 1)
-                }
-            }
-            Monster.SWING -> {
-                // The neck pulls round to the far side, then sweeps across in front, long and low
-                if (t < 0.5f) turnToward(toH, 40f, dt)
-                if (t in 1.0f..1.42f) {
-                    if (t - dt < 1.0f) event(E_BITE, rig.mouth[0], rig.mouth[1], rig.mouth[2])
-                    bodyHit(1 shl Monster.HEAD or (1 shl Monster.NECK), 18f, false, 1)
-                }
-            }
-            Monster.CHARGE -> {
-                if (t < 1.0f) { turnToward(toH, 70f, dt); m.walkAmt *= 0.95f }
-                else if (t < 3.0f) {
-                    if (t < 1.5f) turnToward(toH, 35f, dt)
-                    walk(11f * (0.25f + 0.75f * ease((t - 1.0f) / 0.4f)), dt)
-                    bodyHit(1 shl Monster.HEAD or (1 shl Monster.BODY) or (1 shl Monster.LEGS) or (1 shl Monster.NECK), 22f, true, 1)
-                    for (tr in Land.TREES) {
-                        val tx = tr[0] - m.x; val tz = tr[1] - m.z
-                        if (tx * tx + tz * tz < (tr[2] + 3.0f) * (tr[2] + 3.0f) && abs(wrapAngle(atan2(tx, tz) - m.yaw)) < 0.8f) {
-                            m.state = WState.DAZED; m.t = 0f; m.move = -1; m.downLen = 3.0f
-                            event(E_CRASH, m.x, 3f, m.z); shake = max(shake, 0.7f)
-                            note("Vorrun crashes into a column!", 0xFFF0D890.toInt())
-                            repeat(40) { sparks.add(Spark(tr[0] + (rnd.nextFloat() - 0.5f) * 3f, 2f + rnd.nextFloat() * 6f, tr[1] + (rnd.nextFloat() - 0.5f) * 3f, (rnd.nextFloat() - 0.5f) * 3f, rnd.nextFloat() * 2f, (rnd.nextFloat() - 0.5f) * 3f, 2f, P_DUST)) }
-                            return
-                        }
-                    }
-                } else {
-                    if (m.trip && t < 3.1f) {
-                        topple(2.2f)
-                        repeat(20) { sparks.add(Spark(m.x + (rnd.nextFloat() - 0.5f) * 4f, 0.2f, m.z + (rnd.nextFloat() - 0.5f) * 4f, (rnd.nextFloat() - 0.5f) * 3f, 1f, (rnd.nextFloat() - 0.5f) * 3f, 1.2f, P_DUST)) }
-                        return
-                    }
-                    val v = 11f * (1f - ease((t - 3.0f) / 0.8f))
-                    m.x += sin(m.yaw) * v * dt; m.z += cos(m.yaw) * v * dt
-                    if (t > 3.4f) turnToward(toH, 70f, dt)
-                    m.walkAmt *= 0.95f
-                    if (rnd.nextFloat() < dt * 20f) sparks.add(Spark(m.x, 0.1f, m.z, (rnd.nextFloat() - 0.5f) * 2f, 0.8f, (rnd.nextFloat() - 0.5f) * 2f, 1f, P_DUST))
-                }
-            }
-            Monster.BOLT -> {
-                // It aims while it rears; its head is set well before it spits, and the orb runs straight from there
-                if (t < 0.85f) turnToward(toH, 60f, dt)
-                m.walkAmt *= 0.9f
-                if (t < 1.25f && rnd.nextFloat() < dt * 30f) zapAt(rig.mouth[0], rig.mouth[1], rig.mouth[2], 0.5f, 1)
-                if (t >= 1.3f && m.shots == 0) { m.shots = 1; spawnOrb() }
-            }
-            Monster.BOLT3 -> {
-                // Three at once, fanned out from where its head points
-                if (t < 0.9f) turnToward(toH, 60f, dt)
-                m.walkAmt *= 0.9f
-                if (t < 1.35f && rnd.nextFloat() < dt * 40f) zapAt(rig.mouth[0], rig.mouth[1], rig.mouth[2], 0.6f, 1)
-                if (t >= 1.4f && m.shots == 0) { m.shots = 1; for (o in floatArrayOf(-0.42f, 0f, 0.42f)) spawnOrb(o) }
-            }
-            Monster.HOP_BOLT -> {
-                if (t in 0.35f..0.85f) {
-                    val k = (t - 0.35f) / 0.5f
-                    m.x -= sin(m.yaw) * 12f * dt; m.z -= cos(m.yaw) * 12f * dt
-                    m.y = sin(k * PI.toFloat()) * 1.8f
-                    if (t - dt < 0.35f) { event(E_WING, m.x, 3f, m.z); dust(0f) }
-                } else m.y = max(0f, m.y - dt * 6f)
-                if (t > 0.85f && t - dt <= 0.85f) footstep()
-                if (t < 1.0f) turnToward(toH, 60f, dt)
-                if (t >= 1.4f && m.shots == 0) { m.shots = 1; spawnOrb() }
-            }
-            Monster.HIP -> {
-                if (t in 0.65f..0.85f) {
-                    val lx = cos(m.yaw); val lz = -sin(m.yaw)
-                    val v = 23.5f * sin((t - 0.65f) / 0.2f * PI.toFloat())
-                    m.x += lx * m.side * v * dt; m.z += lz * m.side * v * dt
-                    bodyHit(1 shl Monster.BODY or (1 shl Monster.LEGS) or (1 shl Monster.TAIL), 15f, true, 1)
-                }
-                if (t > 0.86f && t - dt <= 0.86f) footstep()
-            }
-            Monster.POUNCE -> {
-                if (t < 0.85f) {
-                    turnToward(toH, 70f, dt)
-                    val ax = h.x - m.x; val az = h.z - m.z
-                    val ad = sqrt(ax * ax + az * az).coerceAtLeast(0.1f)
-                    val go = min(ad - 3.5f, 11f).coerceAtLeast(0f)
-                    m.tx = m.x + ax / ad * go; m.tz = m.z + az / ad * go
-                    m.fromX = m.x; m.fromZ = m.z
-                } else if (t < 1.35f) {
-                    val k = (t - 0.85f) / 0.5f
-                    m.x = m.fromX + (m.tx - m.fromX) * k; m.z = m.fromZ + (m.tz - m.fromZ) * k
-                    m.y = sin(k * PI.toFloat()) * 3.0f
-                    if (t - dt < 0.85f) event(E_WING, m.x, 3f, m.z)
-                } else {
-                    m.y = 0f
-                    if (m.hitMask and 1 == 0) { m.hitMask = m.hitMask or 1; landHit(4.0f, 20f, 2f) }
-                }
-            }
-            Monster.LEAP -> {
-                // Crouches low, flapping its small wings, then heaves itself up and comes down belly-first where you were,
-                // and takes a while to get up again
-                if (t < 1.2f) {
-                    turnToward(toH, 50f, dt)
-                    val ax = h.x - m.x; val az = h.z - m.z
-                    val ad = sqrt(ax * ax + az * az).coerceAtLeast(0.1f)
-                    val go = min(ad - 1.5f, 16f).coerceAtLeast(0f)
-                    m.tx = m.x + ax / ad * go; m.tz = m.z + az / ad * go
-                    m.fromX = m.x; m.fromZ = m.z
-                    if (t > 0.9f && t - dt <= 0.9f) { event(E_WING, m.x, 3f, m.z); dust(0f) }
-                } else if (t < 2.0f) {
-                    val k = (t - 1.2f) / 0.8f
-                    m.x = m.fromX + (m.tx - m.fromX) * k; m.z = m.fromZ + (m.tz - m.fromZ) * k
-                    m.y = sin(k * PI.toFloat()) * 6.5f
-                    if (t - dt < 1.2f) event(E_WING, m.x, 3f, m.z)
-                } else {
-                    m.y = 0f
-                    if (m.hitMask and 1 == 0) {
-                        m.hitMask = m.hitMask or 1
-                        landHit(4.5f, 24f, 1f)
-                        if (m.enraged) discharge(7f, 18f, 2)
-                    }
-                }
-            }
-            Monster.SHOCK -> {
-                // Crouches as the charge builds, sparks crawling over it faster and faster; then it all bursts out at once
-                // (supercharged, it bursts twice, the second wider)
-                m.walkAmt *= 0.9f
-                if (t < 0.5f) turnToward(toH, 45f, dt)
-                val charging = t < 1.5f || (m.enraged && t in 2.0f..2.4f)
-                if (charging && hsCount > 0) {
-                    val k = if (t < 1.5f) t / 1.5f else (t - 2.0f) / 0.4f
-                    if (rnd.nextFloat() < dt * (20f + 100f * k)) { val i = rnd.nextInt(hsCount); zapAt(hsX[i], hsY[i], hsZ[i], hsR[i], 2) }
-                }
-                if (t >= 1.5f) discharge(8f, 24f, 1)
-                if (m.enraged && t >= 2.4f) discharge(10.5f, 20f, 2)
-            }
-            Monster.FIZZLE -> {
-                // The charge builds... and sputters out. It stands there drooling, open to attack
-                m.walkAmt *= 0.9f
-                if (t < 1.4f && hsCount > 0 && rnd.nextFloat() < dt * 25f) { val i = rnd.nextInt(hsCount); zapAt(hsX[i], hsY[i], hsZ[i], hsR[i], 1) }
-                if (t >= 1.5f && m.shots == 0) {
-                    m.shots = 1
-                    event(E_COUGH, rig.mouth[0], rig.mouth[1], rig.mouth[2])
-                    zapAt(rig.mouth[0], rig.mouth[1], rig.mouth[2], 0.5f, 8)
-                }
-            }
-            Monster.TURN -> {
-                turnToward(toH, 200f, dt)
-                m.y = sin((t / 1.1f).coerceIn(0f, 1f) * PI.toFloat()) * 0.45f
-                if (t > 1.0f && t - dt <= 1.0f) footstep()
-            }
-        }
-        if (m.state == WState.MOVE && m.t >= Monster.MOVE_LEN[m.move]) { m.y = 0f; toIdle() }
+        species.updateMove(this, dt, dist, toH)
+        if (m.state == WState.MOVE && m.move >= 0 && m.t >= species.moveLen[m.move]) { m.y = 0f; toIdle() }
     }
 
     /** Dust thrown up round its feet (a hop, a flap of its wings). */
-    private fun dust(stagger: Float) {
+    internal fun dust(stagger: Float) {
         val m = mon
         repeat(30) { val a = rnd.nextFloat() * 6.283f; sparks.add(Spark(m.x + sin(a) * 2f, 0.15f, m.z + cos(a) * 2f, sin(a) * 8f, 0.5f, cos(a) * 8f, 1f, P_DUST)) }
     }
 
-    // ------------------------------------------------------------------ lightning
+    // ------------------------------------------------------------------ what it spits and throws
 
     private fun updateStorm(dt: Float) {
         val h = hunter
-        val it = orbs.iterator()
+        val it = shots.iterator()
         while (it.hasNext()) {
             val o = it.next()
             o.t += dt
             o.x += o.vx * dt; o.z += o.vz * dt
-            if (rnd.nextFloat() < dt * 50f) sparks.add(Spark(o.x, o.y, o.z, (rnd.nextFloat() - 0.5f) * 4f, (rnd.nextFloat() - 0.3f) * 3f, (rnd.nextFloat() - 0.5f) * 4f, 0.22f, P_ZAP))
+            val flying = o.kind == Shot.FIRE || o.kind == Shot.MUD
+            if (flying) { o.vy -= (if (o.kind == Shot.MUD) 14f else 3f) * dt; o.y += o.vy * dt }
+            val trail = when (o.kind) { Shot.ORB -> P_ZAP; Shot.FIRE -> P_FLAME; Shot.ICE -> P_MIST; else -> P_DUST }
+            if (rnd.nextFloat() < dt * 50f) sparks.add(Spark(o.x, o.y, o.z, (rnd.nextFloat() - 0.5f) * 3f, (rnd.nextFloat() - 0.3f) * 2.5f, (rnd.nextFloat() - 0.5f) * 3f, 0.25f, trail))
             val dx = h.x - o.x; val dz = h.z - o.z
             var gone = o.t > o.life || o.x * o.x + o.z * o.z > (Land.R - 1f) * (Land.R - 1f)
-            for (tr in Land.TREES) { val cx = o.x - tr[0]; val cz = o.z - tr[1]; if (cx * cx + cz * cz < (tr[2] + 0.4f) * (tr[2] + 0.4f)) gone = true }
+            for (tr in Land.TREES) { val cx = o.x - tr[0]; val cz = o.z - tr[1]; if (cx * cx + cz * cz < (tr[2] + 0.4f) * (tr[2] + 0.4f) && o.y < tr[3]) gone = true }
+            val landed = flying && o.y <= 0.35f
+            val status = when (o.kind) { Shot.ORB -> Hunter.ST_SHOCK; Shot.FIRE -> Hunter.ST_BURN; Shot.ICE -> Hunter.ST_FROST; else -> Hunter.ST_NONE }
             var hit = false
-            if (!gone && dx * dx + dz * dz < 0.95f * 0.95f) hit = hurtHunter(16f, o.x, o.z, false, shock = true)
-            if (hit || gone) {
+            val near = dx * dx + dz * dz < o.radius * o.radius && abs(o.y - 1f) < 1.6f
+            if (!gone && near) hit = hurtHunter(o.dmg, o.x, o.z, o.kind == Shot.MUD, status)
+            if (landed && !hit) {
+                // Bursts where it lands: catches you if you're close
+                val r = if (o.kind == Shot.MUD) 2.4f else 2.0f
+                if (dx * dx + dz * dz < r * r) hit = hurtHunter(o.dmg * 0.7f, o.x, o.z, false, status)
+                if (o.kind == Shot.FIRE) patches.add(Patch(Shot.FIRE, o.x, o.z, 1.6f, 3.5f))
+            }
+            if (hit || gone || landed) {
                 it.remove()
-                if (hit) { event(E_BOOM, o.x, o.y, o.z); shake = max(shake, 0.3f) }
-                repeat(if (hit) 40 else 18) {
-                    val a = rnd.nextFloat() * 6.283f; val s = 1f + rnd.nextFloat() * 5f
-                    sparks.add(Spark(o.x, o.y, o.z, sin(a) * s, (rnd.nextFloat() - 0.2f) * 4f, cos(a) * s, 0.3f + rnd.nextFloat() * 0.2f, P_ZAP))
+                if (hit || landed) { event(if (o.kind == Shot.ORB) E_BOOM else E_BURST, o.x, o.y, o.z); shake = max(shake, 0.3f) }
+                val kind = when (o.kind) { Shot.ORB -> P_ZAP; Shot.FIRE -> P_FLAME; Shot.ICE -> P_MIST; else -> P_DUST }
+                repeat(if (hit || landed) 40 else 18) {
+                    val a = rnd.nextFloat() * 6.283f; val sp = 1f + rnd.nextFloat() * 5f
+                    sparks.add(Spark(o.x, max(0.2f, o.y), o.z, sin(a) * sp, (rnd.nextFloat() - 0.2f) * 4f, cos(a) * sp, 0.3f + rnd.nextFloat() * 0.3f, kind))
                 }
             }
         }
+        val pit = patches.iterator()
+        while (pit.hasNext()) {
+            val pa = pit.next()
+            pa.t += dt; pa.tick -= dt
+            if (rnd.nextFloat() < dt * 22f * (1f - pa.t / pa.life)) {
+                val a = rnd.nextFloat() * 6.283f; val r = rnd.nextFloat() * pa.r
+                sparks.add(Spark(pa.x + sin(a) * r, 0.1f, pa.z + cos(a) * r, 0f, 1f + rnd.nextFloat(), 0f, 0.5f, if (pa.kind == Shot.FIRE) P_FLAME else P_MIST))
+            }
+            val hx = h.x - pa.x; val hz = h.z - pa.z
+            if (pa.tick <= 0f && hx * hx + hz * hz < pa.r * pa.r && !invulnerable && h.state != HState.FAINT && result == RESULT_NONE) {
+                pa.tick = 0.6f
+                h.hp -= 3f; h.red = max(h.red, h.hp); h.hurtFlash = 0.5f; h.sinceHit = 0f
+                if (pa.kind == Shot.FIRE) h.burnT = max(h.burnT, 3f) else h.frostT = max(h.frostT, 4f)
+                if (h.hp <= 0f) faint()
+            }
+            if (pa.t > pa.life) pit.remove()
+        }
     }
-
 
     // ------------------------------------------------------------------ pose and hit spheres
 
@@ -1511,34 +1500,17 @@ class Hunt(seed: Int = 1) {
         buildSpheres()
     }
 
-    private fun sphere(frame: Int, x: Float, y: Float, z: Float, r: Float, part: Int) {
+    /** A hit sphere on bone [frame] at local (x, y, z), radius [r] (in the skeleton's units), belonging to [part]. */
+    internal fun sphere(frame: Int, x: Float, y: Float, z: Float, r: Float, part: Int) {
         if (hsCount >= hsX.size) return
         rig.at(frame, x, y, z, tmp3)
-        hsX[hsCount] = tmp3[0]; hsY[hsCount] = tmp3[1]; hsZ[hsCount] = tmp3[2]; hsR[hsCount] = r * WyvernRig.SCALE; hsP[hsCount] = part
+        hsX[hsCount] = tmp3[0]; hsY[hsCount] = tmp3[1]; hsZ[hsCount] = tmp3[2]; hsR[hsCount] = r * rig.spec.scale; hsP[hsCount] = part
         hsCount++
     }
 
     private fun buildSpheres() {
         hsCount = 0
-        val R = WyvernRig
-        sphere(R.HEAD, 0f, 0.05f, 0.95f, 0.95f, Monster.HEAD)
-        sphere(R.NECK0 + 1, 0f, 0f, 0.4f, 0.76f, Monster.NECK)
-        sphere(R.NECK0 + 3, 0f, 0f, 0.4f, 0.7f, Monster.NECK)
-        sphere(R.CHEST, 0f, -0.1f, 0.15f, 1.3f, Monster.BODY)
-        sphere(R.PELVIS, 0f, 0.0f, 0.7f, 1.55f, Monster.BODY)
-        for (b in intArrayOf(R.LEG_L, R.LEG_R)) {
-            sphere(b, 0f, -0.45f, 0f, 0.8f, Monster.LEGS)
-            sphere(b + 1, 0f, -0.45f, 0f, 0.55f, Monster.LEGS)
-            sphere(b + 3, 0f, 0f, 0.3f, 0.5f, Monster.LEGS)
-        }
-        for ((side, b) in intArrayOf(R.WING_L, R.WING_R).withIndex()) {
-            val part = if (side == 0) Monster.WING_L else Monster.WING_R
-            sphere(b, R.ARM * 0.5f, 0f, 0f, 0.6f, part)
-            sphere(b + 1, R.FORE * 0.5f, 0f, 0f, 0.6f, part)
-            sphere(b + 4, R.FINGER[1] * 0.6f, 0f, 0f, 0.7f, part)
-        }
-        val tailN = if (mon.tailCut) 5 else WyvernRig.TAIL_N
-        for (i in 1 until tailN) sphere(R.TAIL0 + i, 0f, 0f, R.TAIL_LEN[i] * 0.5f, R.TAIL_R[i] + 0.12f, Monster.TAIL)
+        species.buildSpheres(this)
     }
 
     /** What Vorrun's body is doing right now: the pose its skeleton moves toward. */
@@ -1603,6 +1575,7 @@ class Hunt(seed: Int = 1) {
             }
         }
         if (m.tired && m.state == WState.IDLE) { q.neckPitch += 14f; q.headPitch += 6f; q.tailPitch -= 6f }
+        species.restPose(this, q)
     }
 
     /** Head up, nose twitching: sniffing the air for the hunter (it has no eyes). */
@@ -1612,105 +1585,7 @@ class Hunt(seed: Int = 1) {
         q.stretch = 0.15f * k; q.jaw = max(q.jaw, 0.12f * k); q.look = 1f - k
     }
 
-    private fun movePose(q: WPose, t: Float) {
-        val m = mon
-        when (m.move) {
-            Monster.BITE -> {
-                val pull = ease(t / 0.7f) * (1f - ease((t - 0.75f) / 0.08f))
-                val bite = ease((t - 0.75f) / 0.1f) * (1f - ease((t - 1.05f) / 0.5f))
-                q.neckPitch = -20f * pull + 40f * bite; q.headPitch = -12f * pull + 12f * bite
-                q.jaw = 0.35f * pull + (if (bite > 0.1f && bite < 0.8f) 1f else 0.2f) * bite
-                q.chestPitch = 8f * bite; q.bodyPitch = 6f * bite; q.crouch = 0.2f * pull + 0.3f * bite; q.stretch = 0.2f * bite
-            }
-            Monster.STRETCH -> {
-                // The neck coils back, then shoots out low and long, jaws wide
-                val coil = ease(t / 0.9f) * (1f - ease((t - 0.97f) / 0.06f))
-                val out = ease((t - 0.95f) / 0.1f) * (1f - ease((t - 1.45f) / 0.6f))
-                q.neckPitch = -40f * coil + 26f * out; q.headPitch = -16f * coil + 16f * out
-                q.stretch = out; q.jaw = 0.5f * coil + (if (t < 1.3f) 1f else 0.3f) * out
-                q.crouch = 0.25f * coil + 0.35f * out; q.bodyPitch = -8f * coil + 10f * out; q.chestPitch = 6f * out
-                q.look = 1f - 0.5f * out; q.wingOpen = 0.12f * coil
-            }
-            Monster.SWING -> {
-                // Pulls its neck round to the far side, then sweeps it across in front, long and low
-                val wind = ease(t / 0.9f)
-                val sweep = ease((t - 0.98f) / 0.42f)
-                val settle = ease((t - 1.5f) / 0.7f)
-                val a = if (t < 0.98f) -70f * m.side * wind else (-70f * m.side + 155f * m.side * sweep) * (1f - settle)
-                q.neckYaw = a; q.neckPitch = 20f * wind * (1f - settle); q.headPitch = 10f * wind * (1f - settle)
-                q.stretch = (0.55f * sin(sweep * PI.toFloat()) + 0.2f * wind) * (1f - settle)
-                q.jaw = 0.6f * wind * (1f - settle); q.crouch = 0.3f * wind * (1f - settle); q.bodyRoll = -6f * m.side * wind * (1f - sweep) + 6f * m.side * sweep * (1f - settle)
-                q.tailYaw = 30f * m.side * (wind - sweep) * (1f - settle); q.look = 0.15f
-            }
-            Monster.CHARGE -> {
-                val wind = ease(t / 1.0f); val run = if (t > 1.0f && t < 3.05f) 1f else 0f
-                val stop = ease((t - 3.0f) / 0.6f)
-                q.crouch = 0.35f * wind * (1f - stop); q.neckPitch = (22f * wind + 8f * run) * (1f - stop); q.headPitch = 10f * wind * (1f - stop)
-                q.bodyPitch = (8f * wind + 4f * run) * (1f - stop); q.wingOpen = (0.15f * wind + 0.2f * run) * (1f - stop)
-                q.wingFlap = sin(time * 9f) * 14f * run; q.jaw = 0.35f * run; q.neckYaw = sin(time * 9f) * 8f * run
-            }
-            Monster.BOLT, Monster.BOLT3 -> {
-                // Rears up, mouth crackling, then thrusts its head down and spits at the ground
-                val at = if (m.move == Monster.BOLT3) 1.4f else 1.3f
-                val rear = ease((t - 0.3f) / (at - 0.4f)) * (1f - ease((t - at) / 0.06f))
-                val spit = ease((t - at) / 0.06f) * (1f - ease((t - at - 0.3f) / 0.6f))
-                q.bodyPitch = -12f * rear + 6f * spit; q.neckPitch = -40f * rear + 38f * spit; q.headPitch = -22f * rear + 16f * spit
-                q.jaw = 0.55f * rear + spit; q.wingOpen = 0.18f * rear + 0.2f * spit; q.wingFwd = 0.12f * rear; q.crouch = 0.35f * spit
-                q.look = 1f - rear * 0.7f
-                if (m.move == Monster.BOLT3) { q.wingOpen += 0.2f * spit; q.shake = 1.5f * spit }
-            }
-            Monster.SHOCK -> {
-                val charge = ease(t / 1.3f) * (1f - ease((t - 3.0f) / 0.5f))
-                var burst = ease((t - 1.48f) / 0.05f) * (1f - ease((t - 1.9f) / 0.4f))
-                if (m.enraged) burst = max(burst, ease((t - 2.38f) / 0.05f) * (1f - ease((t - 2.8f) / 0.4f)))
-                q.crouch = 0.65f * charge - 0.15f * burst; q.bodyPitch = 5f * charge - 4f * burst
-                q.neckPitch = 24f * charge - 40f * burst; q.headPitch = 12f * charge - 22f * burst
-                q.jaw = 0.25f * charge + burst; q.wingOpen = 0.15f * charge + 0.5f * burst; q.wingFwd = 0.1f * charge
-                q.shake = 3f * charge * (1f - burst); q.look = 1f - charge; q.tailPitch = 12f * burst
-                q.legL = 6f * charge; q.legR = 6f * charge; q.kneeL = 20f * charge; q.kneeR = 20f * charge
-            }
-            Monster.HOP_BOLT -> {
-                val hop = if (t in 0.3f..0.9f) 1f else 0f
-                val spit = ease((t - 1.35f) / 0.08f) * (1f - ease((t - 1.7f) / 0.6f))
-                q.wingOpen = 0.6f * hop + 0.15f * spit; q.wingFlap = if (hop > 0f) 30f - 50f * ((t - 0.3f) / 0.6f) else 0f
-                q.crouch = 0.3f * (1f - hop) * ease(t / 0.3f) + 0.3f * spit; q.neckPitch = 36f * spit - 10f * hop; q.headPitch = 16f * spit; q.jaw = spit
-                q.legL = 20f * hop; q.legR = 20f * hop; q.kneeL = 25f * hop; q.kneeR = 25f * hop
-            }
-            Monster.HIP -> {
-                val wind = ease(t / 0.6f) * (1f - ease((t - 0.65f) / 0.1f)); val hit = ease((t - 0.65f) / 0.1f) * (1f - ease((t - 0.9f) / 0.6f))
-                q.bodyRoll = (-8f * wind + 16f * hit) * m.side; q.crouch = 0.3f * wind + 0.2f * hit; q.tailYaw = 25f * m.side * (wind - hit)
-                q.neckYaw = 20f * m.side * hit; q.wingOpen = 0.15f * hit
-            }
-            Monster.POUNCE -> {
-                val crouch = ease(t / 0.8f) * (1f - ease((t - 0.85f) / 0.08f))
-                val air = if (t in 0.85f..1.35f) 1f else 0f
-                val land = ease((t - 1.35f) / 0.06f) * (1f - ease((t - 1.5f) / 0.7f))
-                q.crouch = 0.75f * crouch - 0.15f * air + 0.6f * land; q.bodyPitch = 10f * crouch - 6f * air + 8f * land
-                q.wingOpen = 0.25f * crouch + 0.6f * air + 0.3f * land; q.wingFlap = -25f * air + 20f * crouch
-                q.legL = -15f * air; q.legR = -15f * air; q.neckPitch = 15f * crouch + 25f * land; q.jaw = 0.6f * air + 0.4f * land
-            }
-            Monster.LEAP -> {
-                // A heavy crouch with its small wings beating, a lumbering leap, a belly-flop, then hauling itself up
-                val crouch = ease(t / 1.0f) * (1f - ease((t - 1.2f) / 0.08f))
-                val flapping = if (t in 0.6f..2.0f) 1f else 0f
-                val air = if (t in 1.2f..2.0f) 1f else 0f
-                val flop = ease((t - 2.0f) / 0.08f) * (1f - ease((t - 2.9f) / 0.75f))
-                q.crouch = 0.9f * crouch - 0.2f * air + 1.3f * flop; q.bodyPitch = 12f * crouch - 10f * air + 6f * flop
-                q.wingOpen = 0.35f * crouch + 0.75f * flapping * (1f - flop) + 0.4f * flop; q.wingFlap = sin(time * 11f) * 32f * flapping * (1f - flop) - 20f * flop
-                q.legL = -18f * air + 30f * flop; q.legR = -18f * air + 30f * flop; q.kneeL = 40f * flop; q.kneeR = 40f * flop
-                q.neckPitch = 14f * crouch - 12f * air + 34f * flop; q.headPitch = 10f * flop; q.jaw = 0.5f * air + 0.5f * flop
-                q.tailPitch = -10f * air; q.look = 1f - flop
-            }
-            Monster.FIZZLE -> {
-                val charge = ease(t / 1.3f) * (1f - ease((t - 1.5f) / 0.2f))
-                val slump = ease((t - 1.5f) / 0.3f) * (1f - ease((t - 2.8f) / 0.4f))
-                q.crouch = 0.55f * charge + 0.4f * slump; q.neckPitch = 24f * charge + 38f * slump; q.headPitch = 10f * charge + 14f * slump
-                q.jaw = 0.25f * charge + 0.5f * slump; q.shake = 2.5f * charge + 1.2f * slump * sin(time * 9f); q.look = 1f - charge
-                q.wingOpen = 0.12f * charge + 0.08f * slump; q.tailPitch = -6f * slump
-            }
-            Monster.TURN -> { val k = sin((t / 1.1f).coerceIn(0f, 1f) * PI.toFloat()); q.crouch = 0.3f * k; q.wingOpen = 0.15f * k; q.tailPitch = 8f * k }
-        }
-    }
+    private fun movePose(q: WPose, t: Float) = species.movePose(this, q, t)
 
     // ------------------------------------------------------------------ the courtyard
 
@@ -1731,6 +1606,7 @@ class Hunt(seed: Int = 1) {
             if (m.y < 4f) push(null, tr[0], tr[1], tr[2] + 2.4f, false)
         }
         for (br in Land.BRAZIERS) push(h, br[0], br[1], 0.7f + Hunter.RADIUS, true)
+        for (pr in Land.PROPS) push(h, pr[0], pr[1], pr[2] + Hunter.RADIUS, true)
         val d = sqrt(h.x * h.x + h.z * h.z)
         if (d > Land.R - 3f) { h.x *= (Land.R - 3f) / d; h.z *= (Land.R - 3f) / d }
         // The camp is safe: the beast won't come into it
@@ -1782,6 +1658,9 @@ class Hunt(seed: Int = 1) {
             }
             for (b in Land.BRAZIERS) if (rnd.nextFloat() < dt * 6f) sparks.add(Spark(b[0] + (rnd.nextFloat() - 0.5f) * 0.5f, 1.75f, b[1] + (rnd.nextFloat() - 0.5f) * 0.5f, (rnd.nextFloat() - 0.5f) * 0.3f, 1.2f + rnd.nextFloat(), (rnd.nextFloat() - 0.5f) * 0.3f, 0.7f, P_FLAME))
             if (rnd.nextFloat() < dt * 9f) sparks.add(Spark(Land.CAMP[0] + 3f + (rnd.nextFloat() - 0.5f) * 0.5f, 0.3f, Land.CAMP[1] + 1.5f + (rnd.nextFloat() - 0.5f) * 0.5f, (rnd.nextFloat() - 0.5f) * 0.3f, 1.3f + rnd.nextFloat(), (rnd.nextFloat() - 0.5f) * 0.3f, 0.8f, P_FLAME))
+            // The forge's coals, and smoke from its chimney
+            if (rnd.nextFloat() < dt * 7f) sparks.add(Spark(Land.FORGE[0] + (rnd.nextFloat() - 0.5f) * 0.7f, 1.0f, Land.FORGE[1] + 0.35f + (rnd.nextFloat() - 0.5f) * 0.4f, (rnd.nextFloat() - 0.5f) * 0.2f, 0.9f + rnd.nextFloat() * 0.6f, (rnd.nextFloat() - 0.5f) * 0.2f, 0.6f, P_FLAME))
+            if (rnd.nextFloat() < dt * 2.5f) sparks.add(Spark(Land.FORGE[0] + (rnd.nextFloat() - 0.5f) * 0.3f, 3.6f, Land.FORGE[1] - 0.3f, 0.25f, 0.7f, 0.1f, 3.5f, P_SMOKE))
         }
     }
 
@@ -1862,7 +1741,7 @@ class Hunt(seed: Int = 1) {
 
     // ------------------------------------------------------------------ for the test hunter
 
-    /** Seconds until Vorrun's current blow reaches you, roughly (99 when nothing is coming). */
+    /** Seconds until the monster's current blow reaches you, roughly (99 when nothing is coming). For the test hunter. */
     fun threat(): Float {
         val m = mon
         val r = rate()
@@ -1870,33 +1749,20 @@ class Hunt(seed: Int = 1) {
         if (m.state == WState.ROAR && m.hitMask and 1 == 0) best = 0.75f - m.t
         if (m.state == WState.MOVE) {
             val t = m.t
-            bodyCentre()
-            val bx = hunter.x - tmp3[0]; val bz = hunter.z - tmp3[2]
-            val bodyD = sqrt(bx * bx + bz * bz)
-            val hit = when (m.move) {
-                Monster.BITE -> 0.8f; Monster.STRETCH -> 1.02f
-                Monster.SWING -> if (distTo() < 10f) 1.0f + 0.2f * (1f - abs(wrapAngle(atan2(hunter.x - m.x, hunter.z - m.z) - m.yaw)) / 1.6f).coerceIn(0f, 1f) else -1f
-                Monster.CHARGE -> if (t < 1.0f) 1.0f + distTo() / 11f - 0.5f else -1f
-                Monster.HIP -> 0.65f; Monster.POUNCE -> 1.35f
-                Monster.LEAP -> { val dx = hunter.x - m.tx; val dz = hunter.z - m.tz; if (t < 2.0f && dx * dx + dz * dz < 30f) 2.0f else -1f }
-                Monster.SHOCK -> if (t < 1.5f && bodyD < 9.5f) 1.5f else if (m.enraged && t < 2.4f && bodyD < 12f) 2.4f else -1f
-                else -> -1f
-            }
+            val hit = species.hitTime(this, t)
             if (hit >= 0f && hit > t - 0.05f) best = (hit - t) / r
-            if (m.move == Monster.CHARGE && t in 1.0f..3.0f && distTo() < 8f) best = min(best, 0.15f)
-            if ((m.move == Monster.BOLT || m.move == Monster.BOLT3 || m.move == Monster.HOP_BOLT) && m.shots == 0) {
-                val at = when (m.move) { Monster.BOLT -> 1.3f; else -> 1.4f }
-                best = min(best, (at - t) / r + mouthDist() / 9f)
-            }
+            val at = species.shotTime(this)
+            if (at >= 0f) best = min(best, (at - t) / r + mouthDist() / 9f)
         }
-        for (o in orbs) {
+        for (o in shots) {
             val dx = hunter.x - o.x; val dz = hunter.z - o.z
-            val v = sqrt(o.vx * o.vx + o.vz * o.vz)
+            val v = sqrt(o.vx * o.vx + o.vz * o.vz).coerceAtLeast(0.1f)
             // Only if you're standing in its line
             val along = (dx * o.vx + dz * o.vz) / v
             val across = abs(dx * o.vz - dz * o.vx) / v
-            if (along > 0f && across < 1.3f) best = min(best, along / v)
+            if (along > 0f && across < 1.6f) best = min(best, along / v)
         }
+        for (pa in patches) { val dx = hunter.x - pa.x; val dz = hunter.z - pa.z; if (dx * dx + dz * dz < (pa.r + 0.5f) * (pa.r + 0.5f)) best = min(best, 0.2f) }
         return best
     }
 

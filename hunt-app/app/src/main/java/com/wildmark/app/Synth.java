@@ -57,6 +57,15 @@ public final class Synth {
             case Hunt.E_STEP: o = rustle(r, 0.12, 0.25); break;
             case Hunt.E_SPIN: o = whoosh(r, 0.75, 250, 1100, 1.0); break;
             case Hunt.E_DODGE: o = mix(whoosh(r, 0.4, 2600, 700, 0.6), chime(new double[]{1320, 1980}, 0.5), 0.45f); break;
+            case Hunt.E_BURST: o = mix(boom(r, 0.9), crackle(r, 0.7, 70, 0.5), 0.6f); break;
+            case Hunt.E_FLAME: o = mix(whoosh(r, 0.9, 400, 1400, 0.8), crackle(r, 0.9, 90, 0.6), 0.7f); break;
+            case Hunt.E_ICE: o = mix(crunch(r, 0.3), metal(r, 0.6, new double[]{2600, 3900, 5200}, new double[]{0.5, 0.35, 0.25}, new double[]{8, 10, 12}, 0.4), 0.6f); break;
+            case Hunt.E_GUARD: o = mix(metal(r, 0.5, new double[]{520, 780, 1250}, new double[]{1, 0.6, 0.4}, new double[]{9, 11, 14}, 0.6), thud(r, 0.3, 200, 900), 0.7f); break;
+            case Hunt.E_BASH: o = mix(thud(r, 0.35, 180, 900), metal(r, 0.3, new double[]{430, 690}, new double[]{0.6, 0.4}, new double[]{14, 18}, 0.5), 0.6f); break;
+            case Hunt.E_CHARGE_UP: o = chime(new double[]{660, 990}, 0.35); break;
+            case Hunt.E_DEMON: o = mix(whoosh(r, 0.6, 500, 2200, 0.7), chime(new double[]{440, 660}, 0.5), 0.4f); break;
+            case Hunt.E_ANVIL: o = metal(r, 0.9, new double[]{980, 1570, 2410, 3530}, new double[]{1, 0.6, 0.45, 0.3}, new double[]{5, 7, 9, 11}, 0.7); break;
+            case Hunt.E_FORGED: o = mix(metal(r, 1.0, new double[]{980, 1570, 2410}, new double[]{1, 0.6, 0.4}, new double[]{4, 6, 8}, 0.6), chime(new double[]{784, 988, 1175, 1568}, 1.4), 0.7f); break;
             default: o = new float[RATE / 20];
         }
         highPass(o, 200);

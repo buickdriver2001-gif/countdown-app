@@ -31,6 +31,13 @@ class HudState {
     val notes = arrayOfNulls<String>(4); val noteColor = IntArray(4); val noteT = FloatArray(4)
     var noteN = 0
     var rewards: List<String> = emptyList()
+    var maxHp = Hunter.MAX_HP; var maxStamina = Hunter.MAX_STAMINA
+    /** The monster's name and title (for its roar card), and the name of the part locked on. */
+    var monName = ""; var monTitle = ""; var monColor = 0; var lockName = ""
+    /** Hunter's ailments: burning, frozen, poisoned (seconds left). */
+    var burn = 0f; var frost = 0f; var poison = 0f
+    /** Standing by the tent in camp during a hunt (the TENT button shows). */
+    var nearTent = false
 }
 
 class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
@@ -269,8 +276,9 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         // Everything that moves (no wind on them)
         GLES20.glDisableVertexAttribArray(aSway)
         GLES20.glVertexAttrib1f(aSway, 0f)
-        models.drawBoss(sink, g)
+        if (g.mode != Hunt.MODE_CAMP) models.drawBoss(sink, g)
         models.drawTail(sink, g)
+        if (smithDistance2(g) < 70f * 70f) models.drawSmith(sink, g)
         models.drawHunter(sink, g, frameDt)
         models.drawStorm(sink, g)
         models.drawLife(sink, g)
@@ -337,13 +345,20 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         val flick = 0.85f + 0.15f * sin(t * 9f) * sin(t * 13.7f)
         var fx = 0f; var fy = -50f; var fz = 0f; var k = 0f
         val m = g.mon
-        val orb = g.orbs.firstOrNull()
-        val charging = m.state == WState.MOVE && (m.move == Monster.SHOCK || m.move == Monster.FIZZLE) && m.t < 2.0f
-        if (orb != null) { fx = orb.x; fy = 1.2f; fz = orb.z; k = 2.2f * (0.8f + 0.2f * sin(t * 47f)) }
-        else if (charging) { g.rig.at(WyvernRig.CHEST, 0f, 0f, 0f, evPos); fx = evPos[0]; fy = evPos[1]; fz = evPos[2]; k = 2.6f * (m.t / 1.5f).coerceIn(0f, 1f) * (0.75f + 0.25f * sin(t * 40f)) }
-        else if (m.enraged && m.state != WState.DEAD && g.mode == Hunt.MODE_HUNT) { g.rig.at(WyvernRig.CHEST, 0f, -1.4f, 1.2f, evPos); fx = evPos[0]; fy = evPos[1]; fz = evPos[2]; k = 0.9f * flick }
+        // The third light: something it spat, or its element glowing through its body
+        var cr = 0.5f; var cg = 0.72f; var cb = 1.25f
+        val shot = g.shots.firstOrNull { it.kind != Shot.MUD }
+        val glow = if (m.state == WState.DEAD || g.mode != Hunt.MODE_HUNT) 0f else g.species.glow(m)
+        if (shot != null) {
+            fx = shot.x; fy = max(1.2f, shot.y); fz = shot.z; k = 2.2f * (0.8f + 0.2f * sin(t * 47f))
+            when (shot.kind) { Shot.FIRE -> { cr = 1.3f; cg = 0.6f; cb = 0.2f }; Shot.ICE -> { cr = 0.6f; cg = 0.85f; cb = 1.2f } }
+        } else if (glow > 0.05f) {
+            g.rig.at(WyvernRig.CHEST, 0f, -0.6f, 0.6f, evPos); fx = evPos[0]; fy = evPos[1]; fz = evPos[2]
+            k = 1.75f * glow * (0.85f + 0.15f * flick)
+            val c = g.species.glowColor; cr = c[0]; cg = c[1]; cb = c[2]
+        }
         plPos[6] = fx; plPos[7] = fy; plPos[8] = fz
-        plCol[6] = k * 0.5f; plCol[7] = k * 0.72f; plCol[8] = k * 1.25f
+        plCol[6] = k * cr; plCol[7] = k * cg; plCol[8] = k * cb
         GLES20.glUniform3fv(uPL, 3, plPos, 0)
         GLES20.glUniform3fv(uPC, 3, plCol, 0)
     }
@@ -357,9 +372,9 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         GLES20.glDepthMask(false)
         blob(g.hunter.x, g.hunter.z, 0.55f, 0.45f)
-        for (i in 0 until g.hsN) {
+        if (g.mode != Hunt.MODE_CAMP) for (i in 0 until g.hsN) {
             val p = g.hsP[i]
-            if (p == Monster.WING_L || p == Monster.WING_R) continue
+            if ((p == Monster.WING_L || p == Monster.WING_R) && g.species.hasWings) continue
             val h = g.hsY[i]
             val a = (0.36f * (1f - h / 12f)).coerceIn(0.05f, 0.36f)
             blob(g.hsX[i], g.hsZ[i], g.hsR[i] * (1.2f + h * 0.05f), a)
@@ -493,6 +508,8 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
                     Hunt.P_DROP -> { r = 0.75f; gg = 0.88f; b = 1f; a = life * 0.8f; size = 0.9f }
                     Hunt.P_LEAF -> { r = 0.35f; gg = 0.55f; b = 0.2f; a = min(1f, life * 3f); size = 1.3f }
                     Hunt.P_BLOOD -> { r = 0.75f; gg = 0.16f; b = 0.12f; a = life; size = 1.1f }
+                    Hunt.P_MIST -> { r = 0.85f; gg = 0.93f; b = 1f; a = life * 0.6f; size = 2.2f }
+                    Hunt.P_POISON -> { r = 0.62f; gg = 0.3f; b = 0.82f; a = life * 0.7f; size = 2.4f }
                     else -> { r = 1f; gg = 1f; b = 1f; a = life; size = 1f }
                 }
                 pts.put(s.x).put(s.y).put(s.z).put(r).put(gg).put(b).put(a).put(size)
@@ -553,6 +570,10 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
             for (note in g.notes) { if (k >= 4) break; hud.notes[k] = note.text; hud.noteColor[k] = note.color; hud.noteT[k] = note.t; k++ }
             hud.noteN = k
             if (g.result != Hunt.RESULT_NONE && hud.rewards.size != g.rewards.size) hud.rewards = ArrayList(g.rewards)
+            hud.maxHp = h.maxHp; hud.maxStamina = h.maxStamina
+            hud.monName = g.species.name; hud.monTitle = g.species.title; hud.monColor = g.species.titleColor; hud.lockName = g.lockName()
+            hud.burn = h.burnT; hud.frost = h.frostT; hud.poison = h.poisonT
+            hud.nearTent = g.nearTent()
         }
     }
 

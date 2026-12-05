@@ -57,6 +57,9 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
     var onFinish: () -> Unit = {}
     var onFailed: () -> Unit = {}
     var onMusic: (Int) -> Unit = {}
+    /** The TENT button, by the tent in camp during a hunt. */
+    var onTent: () -> Unit = {}
+    private val tentRect = RectF()
     private var music = -2
     @Volatile var active = false
     /** The 3D frame last drawn over, and whether that draw put anything on screen. */
@@ -111,6 +114,7 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val x = e.getX(idx); val y = e.getY(idx); val id = e.getPointerId(idx)
                 if (s.result == Hunt.RESULT_WON && finishRect.contains(x, y)) { onFinish(); return true }
+                if (s.nearTent && tentRect.contains(x, y)) { releaseAll(); onTent(); return true }
                 val b = buttons.firstOrNull { val dx = x - it.x; val dy = y - it.y; dx * dx + dy * dy < (it.r + 10 * d) * (it.r + 10 * d) }
                 if (b != null && b.action == A_LOCK) { b.pressedUntil = System.currentTimeMillis() + 140; lockId = id; lockDownAt = System.currentTimeMillis(); return true }
                 if (b != null) { press(b); return true }
@@ -199,6 +203,8 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         s.noteN = h.noteN
         for (i in 0 until h.noteN) { s.notes[i] = h.notes[i]; s.noteColor[i] = h.noteColor[i]; s.noteT[i] = h.noteT[i] }
         s.rewards = h.rewards
+        s.maxHp = h.maxHp; s.maxStamina = h.maxStamina; s.monName = h.monName; s.monTitle = h.monTitle; s.monColor = h.monColor
+        s.lockName = h.lockName; s.burn = h.burn; s.frost = h.frost; s.poison = h.poison; s.nearTent = h.nearTent
     }
 
     private fun drawHunt(c: Canvas, dt: Float) {
@@ -241,7 +247,7 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
                 val a = (min(1f, (1.4f - s.lockSince) / 0.4f) * 255).toInt()
                 text.textSize = 11f * d
                 text.color = (col and 0x00FFFFFF) or (a shl 24)
-                val name = Monster.PART_NAME[s.lockPart] + if (s.lockWeak) "  (WEAK POINT)" else ""
+                val name = s.lockName + if (s.lockWeak) "  (WEAK POINT)" else ""
                 c.drawText(name, s.lockX, s.lockY + r + 14 * d, text)
             }
         }
@@ -250,6 +256,7 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         notes(c)
         intro(c)
         controls(c)
+        tentButton(c)
         if (s.state == HState.FAINT) { fill.color = Color.argb(140, 10, 0, 0); c.drawRect(0f, 0f, w, hh, fill); banner(c, "FAINTED", 0xFFFF8A6A.toInt(), "Carried back to camp...") }
         if (s.result == Hunt.RESULT_WON) won(c)
         if (s.result == Hunt.RESULT_FAILED) {
@@ -276,16 +283,28 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         // Health
         frame(c, x, y, bw, 12 * d)
         fill.color = 0xCC7A1A1A.toInt()
-        c.drawRect(x, y, x + bw * (s.red / Hunter.MAX_HP).coerceIn(0f, 1f), y + 12 * d, fill)
+        c.drawRect(x, y, x + bw * (s.red / s.maxHp).coerceIn(0f, 1f), y + 12 * d, fill)
         fill.color = 0xCCFFE6C0.toInt()
-        c.drawRect(x, y, x + bw * (ghostHp / Hunter.MAX_HP).coerceIn(0f, 1f), y + 12 * d, fill)
+        c.drawRect(x, y, x + bw * (ghostHp / s.maxHp).coerceIn(0f, 1f), y + 12 * d, fill)
         fill.shader = gradient("hp", x, x + bw, 0xFF3FA84A.toInt(), 0xFF8AD86A.toInt())
-        c.drawRect(x, y, x + bw * (s.hp / Hunter.MAX_HP).coerceIn(0f, 1f), y + 12 * d, fill); fill.shader = null
+        c.drawRect(x, y, x + bw * (s.hp / s.maxHp).coerceIn(0f, 1f), y + 12 * d, fill); fill.shader = null
         // Stamina
         val y2 = y + 17 * d
-        frame(c, x, y2, bw * 0.85f, 7 * d)
+        // (a meal that raises stamina makes the bar longer)
+        val sw = bw * 0.85f * (s.maxStamina / Hunter.MAX_STAMINA).coerceIn(1f, 1.2f)
+        frame(c, x, y2, sw, 7 * d)
         fill.shader = gradient("st", x, x + bw, 0xFFE0B03A.toInt(), 0xFFF8E07A.toInt())
-        c.drawRect(x, y2, x + bw * 0.85f * (s.stamina / Hunter.MAX_STAMINA).coerceIn(0f, 1f), y2 + 7 * d, fill); fill.shader = null
+        c.drawRect(x, y2, x + sw * (s.stamina / s.maxStamina).coerceIn(0f, 1f), y2 + 7 * d, fill); fill.shader = null
+        // Ailments: a small tag beside the health bar while each lasts
+        var ax = x + bw + 10 * d
+        for ((left, label, colr) in arrayOf(Triple(s.burn, "BURNING", 0xFFFF8A3A.toInt()), Triple(s.frost, "FROZEN", 0xFF9FDCFF.toInt()), Triple(s.poison, "POISONED", 0xFFC08AF0.toInt()))) {
+            if (left <= 0f) continue
+            text.textSize = 9f * d; text.textAlign = Paint.Align.LEFT
+            val tw = text.measureText(label) + 10 * d
+            fill.color = 0x99000000.toInt(); c.drawRoundRect(ax, y - 1 * d, ax + tw, y + 13 * d, 4 * d, 4 * d, fill)
+            text.color = colr; c.drawText(label, ax + 5 * d, y + 9.5f * d, text)
+            ax += tw + 5 * d
+        }
         // Spirit gauge: the blade's colour shows its level
         val y3 = y2 + 12 * d
         frame(c, x, y3, bw * 0.7f, 7 * d)
@@ -352,7 +371,7 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         }
     }
 
-    /** Vorrun's name, the first time it roars. */
+    /** The monster's name, the first time it roars. */
     private fun intro(c: Canvas) {
         val t = s.introCard
         if (t < 0f) return
@@ -362,10 +381,10 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         c.drawRect(0f, y - 50 * d, w, y + 30 * d, fill); fill.shader = null
         serif.textSize = 46f * d; serif.letterSpacing = 0.3f
         serif.color = Color.argb((255 * a).toInt(), 245, 225, 200)
-        c.drawText(Monster.NAME, w / 2, y, serif)
+        c.drawText(s.monName, w / 2, y, serif)
         serif.textSize = 14f * d; serif.letterSpacing = 0.45f
-        serif.color = Color.argb((230 * a).toInt(), 230, 140, 90)
-        c.drawText(Monster.TITLE, w / 2, y + 22 * d, serif)
+        serif.color = (s.monColor and 0x00FFFFFF) or ((230 * a).toInt() shl 24)
+        c.drawText(s.monTitle, w / 2, y + 22 * d, serif)
         serif.letterSpacing = 0f
     }
 
@@ -395,11 +414,23 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
             stroke.color = 0xFFF2C66A.toInt(); stroke.strokeWidth = 1.5f * d; c.drawRoundRect(finishRect, 12 * d, 12 * d, stroke)
             text.textSize = 15f * d; text.color = Color.WHITE
             c.drawText("RETURN TO CAMP", finishRect.centerX(), finishRect.centerY() + 5 * d, text)
-            if (s.carve == 0) { text.textSize = 12f * d; text.color = 0xCCF2E6C8.toInt(); c.drawText("Walk up to Vorrun (or its tail) and press CARVE", w / 2, finishRect.bottom + 18 * d, text) }
+            if (s.carve == 0) { text.textSize = 12f * d; text.color = 0xCCF2E6C8.toInt(); c.drawText("Walk up to the body (or its severed tail) and press CARVE", w / 2, finishRect.bottom + 18 * d, text) }
         }
     }
 
     // ------------------------------------------------------------------ the buttons and the stick
+
+    /** TENT: shown while you stand by the tent in camp during a hunt (rest, eat, change weapon). */
+    private fun tentButton(c: Canvas) {
+        if (!s.nearTent) { tentRect.setEmpty(); return }
+        val hh = height.toFloat()
+        // (on the left, above the stick: clear of the buttons on any width of screen)
+        tentRect.set(26 * d, hh - 232 * d, 154 * d, hh - 190 * d)
+        fill.color = 0xCC3A2418.toInt(); c.drawRoundRect(tentRect, 21 * d, 21 * d, fill)
+        stroke.color = 0xFFF2C66A.toInt(); stroke.strokeWidth = 1.5f * d; c.drawRoundRect(tentRect, 21 * d, 21 * d, stroke)
+        text.textSize = 14f * d; text.color = Color.WHITE
+        c.drawText("TENT", tentRect.centerX(), tentRect.centerY() + 5 * d, text)
+    }
 
     private fun controls(c: Canvas) {
         val nowMs = System.currentTimeMillis()

@@ -65,6 +65,8 @@ object World {
         for (a in TOWERS) list.add(floatArrayOf(sin(a) * (WALL_R + 0.5f), cos(a) * (WALL_R + 0.5f), 6.6f))
         for (sd in intArrayOf(-1, 1)) { val ta = GATE + sd * 0.15f; list.add(floatArrayOf(sin(ta) * (WALL_R + 0.5f), cos(ta) * (WALL_R + 0.5f), 6.3f)) }
         for (sd in intArrayOf(-1, 1)) list.add(floatArrayOf(sd * 7.4f, 43.6f, 3.0f))
+        // The smith's forge, with its hood and chimney
+        list.add(floatArrayOf(Land.FORGE[0], Land.FORGE[1], 1.9f))
         list.toTypedArray()
     }
 
@@ -210,8 +212,10 @@ object World {
         b.sway = 4f
         ob(b, sx - 0.2f, 1.08f, sz, 0.12f, 0.16f, 0.12f, lit)
         b.sway = 0f
-        // A pennant on a tall pole beyond the tent (out of the way of the view out of camp)
-        val px = cx - 7f; val pz = cz + 0.4f
+        forge(b)
+        board(b)
+        // A pennant on a tall pole beyond the supplies (out of the way of the view out of camp)
+        val px = cx + 7.6f; val pz = cz - 4.2f
         shaft(b, px, pz, 0f, 5.5f, 0.07f, 0.05f, 6, woodDk, 0.9f)
         for (k in 0 until 4) {
             val u0 = k / 4f; val u1 = (k + 1) / 4f
@@ -221,6 +225,97 @@ object World {
         }
         // A worn rug of hides on the stones
         ob(b, cx, 0.075f, cz - 0.5f, 2.4f, 0.02f, 1.8f, rgb(0x7A5A3A), 8f)
+    }
+
+    /**
+     * The smith's corner, against the gatehouse tower: a stone hearth with its bed of coals under a brick hood and
+     * chimney, bellows, an anvil on a stump, a quenching trough, a rack of finished blades.
+     */
+    private fun forge(b: MeshBuilder) {
+        val fx = Land.FORGE[0]; val fz = Land.FORGE[1]
+        val brick = rgb(0x7A4A3A); val brickDk = rgb(0x5A3428); val wood = rgb(0x6A4A2E); val woodDk = rgb(0x4A3220); val hide = rgb(0x7A5238)
+        // Hearth: a stone block, a lip round the coal bed, the coals glowing
+        ob(b, fx, 0.45f, fz, 1.9f, 0.9f, 1.3f, stoneDk)
+        ob(b, fx, 0.93f, fz + 0.6f, 1.95f, 0.08f, 0.14f, stone)
+        ob(b, fx, 0.93f, fz - 0.6f, 1.95f, 0.08f, 0.14f, stone)
+        for (sd in intArrayOf(-1, 1)) ob(b, fx + sd * 0.92f, 0.93f, fz, 0.14f, 0.08f, 1.3f, stone)
+        b.sway = 4f
+        ob(b, fx, 0.92f, fz, 1.6f, 0.06f, 1.0f, coals)
+        ob(b, fx, 0.95f, fz + 0.05f, 0.9f, 0.05f, 0.5f, lit)
+        b.sway = 0f
+        // The opening under the hearth, ash and a little glow
+        ob(b, fx, 0.3f, fz + 0.62f, 1.1f, 0.42f, 0.08f, soot)
+        // Hood and chimney of brick, against the tower
+        b.tri3(fx - 1.05f, 1.6f, fz + 0.75f, fx + 1.05f, 1.6f, fz + 0.75f, fx + 0.45f, 2.7f, fz - 0.1f, brick, 0f, 0f, 0f)
+        b.tri3(fx - 1.05f, 1.6f, fz + 0.75f, fx + 0.45f, 2.7f, fz - 0.1f, fx - 0.45f, 2.7f, fz - 0.1f, brick, 0f, 0f, 0f)
+        for (sd in intArrayOf(-1, 1)) b.tri3(fx + sd * 1.05f, 1.6f, fz + 0.75f, fx + sd * 1.05f, 1.6f, fz - 0.65f, fx + sd * 0.45f, 2.7f, fz - 0.1f, brickDk, 0f, 0f, 0f)
+        ob(b, fx, 1.55f, fz + 0.72f, 2.2f, 0.12f, 0.12f, brickDk)
+        ob(b, fx, 1.2f, fz - 0.55f, 1.9f, 0.7f, 0.25f, brick)
+        ob(b, fx, 3.2f, fz - 0.15f, 0.9f, 1.1f, 0.8f, brick)
+        ob(b, fx, 3.78f, fz - 0.15f, 1.0f, 0.1f, 0.9f, brickDk)
+        for (sd in intArrayOf(-1, 1)) ob(b, fx + sd * 1.0f, 1.25f, fz + 0.6f, 0.14f, 0.7f, 0.14f, brickDk)
+        // Bellows on the left of the hearth: two boards and a leather bag, its nozzle into the fire
+        val bx = fx - 1.35f; val bz = fz + 0.25f
+        ob(b, bx, 0.75f, bz, 0.5f, 0.05f, 0.8f, wood, 0f, 0f, 12f)
+        ob(b, bx, 0.55f, bz, 0.5f, 0.05f, 0.8f, wood, 0f, 0f, -6f)
+        ob(b, bx, 0.65f, bz, 0.42f, 0.16f, 0.66f, hide)
+        ob(b, bx + 0.32f, 0.66f, bz + 0.1f, 0.3f, 0.06f, 0.06f, iron)
+        ob(b, bx - 0.1f, 0.78f, bz - 0.55f, 0.06f, 0.06f, 0.4f, woodDk)
+        ob(b, bx, 0.25f, bz, 0.12f, 0.5f, 0.12f, woodDk)
+        // The anvil on its stump
+        val ax = Land.ANVIL[0]; val az = Land.ANVIL[1]
+        shaft(b, ax, az, 0f, 0.5f, 0.36f, 0.32f, 10, woodDk, 0.95f)
+        lid(b, ax, az, 0.5f, 0.32f, 10, wood)
+        ob(b, ax, 0.56f, az, 0.38f, 0.12f, 0.26f, iron)
+        ob(b, ax, 0.66f, az, 0.26f, 0.1f, 0.18f, iron)
+        ob(b, ax, 0.78f, az, 0.6f, 0.14f, 0.26f, iron)
+        b.tri3(ax + 0.3f, 0.85f, az - 0.12f, ax + 0.3f, 0.85f, az + 0.12f, ax + 0.62f, 0.8f, az, iron, 0f, 0f, 0f)
+        b.tri3(ax + 0.3f, 0.71f, az - 0.12f, ax + 0.62f, 0.8f, az, ax + 0.3f, 0.71f, az + 0.12f, iron, 0f, 0f, 0f)
+        b.tri3(ax + 0.3f, 0.85f, az + 0.12f, ax + 0.3f, 0.71f, az + 0.12f, ax + 0.62f, 0.8f, az, iron, 0f, 0f, 0f)
+        b.tri3(ax + 0.3f, 0.85f, az - 0.12f, ax + 0.62f, 0.8f, az, ax + 0.3f, 0.71f, az - 0.12f, iron, 0f, 0f, 0f)
+        ob(b, ax - 0.34f, 0.81f, az, 0.08f, 0.08f, 0.22f, iron)
+        // A quenching trough of water, a pair of tongs resting on it
+        val qx = Land.CAMP[0] - 9.2f; val qz = Land.CAMP[1] - 1.8f
+        ob(b, qx, 0.3f, qz, 0.6f, 0.6f, 1.0f, woodDk, 8f)
+        ob(b, qx, 0.56f, qz, 0.5f, 0.04f, 0.9f, rgb(0x1E2A30), 8f)
+        for (k in 0..1) ob(b, qx, 0.15f + k * 0.3f, qz, 0.64f, 0.05f, 1.04f, iron, 8f)
+        ob(b, qx + 0.1f, 0.63f, qz + 0.1f, 0.05f, 0.04f, 0.7f, iron, 20f)
+        // A rack of finished blades leaning against a rail
+        val rx = Land.CAMP[0] - 10.7f; val rz = Land.CAMP[1] - 2.3f
+        for (sd in intArrayOf(-1, 1)) ob(b, rx, 0.6f, rz + sd * 0.8f, 0.1f, 1.2f, 0.1f, woodDk)
+        ob(b, rx, 1.1f, rz, 0.1f, 0.08f, 1.8f, wood)
+        ob(b, rx, 0.15f, rz, 0.1f, 0.06f, 1.8f, wood)
+        val bladeC = rgb(0x8E949C)
+        for (k in 0 until 4) {
+            val z = rz - 0.6f + k * 0.4f
+            val len = if (k == 1) 1.4f else 1.15f
+            val w = if (k == 1) 0.2f else 0.08f
+            ob(b, rx + 0.18f, len * 0.5f + 0.05f, z, 0.03f, len, w, bladeC, 90f, 0f, -10f)
+            ob(b, rx + 0.2f + sin(10f * M4.DEG) * len, len + 0.12f, z, 0.05f, 0.3f, 0.05f, woodDk, 90f, 0f, -10f)
+            ob(b, rx + 0.2f + sin(10f * M4.DEG) * (len - 0.02f), len - 0.02f, z, 0.06f, 0.04f, 0.22f, gold, 90f, 0f, -10f)
+        }
+    }
+
+    /** The quest board: a roofed board on two posts, notices pinned to it, each with a wax seal. */
+    private fun board(b: MeshBuilder) {
+        val bx = Land.BOARD[0]; val bz = Land.BOARD[1]
+        val wood = rgb(0x6A4A2E); val woodDk = rgb(0x4A3220); val paper = rgb(0xE6D8B8); val paperDk = rgb(0xCDBB94); val seal = rgb(0x9A2A22)
+        for (sd in intArrayOf(-1, 1)) ob(b, bx + sd * 0.95f, 1.15f, bz, 0.14f, 2.3f, 0.14f, woodDk)
+        ob(b, bx, 1.55f, bz, 1.8f, 1.1f, 0.08f, wood)
+        ob(b, bx, 2.13f, bz, 1.95f, 0.07f, 0.12f, woodDk)
+        ob(b, bx, 0.97f, bz, 1.95f, 0.07f, 0.12f, woodDk)
+        // A little roof of two boards
+        for (sd in intArrayOf(-1, 1)) ob(b, bx, 2.42f, bz + sd * 0.2f, 2.2f, 0.05f, 0.5f, beam, 0f, sd * 30f, 0f)
+        // Notices
+        val spots = arrayOf(floatArrayOf(-0.55f, 1.75f, 4f), floatArrayOf(0.05f, 1.8f, -3f), floatArrayOf(0.6f, 1.7f, 6f),
+            floatArrayOf(-0.4f, 1.28f, -5f), floatArrayOf(0.3f, 1.3f, 2f))
+        for ((k, sp) in spots.withIndex()) {
+            ob(b, bx + sp[0], sp[1], bz + 0.05f, 0.42f, 0.36f, 0.01f, if (k % 2 == 0) paper else paperDk, 0f, 0f, sp[2])
+            ob(b, bx + sp[0], sp[1] - 0.06f, bz + 0.06f, 0.3f, 0.02f, 0.01f, rgb(0x5A4A3A), 0f, 0f, sp[2])
+            ob(b, bx + sp[0], sp[1] + 0.06f, bz + 0.06f, 0.24f, 0.02f, 0.01f, rgb(0x5A4A3A), 0f, 0f, sp[2])
+            ob(b, bx + sp[0] + 0.12f, sp[1] - 0.12f, bz + 0.065f, 0.06f, 0.06f, 0.012f, seal, 0f, 0f, 45f)
+            ob(b, bx + sp[0], sp[1] + 0.16f, bz + 0.065f, 0.03f, 0.03f, 0.02f, iron)
+        }
     }
 
     /** Paving in running courses, worn and scorched, with missing flags and weeds in the cracks. */
