@@ -119,7 +119,7 @@ def main():
         p.tap("Back", 2)
     if p.tap("Forge", 3):
         p.shot("forge")
-        p.tap("Palethunder Longblade", 1.5)
+        p.tap("Palethunder Longblade", 1.5, scroll=True)
         p.shot("forge-not-enough")
         p.tap("Back", 2)
     p.alive("camp")
@@ -127,10 +127,11 @@ def main():
         p.shot("quest-board")
 
     p.step("The hunt: into the tent, then out of camp toward the monster")
-    if not p.tap("Depart", 3):
+    # (Depart is under the list of quests: scroll down to it)
+    if not p.tap("Depart", 3, scroll=True):
         p.tap("Enter camp", 3)
         p.tap("Quest board", 2.5)
-        p.tap("Depart", 3)
+        p.tap("Depart", 3, scroll=True)
     p.shot("hunt-start")
     # Over to the tent (behind and to the left of where you start), then TENT
     walk(900, 0.48, 0.88)
