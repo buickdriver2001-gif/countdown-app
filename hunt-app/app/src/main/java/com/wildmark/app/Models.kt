@@ -65,6 +65,8 @@ class Models {
     private var lastYaw = 0f; private var turnSm = 0f; private var lastSpeed = 0f; private var accelSm = 0f
     /** The coat tails' swing (degrees back) and how fast it's swinging: a spring, so they lag and settle. */
     private var coatA = 8f; private var coatV = 0f
+    /** Draw the finest details (warts, a second row of teeth, studs, veins when not glowing)? Off on a struggling phone. */
+    var fine = true
     /** Where the blade's base and tip are this frame (for the sword trail). */
     val blade = FloatArray(6)
     var bladeActive = false
@@ -464,7 +466,7 @@ class Models {
         p(Shapes.BOX, 0f, 0.5f, 0.18f, 0.3f, 0.17f, 0.04f, iron, Mat.METAL, 1f)            // breastplate
         p(Shapes.BOX, 0f, 0.5f, 0.202f, 0.04f, 0.15f, 0.012f, ironDk, Mat.METAL, 0.8f)     // its ridge
         p(Shapes.BOX, 0f, 0.43f, -0.15f, 0.42f, 0.32f, 0.05f, leather)                    // back
-        for (k in 0..3) p(Shapes.BOX, -0.12f + k * 0.08f, 0.39f, 0.175f, 0.025f, 0.025f, 0.012f, brass, Mat.METAL, 1f) // studs
+        if (fine) for (k in 0..3) p(Shapes.BOX, -0.12f + k * 0.08f, 0.39f, 0.175f, 0.025f, 0.025f, 0.012f, brass, Mat.METAL, 1f) // studs
         p(Shapes.BOX, 0.1f, 0.44f, 0.2f, 0.04f, 0.42f, 0.012f, leatherDk, Mat.HIDE, 0.2f)   // strap across the chest
         // Fur mantle around the shoulders
         p(Shapes.BLOB, 0f, 0.66f, -0.03f, 0.25f, 0.085f, 0.18f, fur, Mat.HIDE, 0.05f)
@@ -610,6 +612,7 @@ class Models {
 
     /** A vein: a thin dark line on the pale, glowing blue-white when lightning runs through the body. */
     private fun vein(x: Float, y: Float, z: Float, len: Float, ry: Float, rx: Float, rz: Float, k: Float) {
+        if (k <= 0.05f && !fine) return
         if (k > 0.05f) {
             st.push(); st.tr(x, y, z); st.ry(ry); st.rx(rx); st.rz(rz)
             glow(Shapes.BOX, 0f, 0f, 0f, 0.05f, 0.05f, len, 0.55f * k, 0.85f * k, 1.4f * k)
@@ -644,7 +647,7 @@ class Models {
         for (k in 0 until 4) p(Shapes.BLOB, 0f, 1.1f - k * 0.04f, 0.8f - k * 0.5f, 0.22f, 0.16f, 0.28f, paleDk, Mat.HIDE, 0.5f) // rubbery bumps down the back
         vein(0.95f, 0.35f, 0.4f, 0.9f, 20f, 10f, 0f, ch); vein(-0.9f, 0.2f, 0.9f, 0.8f, -25f, -12f, 0f, ch)
         // Rubbery warts scattered over the back and flanks
-        for (k in 0 until 12) {
+        if (fine) for (k in 0 until 12) {
             val a = (k * 137.5f) * PI.toFloat() / 180f; val u = (k % 4) / 3f
             val x = sin(a) * 1.25f; val y = 0.55f + cos(a) * 0.55f; val z = -0.6f + u * 2.2f
             p(Shapes.BALL, x, y, z, 0.13f - (k % 3) * 0.025f, 0.08f, 0.13f - (k % 3) * 0.025f, if (k % 2 == 0) paleDk else fold, Mat.HIDE, 0.5f)
@@ -714,7 +717,7 @@ class Models {
         p(Shapes.BLOB, 0f, 0.04f, 1.0f, 0.52f, 0.44f, 0.6f, pale, Mat.EARTH, 0.6f)
         p(Shapes.BLOB, 0f, 0.3f, 0.75f, 0.4f, 0.2f, 0.5f, paleLt, Mat.EARTH, 0.6f)
         for (k in 0 until 4) p(Shapes.BLOB, 0f, 0.28f + k * 0.02f, 0.45f + k * 0.14f, 0.5f - k * 0.04f, 0.32f, 0.035f, fold, Mat.HIDE, 0.45f)
-        for (k in 0 until 5) p(Shapes.BALL, ((k * 3) % 5 - 2) * 0.09f, 0.5f - (k % 2) * 0.04f, 0.2f + k * 0.13f, 0.06f, 0.035f, 0.07f, paleDk, Mat.HIDE, 0.5f) // bumps on the crown
+        if (fine) for (k in 0 until 5) p(Shapes.BALL, ((k * 3) % 5 - 2) * 0.09f, 0.5f - (k % 2) * 0.04f, 0.2f + k * 0.13f, 0.06f, 0.035f, 0.07f, paleDk, Mat.HIDE, 0.5f) // bumps on the crown
         for (sd in sides) p(Shapes.BLOB, sd * 0.36f, -0.1f, 1.0f, 0.12f, 0.1f, 0.5f, paleDk, Mat.HIDE, 0.6f)            // thick rubbery lips
         for (sd in sides) {
             p(Shapes.BLOB, sd * 0.42f, 0.04f, 0.55f, 0.18f, 0.25f, 0.42f, paleDk, Mat.EARTH, 0.5f)       // cheek pouch
@@ -728,7 +731,7 @@ class Models {
             val z = 0.35f + k * 0.11f
             val x = sd * (0.44f - (k * k) * 0.0035f)
             pr(Shapes.CONE, x, -0.22f, z, 0f, 180f, 0f, 0.03f, 0.12f + (if (k >= 8) 0.05f else 0f), 0.03f, tooth, Mat.HIDE, 0.9f)
-            if (k % 2 == 0) pr(Shapes.CONE, x * 0.78f, -0.2f, z + 0.05f, 0f, 180f, 0f, 0.025f, 0.08f, 0.025f, tooth, Mat.HIDE, 0.9f)
+            if (fine && k % 2 == 0) pr(Shapes.CONE, x * 0.78f, -0.2f, z + 0.05f, 0f, 180f, 0f, 0.025f, 0.08f, 0.025f, tooth, Mat.HIDE, 0.9f)
         }
         if (m.headBroken) {
             // Torn open across the brow

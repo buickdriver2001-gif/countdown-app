@@ -177,7 +177,7 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
             GLES20.glUniform3f(uEmit, er, eg, eb)
             // Far from the camera, a round shape is drawn with fewer facets (nobody can see the difference there)
             val dx = m[mo + 12] - eyeX; val dy = m[mo + 13] - eyeY; val dz = m[mo + 14] - eyeZ
-            val mesh = (if (dx * dx + dy * dy + dz * dz > 16f * 16f) lowShapes[kind] else null) ?: shapes[kind]!!
+            val mesh = (if (lowDetail || dx * dx + dy * dy + dz * dz > 16f * 16f) lowShapes[kind] else null) ?: shapes[kind]!!
             if (alpha < 0.999f) {
                 GLES20.glUniform1f(uAlpha, alpha)
                 GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA); GLES20.glDepthMask(false)
@@ -284,7 +284,13 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         firstFrameDone = true
     }
 
-    /** Under about 33 frames a second for a few seconds, once things have settled: ask for fewer pixels. */
+    /**
+     * Plainer drawing, for a phone that can't keep up: round shapes with fewer facets at any distance, and the
+     * smallest details (warts, a second row of teeth, studs) left out. The first thing given up when it's slow.
+     */
+    private var lowDetail = false
+
+    /** Under about 33 frames a second for a few seconds, once things have settled: plainer drawing first, then fewer pixels. */
     private fun watchPace(raw: Float) {
         if (raw <= 0f) return
         val f = min(raw, 0.5f)
@@ -294,7 +300,7 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         slowT = if (avgFrame > 0.03f) slowT + f else max(0f, slowT - f)
         if (slowT > 2.5f) {
             slowT = 0f; settleT = 0f; avgFrame = 0f
-            onSlow?.invoke()
+            if (!lowDetail) { lowDetail = true; models.fine = false } else onSlow?.invoke()
         }
     }
 
