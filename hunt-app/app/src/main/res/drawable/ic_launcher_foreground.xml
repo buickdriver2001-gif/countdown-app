@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Three claw marks torn across an ember glow, with a wyvern's horn curving over them -->
+    <path android:fillColor="#FF7A2A" android:fillAlpha="0.28" android:pathData="M54,56m-24,0a24,24 0,1 1,48 0a24,24 0,1 1,-48 0" />
+    <path android:fillColor="#F2D9A8" android:pathData="M38,32 Q44,52 40,76 L44,76 Q50,52 42,32 Z" />
+    <path android:fillColor="#F2D9A8" android:pathData="M51,28 Q57,52 53,80 L57,80 Q63,52 55,28 Z" />
+    <path android:fillColor="#F2D9A8" android:pathData="M64,32 Q70,52 66,76 L70,76 Q76,52 68,32 Z" />
+    <path android:fillColor="#C23A22" android:pathData="M30,40 Q40,22 62,22 Q76,23 82,32 Q70,28 60,30 Q44,32 30,40 Z" />
+</vector>

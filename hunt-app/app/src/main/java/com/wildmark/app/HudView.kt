@@ -1,0 +1,397 @@
+package com.wildmark.app
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.view.MotionEvent
+import android.view.View
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/** Touch controls and the hunter's bars, the quest clock, damage numbers and messages, drawn over the 3D view. */
+@SuppressLint("ViewConstructor")
+class HudView(context: Context, private val game: Hunt, private val renderer: GameRenderer) : View(context) {
+
+    private val d = resources.displayMetrics.density
+
+    private class Btn(val action: Int) { var x = 0f; var y = 0f; var r = 0f; var pressedUntil = 0L }
+
+    private val A_ATTACK = 0; private val A_SPIRIT = 1; private val A_ROLL = 2; private val A_COUNTER = 3; private val A_POTION = 4
+    private val A_LOCK = 5; private val A_PAUSE = 6
+    private val buttons = List(7) { Btn(it) }
+
+    private var joyId = -1
+    private var joyCX = 0f; private var joyCY = 0f; private var joyX = 0f; private var joyY = 0f
+    private var camId = -1
+    private var camLastX = 0f
+
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD }
+    private val serif = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD) }
+    private val icon = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    private val rect = RectF()
+    private val path = Path()
+    private val s = HudState()
+    private var ghostHp = Hunter.MAX_HP
+    private var lastFrame = 0L
+    private var finishRect = RectF()
+    private var shownResult = 0
+
+    /** Set by the activity. */
+    var onPause: () -> Unit = {}
+    var onFinish: () -> Unit = {}
+    var onFailed: () -> Unit = {}
+    var onMusic: (Int) -> Unit = {}
+    private var music = -2
+    @Volatile var active = false
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        val bx = w.toFloat(); val by = h.toFloat()
+        fun place(b: Btn, x: Float, y: Float, r: Float) { b.x = x; b.y = y; b.r = r }
+        place(buttons[A_ATTACK], bx - 92 * d, by - 90 * d, 50 * d)
+        place(buttons[A_SPIRIT], bx - 210 * d, by - 66 * d, 38 * d)
+        place(buttons[A_ROLL], bx - 86 * d, by - 206 * d, 36 * d)
+        place(buttons[A_COUNTER], bx - 192 * d, by - 172 * d, 34 * d)
+        place(buttons[A_POTION], bx - 300 * d, by - 112 * d, 30 * d)
+        place(buttons[A_LOCK], bx - 56 * d, by - 300 * d, 26 * d)
+        place(buttons[A_PAUSE], bx - 36 * d, 34 * d, 22 * d)
+        shaders.clear()
+    }
+
+    // ------------------------------------------------------------------ touch
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (!active) return false
+        val idx = e.actionIndex
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val x = e.getX(idx); val y = e.getY(idx); val id = e.getPointerId(idx)
+                if (s.result == Hunt.RESULT_WON && finishRect.contains(x, y)) { onFinish(); return true }
+                val b = buttons.firstOrNull { val dx = x - it.x; val dy = y - it.y; dx * dx + dy * dy < (it.r + 10 * d) * (it.r + 10 * d) }
+                if (b != null) { press(b); return true }
+                if (x < width * 0.45f && joyId < 0) {
+                    joyId = id; joyCX = x; joyCY = y; joyX = x; joyY = y
+                } else if (camId < 0) { camId = id; camLastX = x }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                for (i in 0 until e.pointerCount) {
+                    val id = e.getPointerId(i); val x = e.getX(i); val y = e.getY(i)
+                    if (id == joyId) {
+                        var dx = x - joyCX; var dy = y - joyCY
+                        val r = 58 * d
+                        val l = sqrt(dx * dx + dy * dy)
+                        if (l > r * 1.4f) { joyCX = x - dx / l * r * 1.4f; joyCY = y - dy / l * r * 1.4f; dx = x - joyCX; dy = y - joyCY }
+                        joyX = x; joyY = y
+                        game.input.moveX = (dx / r).coerceIn(-1f, 1f); game.input.moveY = (-dy / r).coerceIn(-1f, 1f)
+                    } else if (id == camId) {
+                        game.input.addDrag(-(x - camLastX) / d * 0.009f)
+                        camLastX = x
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
+                val id = e.getPointerId(idx)
+                if (e.actionMasked == MotionEvent.ACTION_CANCEL || id == joyId) { if (id == joyId || e.actionMasked == MotionEvent.ACTION_CANCEL) { joyId = -1; game.input.moveX = 0f; game.input.moveY = 0f } }
+                if (id == camId || e.actionMasked == MotionEvent.ACTION_CANCEL) camId = -1
+            }
+        }
+        return true
+    }
+
+    fun releaseAll() { joyId = -1; camId = -1; game.input.moveX = 0f; game.input.moveY = 0f }
+
+    private fun press(b: Btn) {
+        b.pressedUntil = System.currentTimeMillis() + 140
+        val inp = game.input
+        when (b.action) {
+            A_ATTACK -> inp.attack.incrementAndGet()
+            A_SPIRIT -> inp.spirit.incrementAndGet()
+            A_ROLL -> inp.roll.incrementAndGet()
+            A_COUNTER -> inp.counter.incrementAndGet()
+            A_POTION -> inp.item.incrementAndGet()
+            A_LOCK -> inp.lock.incrementAndGet()
+            A_PAUSE -> { releaseAll(); onPause() }
+        }
+    }
+
+    // ------------------------------------------------------------------ drawing
+
+    override fun onDraw(c: Canvas) {
+        val now = System.nanoTime()
+        val dt = if (lastFrame == 0L) 0f else ((now - lastFrame) / 1e9f).coerceAtMost(0.1f)
+        lastFrame = now
+        val h = renderer.hud
+        synchronized(h) { copy(h) }
+        // Which music fits: the hunt's theme once Kaelos has seen you, calm otherwise
+        val want = if (s.mode == Hunt.MODE_HUNT && s.noticed && s.result == Hunt.RESULT_NONE) 1 else 0
+        if (want != music) { music = want; onMusic(want) }
+        if (s.result != shownResult) {
+            if (s.result == Hunt.RESULT_FAILED && s.resultT > 3.2f) { shownResult = s.result; onFailed() }
+            if (s.result == Hunt.RESULT_WON) shownResult = s.result
+        }
+        if (active && s.mode == Hunt.MODE_HUNT) drawHunt(c, dt)
+        postInvalidateOnAnimation()
+    }
+
+    private fun copy(h: HudState) {
+        s.mode = h.mode; s.result = h.result; s.resultT = h.resultT; s.hp = h.hp; s.red = h.red; s.stamina = h.stamina; s.spirit = h.spirit
+        s.level = h.level; s.potions = h.potions; s.burning = h.burning; s.faints = h.faints; s.questT = h.questT; s.introCard = h.introCard
+        s.carve = h.carve; s.enraged = h.enraged; s.tired = h.tired; s.limping = h.limping; s.sleeping = h.sleeping; s.dead = h.dead
+        s.lockX = h.lockX; s.lockY = h.lockY; s.lockVisible = h.lockVisible; s.locked = h.locked; s.hurtFlash = h.hurtFlash
+        s.counterFlash = h.counterFlash; s.flash = h.flash; s.drawn = h.drawn; s.state = h.state; s.noticed = h.noticed
+        s.numN = h.numN
+        for (i in 0 until h.numN) { s.numX[i] = h.numX[i]; s.numY[i] = h.numY[i]; s.numV[i] = h.numV[i]; s.numWeak[i] = h.numWeak[i]; s.numT[i] = h.numT[i] }
+        s.noteN = h.noteN
+        for (i in 0 until h.noteN) { s.notes[i] = h.notes[i]; s.noteColor[i] = h.noteColor[i]; s.noteT[i] = h.noteT[i] }
+        s.rewards = h.rewards
+    }
+
+    private fun drawHunt(c: Canvas, dt: Float) {
+        val w = width.toFloat(); val hh = height.toFloat()
+        // Flashes: red at the edges when hurt, blue-white for a counter, white for a break
+        if (s.hurtFlash > 0.02f) {
+            fill.shader = RadialGradient(w / 2, hh / 2, w * 0.7f, intArrayOf(0x00000000, Color.argb((150 * s.hurtFlash).toInt(), 180, 10, 10)), floatArrayOf(0.55f, 1f), Shader.TileMode.CLAMP)
+            c.drawRect(0f, 0f, w, hh, fill); fill.shader = null
+        }
+        if (s.counterFlash > 0.02f) { fill.color = Color.argb((90 * s.counterFlash).toInt(), 200, 230, 255); c.drawRect(0f, 0f, w, hh, fill) }
+        if (s.flash > 0.02f) { fill.color = Color.argb((110 * s.flash).toInt(), 255, 244, 220); c.drawRect(0f, 0f, w, hh, fill) }
+
+        // Damage numbers
+        for (i in 0 until s.numN) {
+            val a = (1f - s.numT[i] / 1.1f).coerceIn(0f, 1f)
+            val size = (if (s.numWeak[i]) 21f else 17f) * d * (1f + 0.25f * (1f - min(1f, s.numT[i] / 0.15f)))
+            text.textSize = size
+            text.color = Color.argb((200 * a).toInt(), 0, 0, 0)
+            c.drawText(s.numV[i].toString(), s.numX[i] + 1.5f * d, s.numY[i] + 1.5f * d, text)
+            text.color = if (s.numWeak[i]) Color.argb((255 * a).toInt(), 255, 170, 60) else Color.argb((255 * a).toInt(), 255, 250, 240)
+            c.drawText(s.numV[i].toString(), s.numX[i], s.numY[i], text)
+        }
+        // Lock-on mark
+        if (s.locked && s.lockVisible && !s.dead) {
+            stroke.color = 0xDDFFD27A.toInt(); stroke.strokeWidth = 2.5f * d
+            val r = 16 * d
+            for (k in 0 until 4) {
+                val a = k * 1.5708f + 0.785f
+                c.drawLine(s.lockX + cos(a) * r, s.lockY + sin(a) * r, s.lockX + cos(a) * r * 0.55f, s.lockY + sin(a) * r * 0.55f, stroke)
+            }
+            fill.color = 0xDDFFD27A.toInt(); c.drawCircle(s.lockX, s.lockY, 3 * d, fill)
+        }
+        bars(c)
+        clock(c)
+        notes(c)
+        intro(c)
+        controls(c)
+        if (s.burning) { text.textSize = 14f * d; text.color = 0xFFFF8A4A.toInt(); c.drawText("BURNING: ROLL TO PUT IT OUT", w / 2, hh * 0.72f, text) }
+        if (s.state == HState.FAINT) { fill.color = Color.argb(140, 10, 0, 0); c.drawRect(0f, 0f, w, hh, fill); banner(c, "FAINTED", 0xFFFF8A6A.toInt(), "Carried back to camp...") }
+        if (s.result == Hunt.RESULT_WON) won(c)
+        if (s.result == Hunt.RESULT_FAILED) {
+            fill.color = Color.argb((min(1f, s.resultT / 1.5f) * 150).toInt(), 0, 0, 0); c.drawRect(0f, 0f, w, hh, fill)
+            banner(c, "QUEST FAILED", 0xFFE08A6A.toInt(), "")
+        }
+    }
+
+    private val shaders = HashMap<String, Shader>()
+
+    private fun gradient(key: String, x0: Float, x1: Float, a: Int, b: Int): Shader =
+        shaders.getOrPut(key) { LinearGradient(x0, 0f, x1, 0f, a, b, Shader.TileMode.CLAMP) }
+
+    /** Health (with the red part that comes back if you avoid being hit), stamina, and the spirit gauge. */
+    private fun bars(c: Canvas) {
+        val x = 18 * d; val y = 16 * d; val bw = 250 * d
+        ghostHp += (s.hp - ghostHp) * 0.06f
+        if (s.hp > ghostHp) ghostHp = s.hp
+        // Health
+        frame(c, x, y, bw, 12 * d)
+        fill.color = 0xCC7A1A1A.toInt()
+        c.drawRect(x, y, x + bw * (s.red / Hunter.MAX_HP).coerceIn(0f, 1f), y + 12 * d, fill)
+        fill.color = 0xCCFFE6C0.toInt()
+        c.drawRect(x, y, x + bw * (ghostHp / Hunter.MAX_HP).coerceIn(0f, 1f), y + 12 * d, fill)
+        fill.shader = gradient("hp", x, x + bw, 0xFF3FA84A.toInt(), 0xFF8AD86A.toInt())
+        c.drawRect(x, y, x + bw * (s.hp / Hunter.MAX_HP).coerceIn(0f, 1f), y + 12 * d, fill); fill.shader = null
+        // Stamina
+        val y2 = y + 17 * d
+        frame(c, x, y2, bw * 0.85f, 7 * d)
+        fill.shader = gradient("st", x, x + bw, 0xFFE0B03A.toInt(), 0xFFF8E07A.toInt())
+        c.drawRect(x, y2, x + bw * 0.85f * (s.stamina / Hunter.MAX_STAMINA).coerceIn(0f, 1f), y2 + 7 * d, fill); fill.shader = null
+        // Spirit gauge: the blade's colour shows its level
+        val y3 = y2 + 12 * d
+        frame(c, x, y3, bw * 0.7f, 7 * d)
+        val col = when (s.level) { 3 -> 0xFFFF4A3A.toInt(); 2 -> 0xFFFFD24A.toInt(); 1 -> 0xFFF4F4F4.toInt(); else -> 0xFFB8D8F0.toInt() }
+        fill.color = col
+        c.drawRect(x, y3, x + bw * 0.7f * (s.spirit / 100f).coerceIn(0f, 1f), y3 + 7 * d, fill)
+        if (s.spirit >= 99.9f) { fill.color = 0x55FFFFFF; c.drawRect(x, y3, x + bw * 0.7f, y3 + 7 * d, fill) }
+        for (k in 0 until 3) {
+            fill.color = if (k < s.level) col else 0x55FFFFFF
+            c.drawCircle(x + bw * 0.7f + 10 * d + k * 11 * d, y3 + 3.5f * d, 3.5f * d, fill)
+        }
+        text.textSize = 9f * d; text.color = 0xCCFFFFFF.toInt(); text.textAlign = Paint.Align.LEFT
+        c.drawText("SPIRIT", x + bw * 0.7f + 46 * d, y3 + 7 * d, text)
+        text.textAlign = Paint.Align.CENTER
+    }
+
+    private fun frame(c: Canvas, x: Float, y: Float, w: Float, h: Float) {
+        fill.color = 0x99000000.toInt()
+        rect.set(x - 2 * d, y - 2 * d, x + w + 2 * d, y + h + 2 * d); c.drawRoundRect(rect, 3 * d, 3 * d, fill)
+        stroke.color = 0x88C8A870.toInt(); stroke.strokeWidth = 1f * d
+        c.drawRoundRect(rect, 3 * d, 3 * d, stroke)
+    }
+
+    /** Time left on the quest, how many faints are left, and how Kaelos is doing. */
+    private fun clock(c: Canvas) {
+        val w = width.toFloat()
+        val left = (Hunt.QUEST_TIME - s.questT).coerceAtLeast(0f)
+        val mm = (left / 60).toInt(); val ss = (left % 60).toInt()
+        val cx = w - 110 * d; val cy = 26 * d
+        fill.color = 0x99000000.toInt(); c.drawCircle(cx, cy + 4 * d, 22 * d, fill)
+        stroke.color = 0xAAC8A870.toInt(); stroke.strokeWidth = 2f * d; c.drawCircle(cx, cy + 4 * d, 22 * d, stroke)
+        stroke.color = 0xFFF2D28A.toInt(); stroke.strokeWidth = 3f * d
+        rect.set(cx - 18 * d, cy + 4 * d - 18 * d, cx + 18 * d, cy + 4 * d + 18 * d)
+        c.drawArc(rect, -90f, 360f * left / Hunt.QUEST_TIME, false, stroke)
+        text.textSize = 11f * d; text.color = Color.WHITE
+        c.drawText(String.format("%d:%02d", mm, ss), cx, cy + 8 * d, text)
+        for (k in 0 until Hunt.MAX_FAINTS) {
+            fill.color = if (k < s.faints) 0xFFD84A3A.toInt() else 0x66FFFFFF
+            c.drawCircle(cx - 14 * d + k * 14 * d, cy + 38 * d, 4 * d, fill)
+        }
+        val tag = when { s.dead -> null; s.sleeping -> "ASLEEP" to 0xFFB8D8FF.toInt(); s.limping -> "LIMPING" to 0xFFE8C88A.toInt()
+            s.enraged -> "ENRAGED" to 0xFFFF6A3A.toInt(); s.tired -> "TIRED" to 0xFFB8D8FF.toInt(); else -> null }
+        if (tag != null && s.noticed) { text.textSize = 11f * d; text.color = tag.second; c.drawText(tag.first, cx, cy + 58 * d, text) }
+    }
+
+    private fun notes(c: Canvas) {
+        val w = width.toFloat()
+        for (i in 0 until s.noteN) {
+            val t = s.noteT[i]
+            val a = (min(t / 0.2f, (3.2f - t) / 0.5f)).coerceIn(0f, 1f)
+            val y = 64 * d + i * 24 * d
+            val txt = s.notes[i] ?: continue
+            text.textSize = 15f * d
+            val tw = text.measureText(txt)
+            fill.color = Color.argb((120 * a).toInt(), 0, 0, 0)
+            rect.set(w / 2 - tw / 2 - 12 * d, y - 16 * d, w / 2 + tw / 2 + 12 * d, y + 6 * d); c.drawRoundRect(rect, 8 * d, 8 * d, fill)
+            text.color = (s.noteColor[i] and 0x00FFFFFF) or ((255 * a).toInt() shl 24)
+            c.drawText(txt, w / 2, y, text)
+        }
+    }
+
+    /** Kaelos's name, the first time it roars. */
+    private fun intro(c: Canvas) {
+        val t = s.introCard
+        if (t < 0f) return
+        val a = (min(t / 0.5f, (4.2f - t) / 0.8f)).coerceIn(0f, 1f)
+        val w = width.toFloat(); val y = height * 0.36f
+        fill.shader = LinearGradient(0f, 0f, w, 0f, intArrayOf(0x00000000, Color.argb((150 * a).toInt(), 0, 0, 0), 0x00000000), null, Shader.TileMode.CLAMP)
+        c.drawRect(0f, y - 50 * d, w, y + 30 * d, fill); fill.shader = null
+        serif.textSize = 46f * d; serif.letterSpacing = 0.3f
+        serif.color = Color.argb((255 * a).toInt(), 245, 225, 200)
+        c.drawText(Monster.NAME, w / 2, y, serif)
+        serif.textSize = 14f * d; serif.letterSpacing = 0.45f
+        serif.color = Color.argb((230 * a).toInt(), 230, 140, 90)
+        c.drawText(Monster.TITLE, w / 2, y + 22 * d, serif)
+        serif.letterSpacing = 0f
+    }
+
+    private fun banner(c: Canvas, title: String, color: Int, sub: String) {
+        val w = width.toFloat(); val y = height * 0.42f
+        serif.textSize = 40f * d; serif.letterSpacing = 0.2f; serif.color = color
+        c.drawText(title, w / 2, y, serif)
+        serif.letterSpacing = 0f
+        if (sub.isNotEmpty()) { text.textSize = 14f * d; text.color = 0xDDFFFFFF.toInt(); c.drawText(sub, w / 2, y + 28 * d, text) }
+    }
+
+    private fun won(c: Canvas) {
+        val w = width.toFloat()
+        val t = s.resultT
+        if (t < 4.5f) {
+            val a = (min(t / 0.6f, (4.5f - t) / 0.8f)).coerceIn(0f, 1f)
+            serif.textSize = 44f * d; serif.letterSpacing = 0.2f
+            serif.color = Color.argb((255 * a).toInt(), 255, 220, 140)
+            c.drawText("QUEST COMPLETE", w / 2, height * 0.38f, serif)
+            serif.letterSpacing = 0f
+        }
+        // Finish button (carve first if you like)
+        val bw = 170 * d; val bh = 40 * d
+        finishRect.set(w / 2 - bw / 2, 60 * d + (if (s.noteN > 0) s.noteN * 24 * d else 0f), w / 2 + bw / 2, 60 * d + bh + (if (s.noteN > 0) s.noteN * 24 * d else 0f))
+        if (t > 2f) {
+            fill.color = 0xCC3A2418.toInt(); c.drawRoundRect(finishRect, 12 * d, 12 * d, fill)
+            stroke.color = 0xFFF2C66A.toInt(); stroke.strokeWidth = 1.5f * d; c.drawRoundRect(finishRect, 12 * d, 12 * d, stroke)
+            text.textSize = 15f * d; text.color = Color.WHITE
+            c.drawText("RETURN TO CAMP", finishRect.centerX(), finishRect.centerY() + 5 * d, text)
+            if (s.carve == 0) { text.textSize = 12f * d; text.color = 0xCCF2E6C8.toInt(); c.drawText("Walk up to Kaelos (or its tail) and press CARVE", w / 2, finishRect.bottom + 18 * d, text) }
+        }
+    }
+
+    // ------------------------------------------------------------------ the buttons and the stick
+
+    private fun controls(c: Canvas) {
+        val nowMs = System.currentTimeMillis()
+        if (joyId >= 0) {
+            fill.color = 0x33000000; c.drawCircle(joyCX, joyCY, 58 * d, fill)
+            stroke.color = 0x88F2E6C8.toInt(); stroke.strokeWidth = 2f * d; c.drawCircle(joyCX, joyCY, 58 * d, stroke)
+            fill.color = 0xAAF2E6C8.toInt(); c.drawCircle(joyX, joyY, 24 * d, fill)
+        } else {
+            stroke.color = 0x44F2E6C8; stroke.strokeWidth = 2f * d
+            c.drawCircle(110 * d, height - 100 * d, 58 * d, stroke)
+            text.textSize = 10f * d; text.color = 0x66F2E6C8; c.drawText("MOVE", 110 * d, height - 100 * d + 4 * d, text)
+        }
+        for (b in buttons) {
+            val pressed = nowMs < b.pressedUntil
+            val label = when (b.action) {
+                A_ATTACK -> if (s.carve > 0) "CARVE" else "ATTACK"; A_SPIRIT -> "SPIRIT"; A_ROLL -> "ROLL"; A_COUNTER -> "COUNTER"
+                A_POTION -> "POTION"; A_LOCK -> if (s.locked) "LOCKED" else "LOCK"; else -> ""
+            }
+            val highlight = (b.action == A_ATTACK && s.carve > 0) || (b.action == A_LOCK && s.locked) || (b.action == A_ROLL && s.burning) ||
+                (b.action == A_SPIRIT && s.spirit >= 99.9f)
+            fill.color = if (pressed) 0xCC6A3A22.toInt() else 0x8A140E0A.toInt()
+            c.drawCircle(b.x, b.y, b.r, fill)
+            stroke.color = if (highlight || pressed) 0xFFF2C66A.toInt() else 0x99C8A870.toInt()
+            stroke.strokeWidth = (if (highlight) 3f else 1.8f) * d
+            c.drawCircle(b.x, b.y, b.r, stroke)
+            drawIcon(c, b.action, b.x, b.y - (if (b.action == A_PAUSE) 0f else b.r * 0.18f), b.r * 0.42f, highlight)
+            if (label.isNotEmpty()) {
+                text.textSize = (if (b.r > 40 * d) 11f else 9f) * d
+                text.color = 0xEEF2E6C8.toInt()
+                c.drawText(label, b.x, b.y + b.r * 0.62f, text)
+            }
+            if (b.action == A_POTION) {
+                fill.color = if (s.potions > 0) 0xFF3FA84A.toInt() else 0xFF7A3A3A.toInt()
+                c.drawCircle(b.x + b.r * 0.72f, b.y - b.r * 0.72f, 10 * d, fill)
+                text.textSize = 11f * d; text.color = Color.WHITE
+                c.drawText(s.potions.toString(), b.x + b.r * 0.72f, b.y - b.r * 0.72f + 4 * d, text)
+            }
+        }
+    }
+
+    private fun drawIcon(c: Canvas, action: Int, cx: Float, cy: Float, sz: Float, hot: Boolean) {
+        icon.color = if (hot) 0xFFFFE0A0.toInt() else 0xEEF2E6C8.toInt()
+        icon.strokeWidth = 2.2f * d
+        when (action) {
+            A_ATTACK -> {
+                if (s.carve > 0) { c.drawLine(cx - sz, cy + sz * 0.6f, cx + sz * 0.8f, cy - sz * 0.6f, icon); c.drawLine(cx - sz * 0.6f, cy + sz, cx - sz, cy + sz * 0.6f, icon) }
+                else { c.drawLine(cx - sz * 0.9f, cy + sz * 0.9f, cx + sz * 0.9f, cy - sz * 0.9f, icon); c.drawLine(cx - sz * 0.9f + sz * 0.4f, cy + sz * 0.9f + sz * 0.1f, cx - sz * 0.9f - sz * 0.1f, cy + sz * 0.9f - sz * 0.4f, icon) }
+            }
+            A_SPIRIT -> {
+                icon.color = when (s.level) { 3 -> 0xFFFF6A4A.toInt(); 2 -> 0xFFFFD24A.toInt(); else -> icon.color }
+                path.reset(); path.moveTo(cx - sz, cy + sz * 0.5f); path.quadTo(cx, cy - sz * 1.2f, cx + sz, cy + sz * 0.3f); c.drawPath(path, icon)
+                c.drawLine(cx - sz * 0.7f, cy + sz * 0.9f, cx + sz * 0.6f, cy - sz * 0.6f, icon)
+            }
+            A_ROLL -> { rect.set(cx - sz, cy - sz, cx + sz, cy + sz); c.drawArc(rect, 200f, 270f, false, icon); c.drawLine(cx + sz * 0.3f, cy - sz, cx + sz * 0.9f, cy - sz * 0.6f, icon) }
+            A_COUNTER -> { c.drawLine(cx, cy - sz, cx, cy + sz, icon); c.drawLine(cx - sz * 0.8f, cy - sz * 0.3f, cx, cy - sz, icon); c.drawLine(cx + sz * 0.8f, cy - sz * 0.3f, cx, cy - sz, icon); c.drawLine(cx - sz * 0.6f, cy + sz * 0.5f, cx + sz * 0.6f, cy + sz * 0.5f, icon) }
+            A_POTION -> { rect.set(cx - sz * 0.7f, cy - sz * 0.2f, cx + sz * 0.7f, cy + sz); c.drawOval(rect, icon); c.drawLine(cx, cy - sz * 0.2f, cx, cy - sz, icon) }
+            A_LOCK -> { c.drawCircle(cx, cy, sz * 0.7f, icon); c.drawLine(cx - sz, cy, cx - sz * 0.4f, cy, icon); c.drawLine(cx + sz * 0.4f, cy, cx + sz, cy, icon); c.drawLine(cx, cy - sz, cx, cy - sz * 0.4f, icon) }
+            A_PAUSE -> { c.drawLine(cx - sz * 0.4f, cy - sz * 0.6f, cx - sz * 0.4f, cy + sz * 0.6f, icon); c.drawLine(cx + sz * 0.4f, cy - sz * 0.6f, cx + sz * 0.4f, cy + sz * 0.6f, icon) }
+        }
+    }
+}
