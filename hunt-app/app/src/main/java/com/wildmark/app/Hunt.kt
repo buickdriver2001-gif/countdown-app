@@ -50,8 +50,8 @@ object Land {
         }
         list.toTypedArray()
     }
-    /** Braziers burning round the courtyard: x, z. */
-    val BRAZIERS = Array(8) { i -> val a = (i / 8.0 * 2 * PI).toFloat(); floatArrayOf(sin(a) * 41.5f, cos(a) * 41.5f) }
+    /** Braziers burning round the courtyard: x, z (set either side of the gate and the keep door, not in front of them). */
+    val BRAZIERS = Array(8) { i -> val a = ((i + 0.5) / 8.0 * 2 * PI).toFloat(); floatArrayOf(sin(a) * 41.5f, cos(a) * 41.5f) }
 }
 
 enum class HState { IDLE, SWING, COUNTER, ROLL, DRINK, FLINCH, KNOCK, EARS, STAGGER, CARVE, FAINT }
@@ -1689,7 +1689,7 @@ class Hunt(seed: Int = 1) {
         val cx0 = if (title) 0f else h.x
         val cz0 = if (title) 2f else h.z
         var tx = cx0 - fx * dist; var tz = cz0 - fz * dist
-        // Never back into the walls, a column, a tower or a brazier: the camera comes in closer behind the hunter
+        // Never back into the walls, a column, a tower or a statue: the camera comes in closer behind the hunter
         // (where whatever is in the way begins), rises a little and looks down a little more
         var squeeze = 0f
         if (!title) {

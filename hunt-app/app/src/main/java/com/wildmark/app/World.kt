@@ -56,12 +56,12 @@ object World {
     const val CAMERA_R = 44.3f
     /**
      * What the camera must neither sit inside nor look through, as circles on the ground (x, z, radius with room to
-     * spare): the columns, the braziers, the round towers' bases, the gatehouse towers, the kneeling statues.
+     * spare): the columns, the round towers' bases, the gatehouse towers, the kneeling statues. (Not the braziers:
+     * they're waist-high, and the camera always looks over them.)
      */
     val CAMERA_BLOCKS: Array<FloatArray> = run {
         val list = ArrayList<FloatArray>()
         for (c in Land.TREES) list.add(floatArrayOf(c[0], c[1], c[2] + 0.6f))
-        for (br in Land.BRAZIERS) list.add(floatArrayOf(br[0], br[1], 1.6f))
         for (a in TOWERS) list.add(floatArrayOf(sin(a) * (WALL_R + 0.5f), cos(a) * (WALL_R + 0.5f), 6.6f))
         for (sd in intArrayOf(-1, 1)) { val ta = GATE + sd * 0.15f; list.add(floatArrayOf(sin(ta) * (WALL_R + 0.5f), cos(ta) * (WALL_R + 0.5f), 6.3f)) }
         for (sd in intArrayOf(-1, 1)) list.add(floatArrayOf(sd * 7.4f, 43.6f, 3.0f))
@@ -210,8 +210,8 @@ object World {
         b.sway = 4f
         ob(b, sx - 0.2f, 1.08f, sz, 0.12f, 0.16f, 0.12f, lit)
         b.sway = 0f
-        // A pennant on a tall pole, swaying
-        val px = cx - 1.5f; val pz = cz - 4f
+        // A pennant on a tall pole beyond the tent (out of the way of the view out of camp)
+        val px = cx - 7f; val pz = cz + 0.4f
         shaft(b, px, pz, 0f, 5.5f, 0.07f, 0.05f, 6, woodDk, 0.9f)
         for (k in 0 until 4) {
             val u0 = k / 4f; val u1 = (k + 1) / 4f
