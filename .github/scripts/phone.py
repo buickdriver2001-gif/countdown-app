@@ -233,6 +233,12 @@ def finish():
     full = sh("logcat -d -v time", timeout=60)
     with open(os.path.join(OUT, "logcat.txt"), "w") as f:
         f.write(full)
+    # "Isn't responding" can come and go between checks: count every time Android said so
+    anrs = len(re.findall(r"E/ActivityManager\(\s*\d+\): ANR in " + re.escape(PKG) + r"\b", full))
+    if anrs:
+        log(f"\n  !! Android said the app wasn't responding {anrs} time(s) (see anr-traces.txt)")
+        crashes.append(f"not responding x{anrs}")
+        save_anr_traces()
     log(f"\nCrashes or freezes: {len(crashes)}")
     with open(os.path.join(OUT, "report.txt"), "w") as f:
         f.write("\n".join(report) + "\n")
@@ -240,3 +246,23 @@ def finish():
         os.remove(os.path.join(OUT, "_ocr.png"))
     except OSError:
         pass
+
+
+def save_anr_traces():
+    """What each of the app's threads was doing when Android said it wasn't responding (needs a test phone image)."""
+    try:
+        adb("root", timeout=30)
+        time.sleep(3)
+        adb("wait-for-device", timeout=60)
+        names = [n for n in sh("ls /data/anr").split() if n.startswith("anr_")]
+        parts = []
+        for n in names[-3:]:
+            text = sh(f"cat /data/anr/{n}", timeout=60)
+            if PKG not in text:
+                continue
+            parts.append(f"===== {n}\n" + "\n".join(text.splitlines()[:700]))
+        if parts:
+            with open(os.path.join(OUT, "anr-traces.txt"), "w") as f:
+                f.write("\n\n".join(parts))
+    except Exception as e:
+        log(f"  (couldn't read the traces: {e!r})")

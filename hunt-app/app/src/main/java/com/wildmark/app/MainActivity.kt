@@ -27,6 +27,8 @@ import android.widget.TextView
 import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
+import kotlin.math.max
+import kotlin.math.min
 
 /** The 3D hunt with its touch overlay, and the menus over it (title, pause, settings, how to play, results). */
 class MainActivity : Activity() {
@@ -101,6 +103,10 @@ class MainActivity : Activity() {
         audio = a
         a.load()
         renderer.onEvent = { kind, vol -> onHuntEvent(kind, vol) }
+        renderer.onSlow = { runOnUiThread { drawLighter() } }
+        glView.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if (r - l != oldR - oldL || b - t != oldB - oldT) applyRenderScale()
+        }
 
         val root = FrameLayout(this)
         root.addView(glView)
@@ -203,6 +209,31 @@ class MainActivity : Activity() {
         show(resultPanel)
         wantMusic = 0
         updateMusic()
+    }
+
+    /**
+     * How much of the screen's resolution the 3D view draws at: at most 1920 pixels across (more can't be seen on a
+     * phone, and costs battery), stepping down if the phone can't keep up. The controls on top always stay sharp.
+     */
+    private var renderScale = 1f
+
+    private fun applyRenderScale() {
+        val w = glView.width; val h = glView.height
+        if (w <= 0 || h <= 0) return
+        renderer.hudW = w; renderer.hudH = h
+        val s = min(1f, 1920f / max(w, h)) * renderScale
+        if (s >= 0.999f) glView.holder.setSizeFromLayout()
+        else glView.holder.setFixedSize((w * s).toInt().coerceAtLeast(2), (h * s).toInt().coerceAtLeast(2))
+    }
+
+    private fun drawLighter() {
+        val w = glView.width; val h = glView.height
+        if (w <= 0 || h <= 0) return
+        // Never fewer than 640 pixels across
+        val next = renderScale * 0.78f
+        if (min(1f, 1920f / max(w, h)) * next * max(w, h) < 640f) return
+        renderScale = next
+        applyRenderScale()
     }
 
     override fun onPause() {

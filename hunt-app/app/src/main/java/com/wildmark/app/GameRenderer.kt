@@ -62,6 +62,12 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
     @Volatile var firstFrameDone = false
     /** Counts the frames drawn (the controls on top redraw when it moves). */
     @Volatile var frameNo = 0L
+    /** The controls' size in pixels (the 3D view may draw at fewer pixels than that; see [onSlow]). */
+    @Volatile var hudW = 0
+    @Volatile var hudH = 0
+    /** Called (on the drawing thread) when the phone hasn't kept up for a few seconds: the activity then draws the 3D view at fewer pixels. */
+    @Volatile var onSlow: (() -> Unit)? = null
+    private var avgFrame = 0f; private var settleT = 0f; private var slowT = 0f
     private var lastNs = 0L
     private var smoothDt = 0f; private var timeDebt = 0f; private var frameDt = 0f
     private var texId = 0
@@ -188,6 +194,7 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         val now = System.nanoTime()
         val raw = if (lastNs == 0L) 0f else ((now - lastNs) / 1e9f)
         lastNs = now
+        watchPace(raw)
         // Phones' frame times jitter even at a steady rate: step with a smoothed time, paying back the difference
         val dtIn = min(raw, 0.1f)
         smoothDt = if (smoothDt == 0f) dtIn else smoothDt + (dtIn - smoothDt) * 0.18f
@@ -263,6 +270,20 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         fillHud(g)
         frameNo++
         firstFrameDone = true
+    }
+
+    /** Under about 33 frames a second for a few seconds, once things have settled: ask for fewer pixels. */
+    private fun watchPace(raw: Float) {
+        if (raw <= 0f) return
+        val f = min(raw, 0.5f)
+        avgFrame = if (avgFrame == 0f) f else avgFrame + (f - avgFrame) * 0.05f
+        settleT += f
+        if (settleT < 4f) return
+        slowT = if (avgFrame > 0.03f) slowT + f else max(0f, slowT - f)
+        if (slowT > 2.5f) {
+            slowT = 0f; settleT = 0f; avgFrame = 0f
+            onSlow?.invoke()
+        }
     }
 
     private fun drainEvents() {
@@ -483,8 +504,10 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         tmp4[0] = x; tmp4[1] = y; tmp4[2] = z; tmp4[3] = 1f
         Matrix.multiplyMV(out4, 0, vp, 0, tmp4, 0)
         if (out4[3] < 0.2f) return false
-        out4[0] = (out4[0] / out4[3] * 0.5f + 0.5f) * width
-        out4[1] = (1f - (out4[1] / out4[3] * 0.5f + 0.5f)) * height
+        // (In the controls' pixels, which may be more than the 3D view's)
+        val ow = if (hudW > 0) hudW else width; val oh = if (hudH > 0) hudH else height
+        out4[0] = (out4[0] / out4[3] * 0.5f + 0.5f) * ow
+        out4[1] = (1f - (out4[1] / out4[3] * 0.5f + 0.5f)) * oh
         return true
     }
 
