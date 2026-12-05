@@ -72,8 +72,21 @@ class Models {
     // ------------------------------------------------------------------ drawing helpers
 
     private fun put(kind: Int, c: FloatArray, mat: Int, spec: Float, sx: Float, sy: Float, sz: Float) {
-        sink.shape(kind, st.m, st.off, c[0], c[1], c[2], mat, spec, er, eg, eb, alpha, sx, sy, sz)
+        var a = alpha
+        if (fade) {
+            // A part of Vorrun between the camera and the hunter turns see-through, so you never lose sight of yourself
+            val wx = st.m[st.off + 12] - fx0; val wy = st.m[st.off + 13] - fy0; val wz = st.m[st.off + 14] - fz0
+            val k = ((wx * fdx + wy * fdy + wz * fdz) / fLen2).coerceIn(0f, 1f)
+            val ex = wx - fdx * k; val ey = wy - fdy * k; val ez = wz - fdz * k
+            val r = max(sx, max(sy, sz)) * WyvernRig.SCALE + 0.35f
+            if (k > 0.02f && k < 0.97f && ex * ex + ey * ey + ez * ez < r * r) a = min(a, 0.28f)
+        }
+        sink.shape(kind, st.m, st.off, c[0], c[1], c[2], mat, spec, er, eg, eb, a, sx, sy, sz)
     }
+
+    /** See-through parts: on while drawing Vorrun; the line from the camera (fx0..) to the hunter's chest. */
+    private var fade = false
+    private var fx0 = 0f; private var fy0 = 0f; private var fz0 = 0f; private var fdx = 0f; private var fdy = 0f; private var fdz = 0f; private var fLen2 = 1f
 
     /** A shape centred at (x, y, z) in the current frame, sized (sx, sy, sz). */
     private fun p(kind: Int, x: Float, y: Float, z: Float, sx: Float, sy: Float, sz: Float, c: FloatArray, mat: Int = Mat.HIDE, spec: Float = 0.15f) {
@@ -616,6 +629,10 @@ class Models {
         // Hurt: a flush of red. Charged: a cold blue-white light through the pale pale
         er = m.hurtFlash * 0.45f + 0.08f * ch; eg = m.hurtFlash * 0.1f + 0.12f * ch; eb = m.hurtFlash * 0.1f + 0.22f * ch
         alpha = 1f
+        fade = g.mode == Hunt.MODE_HUNT
+        fx0 = g.camX; fy0 = g.camY; fz0 = g.camZ
+        fdx = g.hunter.x - fx0; fdy = 1.2f - fy0; fdz = g.hunter.z - fz0
+        fLen2 = (fdx * fdx + fdy * fdy + fdz * fdz).coerceAtLeast(0.01f)
         val R = WyvernRig
         // ---- hips and belly: smooth, soft, folds of loose pale
         st.load(f, R.PELVIS * 16)
@@ -688,6 +705,7 @@ class Models {
         // ---- wings
         for (side in 0..1) wing(g, side, m.wingTorn[side], ch)
         er = 0f; eg = 0f; eb = 0f
+        fade = false
     }
 
     private fun head(m: Monster, wp: WPose, ch: Float, dead: Boolean) {

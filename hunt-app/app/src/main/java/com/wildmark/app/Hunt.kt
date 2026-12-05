@@ -1838,6 +1838,18 @@ class Hunt(seed: Int = 1) {
             val back = sqrt((tx - cx0) * (tx - cx0) + (tz - cz0) * (tz - cz0))
             squeeze = (dist - back).coerceAtLeast(0f)
             height += min(1.5f, squeeze * 0.2f)
+            // Never inside Vorrun: where the camera would be within its body, neck, tail or legs, it rises over them
+            run {
+                var need = 0f
+                for (i in 0 until hsCount) {
+                    if (hsP[i] == Monster.WING_L || hsP[i] == Monster.WING_R) continue
+                    val ex = tx - hsX[i]; val ez = tz - hsZ[i]
+                    val rr = hsR[i] + 0.7f
+                    val dh2 = ex * ex + ez * ez
+                    if (dh2 < rr * rr) need = max(need, hsY[i] + sqrt(rr * rr - dh2))
+                }
+                if (need > height) height = min(need, height + 6f)
+            }
         }
         val k = if (dt <= 0f) 0f else min(1f, dt * 8f)
         camX += (tx - camX) * k; camZ += (tz - camZ) * k; camY += (height - camY) * k
