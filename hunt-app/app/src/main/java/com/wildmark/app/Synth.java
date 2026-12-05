@@ -56,6 +56,7 @@ public final class Synth {
             case Hunt.E_LAND: o = mix(boom(r, 1.4), thud(r, 0.8, 200, 600), 0.8f); break;
             case Hunt.E_STEP: o = rustle(r, 0.12, 0.25); break;
             case Hunt.E_SPIN: o = whoosh(r, 0.75, 250, 1100, 1.0); break;
+            case Hunt.E_DODGE: o = mix(whoosh(r, 0.4, 2600, 700, 0.6), chime(new double[]{1320, 1980}, 0.5), 0.45f); break;
             default: o = new float[RATE / 20];
         }
         highPass(o, 200);

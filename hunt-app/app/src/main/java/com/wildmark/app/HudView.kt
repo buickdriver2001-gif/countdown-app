@@ -34,6 +34,10 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
     private var joyCX = 0f; private var joyCY = 0f; private var joyX = 0f; private var joyY = 0f
     private var camId = -1
     private var camLastX = 0f
+    /** LOCK is held down by this finger since this time: a tap moves to the next part, holding it releases the lock. */
+    private var lockId = -1
+    private var lockDownAt = 0L
+    private val HOLD_MS = 450L
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -90,8 +94,9 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         place(buttons[A_ROLL], bx - 86 * d, by - 206 * d, 36 * d)
         place(buttons[A_COUNTER], bx - 192 * d, by - 172 * d, 34 * d)
         place(buttons[A_POTION], bx - 300 * d, by - 112 * d, 30 * d)
-        place(buttons[A_LOCK], bx - 56 * d, by - 300 * d, 26 * d)
-        place(buttons[A_PAUSE], bx - 36 * d, 34 * d, 22 * d)
+        place(buttons[A_LOCK], bx - 172 * d, by - 262 * d, 26 * d)
+        // Pause alone in the top corner, clear of everything else (the quest clock sits by the health bar)
+        place(buttons[A_PAUSE], bx - 32 * d, 30 * d, 20 * d)
         shaders.clear()
     }
 
@@ -107,6 +112,7 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
                 val x = e.getX(idx); val y = e.getY(idx); val id = e.getPointerId(idx)
                 if (s.result == Hunt.RESULT_WON && finishRect.contains(x, y)) { onFinish(); return true }
                 val b = buttons.firstOrNull { val dx = x - it.x; val dy = y - it.y; dx * dx + dy * dy < (it.r + 10 * d) * (it.r + 10 * d) }
+                if (b != null && b.action == A_LOCK) { b.pressedUntil = System.currentTimeMillis() + 140; lockId = id; lockDownAt = System.currentTimeMillis(); return true }
                 if (b != null) { press(b); return true }
                 if (x < width * 0.45f && joyId < 0) {
                     joyId = id; joyCX = x; joyCY = y; joyX = x; joyY = y
@@ -130,6 +136,12 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
                 val id = e.getPointerId(idx)
+                if (id == lockId) {
+                    if (e.actionMasked != MotionEvent.ACTION_CANCEL) {
+                        if (System.currentTimeMillis() - lockDownAt >= HOLD_MS) game.input.unlock.incrementAndGet() else game.input.lock.incrementAndGet()
+                    }
+                    lockId = -1
+                }
                 if (e.actionMasked == MotionEvent.ACTION_CANCEL || id == joyId) { if (id == joyId || e.actionMasked == MotionEvent.ACTION_CANCEL) { joyId = -1; game.input.moveX = 0f; game.input.moveY = 0f } }
                 if (id == camId || e.actionMasked == MotionEvent.ACTION_CANCEL) camId = -1
             }
@@ -137,7 +149,7 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         return true
     }
 
-    fun releaseAll() { joyId = -1; camId = -1; game.input.moveX = 0f; game.input.moveY = 0f }
+    fun releaseAll() { joyId = -1; camId = -1; lockId = -1; game.input.moveX = 0f; game.input.moveY = 0f }
 
     private fun press(b: Btn) {
         b.pressedUntil = System.currentTimeMillis() + 140
@@ -180,6 +192,7 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         s.level = h.level; s.potions = h.potions; s.shocked = h.shocked; s.faints = h.faints; s.questT = h.questT; s.introCard = h.introCard
         s.carve = h.carve; s.enraged = h.enraged; s.tired = h.tired; s.limping = h.limping; s.sleeping = h.sleeping; s.dead = h.dead
         s.lockX = h.lockX; s.lockY = h.lockY; s.lockVisible = h.lockVisible; s.locked = h.locked; s.hurtFlash = h.hurtFlash
+        s.lockPart = h.lockPart; s.lockWeak = h.lockWeak; s.lockSince = h.lockSince; s.atkHint = h.atkHint; s.spHint = h.spHint; s.dodgeFlash = h.dodgeFlash
         s.counterFlash = h.counterFlash; s.flash = h.flash; s.drawn = h.drawn; s.state = h.state; s.noticed = h.noticed
         s.numN = h.numN
         for (i in 0 until h.numN) { s.numX[i] = h.numX[i]; s.numY[i] = h.numY[i]; s.numV[i] = h.numV[i]; s.numWeak[i] = h.numWeak[i]; s.numT[i] = h.numT[i] }
@@ -196,6 +209,11 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
             c.drawRect(0f, 0f, w, hh, fill); fill.shader = null
         }
         if (s.counterFlash > 0.02f) { fill.color = Color.argb((90 * s.counterFlash).toInt(), 200, 230, 255); c.drawRect(0f, 0f, w, hh, fill) }
+        if (s.dodgeFlash > 0.02f) {
+            // A perfect dodge: a cold shimmer at the edges of the screen
+            fill.shader = RadialGradient(w / 2, hh / 2, w * 0.7f, intArrayOf(0x00000000, Color.argb((120 * s.dodgeFlash).toInt(), 150, 210, 255)), floatArrayOf(0.6f, 1f), Shader.TileMode.CLAMP)
+            c.drawRect(0f, 0f, w, hh, fill); fill.shader = null
+        }
         if (s.flash > 0.02f) { fill.color = Color.argb((110 * s.flash).toInt(), 255, 244, 220); c.drawRect(0f, 0f, w, hh, fill) }
 
         // Damage numbers
@@ -208,15 +226,24 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
             text.color = if (s.numWeak[i]) Color.argb((255 * a).toInt(), 255, 170, 60) else Color.argb((255 * a).toInt(), 255, 250, 240)
             c.drawText(s.numV[i].toString(), s.numX[i], s.numY[i], text)
         }
-        // Lock-on mark
+        // Lock-on mark on the part: orange on a weak point, gold elsewhere; the part's name for a moment after it changes
         if (s.locked && s.lockVisible && !s.dead) {
-            stroke.color = 0xDDFFD27A.toInt(); stroke.strokeWidth = 2.5f * d
-            val r = 16 * d
+            val col = if (s.lockWeak) 0xEEFF8A3A.toInt() else 0xDDFFD27A.toInt()
+            stroke.color = col; stroke.strokeWidth = 2.5f * d
+            val pulse = if (s.lockSince < 0.3f) 1f + (0.3f - s.lockSince) * 2f else 1f
+            val r = 16 * d * pulse
             for (k in 0 until 4) {
                 val a = k * 1.5708f + 0.785f
                 c.drawLine(s.lockX + cos(a) * r, s.lockY + sin(a) * r, s.lockX + cos(a) * r * 0.55f, s.lockY + sin(a) * r * 0.55f, stroke)
             }
-            fill.color = 0xDDFFD27A.toInt(); c.drawCircle(s.lockX, s.lockY, 3 * d, fill)
+            fill.color = col; c.drawCircle(s.lockX, s.lockY, 3 * d, fill)
+            if (s.lockSince < 1.4f && s.lockPart >= 0) {
+                val a = (min(1f, (1.4f - s.lockSince) / 0.4f) * 255).toInt()
+                text.textSize = 11f * d
+                text.color = (col and 0x00FFFFFF) or (a shl 24)
+                val name = Monster.PART_NAME[s.lockPart] + if (s.lockWeak) "  (WEAK POINT)" else ""
+                c.drawText(name, s.lockX, s.lockY + r + 14 * d, text)
+            }
         }
         bars(c)
         clock(c)
@@ -233,6 +260,11 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
     }
 
     private val shaders = HashMap<String, Shader>()
+
+    /** What each long sword cut is called on the buttons (by its number in Hunter). */
+    private val CUT_NAME = arrayOf("DRAW SLASH", "OVERHEAD", "THRUST", "RISING SLASH", "SPIRIT I", "SPIRIT II", "SPIRIT III",
+        "ROUNDSLASH", "SLASH", "COUNTER", "FADE SLASH", "SPIRIT THRUST", "HELM BREAKER")
+    private val LOCK_LABEL = arrayOf("HEAD", "NECK", "BODY", "WING", "WING", "LEGS", "TAIL")
 
     private fun gradient(key: String, x0: Float, x1: Float, a: Int, b: Int): Shader =
         shaders.getOrPut(key) { LinearGradient(x0, 0f, x1, 0f, a, b, Shader.TileMode.CLAMP) }
@@ -283,7 +315,7 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         val w = width.toFloat()
         val left = (Hunt.QUEST_TIME - s.questT).coerceAtLeast(0f)
         val mm = (left / 60).toInt(); val ss = (left % 60).toInt()
-        val cx = w - 110 * d; val cy = 26 * d
+        val cx = 40 * d; val cy = 80 * d
         fill.color = 0x99000000.toInt(); c.drawCircle(cx, cy + 4 * d, 22 * d, fill)
         stroke.color = 0xAAC8A870.toInt(); stroke.strokeWidth = 2f * d; c.drawCircle(cx, cy + 4 * d, 22 * d, stroke)
         stroke.color = 0xFFF2D28A.toInt(); stroke.strokeWidth = 3f * d
@@ -291,13 +323,18 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         c.drawArc(rect, -90f, 360f * left / Hunt.QUEST_TIME, false, stroke)
         text.textSize = 11f * d; text.color = Color.WHITE
         c.drawText(String.format("%d:%02d", mm, ss), cx, cy + 8 * d, text)
+        // Faints left, to the clock's right; under them how Vorrun is doing
         for (k in 0 until Hunt.MAX_FAINTS) {
             fill.color = if (k < s.faints) 0xFFD84A3A.toInt() else 0x66FFFFFF
-            c.drawCircle(cx - 14 * d + k * 14 * d, cy + 38 * d, 4 * d, fill)
+            c.drawCircle(cx + 34 * d + k * 13 * d, cy - 2 * d, 4 * d, fill)
         }
         val tag = when { s.dead -> null; s.sleeping -> "ASLEEP" to 0xFFB8D8FF.toInt(); s.limping -> "LIMPING" to 0xFFE8C88A.toInt()
             s.enraged -> "ENRAGED" to 0xFFFF6A3A.toInt(); s.tired -> "TIRED" to 0xFFB8D8FF.toInt(); else -> null }
-        if (tag != null && s.noticed) { text.textSize = 11f * d; text.color = tag.second; c.drawText(tag.first, cx, cy + 58 * d, text) }
+        if (tag != null && s.noticed) {
+            text.textSize = 11f * d; text.color = tag.second; text.textAlign = Paint.Align.LEFT
+            c.drawText(tag.first, cx + 30 * d, cy + 16 * d, text)
+            text.textAlign = Paint.Align.CENTER
+        }
     }
 
     private fun notes(c: Canvas) {
@@ -378,11 +415,15 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         }
         for (b in buttons) {
             val pressed = nowMs < b.pressedUntil
+            // The attack buttons name the cut they'd do next, so the long sword's combos can be read off them
             val label = when (b.action) {
-                A_ATTACK -> if (s.carve > 0) "CARVE" else "ATTACK"; A_SPIRIT -> "SPIRIT"; A_ROLL -> "ROLL"; A_COUNTER -> "COUNTER"
-                A_POTION -> "POTION"; A_LOCK -> if (s.locked) "LOCKED" else "LOCK"; else -> ""
+                A_ATTACK -> if (s.carve > 0) "CARVE" else if (s.atkHint >= 0) CUT_NAME[s.atkHint] else "ATTACK"
+                A_SPIRIT -> if (s.spHint >= 0) CUT_NAME[s.spHint] else "SPIRIT"
+                A_ROLL -> "ROLL"; A_COUNTER -> "COUNTER"
+                A_POTION -> "POTION"; A_LOCK -> if (s.locked && s.lockPart >= 0) LOCK_LABEL[s.lockPart] else "LOCK"; else -> ""
             }
-            val highlight = (b.action == A_ATTACK && s.carve > 0) || (b.action == A_LOCK && s.locked) || (b.action == A_ROLL && false) ||
+            val special = (b.action == A_ATTACK && (s.atkHint == Hunter.SP_THRUST || s.atkHint == Hunter.HELM)) || (b.action == A_SPIRIT && s.spHint == Hunter.ROUND)
+            val highlight = (b.action == A_ATTACK && s.carve > 0) || (b.action == A_LOCK && s.locked) || special ||
                 (b.action == A_SPIRIT && s.spirit >= 99.9f)
             fill.color = if (pressed) 0xCC6A3A22.toInt() else 0x8A140E0A.toInt()
             c.drawCircle(b.x, b.y, b.r, fill)
@@ -392,8 +433,19 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
             drawIcon(c, b.action, b.x, b.y - (if (b.action == A_PAUSE) 0f else b.r * 0.18f), b.r * 0.42f, highlight)
             if (label.isNotEmpty()) {
                 text.textSize = (if (b.r > 40 * d) 11f else 9f) * d
-                text.color = 0xEEF2E6C8.toInt()
+                // (long names shrink to fit inside the button)
+                val tw = text.measureText(label)
+                if (tw > b.r * 1.7f) text.textSize *= b.r * 1.7f / tw
+                text.color = if (special) 0xFFFFE0A0.toInt() else 0xEEF2E6C8.toInt()
                 c.drawText(label, b.x, b.y + b.r * 0.62f, text)
+            }
+            if (b.action == A_LOCK && lockId >= 0) {
+                // Holding LOCK: a ring fills; let go once it's full to release the lock
+                val k = ((nowMs - lockDownAt).toFloat() / HOLD_MS).coerceIn(0f, 1f)
+                stroke.color = 0xFFF2C66A.toInt(); stroke.strokeWidth = 3f * d
+                rect.set(b.x - b.r - 4 * d, b.y - b.r - 4 * d, b.x + b.r + 4 * d, b.y + b.r + 4 * d)
+                c.drawArc(rect, -90f, 360f * k, false, stroke)
+                if (k < 1f) touched = true // keep redrawing while it fills
             }
             if (b.action == A_POTION) {
                 fill.color = if (s.potions > 0) 0xFF3FA84A.toInt() else 0xFF7A3A3A.toInt()

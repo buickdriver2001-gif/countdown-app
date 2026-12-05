@@ -77,8 +77,8 @@ class Sound(context: Context) {
     }
 
     private fun prepare() {
-        try { File(app.cacheDir, "sound1").deleteRecursively(); File(app.cacheDir, "sound2").deleteRecursively() } catch (_: Exception) {}
-        val dir = File(app.cacheDir, "sound3")
+        try { File(app.cacheDir, "sound1").deleteRecursively(); File(app.cacheDir, "sound2").deleteRecursively(); File(app.cacheDir, "sound3").deleteRecursively() } catch (_: Exception) {}
+        val dir = File(app.cacheDir, "sound4")
         if (!dir.isDirectory && !dir.mkdirs()) return
         val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
         val p = SoundPool.Builder().setMaxStreams(12).setAudioAttributes(attrs).build()
@@ -150,11 +150,11 @@ class Sound(context: Context) {
         const val COUNT = Hunt.EVENTS
         const val MUSIC_VOLUME = 0.45f
         // swing hit weak counter roll stomp shriek bite wing spit thunderclap hurt knock drink break tailcut topple carve complete failed
-        // faint level sheathe draw crash discharge growl sputter step spin charge far-thunder land
+        // faint level sheathe draw crash discharge growl sputter step spin charge far-thunder land perfect-dodge
         val GAP = longArrayOf(50, 40, 40, 200, 150, 120, 800, 200, 150, 120, 150, 200, 300, 500, 300, 500, 400, 300, 2000, 2000,
-            1000, 300, 200, 200, 600, 900, 400, 400, 110, 300, 400, 1500, 400)
-        val PRIORITY = intArrayOf(2, 4, 4, 6, 2, 3, 6, 4, 3, 4, 5, 5, 5, 3, 6, 6, 5, 4, 7, 7, 6, 4, 2, 2, 5, 6, 5, 4, 1, 4, 5, 3, 5)
+            1000, 300, 200, 200, 600, 900, 400, 400, 110, 300, 400, 1500, 400, 300)
+        val PRIORITY = intArrayOf(2, 4, 4, 6, 2, 3, 6, 4, 3, 4, 5, 5, 5, 3, 6, 6, 5, 4, 7, 7, 6, 4, 2, 2, 5, 6, 5, 4, 1, 4, 5, 3, 5, 6)
         val VOLUME = floatArrayOf(0.6f, 0.9f, 1f, 1f, 0.5f, 0.85f, 1f, 0.8f, 0.7f, 0.85f, 1f, 0.8f, 0.85f, 0.7f, 1f, 1f, 1f, 0.8f, 1f, 1f,
-            0.9f, 0.7f, 0.6f, 0.7f, 1f, 1f, 0.9f, 0.8f, 0.35f, 0.8f, 0.85f, 0.6f, 1f)
+            0.9f, 0.7f, 0.6f, 0.7f, 1f, 1f, 0.9f, 0.8f, 0.35f, 0.8f, 0.85f, 0.6f, 1f, 0.9f)
     }
 }

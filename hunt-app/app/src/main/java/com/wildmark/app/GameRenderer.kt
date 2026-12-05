@@ -20,6 +20,10 @@ class HudState {
     var faints = 0; var questT = 0f; var introCard = -1f; var carve = 0
     var enraged = false; var tired = false; var limping = false; var sleeping = false; var dead = false
     var lockX = 0f; var lockY = 0f; var lockVisible = false; var locked = false
+    var lockPart = -1; var lockWeak = false; var lockSince = 9f
+    /** What ATTACK and SPIRIT would do next (a cut's number, -1 nothing in particular), for the buttons' hints. */
+    var atkHint = -1; var spHint = -1
+    var dodgeFlash = 0f
     var hurtFlash = 0f; var counterFlash = 0f; var flash = 0f
     var drawn = false; var state = HState.IDLE; var noticed = false
     val numX = FloatArray(24); val numY = FloatArray(24); val numV = IntArray(24); val numWeak = BooleanArray(24); val numT = FloatArray(24)
@@ -299,7 +303,7 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         }
     }
 
-    /** The two fires nearest the hunter (braziers, the campfire), and Vorrun's lightning (orbs, strikes, its charge, the charged ground). */
+    /** The two fires nearest the hunter (braziers, the campfire), and Vorrun's lightning (its orbs, its charge). */
     private fun lights(g: Hunt) {
         val t = g.time
         val px = if (g.mode == Hunt.MODE_TITLE) g.camX else g.hunter.x; val pz = if (g.mode == Hunt.MODE_TITLE) g.camZ else g.hunter.z
@@ -319,13 +323,10 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         val flick = 0.85f + 0.15f * sin(t * 9f) * sin(t * 13.7f)
         var fx = 0f; var fy = -50f; var fz = 0f; var k = 0f
         val m = g.mon
-        val struck = g.strikes.firstOrNull { it.struck }
         val orb = g.orbs.firstOrNull()
-        val charging = m.state == WState.MOVE && (m.move == Monster.SHOCK || m.move == Monster.FIZZLE) && m.t < 1.6f
-        if (struck != null) { fx = struck.x; fy = 3f; fz = struck.z; k = 4f * (1f - (struck.t - struck.delay) / 0.4f).coerceIn(0f, 1f) }
-        else if (orb != null) { fx = orb.x; fy = 1.2f; fz = orb.z; k = 2.2f * (0.8f + 0.2f * sin(t * 47f)) }
-        else if (charging) { g.rig.at(WyvernRig.CHEST, 0f, 0f, 0f, evPos); fx = evPos[0]; fy = evPos[1]; fz = evPos[2]; k = 2.6f * (m.t / 1.1f).coerceIn(0f, 1f) * (0.75f + 0.25f * sin(t * 40f)) }
-        else if (g.fields.isNotEmpty()) { val p = g.fields[g.fields.size - 1]; fx = p.x; fy = 0.6f; fz = p.z; k = 1.2f * (1f - p.t / p.life) }
+        val charging = m.state == WState.MOVE && (m.move == Monster.SHOCK || m.move == Monster.FIZZLE) && m.t < 2.0f
+        if (orb != null) { fx = orb.x; fy = 1.2f; fz = orb.z; k = 2.2f * (0.8f + 0.2f * sin(t * 47f)) }
+        else if (charging) { g.rig.at(WyvernRig.CHEST, 0f, 0f, 0f, evPos); fx = evPos[0]; fy = evPos[1]; fz = evPos[2]; k = 2.6f * (m.t / 1.5f).coerceIn(0f, 1f) * (0.75f + 0.25f * sin(t * 40f)) }
         else if (m.enraged && m.state != WState.DEAD && g.mode == Hunt.MODE_HUNT) { g.rig.at(WyvernRig.CHEST, 0f, -1.4f, 1.2f, evPos); fx = evPos[0]; fy = evPos[1]; fz = evPos[2]; k = 0.9f * flick }
         plPos[6] = fx; plPos[7] = fy; plPos[8] = fz
         plCol[6] = k * 0.5f; plCol[7] = k * 0.72f; plCol[8] = k * 1.25f
@@ -522,8 +523,9 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
             hud.limping = m.state == WState.LIMP; hud.sleeping = m.state == WState.SLEEP; hud.dead = m.state == WState.DEAD
             hud.hurtFlash = h.hurtFlash; hud.counterFlash = g.counterFlash; hud.flash = g.flash
             hud.drawn = h.drawn; hud.state = h.state; hud.locked = g.locked; hud.noticed = m.noticed
-            g.rig.at(WyvernRig.CHEST, 0f, 0f, 0f, evPos)
-            hud.lockVisible = project(evPos[0], evPos[1], evPos[2])
+            hud.lockPart = g.lockPart; hud.lockWeak = g.lockWeak(); hud.lockSince = g.lockSince
+            hud.atkHint = g.attackHint(); hud.spHint = g.spiritHint(); hud.dodgeFlash = g.dodgeFlash
+            hud.lockVisible = g.locked && project(g.lockX, g.lockY, g.lockZ)
             hud.lockX = out4[0]; hud.lockY = out4[1]
             var n = 0
             if (showNumbers) for (d in g.nums) {

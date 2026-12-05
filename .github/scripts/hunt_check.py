@@ -29,8 +29,8 @@ def button(name):
         "roll": (W - 86 * D, H - 206 * D),
         "counter": (W - 192 * D, H - 172 * D),
         "potion": (W - 300 * D, H - 112 * D),
-        "lock": (W - 56 * D, H - 300 * D),
-        "pause": (W - 36 * D, 34 * D),
+        "lock": (W - 172 * D, H - 262 * D),
+        "pause": (W - 32 * D, 30 * D),
     }[name]
 
 

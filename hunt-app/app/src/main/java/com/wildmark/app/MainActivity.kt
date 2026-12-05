@@ -130,7 +130,7 @@ class MainActivity : Activity() {
             Hunt.E_HIT -> 18L to 70; Hunt.E_HIT_WEAK -> 26L to 110; Hunt.E_COUNTER -> 60L to 200; Hunt.E_HURT -> 45L to 150
             Hunt.E_KNOCK -> 90L to 220; Hunt.E_ROAR -> 300L to 120; Hunt.E_BOOM -> 70L to 200; Hunt.E_BREAK, Hunt.E_TAILCUT -> 80L to 230
             Hunt.E_TOPPLE, Hunt.E_CRASH -> 110L to 200; Hunt.E_STOMP -> if (vol > 0.6f) 15L to 60 else return
-            Hunt.E_SHOCK -> 220L to 140; Hunt.E_LAND -> 140L to 200
+            Hunt.E_SHOCK -> 220L to 140; Hunt.E_LAND -> 140L to 200; Hunt.E_DODGE -> 30L to 90
             Hunt.E_COMPLETE -> 160L to 180; else -> return
         }
         try { vibrator?.vibrate(VibrationEffect.createOneShot(ms, amp.coerceIn(1, 255))) } catch (_: Exception) {}
@@ -442,12 +442,16 @@ class MainActivity : Activity() {
     private fun buildHow(): View = panel(230, { show(returnTo ?: titlePanel) }) { col ->
         col.addView(heading("How to play"))
         col.addView(card("Your quest: slay Vorrun, the Pale Thunder, within 30 minutes. Faint three times and the quest fails. It prowls the courtyard of the ruined castle; step out of camp and it will notice you soon enough."))
-        col.addView(card("Move with the stick on the left (it appears where your thumb lands). Drag anywhere else on the right to turn the camera. LOCK keeps the camera on Vorrun."))
-        col.addView(card("ATTACK: overhead slash, thrust, rising slash, round and round. Every cut that lands fills your SPIRIT gauge. SPIRIT: three spirit slashes and a spinning roundslash. If the roundslash lands, your blade's level goes up (white, yellow, red), and every cut hits harder."))
-        col.addView(card("COUNTER: step back into a stance. If Vorrun strikes you in that moment, you're unharmed, your blade flashes straight back into it and your spirit gauge fills. Time it to its blows."))
-        col.addView(card("ROLL to dodge through attacks (you can't be hurt mid-roll). Its lightning paralyses you for a moment, so don't get caught twice. POTION heals you over a moment; your sword goes away while you drink. Health you just lost (the red part) comes back if you avoid being hit."))
-        col.addView(card("Where you cut matters. The head takes the most damage (orange numbers); legs and tail are easier to reach. Enough damage tears open its head and its wings, and enough on the tail cuts it right off. Hurt its legs and it falls: hit hard while it's down."))
-        col.addView(card("Vorrun is blind but misses little. It bites, shoots its neck out across the courtyard, spins its tail, charges, pounces, spits balls of lightning along the ground (sometimes three at once), and crouches crackling before it discharges all around itself: get clear, or roll through it. In the air it calls lightning down where you stand. Angry, it's supercharged: faster and fiercer. Tired, its charge only sputters."))
+        col.addView(card("Move with the stick on the left (it appears where your thumb lands). Drag anywhere else on the right to turn the camera."))
+        col.addView(card("LOCK: locks onto Vorrun's head. Tap again to move to the next part: neck, body, a wing, legs, tail. Hold LOCK to let go. The camera follows the part and your cuts aim for it. The mark turns orange on a weak point: the head, the tail's pad, and the neck while it's stretched out."))
+        col.addView(card("The long sword. ATTACK: overhead slash, thrust, rising slash, round and round. Pull the stick back and ATTACK for a fade slash, cutting as you hop away. Every cut that lands fills your SPIRIT gauge."))
+        col.addView(card("SPIRIT: spirit blade I, II, III, then the spirit roundslash. If the roundslash lands, your blade's level goes up (white, yellow, red) and every cut hits harder. You can switch from ATTACK into SPIRIT at any point in a combo."))
+        col.addView(card("With a level on your blade, ATTACK straight after a roundslash or a counter is a spirit thrust. If it lands, ATTACK again for the helm breaker: you leap and come down on it, harder the higher your level. It spends one level."))
+        col.addView(card("COUNTER: step back into a stance. If Vorrun strikes you in that moment, you're unharmed, your blade flashes straight back into it and your spirit gauge fills. Follow with SPIRIT for a roundslash. The buttons always show which cut comes next."))
+        col.addView(card("ROLL to dodge (nothing can touch you for most of a roll, and you can roll again straight out of one). Roll just as a blow lands for a perfect dodge: time slows, your spirit gauge rises, and you get a moment to strike back. You can attack straight out of a roll."))
+        col.addView(card("POTION heals you over a moment; your sword goes away while you drink. Health you just lost (the red part) comes back if you avoid being hit. Its lightning paralyses you for a moment, so don't get caught twice."))
+        col.addView(card("Where you cut matters. Enough damage tears open its head and its wings, and enough on the tail cuts it right off. Hurt its legs and it falls: hit hard while it's down."))
+        col.addView(card("Vorrun is blind and finds you by smell: watch for it lifting its head to sniff, an opening. It bites, shoots its neck out long, swings its neck round at you when you're at its side, bumps you with its hip, charges, pounces, makes a big clumsy leap, and spits balls of lightning that roll in straight lines along the ground (sometimes three at once): step out of their line. When it crouches crackling, it's about to discharge all around itself: get clear, or roll through it. Angry, it's supercharged: fiercer, and its leap lands with a discharge. Tired, its charge only sputters."))
         col.addView(card("Hurt badly, it limps to the keep doors to sleep. Your first cut on a sleeping beast does double damage. When it falls, carve its body (three times) and its severed tail for materials, then return to camp."))
     }
 

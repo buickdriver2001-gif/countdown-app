@@ -45,8 +45,8 @@ class Pose {
 
 /**
  * Draws everything that moves: the hunter (leather and fur, a long sword with a scabbard on the back), Vorrun
- * (pale, blind, wrinkled, veined, its neck able to stretch, lightning running through it), the lightning (orbs,
- * strikes, charged ground), the fires' hearts and the crows. Everything goes to a [Sink], so the phone and the
+ * (pale, blind, wrinkled, veined, its neck able to stretch, lightning running through it), its lightning orbs,
+ * the fires' hearts and the crows. Everything goes to a [Sink], so the phone and the
  * tests draw exactly the same thing.
  */
 class Models {
@@ -174,7 +174,7 @@ class Models {
                 q.kneeL = 55f * k; q.kneeR = 40f * k; q.legL = 30f * k; q.legR = -25f * k; q.lift = -0.2f * k; q.lean = 18f * k; q.twist = -30f * k
             }
             HState.ROLL -> {
-                val k = t / 0.6f
+                val k = t / Hunter.ROLL_LEN
                 val rk = ((k - 0.04f) / 0.82f).coerceIn(0f, 1f)
                 q.rootPitch = 360f * (rk * rk * (3f - 2f * rk))
                 q.lift = -0.12f * ease(k / 0.1f) - 0.36f * sin(rk * PI.toFloat())
@@ -285,6 +285,40 @@ class Models {
                 q.twist = lerp(-30f * dir * w, 35f * dir, c); q.lean = lerp(-4f, 18f, c); q.sway = lerp(-6f * dir * w, 8f * dir, c)
                 q.legL = lerp(12f, 30f, c); q.legR = lerp(-10f, -22f, c); q.kneeL = lerp(20f, 40f, c); q.kneeR = lerp(12f, 24f, c); q.lift = -0.08f * c
                 if (id == Hunter.COUNTER_CUT) { q.lift -= 0.08f; q.lean += 8f }
+            }
+            Hunter.FADE -> {
+                // Fade slash: hops back, the blade lifted and brought down in front as the feet leave the ground
+                val up = ease(t / 0.12f); val down = snap((t - 0.12f) / 0.16f); val hop = sin((t / (sw.hit1 + 0.08f)).coerceIn(0f, 1f) * PI.toFloat())
+                q.armRPitch = lerp(lerp(-40f, -170f, up), -45f, down); q.elbowR = lerp(lerp(50f, 35f, up), 5f, down); q.wristR = lerp(-40f, -10f, down)
+                q.armRYaw = lerp(22f, 6f, up)
+                q.armLPitch = q.armRPitch; q.armLYaw = -22f; q.elbowL = q.elbowR + 25f
+                q.lean = lerp(-14f * up, 12f, down); q.lift = 0.16f * hop - 0.06f * down * (1f - hop); q.headPitch = lerp(-6f * up, 6f, down)
+                q.legL = lerp(-10f, 25f, down) + 20f * hop; q.legR = lerp(20f, -10f, down) - 10f * hop; q.kneeL = 20f + 40f * hop; q.kneeR = 15f + 50f * hop
+            }
+            Hunter.SP_THRUST -> {
+                // Spirit thrust: the blade drawn far back along the hip, then driven forward in a long lunge
+                val pull = ease(t / sw.hit0); val go = snap((t - sw.hit0 * 0.85f) / 0.1f)
+                q.armRPitch = lerp(lerp(-40f, -60f, pull), -92f, go); q.armRYaw = lerp(lerp(22f, -55f, pull), 5f, go)
+                q.elbowR = lerp(lerp(50f, 115f, pull), 0f, go); q.wristR = lerp(lerp(-40f, 10f, pull), 0f, go)
+                q.armLPitch = q.armRPitch + 5f; q.armLYaw = q.armRYaw - 30f; q.elbowL = q.elbowR + 20f
+                q.twist = lerp(-40f * pull, 20f, go); q.lean = lerp(-4f * pull, 30f, go); q.lift = lerp(-0.08f * pull, -0.22f, go)
+                q.legL = 50f * go + 10f * pull; q.legR = -36f * go - 6f * pull; q.kneeL = 58f * go + 20f * pull; q.kneeR = 14f * go + 18f * pull
+            }
+            Hunter.HELM -> {
+                // Helm breaker: a crouch, a leap high over it with the blade raised, down onto it, a flurry of cuts, a flourish
+                val crouch = ease(t / 0.12f) * (1f - ease((t - 0.12f) / 0.08f))
+                val air = ((t - 0.12f) / 0.48f).coerceIn(0f, 1f)
+                val fall = snap((t - 0.5f) / 0.12f)
+                val flurry = if (t in 0.62f..1.06f) sin((t - 0.62f) * 43f) else 0f
+                val settle = ease((t - 1.1f) / 0.4f)
+                q.lift = -0.25f * crouch + 2.4f * sin(air * PI.toFloat() * 0.92f) * (1f - fall) - 0.14f * fall * (1f - settle)
+                q.armRPitch = lerp(lerp(-40f, -180f, ease(air / 0.5f)), -60f + 30f * flurry, fall); q.elbowR = lerp(30f, 10f, fall); q.wristR = lerp(-20f, -10f, fall)
+                q.armRYaw = 10f + 25f * flurry * fall
+                q.armLPitch = q.armRPitch; q.armLYaw = q.armRYaw - 28f; q.elbowL = q.elbowR + 25f
+                q.lean = lerp(-15f * ease(air / 0.4f), 26f, fall) * (1f - settle); q.headPitch = lerp(-12f, 10f, fall)
+                q.legL = 40f * (1f - fall) * ease(air / 0.2f) + 30f * fall * (1f - settle); q.legR = 30f * (1f - fall) * ease(air / 0.2f) - 20f * fall * (1f - settle)
+                q.kneeL = 70f * (1f - fall) * ease(air / 0.2f) + 50f * fall * (1f - settle) + 30f * crouch; q.kneeR = 80f * (1f - fall) * ease(air / 0.2f) + 25f * fall * (1f - settle) + 30f * crouch
+                if (settle > 0f) { q.armRPitch = lerp(q.armRPitch, -20f, settle); q.armRYaw = lerp(q.armRYaw, 60f, settle); q.wristR = lerp(q.wristR, -80f, settle) }
             }
             Hunter.ROUND -> {
                 // Spirit roundslash: coils, spins all the way round with the blade out flat, lands with a flourish
@@ -486,7 +520,8 @@ class Models {
                     1.5f * max(a, b)
                 }
                 Monster.BOLT, Monster.BOLT3, Monster.HOP_BOLT -> 0.7f * ease((t - 0.3f) / 0.6f) * (1f - ease((t - 1.1f) / 0.3f))
-                Monster.FLY -> if (m.sub == 2) ease((t - 1.6f) / 1f) * (1f - ease((t - 3.2f) / 0.4f)) * 1.2f else 0f
+                Monster.LEAP -> if (m.enraged) ease((t - 1.4f) / 0.6f) * (1f - ease((t - 2.2f) / 0.4f)) * 1.2f else 0f
+                Monster.SWING -> 0.35f * ease((t - 0.6f) / 0.4f) * (1f - ease((t - 1.5f) / 0.4f))
                 else -> 0f
             })
         }
@@ -517,28 +552,29 @@ class Models {
         val R = WyvernRig
         // ---- hips and belly: smooth, soft, folds of loose pale
         st.load(f, R.PELVIS * 16)
-        p(Shapes.BLOB, 0f, 0f, 0.15f, 1.2f, 1.18f, 1.75f, pale, Mat.EARTH, 0.55f)
-        p(Shapes.BLOB, 0f, 0.05f, 1.35f, 1.22f, 1.2f, 1.4f, pale, Mat.EARTH, 0.55f)
-        p(Shapes.BLOB, 0f, -0.4f, 0.65f, 1.0f, 0.86f, 1.55f, paleLt, Mat.HIDE, 0.5f)
-        for (k in 0 until 5) p(Shapes.BLOB, 0f, -0.1f + (k % 2) * 0.05f, -0.4f + k * 0.45f, 1.24f, 1.12f - k * 0.02f, 0.07f, fold, Mat.HIDE, 0.4f)
-        for (k in 0 until 4) p(Shapes.BLOB, 0f, 1.05f - k * 0.04f, 0.8f - k * 0.5f, 0.22f, 0.16f, 0.28f, paleDk, Mat.HIDE, 0.5f) // rubbery bumps down the back
-        vein(0.85f, 0.35f, 0.4f, 0.9f, 20f, 10f, 0f, ch); vein(-0.8f, 0.2f, 0.9f, 0.8f, -25f, -12f, 0f, ch)
-        // ---- chest
+        p(Shapes.BLOB, 0f, 0.05f, 0.2f, 1.42f, 1.45f, 1.78f, pale, Mat.EARTH, 0.55f)
+        p(Shapes.BLOB, 0f, 0.05f, 1.3f, 1.32f, 1.36f, 1.3f, pale, Mat.EARTH, 0.55f)
+        p(Shapes.BLOB, 0f, -0.55f, 0.7f, 1.22f, 0.98f, 1.55f, paleLt, Mat.HIDE, 0.5f)           // the soft belly, sagging
+        for (sd in sides) p(Shapes.BLOB, sd * 0.95f, -0.25f, 0.4f, 0.55f, 0.75f, 1.05f, paleLt, Mat.HIDE, 0.45f) // loose flanks
+        for (k in 0 until 5) p(Shapes.BLOB, 0f, -0.15f + (k % 2) * 0.05f, -0.4f + k * 0.45f, 1.46f, 1.22f - k * 0.02f, 0.07f, fold, Mat.HIDE, 0.4f)
+        for (k in 0 until 4) p(Shapes.BLOB, 0f, 1.1f - k * 0.04f, 0.8f - k * 0.5f, 0.22f, 0.16f, 0.28f, paleDk, Mat.HIDE, 0.5f) // rubbery bumps down the back
+        vein(0.95f, 0.35f, 0.4f, 0.9f, 20f, 10f, 0f, ch); vein(-0.9f, 0.2f, 0.9f, 0.8f, -25f, -12f, 0f, ch)
+        // ---- chest: narrower than the hips, hunched
         st.load(f, R.CHEST * 16)
-        p(Shapes.BLOB, 0f, -0.08f, 0f, 1.24f, 1.28f, 1.6f, pale, Mat.EARTH, 0.55f)
-        p(Shapes.BLOB, 0f, -0.5f, 0.4f, 1.02f, 0.9f, 1.3f, paleLt, Mat.HIDE, 0.5f)
-        for (k in 0 until 4) p(Shapes.BLOB, 0f, -0.15f, -0.5f + k * 0.42f, 1.27f, 1.16f, 0.07f, fold, Mat.HIDE, 0.4f)
-        for (sd in sides) p(Shapes.BLOB, sd * 0.85f, 0.45f, 0.4f, 0.6f, 0.55f, 0.75f, paleDk, Mat.EARTH, 0.5f)
-        for (k in 0 until 3) p(Shapes.BLOB, 0f, 1.1f, 0.7f - k * 0.5f, 0.2f, 0.14f, 0.26f, paleDk, Mat.HIDE, 0.5f)
+        p(Shapes.BLOB, 0f, -0.02f, 0f, 1.1f, 1.22f, 1.35f, pale, Mat.EARTH, 0.55f)
+        p(Shapes.BLOB, 0f, -0.45f, 0.35f, 0.9f, 0.8f, 1.1f, paleLt, Mat.HIDE, 0.5f)
+        for (k in 0 until 4) p(Shapes.BLOB, 0f, -0.12f, -0.45f + k * 0.36f, 1.11f, 1.02f, 0.07f, fold, Mat.HIDE, 0.4f)
+        for (sd in sides) p(Shapes.BLOB, sd * 0.75f, 0.4f, 0.35f, 0.5f, 0.48f, 0.62f, paleDk, Mat.EARTH, 0.5f)
+        for (k in 0 until 3) p(Shapes.BLOB, 0f, 1.0f, 0.6f - k * 0.45f, 0.2f, 0.14f, 0.26f, paleDk, Mat.HIDE, 0.5f)
         // Veins branching across the chest and flanks
-        for (k in 0 until 5) vein(((k * 37) % 9 - 4) * 0.16f, -0.35f + (k % 3) * 0.3f, 1.35f, 0.55f, (k * 53 % 40) - 20f, 0f, k * 47f, ch)
-        for (sd in sides) for (k in 0 until 3) vein(sd * 1.2f, -0.2f + k * 0.32f, 0.5f - k * 0.45f, 0.7f, sd * 90f, 0f, 30f + k * 50f, ch)
+        for (k in 0 until 5) vein(((k * 37) % 9 - 4) * 0.14f, -0.32f + (k % 3) * 0.28f, 1.15f, 0.5f, (k * 53 % 40) - 20f, 0f, k * 47f, ch)
+        for (sd in sides) for (k in 0 until 3) vein(sd * 1.04f, -0.2f + k * 0.3f, 0.45f - k * 0.4f, 0.62f, sd * 90f, 0f, 30f + k * 50f, ch)
         // ---- neck: long, loose-skinned, ringed with folds
         val nl = rig.neckLen
         for (i in 0 until R.NECK_N) {
             st.load(f, (R.NECK0 + i) * 16)
-            val r = 0.68f - i * 0.06f
-            val r2 = 0.68f - (i + 1) * 0.06f
+            val r = 0.86f - i * 0.085f
+            val r2 = 0.86f - (i + 1) * 0.085f
             tube(r, r2, nl, pale)
             p(Shapes.BLOB, 0f, -r * 0.4f, nl * 0.5f, r * 0.74f, r * 0.56f, nl * 0.68f, paleLt, Mat.HIDE, 0.5f)
             val rings = (1 + (nl / R.NECK_LEN).toInt()).coerceAtMost(4)
@@ -552,16 +588,16 @@ class Models {
         // ---- jaw
         st.load(f, R.JAW * 16)
         st.sc(1.28f, 1.28f, 1.28f)
-        p(Shapes.BLOB, 0f, -0.08f, 0.66f, 0.46f, 0.2f, 0.9f, paleDk, Mat.EARTH, 0.5f)
-        p(Shapes.BLOB, 0f, -0.14f, 0.6f, 0.38f, 0.13f, 0.8f, paleLt, Mat.HIDE, 0.5f)
-        p(Shapes.BOX, 0f, 0.04f, 0.68f, 0.52f, 0.05f, 1.18f, mouthC, Mat.PLAIN, 0f)
-        p(Shapes.BOX, 0f, 0.06f, 0.62f, 0.5f, 0.06f, 1.12f, gum, Mat.HIDE, 0.6f)
-        p(Shapes.BOX, 0f, 0.09f, 0.6f, 0.24f, 0.05f, 0.8f, tongue, Mat.HIDE, 0.7f)
+        p(Shapes.BLOB, 0f, -0.1f, 0.55f, 0.5f, 0.22f, 0.72f, paleDk, Mat.EARTH, 0.5f)
+        p(Shapes.BLOB, 0f, -0.16f, 0.5f, 0.42f, 0.14f, 0.64f, paleLt, Mat.HIDE, 0.5f)
+        p(Shapes.BOX, 0f, 0.04f, 0.56f, 0.56f, 0.05f, 0.96f, mouthC, Mat.PLAIN, 0f)
+        p(Shapes.BOX, 0f, 0.06f, 0.52f, 0.54f, 0.06f, 0.9f, gum, Mat.HIDE, 0.6f)
+        p(Shapes.BOX, 0f, 0.09f, 0.5f, 0.26f, 0.05f, 0.65f, tongue, Mat.HIDE, 0.7f)
         for (sd in sides) for (k in 0 until 9) {
-            val z = 0.15f + k * 0.15f
-            pr(Shapes.CONE, sd * (0.33f - k * 0.02f), 0.05f, z, 0f, 0f, 0f, 0.03f, 0.1f + (if (k == 7) 0.05f else 0f), 0.03f, tooth, Mat.HIDE, 0.9f)
+            val z = 0.12f + k * 0.11f
+            pr(Shapes.CONE, sd * (0.36f - (k * k) * 0.003f), 0.05f, z, 0f, 0f, 0f, 0.03f, 0.1f + (if (k >= 7) 0.05f else 0f), 0.03f, tooth, Mat.HIDE, 0.9f)
         }
-        for (k in 0 until 3) p(Shapes.BLOB, 0f, -0.16f, 0.25f + k * 0.35f, 0.42f - k * 0.05f, 0.08f, 0.04f, fold, Mat.HIDE, 0.4f) // folds under the chin
+        for (k in 0 until 3) p(Shapes.BLOB, 0f, -0.18f, 0.2f + k * 0.28f, 0.46f - k * 0.05f, 0.08f, 0.04f, fold, Mat.HIDE, 0.4f) // folds under the chin
         // ---- tail: thick and soft, ending blunt
         val tailN = if (m.tailCut) 5 else R.TAIL_N
         for (i in 0 until tailN) {
@@ -580,23 +616,24 @@ class Models {
     }
 
     private fun head(m: Monster, wp: WPose, ch: Float, dead: Boolean) {
-        // A smooth, blind skull: no eyes, no horns; the pale wrinkled where eyes would be; nostril pits
-        p(Shapes.BLOB, 0f, 0.14f, 0.45f, 0.52f, 0.46f, 0.95f, pale, Mat.EARTH, 0.6f)
-        p(Shapes.BLOB, 0f, 0.02f, 1.2f, 0.42f, 0.32f, 0.8f, pale, Mat.EARTH, 0.6f)
-        p(Shapes.BLOB, 0f, 0.26f, 0.95f, 0.36f, 0.18f, 0.6f, paleLt, Mat.EARTH, 0.6f)
-        for (k in 0 until 4) p(Shapes.BLOB, 0f, 0.24f + k * 0.02f, 0.55f + k * 0.16f, 0.46f - k * 0.04f, 0.3f, 0.035f, fold, Mat.HIDE, 0.45f)
+        // A smooth, blind, blunt skull: no eyes, no horns; the pale wrinkled where eyes would be; nostril pits
+        p(Shapes.BLOB, 0f, 0.14f, 0.42f, 0.58f, 0.52f, 0.8f, pale, Mat.EARTH, 0.6f)
+        p(Shapes.BLOB, 0f, 0.04f, 1.0f, 0.52f, 0.44f, 0.6f, pale, Mat.EARTH, 0.6f)
+        p(Shapes.BLOB, 0f, 0.3f, 0.75f, 0.4f, 0.2f, 0.5f, paleLt, Mat.EARTH, 0.6f)
+        for (k in 0 until 4) p(Shapes.BLOB, 0f, 0.28f + k * 0.02f, 0.45f + k * 0.14f, 0.5f - k * 0.04f, 0.32f, 0.035f, fold, Mat.HIDE, 0.45f)
         for (sd in sides) {
-            p(Shapes.BLOB, sd * 0.38f, 0.05f, 0.6f, 0.17f, 0.22f, 0.45f, paleDk, Mat.EARTH, 0.5f)       // cheek pouch
-            for (k in 0 until 3) pr(Shapes.BOX, sd * 0.4f, 0.2f - k * 0.08f, 0.85f, sd * 8f, 0f, sd * (10f + k * 8f), 0.02f, 0.025f, 0.32f, fold, Mat.HIDE, 0.4f)
-            p(Shapes.BALL, sd * 0.12f, 0.12f, 1.9f, 0.05f, 0.04f, 0.05f, mouthC, Mat.PLAIN, 0f)          // nostril pit
-            vein(sd * 0.3f, 0.32f, 0.5f, 0.45f, sd * 15f, -10f, 0f, ch)
+            p(Shapes.BLOB, sd * 0.42f, 0.04f, 0.55f, 0.18f, 0.25f, 0.42f, paleDk, Mat.EARTH, 0.5f)       // cheek pouch
+            for (k in 0 until 3) pr(Shapes.BOX, sd * 0.45f, 0.22f - k * 0.08f, 0.75f, sd * 8f, 0f, sd * (10f + k * 8f), 0.02f, 0.025f, 0.28f, fold, Mat.HIDE, 0.4f)
+            p(Shapes.BALL, sd * 0.12f, 0.02f, 1.58f, 0.035f, 0.025f, 0.03f, paleDk, Mat.HIDE, 0.3f)        // nostril slit (no eyes at all)
+            vein(sd * 0.32f, 0.36f, 0.45f, 0.42f, sd * 15f, -10f, 0f, ch)
         }
-        // The upper lip and its teeth: two rows, the front ones long
-        p(Shapes.BLOB, 0f, -0.13f, 1.05f, 0.47f, 0.12f, 0.95f, gum, Mat.HIDE, 0.6f)
+        // The upper lip, round at the front, and its teeth: two rows ringing the mouth
+        p(Shapes.BLOB, 0f, -0.14f, 0.9f, 0.5f, 0.13f, 0.72f, gum, Mat.HIDE, 0.6f)
         for (sd in sides) for (k in 0 until 10) {
-            val z = 0.4f + k * 0.15f
-            pr(Shapes.CONE, sd * (0.42f - k * 0.025f), -0.2f, z, 0f, 180f, 0f, 0.03f, 0.12f + (if (k == 8) 0.08f else 0f), 0.03f, tooth, Mat.HIDE, 0.9f)
-            if (k % 2 == 0) pr(Shapes.CONE, sd * (0.32f - k * 0.02f), -0.18f, z + 0.07f, 0f, 180f, 0f, 0.025f, 0.08f, 0.025f, tooth, Mat.HIDE, 0.9f)
+            val z = 0.35f + k * 0.11f
+            val x = sd * (0.44f - (k * k) * 0.0035f)
+            pr(Shapes.CONE, x, -0.22f, z, 0f, 180f, 0f, 0.03f, 0.12f + (if (k >= 8) 0.05f else 0f), 0.03f, tooth, Mat.HIDE, 0.9f)
+            if (k % 2 == 0) pr(Shapes.CONE, x * 0.78f, -0.2f, z + 0.05f, 0f, 180f, 0f, 0.025f, 0.08f, 0.025f, tooth, Mat.HIDE, 0.9f)
         }
         if (m.headBroken) {
             // Torn open across the brow
@@ -606,7 +643,7 @@ class Models {
         // Lightning in its throat: when it's about to spit, or always a little when supercharged
         val spitting = m.state == WState.MOVE && (m.move == Monster.BOLT || m.move == Monster.BOLT3 || m.move == Monster.HOP_BOLT || m.move == Monster.SHOCK)
         val throat = max(ch * 0.6f, wp.jaw * (if (spitting) 1.3f else 0.15f))
-        if (throat > 0.05f && !dead) glow(Shapes.BALL, 0f, -0.12f, 1.0f, 0.24f, 0.12f, 0.55f, 0.8f * throat, 1.2f * throat, 1.9f * throat)
+        if (throat > 0.05f && !dead) glow(Shapes.BALL, 0f, -0.12f, 0.85f, 0.26f, 0.13f, 0.45f, 0.8f * throat, 1.2f * throat, 1.9f * throat)
     }
 
     private fun tailSegment(i: Int, ch: Float) {
@@ -639,14 +676,14 @@ class Models {
 
     private fun leg(f: FloatArray, b: Int) {
         st.load(f, b * 16)
-        p(Shapes.BLOB, 0f, -0.68f, 0.05f, 0.58f, 0.95f, 0.7f, pale, Mat.EARTH, 0.55f)
-        p(Shapes.BLOB, 0f, -0.95f, 0.28f, 0.4f, 0.55f, 0.38f, paleDk, Mat.EARTH, 0.5f)
-        for (k in 0 until 3) p(Shapes.BLOB, 0f, -0.3f - k * 0.38f, 0.1f, 0.6f, 0.05f, 0.7f, fold, Mat.HIDE, 0.4f)
+        p(Shapes.BLOB, 0f, -0.42f, 0.05f, 0.74f, 0.78f, 0.82f, pale, Mat.EARTH, 0.55f)
+        p(Shapes.BLOB, 0f, -0.68f, 0.24f, 0.48f, 0.42f, 0.44f, paleDk, Mat.EARTH, 0.5f)
+        for (k in 0 until 3) p(Shapes.BLOB, 0f, -0.18f - k * 0.26f, 0.08f, 0.76f, 0.05f, 0.82f, fold, Mat.HIDE, 0.4f)
         st.load(f, (b + 1) * 16)
-        p(Shapes.BLOB, 0f, -0.62f, 0f, 0.45f, 0.78f, 0.48f, pale, Mat.EARTH, 0.55f)
-        for (k in 0 until 3) p(Shapes.BLOB, 0f, -0.3f - k * 0.3f, 0f, 0.46f, 0.045f, 0.49f, fold, Mat.HIDE, 0.4f)
+        p(Shapes.BLOB, 0f, -0.45f, 0f, 0.5f, 0.6f, 0.52f, pale, Mat.EARTH, 0.55f)
+        for (k in 0 until 3) p(Shapes.BLOB, 0f, -0.2f - k * 0.22f, 0f, 0.51f, 0.045f, 0.53f, fold, Mat.HIDE, 0.4f)
         st.load(f, (b + 2) * 16)
-        p(Shapes.BLOB, 0f, -0.4f, 0f, 0.32f, 0.5f, 0.34f, paleDk, Mat.EARTH, 0.5f)
+        p(Shapes.BLOB, 0f, -0.26f, 0f, 0.36f, 0.34f, 0.38f, paleDk, Mat.EARTH, 0.5f)
         st.load(f, (b + 3) * 16)
         p(Shapes.BLOB, 0f, -0.08f, 0.15f, 0.45f, 0.17f, 0.42f, paleDk, Mat.EARTH, 0.5f)
         for (k in -1..1) {
@@ -732,14 +769,23 @@ class Models {
 
     private val boltRnd = java.util.Random()
 
-    /** The lightning: orbs rolling over the stones, bolts called down from the sky, the ground left crackling. */
+    /** The lightning: orbs rolling over the stones in straight lines. */
     fun drawStorm(s: Sink, g: Hunt) {
         sink = s
         alpha = 1f
         val t = g.time
         for (o in g.orbs) {
-            st.reset(); st.tr(o.x, o.y, o.z)
             er = 0f; eg = 0f; eb = 0f
+            // A streak along the ground behind it: it runs straight, it doesn't follow you
+            val v = sqrt(o.vx * o.vx + o.vz * o.vz).coerceAtLeast(0.1f)
+            for (k in 1..4) {
+                val back = k * 0.55f
+                st.reset(); st.tr(o.x - o.vx / v * back, 0.06f, o.z - o.vz / v * back)
+                alpha = 0.32f * (1f - k / 5f)
+                glow(Shapes.DISC, 0f, 0f, 0f, 0.55f - k * 0.08f, 1f, 0.55f - k * 0.08f, 0.4f, 0.7f, 1.5f)
+            }
+            alpha = 1f
+            st.reset(); st.tr(o.x, o.y, o.z)
             glow(Shapes.BALL, 0f, 0f, 0f, 0.32f, 0.32f, 0.32f, 1.6f, 1.9f, 2.4f)
             alpha = 0.5f
             val pulse = 1f + 0.18f * sin(t * 47f + o.x)
@@ -752,51 +798,6 @@ class Models {
                 glow(Shapes.BOX, 0f, 0f, 0.55f, 0.03f, 0.03f, 0.6f + boltRnd.nextFloat() * 0.4f, 1.0f, 1.3f, 1.9f)
                 st.pop()
             }
-        }
-        for (sk in g.strikes) {
-            er = 0f; eg = 0f; eb = 0f
-            if (!sk.struck) {
-                // Where it will fall: a ring of crackling light, closing in and brightening
-                val k = (sk.t / sk.delay).coerceIn(0f, 1f)
-                st.reset(); st.tr(sk.x, 0.04f, sk.z)
-                alpha = 0.25f + 0.45f * k
-                glow(Shapes.RING, 0f, 0f, 0f, 2.3f * (1.25f - 0.25f * k), 1f, 2.3f * (1.25f - 0.25f * k), 0.5f, 0.8f, 1.6f)
-                alpha = 0.18f + 0.2f * k * (0.6f + 0.4f * sin(t * 40f))
-                glow(Shapes.DISC, 0f, 0.01f, 0f, 2.2f, 1f, 2.2f, 0.4f, 0.65f, 1.3f)
-                alpha = 1f
-            } else {
-                // The bolt itself, for a moment: a jagged column from the sky to the stones, and the flash where it hits
-                val age = sk.t - sk.delay
-                val a = (1f - age / 0.4f).coerceIn(0f, 1f)
-                boltRnd.setSeed((sk.x * 100f).toLong() * 7919 + (sk.z * 100f).toLong() + (age * 20f).toLong())
-                var x = sk.x; var y = 0f; var z = sk.z
-                alpha = a
-                for (seg in 0 until 10) {
-                    val nx = sk.x + (boltRnd.nextFloat() - 0.5f) * 2.2f * (seg + 1) / 10f
-                    val nz = sk.z + (boltRnd.nextFloat() - 0.5f) * 2.2f * (seg + 1) / 10f
-                    val ny = y + 4.5f
-                    val dx = nx - x; val dy = ny - y; val dz = nz - z
-                    val l = sqrt(dx * dx + dy * dy + dz * dz)
-                    st.reset(); st.tr((x + nx) / 2, (y + ny) / 2, (z + nz) / 2)
-                    st.ry(deg(atan2(dx, dz))); st.rx(-deg(atan2(dy, sqrt(dx * dx + dz * dz))))
-                    glow(Shapes.BOX, 0f, 0f, 0f, 0.22f, 0.22f, l, 1.6f, 1.9f, 2.6f)
-                    x = nx; y = ny; z = nz
-                }
-                st.reset(); st.tr(sk.x, 0.05f, sk.z)
-                alpha = 0.6f * a
-                glow(Shapes.DISC, 0f, 0f, 0f, 3.2f, 1f, 3.2f, 1.2f, 1.5f, 2.2f)
-                alpha = 1f
-            }
-        }
-        for (fp in g.fields) {
-            st.reset(); st.tr(fp.x, 0.03f, fp.z)
-            val left = (1f - fp.t / fp.life).coerceIn(0f, 1f)
-            er = 0f; eg = 0f; eb = 0f
-            alpha = 0.55f * left + 0.15f
-            p(Shapes.DISC, 0f, 0f, 0f, 1.9f, 1f, 1.9f, rgb(0x16141A), Mat.PLAIN, 0f)
-            alpha = 0.4f * left * (0.6f + 0.4f * sin(t * 33f + fp.x))
-            glow(Shapes.DISC, 0f, 0.01f, 0f, 1.5f, 1f, 1.5f, 0.35f, 0.6f, 1.2f)
-            alpha = 1f
         }
     }
 
