@@ -91,7 +91,7 @@ abstract class Species(val id: Int) {
             legSwing = 20f, legLift = 34f, waddle = 7f, sway = 0.12f, counter = 4f)
 
         /** Every monster, easiest first. */
-        val ALL: List<Species> by lazy { listOf(Vorrun) }
+        val ALL: List<Species> by lazy { listOf(Rukka, Ursak, Vorrun, Bramok, Kaelos) }
 
         fun byId(id: Int): Species = ALL.firstOrNull { it.id == id } ?: Vorrun
     }

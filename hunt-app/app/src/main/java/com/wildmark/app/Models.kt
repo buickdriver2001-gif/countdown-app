@@ -633,7 +633,15 @@ class Models {
         fx0 = g.camX; fy0 = g.camY; fz0 = g.camZ
         fdx = g.hunter.x - fx0; fdy = 1.2f - fy0; fdz = g.hunter.z - fz0
         fLen2 = (fdx * fdx + fdy * fdy + fdz * fdz).coerceAtLeast(0.01f)
+        // Hurt: a flush of red; its element glowing through it
+        val m = g.mon
+        val ch = g.species.glow(m); val gc = g.species.glowColor
+        er = m.hurtFlash * 0.45f + 0.06f * ch * gc[0]; eg = m.hurtFlash * 0.1f + 0.06f * ch * gc[1]; eb = m.hurtFlash * 0.1f + 0.06f * ch * gc[2]
         when (g.species.id) {
+            Species.KAELOS -> drawKaelos(g)
+            Species.RUKKA -> drawRukka(g)
+            Species.BRAMOK -> drawBramok(g)
+            Species.URSAK -> drawUrsak(g)
             else -> drawVorrun(g)
         }
         er = 0f; eg = 0f; eb = 0f
@@ -885,6 +893,9 @@ class Models {
     /** One joint of the monster's tail (for the severed tail). */
     private fun tailPiece(g: Hunt, i: Int) {
         when (g.species.id) {
+            Species.KAELOS -> kaelosTail(g.rig.spec, i)
+            Species.RUKKA -> rukkaTail(g.rig.spec, i)
+            Species.BRAMOK -> bramokTail(g.rig.spec, i)
             else -> tailSegment(i, 0f)
         }
     }

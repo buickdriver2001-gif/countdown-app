@@ -671,7 +671,7 @@ class Hunt(seed: Int = 1) {
             h.statusTick -= dt
             if (h.statusTick <= 0f) {
                 h.statusTick = 0.5f
-                val tick = (if (h.burnT > 0f) 2.5f else 0f) + (if (h.poisonT > 0f) 1.8f else 0f)
+                val tick = (if (h.burnT > 0f) 1.5f else 0f) + (if (h.poisonT > 0f) 1.8f else 0f)
                 if (tick > 0f && result == RESULT_NONE) { h.hp -= tick; h.red = max(h.red, h.hp); h.sinceHit = 0f; if (h.hp <= 0f) faint() }
             }
             if (h.burnT > 0f && rnd.nextFloat() < dt * 18f) sparks.add(Spark(h.x + (rnd.nextFloat() - 0.5f) * 0.5f, 0.4f + rnd.nextFloat() * 1.2f, h.z + (rnd.nextFloat() - 0.5f) * 0.5f, 0f, 1.4f, 0f, 0.5f, P_FLAME))
@@ -1014,7 +1014,7 @@ class Hunt(seed: Int = 1) {
         dmgBy[(mon.move + 1).coerceIn(0, 13)] += dmg
         h.hp -= dmg; h.red = min(h.maxHp, h.hp + dmg * 0.6f)
         when (status) {
-            Hunter.ST_BURN -> h.burnT = 5f
+            Hunter.ST_BURN -> h.burnT = 4f
             Hunter.ST_FROST -> h.frostT = 6f
             Hunter.ST_POISON -> h.poisonT = 9f
         }
@@ -1346,7 +1346,7 @@ class Hunt(seed: Int = 1) {
         m.fromX = m.x; m.fromZ = m.z
         m.lastMove = mv
         val h = hunter
-        m.tx = h.x; m.tz = h.z
+        m.tx = h.x; m.tz = h.z; m.ty = 0f
         m.tick = 0f
         species.onStartMove(this, mv)
     }
@@ -1476,8 +1476,8 @@ class Hunt(seed: Int = 1) {
             val hx = h.x - pa.x; val hz = h.z - pa.z
             if (pa.tick <= 0f && hx * hx + hz * hz < pa.r * pa.r && !invulnerable && h.state != HState.FAINT && result == RESULT_NONE) {
                 pa.tick = 0.6f
-                h.hp -= 3f; h.red = max(h.red, h.hp); h.hurtFlash = 0.5f; h.sinceHit = 0f
-                if (pa.kind == Shot.FIRE) h.burnT = max(h.burnT, 3f) else h.frostT = max(h.frostT, 4f)
+                h.hp -= if (pa.kind == Shot.FIRE) 2f else 1.5f; h.red = max(h.red, h.hp); h.hurtFlash = 0.5f; h.sinceHit = 0f
+                if (pa.kind == Shot.FIRE) h.burnT = max(h.burnT, 2f) else h.frostT = max(h.frostT, 4f)
                 if (h.hp <= 0f) faint()
             }
             if (pa.t > pa.life) pit.remove()
