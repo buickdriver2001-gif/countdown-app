@@ -73,10 +73,13 @@ class MainActivity : Activity() {
         save = Save(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         renderer = GameRenderer(game)
+        renderer.prepare()
         renderer.showNumbers = save.numbers
         glView = GLSurfaceView(this).apply {
             setEGLContextClientVersion(2)
             setEGLConfigChooser(SmoothConfigChooser())
+            // Keep the castle on the graphics card while paused, so coming back is instant
+            preserveEGLContextOnPause = true
             setRenderer(renderer)
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
         }
@@ -350,10 +353,12 @@ class MainActivity : Activity() {
         // Darker toward the left, where the title sits; the castle shows through on the right
         frame.background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xCC0A0404.toInt(), 0x660A0404, 0x00000000))
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(36f), dp(24f), dp(24f), dp(16f)) }
-        col.addView(text("WILDMARK", 46f, 0xFFF5E1C8.toInt(), serif = true).apply { letterSpacing = 0.22f })
-        col.addView(text("HUNT: VORRUN, THE PALE THUNDER", 13f, 0xFF9AC8F0.toInt()).apply { letterSpacing = 0.2f; setPadding(dp(2f), 0, 0, dp(6f)) })
-        titleStats = text("", 13f, soft).apply { setPadding(dp(2f), 0, 0, dp(14f)) }
-        col.addView(titleStats)
+        // (Sized to their words, not stretched to the buttons' width: a stretched line would be cut off, not wrapped)
+        fun line(v: TextView) = col.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        line(text("WILDMARK", 46f, 0xFFF5E1C8.toInt(), serif = true).apply { letterSpacing = 0.22f; maxLines = 1 })
+        line(text("HUNT: VORRUN, THE PALE THUNDER", 13f, 0xFF9AC8F0.toInt()).apply { letterSpacing = 0.2f; maxWidth = dp(380f); setPadding(dp(2f), 0, 0, dp(6f)) })
+        titleStats = text("", 13f, soft).apply { maxWidth = dp(340f); setPadding(dp(2f), 0, 0, dp(14f)) }
+        line(titleStats)
         val bw = dp(260f)
         fun add(v: View) = col.addView(v, LinearLayout.LayoutParams(bw, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6f) })
         add(button("Begin the hunt", primary = true) { startHunt() })

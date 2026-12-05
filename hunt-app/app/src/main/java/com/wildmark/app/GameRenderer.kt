@@ -43,6 +43,16 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
     private lateinit var world: Mesh
     private lateinit var sky: Mesh
     private val shapes = arrayOfNulls<Mesh>(Shapes.COUNT)
+
+    /**
+     * What the graphics card is given: the castle, the shapes and the texture. Made on a background thread, so the
+     * screen never waits on it (Android waits for the first frame before it lets the app answer a touch), and kept,
+     * so if the graphics are ever lost they come back at once.
+     */
+    private class Built(val texture: IntArray, val shapes: Array<MeshBuilder>, val world: MeshBuilder, val sky: MeshBuilder)
+    @Volatile private var built: Built? = null
+    private val buildStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var uploaded = false
     private val models = Models()
 
     private val proj = FloatArray(16); private val view = FloatArray(16); private val vp = FloatArray(16)
@@ -50,6 +60,8 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
     private val shadowM = FloatArray(16)
     private var width = 1; private var height = 1
     @Volatile var firstFrameDone = false
+    /** Counts the frames drawn (the controls on top redraw when it moves). */
+    @Volatile var frameNo = 0L
     private var lastNs = 0L
     private var smoothDt = 0f; private var timeDebt = 0f; private var frameDt = 0f
     private var texId = 0
@@ -69,6 +81,39 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
 
     // ------------------------------------------------------------------ setup
 
+    /** Starts making the castle in the background (the activity calls this as it starts; safe to call again). */
+    fun prepare() {
+        if (built != null || !buildStarted.compareAndSet(false, true)) return
+        val t = Thread({
+            try {
+                fun trim(m: MeshBuilder) = m.also { it.data = it.data.copyOf(it.size) }
+                built = Built(TextureGen.build(), Array(Shapes.COUNT) { trim(Shapes.build(it)) }, trim(World.build()), trim(World.sky()))
+            } catch (e: Throwable) {
+                android.util.Log.e("Wildmark", "Couldn't build the castle", e)
+                buildStarted.set(false)
+            }
+        }, "wildmark-build")
+        t.start()
+    }
+
+    /** Hands what was built to the graphics card (on the drawing thread, once it's ready). */
+    private fun upload(b: Built) {
+        // Textures made in code: mottled hide and bark, worn metal, leather grain
+        val ids = IntArray(1); GLES20.glGenTextures(1, ids, 0); texId = ids[0]
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
+        val bmp = android.graphics.Bitmap.createBitmap(b.texture, TextureGen.SIZE, TextureGen.SIZE, android.graphics.Bitmap.Config.ARGB_8888)
+        android.opengl.GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
+        bmp.recycle()
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_REPEAT)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_REPEAT)
+        GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
+        for (k in 0 until Shapes.COUNT) shapes[k] = Mesh(b.shapes[k])
+        world = Mesh(b.world)
+        sky = Mesh(b.sky)
+    }
+
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         prog = link(VS, FS)
         aPos = GLES20.glGetAttribLocation(prog, "aPos"); aNor = GLES20.glGetAttribLocation(prog, "aNor")
@@ -83,20 +128,9 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         pMVP = GLES20.glGetUniformLocation(pProg, "uMVP"); pScale = GLES20.glGetUniformLocation(pProg, "uScale")
         tProg = link(TVS, TFS)
         tPos = GLES20.glGetAttribLocation(tProg, "aP"); tVP = GLES20.glGetUniformLocation(tProg, "uVP"); tColor = GLES20.glGetUniformLocation(tProg, "uColor")
-        // Textures made in code: mottled hide and bark, worn metal, leather grain
-        val ids = IntArray(1); GLES20.glGenTextures(1, ids, 0); texId = ids[0]
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
-        val bmp = android.graphics.Bitmap.createBitmap(TextureGen.build(), TextureGen.SIZE, TextureGen.SIZE, android.graphics.Bitmap.Config.ARGB_8888)
-        android.opengl.GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
-        bmp.recycle()
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_REPEAT)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_REPEAT)
-        GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
-        for (k in 0 until Shapes.COUNT) shapes[k] = Mesh(Shapes.build(k))
-        world = Mesh(World.build())
-        sky = Mesh(World.sky())
+        // (A new graphics context has nothing in it: hand everything over again, as soon as it's built)
+        uploaded = false
+        prepare()
         Matrix.setIdentityM(ident, 0)
         GLES20.glClearColor(fog[0], fog[1], fog[2], 1f)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
@@ -140,6 +174,17 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
     // ------------------------------------------------------------------ frame
 
     override fun onDrawFrame(gl: GL10?) {
+        if (!uploaded) {
+            val b = built
+            if (b == null) {
+                // The castle is still being built (a moment, the first time): an evening-coloured screen meanwhile
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+                lastNs = 0L
+                return
+            }
+            upload(b)
+            uploaded = true
+        }
         val now = System.nanoTime()
         val raw = if (lastNs == 0L) 0f else ((now - lastNs) / 1e9f)
         lastNs = now
@@ -216,6 +261,7 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         drawTrail(g)
         drawParticles(g)
         fillHud(g)
+        frameNo++
         firstFrameDone = true
     }
 

@@ -55,6 +55,32 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
     var onMusic: (Int) -> Unit = {}
     private var music = -2
     @Volatile var active = false
+    /** The 3D frame last drawn over, and whether that draw put anything on screen. */
+    private var drawnFrame = -1L
+    private var drewSomething = true
+    @Volatile private var touched = false
+    /**
+     * Redraws only when there's something new to show: a new 3D frame (while the hunt is on screen) or a touch.
+     * Drawing the same picture again at every refresh would only cost battery, and on a slow phone it competes with
+     * the 3D view for the graphics chip.
+     */
+    private val tick = object : Runnable {
+        override fun run() {
+            if (windowVisibility != View.VISIBLE) return // (out of sight: starts again when it's back)
+            val fresh = renderer.frameNo != drawnFrame && (drewSomething || (active && renderer.hud.mode == Hunt.MODE_HUNT))
+            if (fresh || touched) { touched = false; invalidate() } else postOnAnimation(this)
+        }
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == View.VISIBLE) { removeCallbacks(tick); postOnAnimation(tick) }
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(tick)
+        super.onDetachedFromWindow()
+    }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         val bx = w.toFloat(); val by = h.toFloat()
@@ -74,6 +100,7 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (!active) return false
+        touched = true
         val idx = e.actionIndex
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
@@ -133,6 +160,7 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         val dt = if (lastFrame == 0L) 0f else ((now - lastFrame) / 1e9f).coerceAtMost(0.1f)
         lastFrame = now
         val h = renderer.hud
+        drawnFrame = renderer.frameNo
         synchronized(h) { copy(h) }
         // Which music fits: the hunt's theme once Vorrun has seen you, calm otherwise
         val want = if (s.mode == Hunt.MODE_HUNT && s.noticed && s.result == Hunt.RESULT_NONE) 1 else 0
@@ -141,8 +169,10 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
             if (s.result == Hunt.RESULT_FAILED && s.resultT > 3.2f) { shownResult = s.result; onFailed() }
             if (s.result == Hunt.RESULT_WON) shownResult = s.result
         }
-        if (active && s.mode == Hunt.MODE_HUNT) drawHunt(c, dt)
-        postInvalidateOnAnimation()
+        drewSomething = active && s.mode == Hunt.MODE_HUNT
+        if (drewSomething) drawHunt(c, dt)
+        removeCallbacks(tick)
+        postOnAnimation(tick)
     }
 
     private fun copy(h: HudState) {
