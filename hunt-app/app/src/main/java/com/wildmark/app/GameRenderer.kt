@@ -33,7 +33,7 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
     private var uMVP = 0; private var uModel = 0; private var uTint = 0; private var uEmit = 0; private var uLight = 0; private var uCam = 0
     private var uFog = 0; private var uAlpha = 0; private var uPL = 0; private var uPC = 0; private var uTex = 0; private var uMat = 0
     private var uLocal = 0; private var uTexScale = 0; private var uSpec = 0; private var uTexK = 0; private var uTime = 0; private var uSky = 0
-    private var uAmb = 0; private var uSun = 0; private var uWind = 0; private var uTexAmt = 0
+    private var uAmb = 0; private var uSun = 0; private var uWind = 0; private var uTexAmt = 0; private var uFlick = 0
     private var pProg = 0; private var pPos = 0; private var pCol = 0; private var pSize = 0; private var pMVP = 0; private var pScale = 0
     private var tProg = 0; private var tPos = 0; private var tVP = 0; private var tColor = 0
 
@@ -74,7 +74,7 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         uMVP = u("uMVP"); uModel = u("uModel"); uTint = u("uTint"); uEmit = u("uEmit"); uLight = u("uLight"); uCam = u("uCam")
         uFog = u("uFog"); uAlpha = u("uAlpha"); uPL = u("uPL"); uPC = u("uPC"); uTex = u("uTex"); uMat = u("uMat")
         uLocal = u("uLocal"); uTexScale = u("uTexScale"); uSpec = u("uSpec"); uTexK = u("uTexK"); uTime = u("uTime"); uSky = u("uSky")
-        uAmb = u("uAmb"); uSun = u("uSun"); uWind = u("uWind"); uTexAmt = u("uTexAmt")
+        uAmb = u("uAmb"); uSun = u("uSun"); uWind = u("uWind"); uTexAmt = u("uTexAmt"); uFlick = u("uFlick")
         pProg = link(PVS, PFS)
         pPos = GLES20.glGetAttribLocation(pProg, "aPos"); pCol = GLES20.glGetAttribLocation(pProg, "aCol"); pSize = GLES20.glGetAttribLocation(pProg, "aSize")
         pMVP = GLES20.glGetUniformLocation(pProg, "uMVP"); pScale = GLES20.glGetUniformLocation(pProg, "uScale")
@@ -168,7 +168,8 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         GLES20.glUniform3f(uFog, fog[0], fog[1], fog[2])
         GLES20.glUniform3f(uAmb, World.AMB[0], World.AMB[1], World.AMB[2])
         GLES20.glUniform3f(uSun, World.SUN_C[0], World.SUN_C[1], World.SUN_C[2])
-        GLES20.glUniform1f(uTime, g.time)
+        GLES20.glUniform1f(uTime, g.time % 3600f)
+        GLES20.glUniform1f(uFlick, (g.time * 4f) % 6.2831855f)
         GLES20.glUniform1f(uWind, 1f)
         GLES20.glUniform1f(uAlpha, 1f)
         GLES20.glUniform3f(uEmit, 0f, 0f, 0f)
@@ -522,7 +523,7 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
             uniform float uSpec;
             uniform float uTexK;
             uniform float uTexAmt;
-            uniform float uTime;
+            uniform float uFlick;
             uniform float uSky;
             varying vec3 vCol;
             varying vec3 vNor;
@@ -535,7 +536,7 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
                 float fogK = clamp((length(vWorld - uCam) - 45.0) / 260.0, 0.0, 0.85);
                 if (vSway > 3.5) {
                     // Lit from within (windows, coals, the sunset on the clouds): a slow flicker, half lost in the haze
-                    vec3 e = vCol * (1.04 + 0.1 * sin(uTime * 4.0 + vWorld.x * 1.3 + vWorld.z * 0.7));
+                    vec3 e = vCol * (1.04 + 0.1 * sin(uFlick + vWorld.x * 1.3 + vWorld.z * 0.7));
                     gl_FragColor = vec4(mix(e, uFog, fogK * 0.6), uAlpha);
                     return;
                 }
@@ -550,7 +551,6 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
                     m = mix(0.75, m, uTexAmt);
                 }
                 vec3 base = vCol * uTint * (0.5 + 0.65 * m);
-                if (vSway > 1.5 && vSway < 2.5) base *= 0.82 + 0.3 * sin(vWorld.y * 5.0 + uTime * 16.0 + vWorld.z * 2.3);
                 vec3 V = normalize(uCam - vWorld);
                 float dif = max(dot(n, -uLight), 0.0);
                 float skyK = 0.6 + 0.4 * n.y;
