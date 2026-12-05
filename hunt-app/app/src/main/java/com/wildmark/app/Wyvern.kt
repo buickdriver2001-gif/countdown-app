@@ -26,6 +26,7 @@ class WPose {
     var kneeL = 0f; var kneeR = 0f     // extra bend at the knees
     var look = 1f          // how much the head follows the hunter
     var shake = 0f         // head shaking (roars)
+    var stretch = 0f       // the neck drawn out long (0 normal .. 1 at full stretch)
 
     fun blendToward(o: WPose, k: Float) {
         fun l(a: Float, b: Float) = a + (b - a) * k
@@ -34,7 +35,7 @@ class WPose {
         headPitch = l(headPitch, o.headPitch); jaw = l(jaw, o.jaw); tailPitch = l(tailPitch, o.tailPitch); tailYaw = l(tailYaw, o.tailYaw)
         wingOpen = l(wingOpen, o.wingOpen); wingFlap = l(wingFlap, o.wingFlap); wingFwd = l(wingFwd, o.wingFwd)
         legL = l(legL, o.legL); legR = l(legR, o.legR); kneeL = l(kneeL, o.kneeL); kneeR = l(kneeR, o.kneeR)
-        look = l(look, o.look); shake = l(shake, o.shake)
+        look = l(look, o.look); shake = l(shake, o.shake); stretch = l(stretch, o.stretch)
     }
 
     fun copyFrom(o: WPose) = blendToward(o, 1f)
@@ -42,18 +43,20 @@ class WPose {
     fun reset() {
         crouch = 0f; bodyPitch = 0f; bodyRoll = 0f; chestPitch = 0f; neckPitch = 0f; neckYaw = 0f; headPitch = 0f; jaw = 0f
         tailPitch = 0f; tailYaw = 0f; wingOpen = 0f; wingFlap = 0f; wingFwd = 0f; legL = 0f; legR = 0f; kneeL = 0f; kneeR = 0f
-        look = 1f; shake = 0f
+        look = 1f; shake = 0f; stretch = 0f
     }
 }
 
 /**
- * Kaelos's skeleton: hips, chest, a four-part neck, head and jaw, a ten-part tail, two hind legs that bend like a
+ * The boss's skeleton: hips, chest, a four-part neck, head and jaw, a ten-part tail, two hind legs that bend like a
  * bird's, and two wings (arm, forearm, three long fingers). Each bone is a matrix (local +z along neck and tail,
  * -y down the legs, +x out along the left wing; the right wing is the left one mirrored). The tail lags and
  * swings on its own, so it trails through turns.
  */
 class WyvernRig {
     val f = FloatArray(16 * FRAMES)
+    /** Each neck bone's length this frame (it stretches for the long bite). */
+    var neckLen = NECK_LEN
     /** Each tail joint's current bend (degrees), springing toward where the body wants it. */
     val tailYawNow = FloatArray(TAIL_N)
     val tailPitchNow = FloatArray(TAIL_N)
@@ -62,7 +65,7 @@ class WyvernRig {
     private val tmp = MStack()
     /** World positions: per wing (0 left, 1 right) the shoulder, elbow, wrist, three finger tips, flank, hip. */
     val wingPts = FloatArray(2 * 8 * 3)
-    /** World position of the mouth (fireballs start here). */
+    /** World position of the mouth (its spit starts here). */
     val mouth = FloatArray(3)
 
     companion object {
@@ -75,6 +78,8 @@ class WyvernRig {
         const val FRAMES = 39
         const val PELVIS_H = 3.1f
         const val NECK_LEN = 0.82f
+        /** How much longer the neck gets at full stretch (2.6 times its length). */
+        const val STRETCH = 1.6f
         val NECK_BASE = floatArrayOf(-46f, 10f, 12f, 13f)
         val TAIL_LEN = floatArrayOf(0.92f, 0.86f, 0.8f, 0.75f, 0.7f, 0.66f, 0.62f, 0.58f, 0.55f, 0.52f)
         val TAIL_R = floatArrayOf(0.95f, 0.84f, 0.74f, 0.65f, 0.57f, 0.5f, 0.43f, 0.37f, 0.32f, 0.28f)
@@ -120,13 +125,14 @@ class WyvernRig {
         s.push()
         s.tr(0f, 0.22f, 1.0f)
         val shake = p.shake * sin(time * 38f)
+        neckLen = NECK_LEN * (1f + p.stretch * STRETCH)
         for (i in 0 until NECK_N) {
             // Rises at the base, levels out toward the head
             val base = NECK_BASE[i]
             s.ry((lookYaw + p.neckYaw) / NECK_N + shake * 0.6f)
             s.rx(base + (p.neckPitch - lookPitch * 0.6f) / NECK_N + 2f * wk * sn)
             save(NECK0 + i)
-            s.tr(0f, 0f, NECK_LEN)
+            s.tr(0f, 0f, neckLen)
         }
         // Head: levels itself against the neck's bend, then its own tilt
         val neckSum = NECK_BASE.sum() + p.neckPitch - lookPitch * 0.6f

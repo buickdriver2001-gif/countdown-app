@@ -2,7 +2,7 @@ package com.wildmark.app
 
 import android.content.Context
 
-/** Settings and the knight's records, kept on the phone. */
+/** Settings and the hunter's records, kept on the phone. */
 class Save(context: Context) {
     private val p = context.applicationContext.getSharedPreferences("wildmark", Context.MODE_PRIVATE)
 
@@ -18,15 +18,30 @@ class Save(context: Context) {
     var numbers: Boolean
         get() = p.getBoolean("numbers", true)
         set(v) = p.edit().putBoolean("numbers", v).apply()
-    /** How many times you've entered the courtyard. */
     var hunts: Int
-        get() = p.getInt("tries", 0)
-        set(v) = p.edit().putInt("tries", v).apply()
+        get() = p.getInt("hunts", 0)
+        set(v) = p.edit().putInt("hunts", v).apply()
     var wins: Int
-        get() = p.getInt("victories", 0)
-        set(v) = p.edit().putInt("victories", v).apply()
+        get() = p.getInt("wins", 0)
+        set(v) = p.edit().putInt("wins", v).apply()
     /** Best time to slay Kaelos, in seconds (0 = not yet). */
     var best: Float
-        get() = p.getFloat("bestTime", 0f)
-        set(v) = p.edit().putFloat("bestTime", v).apply()
+        get() = p.getFloat("best", 0f)
+        set(v) = p.edit().putFloat("best", v).apply()
+
+    /** The materials box: how many of each item has been carved or broken off so far. */
+    fun box(): Map<String, Int> {
+        val out = LinkedHashMap<String, Int>()
+        for (entry in p.getString("box", "")!!.split(';')) {
+            val kv = entry.split('=')
+            if (kv.size == 2) kv[1].toIntOrNull()?.let { out[kv[0]] = it }
+        }
+        return out
+    }
+
+    fun addToBox(items: List<String>) {
+        val b = box().toMutableMap()
+        for (i in items) b[i] = (b[i] ?: 0) + 1
+        p.edit().putString("box", b.entries.joinToString(";") { "${it.key}=${it.value}" }).apply()
+    }
 }

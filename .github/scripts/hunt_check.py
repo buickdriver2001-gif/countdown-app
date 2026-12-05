@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Plays Wildmark on the virtual phone like a person would (sideways): the menus, then the dragon fight with thumbs on
-the stick and the buttons: the landing and roar, walking in, turning the camera, attacking, heavy smashes, holding
-the shield up, rolling, drinking a flask; pausing, leaving and coming back, falling and rising again, and leaving the
-fight. Screenshots along the way, and a check for crashes after every step.
+Plays Wildmark on the virtual phone like a person would (sideways): the menus, then a hunt with thumbs on the stick
+and the buttons, walking out of camp toward Vorrun, turning the camera, attacking, rolling, countering, drinking a
+potion; pausing, leaving and coming back, and abandoning the quest. Screenshots along the way, and a check for
+crashes after every step.
 
     python3 hunt_check.py Wildmark.apk OUT_DIR
 """
@@ -25,11 +25,11 @@ def button(name):
     W, H, D = p.W, p.H, p.D
     return {
         "attack": (W - 92 * D, H - 90 * D),
-        "heavy": (W - 212 * D, H - 62 * D),
-        "block": (W - 200 * D, H - 172 * D),
-        "roll": (W - 84 * D, H - 210 * D),
-        "flask": (W - 304 * D, H - 112 * D),
-        "lock": (W - 56 * D, H - 302 * D),
+        "spirit": (W - 210 * D, H - 66 * D),
+        "roll": (W - 86 * D, H - 206 * D),
+        "counter": (W - 192 * D, H - 172 * D),
+        "potion": (W - 300 * D, H - 112 * D),
+        "lock": (W - 56 * D, H - 300 * D),
         "pause": (W - 36 * D, 34 * D),
     }[name]
 
@@ -37,12 +37,6 @@ def button(name):
 def tap(name, wait=0.15):
     x, y = button(name)
     p.tap_xy(x, y, wait)
-
-
-def hold(name, ms):
-    """A button held down (the shield)."""
-    x, y = button(name)
-    p.sh(f"input swipe {int(x)} {int(y)} {int(x)} {int(y)} {ms}")
 
 
 def walk(ms, dx=0, dy=-1):
@@ -57,27 +51,27 @@ def look(dx):
     p.sh(f"input swipe {x0} {y0} {x0 + int(dx * p.D)} {y0} 400")
 
 
-def fight(seconds, label, stop_on_end=False):
+def hunt(seconds, label):
     t0 = time.time()
     last_shot = last_look = t0
     while time.time() - t0 < seconds:
         r = random.random()
-        if r < 0.28:
+        if r < 0.3:
             walk(random.randint(400, 1200), random.uniform(-0.6, 0.6), -1)
-        elif r < 0.48:
+        elif r < 0.5:
             tap("attack")
-        elif r < 0.56:
-            tap("heavy")
-        elif r < 0.68:
-            hold("block", random.randint(500, 1400))
-        elif r < 0.78:
+        elif r < 0.62:
+            tap("spirit")
+        elif r < 0.72:
             tap("roll")
-        elif r < 0.84:
+        elif r < 0.8:
+            tap("counter")
+        elif r < 0.86:
             look(random.choice([-120, 120]))
-        elif r < 0.88:
+        elif r < 0.9:
             tap("lock")
         else:
-            tap("flask")
+            tap("potion")
         now = time.time()
         if now - last_shot > 10:
             p.shot(f"{label}-{int(now - t0)}s")
@@ -85,14 +79,13 @@ def fight(seconds, label, stop_on_end=False):
         if now - last_look > 20:
             last_look = now
             p.alive(label)
-            if stop_on_end and p.find("Rise again"):
-                return True
-    return False
 
 
 def main():
     p.step("Setting up")
     p.setup(sys.argv[1], PKG, sys.argv[2])
+    # (Android's one-time "Viewing full screen" tip would sit over the game: on a real phone it's seen once and gone)
+    p.sh("settings put secure immersive_mode_confirmations confirmed")
 
     p.step("First start (sideways; the castle builds, then fades in)")
     start()
@@ -113,23 +106,19 @@ def main():
         p.tap("Back", 1.5)
     p.alive("menus")
 
-    p.step("Into the courtyard: the dragon lands and roars")
-    p.tap("Enter the courtyard", 1)
+    p.step("The hunt: out of camp toward Vorrun")
+    p.tap("Begin the hunt", 3)
+    p.shot("camp")
     p.sh(f"dumpsys gfxinfo {PKG} reset")
-    for k in range(5):
-        time.sleep(1.2)
-        p.shot(f"landing-{k + 1}")
-    p.alive("the landing")
-    for k in range(3):
-        walk(1800, 0, -1)
-        p.shot(f"walking-in-{k + 1}")
+    for k in range(6):
+        walk(2500, 0, -1)
+        p.shot(f"walking-{k + 1}")
+    p.frames("walking out of camp")
+    p.alive("walking")
     tap("lock", 0.5)
-    p.shot("locked-on")
-    hold("block", 1500)
-    p.shot("shield-up")
-    fight(70, "fight")
-    p.frames("the fight")
-    p.alive("the fight")
+    hunt(70, "hunt")
+    p.frames("the hunt")
+    p.alive("the hunt")
 
     p.step("Pause and settings from the pause menu")
     tap("pause", 1.5)
@@ -137,34 +126,29 @@ def main():
     if p.tap("Settings", 1.5):
         p.shot("settings-from-pause")
         p.tap("Back", 1.5)
-    p.tap("Keep fighting", 1.5)
+    p.tap("Keep hunting", 1.5)
     p.alive("pause")
 
-    p.step("Leaving mid-fight (Home) and coming back: it should be paused")
+    p.step("Leaving mid-hunt (Home) and coming back: it should be paused")
     p.key("HOME", 3)
     start()
     time.sleep(3)
     p.shot("back-after-home")
-    if not p.tap("Keep fighting", 1.5):
-        p.log("  !! the fight wasn't paused after coming back")
+    if not p.tap("Keep hunting", 1.5):
+        p.log("  !! the hunt wasn't paused after coming back")
     p.alive("home and back")
 
-    p.step("Fighting on (until the knight falls, or three minutes)")
-    ended = fight(180, "fight-more", stop_on_end=True)
-    if ended or p.find("Rise again"):
-        p.shot("fallen")
-        p.tap("Rise again", 3)
-        p.shot("risen")
-        fight(30, "second-try")
-    p.alive("fighting on")
+    p.step("Hunting on")
+    hunt(90, "hunt-more")
+    p.alive("hunting on")
 
-    p.step("Leaving the fight")
+    p.step("Abandoning the quest")
     tap("pause", 1.5)
-    if p.tap("Leave the fight", 1.5):
-        p.tap("Leave", 3)
+    if p.tap("Abandon the quest", 1.5):
+        p.tap("Abandon", 3)
     p.shot("title-again")
     p.key("BACK", 2)
-    p.alive("leaving")
+    p.alive("abandoning")
 
 
 try:

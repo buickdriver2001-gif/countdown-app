@@ -52,6 +52,22 @@ object World {
     private const val WALL_R = 48f
     private const val WALL_T = 3f
 
+    /** How far out the camera may go: the wall's inner face is at 46.5, the arcade's piers and the keep's door at 45. */
+    const val CAMERA_R = 44.3f
+    /**
+     * What the camera must neither sit inside nor look through, as circles on the ground (x, z, radius with room to
+     * spare): the columns, the braziers, the round towers' bases, the gatehouse towers, the kneeling statues.
+     */
+    val CAMERA_BLOCKS: Array<FloatArray> = run {
+        val list = ArrayList<FloatArray>()
+        for (c in Land.TREES) list.add(floatArrayOf(c[0], c[1], c[2] + 0.6f))
+        for (br in Land.BRAZIERS) list.add(floatArrayOf(br[0], br[1], 1.6f))
+        for (a in TOWERS) list.add(floatArrayOf(sin(a) * (WALL_R + 0.5f), cos(a) * (WALL_R + 0.5f), 6.6f))
+        for (sd in intArrayOf(-1, 1)) { val ta = GATE + sd * 0.15f; list.add(floatArrayOf(sin(ta) * (WALL_R + 0.5f), cos(ta) * (WALL_R + 0.5f), 6.3f)) }
+        for (sd in intArrayOf(-1, 1)) list.add(floatArrayOf(sd * 7.4f, 43.6f, 3.0f))
+        list.toTypedArray()
+    }
+
     private fun breach(a: Float): Float {
         var k = 0f
         for (b in BREACHES) { val d = abs(wrapAngle(a - b[0])); if (d < b[1]) k = max(k, 1f - d / b[1]) }
@@ -147,8 +163,64 @@ object World {
         gatehouse(b, rnd)
         north(b, rnd)
         banners(b)
+        camp(b, rnd)
         far(b, rnd)
         return b
+    }
+
+    /** The hunters' camp inside the gate: a canvas tent, a campfire ringed with logs, a supply crate and barrel, a bedroll, a pennant. */
+    private fun camp(b: MeshBuilder, rnd: Random) {
+        val cx = Land.CAMP[0]; val cz = Land.CAMP[1]
+        val canvas = rgb(0xC8B48C); val canvasDk = rgb(0x9A8664); val wood = rgb(0x6A4A2E); val woodDk = rgb(0x4A3220); val rope = rgb(0xB8A070)
+        // Tent: an A-frame, its ridge along x, open toward the courtyard
+        val tx = cx - 4.5f; val tz = cz - 2.2f
+        for (sd in intArrayOf(-1, 1)) ob(b, tx, 1.05f, tz + sd * 0.85f, 3.2f, 0.06f, 2.3f, if (sd < 0) canvas else canvasDk, 0f, sd * 48f, 0f)
+        b.tri3(tx - 1.6f, 0f, tz - 1.65f, tx - 1.6f, 0f, tz + 1.65f, tx - 1.6f, 1.95f, tz, canvasDk, 0f, 0f, 0f)
+        b.tri3(tx + 1.6f, 0f, tz - 1.65f, tx + 1.6f, 1.95f, tz, tx + 1.2f, 0f, tz + 0.2f, canvas, 0f, 0f, 0.3f)
+        ob(b, tx, 1.98f, tz, 3.5f, 0.07f, 0.07f, woodDk)
+        for (sd in intArrayOf(-1, 1)) { ob(b, tx + sd * 1.7f, 1.0f, tz, 0.08f, 2.0f, 0.08f, woodDk); ob(b, tx + sd * 2.4f, 0.55f, tz, 1.5f, 0.02f, 0.02f, rope, 0f, 0f, -sd * 40f) }
+        ob(b, tx, 0.04f, tz, 2.8f, 0.04f, 2.6f, rgb(0x3A2E24))
+        // Bedroll inside, a pack beside it
+        ob(b, tx - 0.4f, 0.1f, tz, 0.8f, 0.12f, 1.9f, rgb(0x6A3A2A))
+        ob(b, tx - 0.4f, 0.15f, tz - 0.8f, 0.7f, 0.16f, 0.3f, rgb(0x8A5A3A))
+        ob(b, tx + 0.8f, 0.3f, tz + 0.4f, 0.5f, 0.6f, 0.35f, rgb(0x5A4030))
+        // Campfire: logs laid in a ring and crossed in the middle, the embers glowing
+        val fx = cx + 3f; val fz = cz + 1.5f
+        for (k in 0 until 8) { val a = k / 8f * 6.283f; ob(b, fx + sin(a) * 0.62f, 0.1f, fz + cos(a) * 0.62f, 0.5f, 0.18f, 0.2f, woodDk, a / M4.DEG + 90f) }
+        for (k in 0 until 3) ob(b, fx, 0.2f, fz, 1.0f, 0.14f, 0.14f, woodDk, k * 60f, 0f, 14f)
+        b.sway = 4f
+        b.annulus(0f, 0.45f, 0.12f, 12, rgb(0xFF6A22), fx, fz)
+        b.sway = 0f
+        b.annulus(0.75f, 1.5f, 0.06f, 16, soot, fx, fz)
+        // A spit over the fire on two forked sticks
+        for (sd in intArrayOf(-1, 1)) ob(b, fx + sd * 0.8f, 0.5f, fz, 0.06f, 1.0f, 0.06f, wood)
+        ob(b, fx, 0.95f, fz, 1.8f, 0.04f, 0.04f, iron)
+        // Logs to sit on
+        ob(b, fx, 0.18f, fz + 1.6f, 1.6f, 0.36f, 0.36f, wood, 8f)
+        ob(b, fx + 1.6f, 0.18f, fz + 0.1f, 0.36f, 0.36f, 1.4f, wood, -12f)
+        // Supply crate with iron bands, a barrel, a lantern on the crate
+        val sx = cx + 4.6f; val sz = cz - 2.4f
+        ob(b, sx, 0.45f, sz, 1.3f, 0.9f, 0.9f, wood, 12f)
+        for (k in 0..1) ob(b, sx, 0.2f + k * 0.5f, sz, 1.34f, 0.08f, 0.94f, iron, 12f)
+        ob(b, sx, 0.92f, sz, 1.36f, 0.06f, 0.96f, woodDk, 12f)
+        shaft(b, sx + 1.4f, sz + 0.4f, 0f, 1.0f, 0.38f, 0.38f, 12, wood, 0.9f)
+        for (k in 0..1) shaft(b, sx + 1.4f, sz + 0.4f, 0.15f + k * 0.62f, 0.23f + k * 0.62f, 0.4f, 0.4f, 12, iron, 1f)
+        lid(b, sx + 1.4f, sz + 0.4f, 1.0f, 0.38f, 12, woodDk)
+        ob(b, sx - 0.2f, 1.08f, sz, 0.18f, 0.26f, 0.18f, iron)
+        b.sway = 4f
+        ob(b, sx - 0.2f, 1.08f, sz, 0.12f, 0.16f, 0.12f, lit)
+        b.sway = 0f
+        // A pennant on a tall pole, swaying
+        val px = cx - 1.5f; val pz = cz - 4f
+        shaft(b, px, pz, 0f, 5.5f, 0.07f, 0.05f, 6, woodDk, 0.9f)
+        for (k in 0 until 4) {
+            val u0 = k / 4f; val u1 = (k + 1) / 4f
+            val w0 = 0.7f * (1f - u0 * 0.6f); val w1 = 0.7f * (1f - u1 * 0.6f)
+            b.tri3(px + u0 * 1.8f, 5.3f + w0 / 2, pz, px + u1 * 1.8f, 5.3f + w1 / 2, pz, px + u1 * 1.8f, 5.3f - w1 / 2, pz, if (k % 2 == 0) banner else gold, u0, u1, u1)
+            b.tri3(px + u0 * 1.8f, 5.3f + w0 / 2, pz, px + u1 * 1.8f, 5.3f - w1 / 2, pz, px + u0 * 1.8f, 5.3f - w0 / 2, pz, if (k % 2 == 0) banner else gold, u0, u1, u0)
+        }
+        // A worn rug of hides on the stones
+        ob(b, cx, 0.075f, cz - 0.5f, 2.4f, 0.02f, 1.8f, rgb(0x7A5A3A), 8f)
     }
 
     /** Paving in running courses, worn and scorched, with missing flags and weeds in the cracks. */
