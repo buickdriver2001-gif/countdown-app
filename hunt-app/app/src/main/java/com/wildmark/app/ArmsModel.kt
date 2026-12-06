@@ -45,8 +45,8 @@ internal fun kitHeld(q: Pose, type: Int, k: KitState, run: Float, sw: Float) {
                 q.armRPitch = lp(-40f, 10f + sw * 10f, run); q.armRYaw = lp(22f, 12f, run); q.elbowR = lp(50f, 25f, run); q.wristR = lp(-45f, 50f, run)
                 grip(q); q.twoHand = st
             } else {
-                // The great blade over the right shoulder, both hands low on the grip
-                q.armRPitch = lp(-30f, -20f, run); q.armRYaw = lp(15f, 5f, run); q.elbowR = lp(95f, 100f, run); q.wristR = lp(-150f, -150f, run)
+                // Standing: the great blade held up before you, both hands on the grip. Running: over the right shoulder
+                q.armRPitch = lp(-35f, -20f, run); q.armRYaw = lp(20f, 5f, run); q.elbowR = lp(45f, 100f, run); q.wristR = lp(-55f, -150f, run)
                 grip(q); q.twoHand = st
                 if (run > 0.3f) { q.armLPitch = -15f + sw * 40f; q.armLYaw = 0f; q.elbowL = 60f }
             }
@@ -80,7 +80,7 @@ internal fun kitHeld(q: Pose, type: Int, k: KitState, run: Float, sw: Float) {
         }
         Gear.LANCE, Gear.CANNON_LANCE -> {
             // The lance couched at the hip, pointing forward; the great shield before you
-            q.armRPitch = lp(-20f, -10f, run); q.armRYaw = lp(-10f, -5f, run); q.elbowR = lp(75f, 70f, run); q.wristR = lp(-75f, -70f, run)
+            q.armRPitch = lp(-20f, -10f, run); q.armRYaw = lp(-10f, -5f, run); q.elbowR = lp(70f, 70f, run); q.wristR = lp(0f, -10f, run)
             shieldUp(q, 1f)
         }
         Gear.BOW -> {
@@ -112,7 +112,7 @@ internal fun kitGuardPose(q: Pose, type: Int, k: KitState, t: Float) {
         q.twoHand = 0f
         q.armLPitch = lp(q.armLPitch, -85f, a); q.armLYaw = lp(q.armLYaw, -50f, a); q.elbowL = lp(q.elbowL, 80f, a)
         q.armRPitch = lp(q.armRPitch, -25f, a); q.armRYaw = lp(q.armRYaw, -20f, a); q.elbowR = lp(q.elbowR, 70f, a)
-        if (type == Gear.LANCE || type == Gear.CANNON_LANCE) { q.wristR = -75f }
+        if (type == Gear.LANCE || type == Gear.CANNON_LANCE) { q.wristR = 0f }
     }
 }
 

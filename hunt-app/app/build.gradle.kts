@@ -11,7 +11,7 @@ android {
         applicationId = "com.wildmark.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
+        versionCode = 22
         versionName = "3.7.0"
     }
 
