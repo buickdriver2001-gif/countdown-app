@@ -34,14 +34,17 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * The 3D hunt with its touch overlay, and the menus over it: the title, the camp (quest board, tent, forge), pause,
- * settings, how to play, results.
+ * The 3D hunt with its touch overlay, and the menus over it: the title, the camp (quest board, tent, forge, grill,
+ * trader, courier cat, challenge board, training yard), pause, settings, how to play, results.
  */
 class MainActivity : Activity() {
     private lateinit var glView: GLSurfaceView
     private lateinit var hud: HudView
     private lateinit var renderer: GameRenderer
     private lateinit var save: Save
+    /** Gold, the tent's upgrades, the challenge board and the courier cat's gifts (kept in [save]). */
+    private lateinit var wallet: Wallet
+    private val rng = kotlin.random.Random(System.nanoTime())
     private var audio: Sound? = null
     private val game = Hunt((System.nanoTime() % 100000).toInt())
     private val d by lazy { resources.displayMetrics.density }
@@ -71,6 +74,22 @@ class MainActivity : Activity() {
     private lateinit var tentBody: LinearLayout
     private lateinit var smithLine: TextView
     private lateinit var forgeList: LinearLayout
+    private lateinit var grillPanel: View
+    private lateinit var grillList: LinearLayout
+    private lateinit var traderPanel: View
+    private lateinit var traderLine: TextView
+    private lateinit var traderGold: TextView
+    private lateinit var traderList: LinearLayout
+    private lateinit var catPanel: View
+    private lateinit var catLine: TextView
+    private lateinit var catList: LinearLayout
+    private lateinit var challengePanel: View
+    private lateinit var challengeList: LinearLayout
+    private lateinit var challengeNote: TextView
+    private lateinit var trainPausePanel: View
+    /** The camp's buttons whose words change (gifts waiting, jobs ready to claim). */
+    private lateinit var catButton: TextView
+    private lateinit var challengeButton: TextView
     private val panels = ArrayList<View>()
     /** The quest picked on the board. */
     private var questSpecies = Species.VORRUN
@@ -102,6 +121,7 @@ class MainActivity : Activity() {
             return
         }
         save = Save(this)
+        wallet = Wallet(save)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         renderer = GameRenderer(game)
         renderer.prepare()
@@ -129,6 +149,8 @@ class MainActivity : Activity() {
         hud.onMusic = { which -> wantMusic = which; updateMusic() }
         hud.onTent = { runOnUiThread { openTentMidHunt() } }
         hud.onMap = { runOnUiThread { if (shown == null) openMap(false) } }
+        hud.layout = ControlLayout.decode(save.str("controls"))
+        hud.onEditDone = { runOnUiThread { save.putStr("controls", hud.layout.encode()); show(settingsPanel) } }
         val a = Sound(this)
         a.effectsOn = save.sound
         audio = a
@@ -148,7 +170,12 @@ class MainActivity : Activity() {
         boardPanel = add(buildBoard())
         tentPanel = add(buildTent())
         forgePanel = add(buildForge())
+        grillPanel = add(buildGrill())
+        traderPanel = add(buildTrader())
+        catPanel = add(buildCat())
+        challengePanel = add(buildChallenges())
         pausePanel = add(buildPause())
+        trainPausePanel = add(buildTrainPause())
         mapPanel = add(buildMap())
         settingsPanel = add(buildSettings())
         howPanel = add(buildHow())
@@ -186,14 +213,15 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------------ hunting
 
-    /** Sets out on the quest picked on the board, with the weapon equipped and the meal ordered (eaten as you leave). */
+    /** Sets out on the quest picked on the board, with the weapon equipped, the tent's upgrades and the meal cooked (eaten as you leave). */
     private fun depart() {
         val sp = Species.byId(questSpecies)
         val w = Gear.weapon(save.equipped)
         val meal = save.meal
         save.meal = -1
         mealThisHunt = meal
-        glView.queueEvent { game.startHunt(sp, w, meal) }
+        val kit = Loadout(wallet.bonusHp, wallet.plating, wallet.speed, wallet.wind)
+        glView.queueEvent { game.startHunt(sp, w, meal, kit) }
         save.hunts = save.hunts + 1
         show(null)
         hud.active = true
@@ -202,10 +230,26 @@ class MainActivity : Activity() {
     }
 
     private fun pauseGame() {
-        if (game.mode != Hunt.MODE_HUNT || shown != null) return
+        val train = game.mode == Hunt.MODE_TRAIN
+        if ((game.mode != Hunt.MODE_HUNT && !train) || shown != null || hud.editing) return
         game.paused = true
         hud.releaseAll()
-        show(pausePanel)
+        show(if (train) trainPausePanel else pausePanel)
+    }
+
+    /** Into the training yard by the camp with the weapon equipped: no monsters, no clock, a post to cut at. */
+    private fun enterTraining() {
+        val w = Gear.weapon(save.equipped)
+        glView.queueEvent { game.toTraining(w) }
+        show(null)
+        hud.active = true
+        wantMusic = 0
+        updateMusic()
+    }
+
+    /** Back from the field to camp, keeping what's been carved (the quest is left unfinished). */
+    private fun returnFromField() {
+        showResults(returned = true)
     }
 
     private fun resume() {
@@ -255,30 +299,54 @@ class MainActivity : Activity() {
         showCampHub()
     }
 
-    private fun showResults() {
+    /**
+     * The hunt's end: won (the quest's gold and everything carved), failed (three faints: what was carved is lost) or
+     * [returned] to camp early (the quest unfinished, the carving kept). Each counts toward the challenge board, and
+     * the courier cat may turn up with something.
+     */
+    private fun showResults(returned: Boolean = false) {
         if (shown === resultPanel) return
-        val won = game.result == Hunt.RESULT_WON
+        val won = !returned && game.result == Hunt.RESULT_WON
+        val failed = !returned && !won
         game.paused = true
         hud.active = false
         hud.releaseAll()
-        val rewards = synchronized(renderer.hud) { renderer.hud.rewards }
+        // (the hunt is paused: nothing is being added to what was carved while it's read)
+        val rewards: List<String> = if (returned) ArrayList(game.rewards) else synchronized(renderer.hud) { renderer.hud.rewards }
+        // (what this hunt did, read once: the drawing thread has stopped changing it while paused)
+        val stats = game.stats
         var newForge = false
+        var questGold = 0
         if (won) {
             val t = game.questT
             save.recordWin(game.target.species.id, t)
             if (save.best == 0f || t < save.best) save.best = t
+            questGold = Economy.questGold(game.target.species.id)
+            wallet.gold = wallet.gold + questGold
+        }
+        if (!failed) {
             val before = forgeable()
             save.addToBox(rewards)
             newForge = forgeable() > before
-        }
-        resultTitle.text = if (won) "Quest complete" else "Quest failed"
-        resultTitle.setTextColor(if (won) gold else 0xFFE08A6A.toInt())
+        } else stats.items.clear()
+        // The challenge board's jobs, and the courier cat's gifts
+        val readyBefore = wallet.challenges(rng).count { it.second >= it.first.count }
+        val giftsBefore = wallet.gifts().size
+        try { wallet.record(stats, rng); wallet.giftsFor(stats, game.questT.toInt(), rng) } catch (_: Exception) {}
+        val readyNow = wallet.challenges(rng).count { it.second >= it.first.count }
+        val giftsNow = wallet.gifts().size
+        resultTitle.text = when { won -> "Quest complete"; returned -> "Back at camp"; else -> "Quest failed" }
+        resultTitle.setTextColor(if (failed) 0xFFE08A6A.toInt() else gold)
         val mm = (game.questT / 60).toInt(); val ss = (game.questT % 60).toInt()
-        resultSub.text = if (won) String.format("%s slain in %d:%02d · fainted %d time%s", game.target.species.display, mm, ss, game.hunter.faints, if (game.hunter.faints == 1) "" else "s")
-                         else "You fainted three times."
+        resultSub.text = when {
+            won -> String.format("%s slain in %d:%02d · fainted %d time%s", game.target.species.display, mm, ss, game.hunter.faints, if (game.hunter.faints == 1) "" else "s")
+            returned -> String.format("The quest is left unfinished (%d:%02d out in the field). You keep what you carved.", mm, ss)
+            else -> "You fainted three times. What you carved this hunt is lost."
+        }
         resultList.removeAllViews()
-        if (won) {
-            resultList.addView(text("REWARDS", 12f, gold).apply { letterSpacing = 0.15f; setPadding(0, dp(10f), 0, dp(2f)) })
+        if (!failed) {
+            resultList.addView(text(if (won) "REWARDS" else "BROUGHT BACK", 12f, gold).apply { letterSpacing = 0.15f; setPadding(0, dp(10f), 0, dp(2f)) })
+            if (questGold > 0) resultList.addView(text("$questGold gold  · quest reward", 15f, gold))
             val counts = LinkedHashMap<String, Int>()
             for (r in rewards) counts[r] = (counts[r] ?: 0) + 1
             if (counts.isEmpty()) resultList.addView(text("Nothing carved this time.", 14f, soft))
@@ -286,9 +354,12 @@ class MainActivity : Activity() {
                 val r = Gear.rarity(k)
                 resultList.addView(text((if (v > 1) "$k  ×$v" else k) + (if (r >= 3) "  · RARE" else ""), 15f, Gear.RARITY_COLOR[r.coerceIn(0, Gear.RARITY_COLOR.size - 1)]))
             }
-            resultList.addView(text("Added to your item box.", 13f, soft).apply { setPadding(0, dp(8f), 0, 0) })
+            if (counts.isNotEmpty()) resultList.addView(text("Added to your item box.", 13f, soft).apply { setPadding(0, dp(8f), 0, 0) })
             if (newForge) resultList.addView(text("Tessa can forge something new from these.", 13f, gold).apply { setPadding(0, dp(4f), 0, 0) })
         }
+        if (readyNow > readyBefore) resultList.addView(text("A challenge is done: claim its gold at the challenge board.", 13f, gold).apply { setPadding(0, dp(6f), 0, 0) })
+        if (giftsNow > giftsBefore) resultList.addView(text("Pip the courier cat has something for you.", 13f, gold).apply { setPadding(0, dp(4f), 0, 0) })
+        resultList.addView(text("Gold: ${goldText(wallet.gold)}", 13f, soft).apply { setPadding(0, dp(8f), 0, 0) })
         show(resultPanel)
         wantMusic = 0
         updateMusic()
@@ -329,7 +400,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
-        if (game.mode == Hunt.MODE_HUNT && shown == null) { game.paused = true; runOnUiThread { pauseGame() } }
+        if ((game.mode == Hunt.MODE_HUNT || game.mode == Hunt.MODE_TRAIN) && shown == null && !hud.editing) { game.paused = true; runOnUiThread { pauseGame() } }
         audio?.music(-1)
         glView.onPause()
     }
@@ -348,13 +419,13 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when (shown) {
-            null -> if (game.mode == Hunt.MODE_HUNT) pauseGame() else @Suppress("DEPRECATION") super.onBackPressed()
-            pausePanel -> resume()
+            null -> if (hud.editing) hud.stopEditing() else if (game.mode == Hunt.MODE_HUNT || game.mode == Hunt.MODE_TRAIN) pauseGame() else @Suppress("DEPRECATION") super.onBackPressed()
+            pausePanel, trainPausePanel -> resume()
             mapPanel -> closeMap()
             settingsPanel, howPanel -> show(returnTo ?: titlePanel)
             resultPanel -> toCamp()
             campPanel -> toTitle()
-            boardPanel, forgePanel -> showCampHub()
+            boardPanel, forgePanel, grillPanel, traderPanel, catPanel, challengePanel -> showCampHub()
             tentPanel -> leaveTent()
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
@@ -381,6 +452,15 @@ class MainActivity : Activity() {
             .setTitle(title).setMessage(message)
             .setPositiveButton(yes) { _, _ -> action() }
             .setNegativeButton("Cancel", null)
+            .create().apply { setCanceledOnTouchOutside(false); show() }
+    }
+
+    /** A message with just OK. */
+    private fun confirmInfo(title: String, message: String) {
+        if (isFinishing) return
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(title).setMessage(message)
+            .setPositiveButton("OK", null)
             .create().apply { setCanceledOnTouchOutside(false); show() }
     }
 
@@ -464,8 +544,9 @@ class MainActivity : Activity() {
         // Full speed for the hunt itself; behind the camp's menus thirty frames a second; behind a menu over a
         // paused hunt (the pause menu, the map, the tent, the results) twelve
         renderer.maxFps = when {
+            p == null && hud.editing -> 30
             p == null -> 0
-            game.mode == Hunt.MODE_HUNT -> 12
+            game.mode == Hunt.MODE_HUNT || game.mode == Hunt.MODE_TRAIN -> 12
             else -> 30
         }
         if (p === titlePanel) refreshTitle()
@@ -510,7 +591,17 @@ class MainActivity : Activity() {
         col.addView(button("Map") { openMap(true) })
         col.addView(button("How to play") { openFrom(pausePanel, howPanel) })
         col.addView(button("Settings") { openFrom(pausePanel, settingsPanel) })
-        col.addView(button("Abandon the quest") { confirm("Abandon the quest?", "You'll return to camp. Nothing from this hunt is kept.", "Abandon") { toCamp() } })
+        col.addView(button("Return to camp") {
+            confirm("Return to camp?", "The quest is left unfinished, but you keep everything you've carved so far.", "Return") { returnFromField() }
+        })
+    }
+
+    private fun buildTrainPause(): View = panel(200, null) { col ->
+        col.addView(heading("Training yard"))
+        col.addView(button("Keep training", primary = true) { resume() })
+        col.addView(button("How to play") { openFrom(trainPausePanel, howPanel) })
+        col.addView(button("Settings") { openFrom(trainPausePanel, settingsPanel) })
+        col.addView(button("Leave the training yard") { toCamp() })
     }
 
     private fun buildSettings(): View = panel(220, { show(returnTo ?: titlePanel) }) { col ->
@@ -519,6 +610,17 @@ class MainActivity : Activity() {
         col.addView(switchRow("Music", "Stays off while other music or a video is playing", save.music) { on -> save.music = on; updateMusic() })
         col.addView(switchRow("Vibration", null, save.vibration) { on -> save.vibration = on })
         col.addView(switchRow("Damage numbers", "How hard each cut lands (orange: a weak spot)", save.numbers) { on -> save.numbers = on; renderer.showNumbers = on })
+        col.addView(label("CONTROLS"))
+        col.addView(button("Arrange buttons") { arrangeButtons() })
+        col.addView(text("Make the on-screen buttons bigger or smaller (all together or one at a time) and drag them where your thumbs like them.", 12f, soft).apply {
+            setLineSpacing(dp(2f).toFloat(), 1f); setPadding(dp(4f), dp(4f), dp(4f), 0)
+        })
+    }
+
+    /** Settings > Arrange buttons: the menus step aside and the buttons can be moved and sized; Done comes back here. */
+    private fun arrangeButtons() {
+        hud.startEditing()
+        show(null)
     }
 
     private fun switchRow(label: String, about: String?, initial: Boolean, changed: (Boolean) -> Unit): View {
@@ -545,8 +647,16 @@ class MainActivity : Activity() {
 
     private fun buildHow(): View = panel(230, { show(returnTo ?: titlePanel) }) { col ->
         col.addView(heading("How to play"))
-        col.addView(card("Camp is where every hunt starts. Pick a quest on the quest board. In the tent: change your weapon, look through your item box, and order a meal for your next hunt. At the forge, Tessa makes weapons from the materials you bring back; the strongest need a rare part."))
-        col.addView(card("Your quest: slay the monster on the quest board. There's no time limit, but faint three times and the quest fails. Other monsters roam the land too: they'll join a fight close by, and you can hunt them for their parts as well. Open the map (tap the minimap) to see where everything is. During a hunt, walk up to the tent in camp and press TENT to rest (health, stamina and potions back), eat if you haven't, or change weapon."))
+        col.addView(card("Camp is where every hunt starts. Pick a quest on the quest board. In the tent: change your weapon, look through your item box, and buy upgrades with gold. At the forge, Tessa makes weapons from the materials you bring back; the strongest need a rare part."))
+        col.addView(card("Gold: every quest completed pays gold (harder monsters pay more). Odo the trader buys monster parts (rare ones fetch the most, but the forge may need them). The challenge board pays gold for jobs: slay so many of a monster, bring back certain parts, cut off a tail, land counters... Claim the gold there once a job's done."))
+        col.addView(card("The tent's upgrades last for every hunt: Vitality (more health), Plating (blows hurt less), Fleet foot (move faster) and Second wind (stamina comes back faster). Five levels each."))
+        col.addView(card("The grill: cook a meal from monster parts before you set out (Mossback meat, sacs, fat and tails...). Each meal gives its own boosts: more health or stamina, harder cuts, less damage, fire or frost proofing and more. They show as small icons by your health bar; the ring round each drains as it wears off. During a hunt you can also cook and eat at the tent (one meal a hunt)."))
+        col.addView(card("Pip the courier cat brings news from round the land, and now and then a gift (gold or materials): after a few hunts, the first time you slay each monster, after a hunt without fainting, and the more time you spend hunting. Collect them from Pip at camp."))
+        col.addView(card("Small monsters roam the land: Mossbacks (big, gentle grazers), Snapjaws (packs that bite), Rimehoppers (in the snow) and Cinderlings (on the hot peak, they bite too). They're no great danger, but they're good for parts: when one falls, walk up to it and press CARVE (twice for a Mossback). Grill meat and fat, sell the rest, or take on a challenge for them."))
+        col.addView(card("The training yard, by the camp: try out any of your weapons on the practice post, with nothing to fear and no clock. Damage numbers show how hard each cut lands (the post's head is its weak point). Pause to leave."))
+        col.addView(card("The grappling line: GRAPPLE flings a line and pulls you through the air, 9 metres the way you push the stick (or the way you face). Locked on a monster 3 to 16 metres away, it pulls you straight at the part and into a plunging cut. Thrown by a blow? Press GRAPPLE as you fly to recover on your feet a few steps away. Two charges, shown by the pips above the button; each comes back after a few seconds. You can't be hurt while the line pulls you."))
+        col.addView(card("Buttons too big, or not where your thumbs like them? Settings > Arrange buttons: make them bigger or smaller (all together, or tap one to size it alone) and drag them anywhere. Reset puts them back."))
+        col.addView(card("Your quest: slay the monster on the quest board. There's no time limit, but faint three times and the quest fails (and what you carved is lost). Other monsters roam the land too: they'll join a fight close by, and you can hunt them for their parts as well. Open the map (tap the minimap) to see where everything is. During a hunt, walk up to the tent in camp and press TENT to rest (health, stamina and potions back), eat if you haven't, or change weapon. Return to camp from the pause menu to leave early, keeping what you've carved."))
         col.addView(card("The land: the castle courtyard, where camp is, and six more areas round it, numbered on the map: 2 Gate Meadow (out through the castle gate), 3 Whisperwood, 4 Mirefen, 5 Windswept Highlands, 6 Frost Hollow and 7 Ember Peak. Each monster has a home area and a nest, and roams from area to area; they come and go by the breaches in the castle walls (too big for the gate)."))
         col.addView(card("The minimap (top right) turns with your camera: you're the arrow in the middle, the monsters are the coloured discs, the quest's monster has a gold ring (pinned to the edge when it's further off). Tap the minimap, or Map in the pause menu, for the whole land: the hunt waits while the map is open."))
         col.addView(card("Move with the stick on the left (it appears where your thumb lands). Drag anywhere else on the right to turn the camera."))
@@ -655,18 +765,34 @@ class MainActivity : Activity() {
         campStatus = text("", 13f, soft).apply { setLineSpacing(dp(2f).toFloat(), 1f); setPadding(dp(2f), dp(2f), 0, dp(6f)) }
         col.addView(campStatus)
         col.addView(button("Quest board", primary = true) { openBoard() })
-        col.addView(button("Tent") { openTent(false) })
-        col.addView(button("Forge") { openForge() })
-        col.addView(button("How to play") { openFrom(campPanel, howPanel) })
-        col.addView(button("Settings") { openFrom(campPanel, settingsPanel) })
-        col.addView(button("Title screen") { toTitle() })
+        catButton = button("Courier cat") { openCat() }
+        challengeButton = button("Challenges") { openChallenges() }
+        // (two to a row, so the whole camp fits on a phone's screen)
+        fun pair(a: View, b: View) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(a, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(3f) })
+            row.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(3f) })
+            col.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6f) })
+        }
+        pair(button("Tent") { openTent(false) }, button("Forge") { openForge() })
+        pair(button("Grill") { openGrill() }, button("Trader") { openTrader() })
+        pair(catButton, challengeButton)
+        pair(button("Training yard") { enterTraining() }, button("How to play") { openFrom(campPanel, howPanel) })
+        pair(button("Settings") { openFrom(campPanel, settingsPanel) }, button("Title screen") { toTitle() })
     }
 
     private fun refreshCamp() {
         val w = Gear.weapon(save.equipped)
-        val meal = Gear.MEALS.getOrNull(save.meal)
-        campStatus.text = "Weapon: ${w.name} (attack ${w.attack})\nMeal for the next hunt: ${meal?.name ?: "none yet (order one in the tent)"}"
+        val meal = Economy.RECIPES.getOrNull(save.meal)
+        campStatus.text = "Gold: ${goldText(wallet.gold)}\nWeapon: ${w.name} (attack ${w.attack})\nMeal for the next hunt: ${meal?.name ?: "none yet (cook one at the grill)"}"
+        val gifts = wallet.gifts().size
+        catButton.text = if (gifts > 0) "Courier cat  •$gifts" else "Courier cat"
+        val ready = wallet.challenges(rng).count { it.second >= it.first.count }
+        challengeButton.text = if (ready > 0) "Challenges  •$ready" else "Challenges"
     }
+
+    /** Gold with its thousands marked (1,250). */
+    private fun goldText(g: Int): String = String.format(java.util.Locale.US, "%,d", g)
 
     // ---- the quest board
 
@@ -692,13 +818,16 @@ class MainActivity : Activity() {
                 selected = sp.id == questSpecies) { questSpecies = sp.id; refreshBoard() })
         }
         val w = Gear.weapon(save.equipped)
-        val meal = Gear.MEALS.getOrNull(save.meal)
-        departInfo.text = "Taking: ${w.name} (${weaponLine(w)})\nMeal: ${meal?.let { "${it.name} (${it.about.lowercase()})" } ?: "none"}"
+        val meal = Economy.RECIPES.getOrNull(save.meal)
+        departInfo.text = "Taking: ${w.name} (${weaponLine(w)})\nMeal: ${meal?.let { "${it.name} (${Economy.buffWords(it)})" } ?: "none (cook one at the grill)"}" +
+            "\nQuest reward: ${goldText(Economy.questGold(questSpecies))} gold"
     }
 
     // ---- the tent
 
-    private val tentTabNames = arrayOf("Equipment", "Item box", "Meal", "Rest")
+    /** The tent's tabs: at camp, and during a hunt (no upgrades mid-hunt; a meal and a rest instead). */
+    private val campTabs = arrayOf("Equipment", "Item box", "Upgrades")
+    private val huntTabs = arrayOf("Equipment", "Item box", "Meal", "Rest")
 
     private fun openTent(midHunt: Boolean) {
         tentMidHunt = midHunt
@@ -736,15 +865,16 @@ class MainActivity : Activity() {
 
     private fun refreshTent() {
         tentTabs.removeAllViews()
-        val tabs = if (tentMidHunt) 4 else 3
-        for (i in 0 until tabs) {
-            val tab = text(tentTabNames[i], 13f, if (i == tentTab) 0xFFFFFFFF.toInt() else soft).apply {
+        val names = if (tentMidHunt) huntTabs else campTabs
+        if (tentTab !in names.indices) tentTab = 0
+        for (i in names.indices) {
+            val tab = text(names[i], 13f, if (i == tentTab) 0xFFFFFFFF.toInt() else soft).apply {
                 gravity = Gravity.CENTER
                 minHeight = dp(40f)
                 setPadding(dp(4f), dp(4f), dp(4f), dp(4f))
                 background = if (i == tentTab) box(0xD95A2416.toInt(), 0xFFF2C66A.toInt(), 10f) else pressable(false)
                 isClickable = true; isFocusable = true
-                contentDescription = tentTabNames[i]
+                contentDescription = names[i]
                 setOnClickListener { if (tentTab != i) { tentTab = i; refreshTent() } }
             }
             tentTabs.addView(tab, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (i > 0) leftMargin = dp(4f) })
@@ -752,10 +882,11 @@ class MainActivity : Activity() {
         // At camp the camera turns to the supply crate for the item box, and back to the tent otherwise
         if (!tentMidHunt) setView(if (tentTab == 1) Hunt.VIEW_BOX else Hunt.VIEW_TENT)
         tentBody.removeAllViews()
-        when (tentTab) {
-            0 -> tentEquipment()
-            1 -> tentItems()
-            2 -> tentMeal()
+        when {
+            tentTab == 0 -> tentEquipment()
+            tentTab == 1 -> tentItems()
+            !tentMidHunt -> tentUpgrades()
+            tentTab == 2 -> tentMeal()
             else -> tentRest()
         }
     }
@@ -790,14 +921,14 @@ class MainActivity : Activity() {
             }
         }, 12f, soft).apply { setPadding(dp(2f), dp(8f), 0, 0) })
         val listed = HashSet<String>()
-        for (sp in listOf(Species.RUKKA, Species.URSAK, Species.VORRUN, Species.BRAMOK, Species.KAELOS)) {
+        for (sp in listOf(Species.RUKKA, Species.URSAK, Species.VORRUN, Species.BRAMOK, Species.KAELOS, Gear.SMALL)) {
             val mats = Gear.MATERIALS.filter { it.monster == sp && (box[it.name] ?: 0) > 0 }
             if (mats.isEmpty()) continue
-            val who = Species.ALL.firstOrNull { it.id == sp }?.display ?: mats[0].name.substringBefore(' ')
+            val who = if (sp == Gear.SMALL) "Small monsters" else Species.ALL.firstOrNull { it.id == sp }?.display ?: mats[0].name.substringBefore(' ')
             tentBody.addView(label(who.uppercase()))
             for (m in mats) {
                 listed.add(m.name)
-                tentBody.addView(entry(m.name, m.about, rarityColor(m.rarity), "×${box[m.name]}", warm, onClick = null))
+                tentBody.addView(entry(m.name, "${m.about}\nThe trader pays ${Economy.price(m.name)} gold each", rarityColor(m.rarity), "×${box[m.name]}", warm, onClick = null))
             }
         }
         val other = box.keys.filter { it !in listed }
@@ -807,28 +938,69 @@ class MainActivity : Activity() {
         }
     }
 
+    /** During a hunt: cook and eat a meal from what's in the item box (one meal a hunt). */
     private fun tentMeal() {
-        if (tentMidHunt) {
-            val eaten = if (game.meal >= 0) game.meal else mealThisHunt
-            val ate = Gear.MEALS.getOrNull(eaten)
-            tentBody.addView(text(if (ate != null) "You've eaten this hunt: ${ate.name}. One meal a hunt." else "Eat now: it lasts the rest of this hunt. One meal a hunt.", 13f, soft).apply { setPadding(dp(2f), dp(10f), 0, 0) })
-            for ((i, ml) in Gear.MEALS.withIndex()) {
-                val mine = ate != null && eaten == i
-                val tap: (() -> Unit)? = if (ate != null) null else fun() {
-                    mealThisHunt = i
-                    glView.queueEvent { game.eatMeal(i) }
-                    refreshTent()
-                }
-                tentBody.addView(entry(ml.name, ml.about, warm, if (mine) "EATEN" else if (ate == null) "Eat" else null, gold, selected = mine, onClick = tap))
-            }
-            return
-        }
-        tentBody.addView(text("Order a meal for your next hunt: you'll eat it as you set out, and it lasts the whole hunt.", 13f, soft).apply { setPadding(dp(2f), dp(10f), 0, 0) })
-        for ((i, ml) in Gear.MEALS.withIndex()) {
-            val mine = save.meal == i
-            tentBody.addView(entry(ml.name, ml.about, warm, if (mine) "ORDERED" else "Order", if (mine) gold else soft, selected = mine) {
-                save.meal = if (mine) -1 else i
+        val eaten = if (game.meal >= 0) game.meal else mealThisHunt
+        val ate = Economy.RECIPES.getOrNull(eaten)
+        tentBody.addView(text(if (ate != null) "You've eaten this hunt: ${ate.name}. One meal a hunt."
+            else "Cook and eat now, from what's in your item box. Its boosts last ${Economy.MEAL_TIME.toInt() / 60} minutes. One meal a hunt.", 13f, soft).apply {
+            setLineSpacing(dp(2f).toFloat(), 1f); setPadding(dp(2f), dp(10f), 0, 0)
+        })
+        val box = save.box()
+        for ((i, r) in Economy.RECIPES.withIndex()) {
+            val mine = ate != null && eaten == i
+            val can = r.needs.all { (n, k) -> (box[n] ?: 0) >= k }
+            val tap: (() -> Unit)? = if (ate != null || !can) null else fun() {
+                if (!save.takeFromBox(r.needs)) { refreshTent(); return }
+                mealThisHunt = i
+                glView.queueEvent { game.eatMeal(i) }
                 refreshTent()
+            }
+            tentBody.addView(entry(r.name, recipeLines(r, box), warm, if (mine) "EATEN" else if (ate == null && can) "Eat" else null, gold, selected = mine, onClick = tap))
+        }
+    }
+
+    /** What a meal needs (green where there's enough in the box, red where not) and what it does. */
+    private fun recipeLines(r: Recipe, box: Map<String, Int>): CharSequence {
+        val sub = SpannableStringBuilder(Economy.buffWords(r).replaceFirstChar { it.uppercase() })
+        sub.append("\n")
+        val good = 0xFF8AD86A.toInt(); val short = 0xFFE08A6A.toInt()
+        for ((k, need) in r.needs.withIndex()) {
+            if (k > 0) sub.append(" · ")
+            val have = box[need.first] ?: 0
+            val st = sub.length
+            sub.append("${need.first} $have/${need.second}")
+            sub.setSpan(ForegroundColorSpan(if (have >= need.second) good else short), st, sub.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return sub
+    }
+
+    /** At camp: the hunter's lasting upgrades, bought with gold. */
+    private fun tentUpgrades() {
+        tentBody.addView(text("Gold: ${goldText(wallet.gold)}", 15f, gold).apply { setPadding(dp(2f), dp(10f), 0, 0) })
+        tentBody.addView(text("Lasting upgrades for every hunt from now on. Earn gold from quests, the trader and the challenge board.", 12f, soft).apply {
+            setLineSpacing(dp(2f).toFloat(), 1f); setPadding(dp(2f), dp(2f), 0, dp(2f))
+        })
+        for ((u, up) in Economy.UPGRADES.withIndex()) {
+            val lv = wallet.level(u); val max = up.costs.size
+            val cost = wallet.nextCost(u)
+            fun amount(n: Int): String = when (u) {
+                Economy.VITALITY -> "+${(up.perLevel * n).toInt()} health"
+                else -> "${if (u == Economy.PLATING) "" else "+"}${Math.round(up.perLevel * n * 100)}% ${up.unit}"
+            }
+            val pips = "●".repeat(lv) + "○".repeat(max - lv)
+            val now = if (lv == 0) "Not yet" else "Now: ${amount(lv)}"
+            val next = if (cost != null) "Next: ${amount(lv + 1)} for ${goldText(cost)} gold" else "Fully upgraded"
+            val afford = cost != null && wallet.gold >= cost
+            tentBody.addView(entry("${up.name}  $pips", "${up.about}\n$now · $next", if (lv >= max) gold else warm,
+                if (cost == null) "MAX" else if (afford) "Buy" else "${goldText(cost)} g", if (afford || cost == null) gold else soft) {
+                when {
+                    cost == null -> {}
+                    !afford -> confirmInfo("Not enough gold", "${up.name} level ${lv + 1} costs ${goldText(cost)} gold. You have ${goldText(wallet.gold)}.")
+                    else -> confirm("Buy ${up.name} level ${lv + 1}?", "${amount(lv + 1)} on every hunt.\n\nCosts ${goldText(cost)} gold (you have ${goldText(wallet.gold)}).", "Buy") {
+                        if (wallet.buy(u)) { audio?.play(Hunt.E_FORGED, 0.6f); refreshTent() }
+                    }
+                }
             })
         }
     }
@@ -930,6 +1102,222 @@ class MainActivity : Activity() {
                 smithLine.text = smithDone[smithRnd.nextInt(smithDone.size)] + " (${w.name})"
                 refreshForge()
             }
+        }
+    }
+
+    // ---- the grill
+
+    private fun openGrill() { refreshGrill(); setView(Hunt.VIEW_GRILL); show(grillPanel) }
+
+    private fun buildGrill(): View = sidePanel({ showCampHub() }) { col ->
+        col.addView(sideHeading("Grill"))
+        col.addView(text("Cook a meal from monster parts. You'll eat it as you set out on your next hunt; its boosts show by your health bar, each ringed by a circle that drains as it wears off (${Economy.MEAL_TIME.toInt() / 60} minutes).", 13f, soft).apply {
+            setLineSpacing(dp(2f).toFloat(), 1f); setPadding(dp(2f), 0, 0, dp(2f))
+        })
+        grillList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(grillList, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    private fun refreshGrill() {
+        grillList.removeAllViews()
+        val box = save.box()
+        val waiting = Economy.RECIPES.getOrNull(save.meal)
+        grillList.addView(text(if (waiting != null) "On the grill, waiting for your next hunt: ${waiting.name}" else "Nothing on the grill yet.", 13f, if (waiting != null) gold else soft).apply {
+            setPadding(dp(2f), dp(8f), 0, 0)
+        })
+        for ((i, r) in Economy.RECIPES.withIndex()) {
+            val mine = save.meal == i
+            val can = r.needs.all { (n, k) -> (box[n] ?: 0) >= k }
+            grillList.addView(entry(r.name, SpannableStringBuilder(r.about).append("\n").append(recipeLines(r, box)), warm,
+                if (mine) "COOKED" else if (can) "Cook" else null, gold, selected = mine) {
+                when {
+                    mine -> {}
+                    !can -> confirmInfo(r.name, "Not enough in your item box yet. It takes: ${r.needs.joinToString(", ") { "${it.first} ×${it.second}" }}.")
+                    waiting != null -> confirm("Cook ${r.name} instead?", "The ${waiting.name} waiting on the grill goes to waste.\n\nUses: ${r.needs.joinToString(", ") { "${it.first} ×${it.second}" }}", "Cook") { cook(i) }
+                    else -> confirm("Cook ${r.name}?", "${Economy.buffWords(r).replaceFirstChar { it.uppercase() }}, for ${Economy.MEAL_TIME.toInt() / 60} minutes of your next hunt.\n\nUses: ${r.needs.joinToString(", ") { "${it.first} ×${it.second}" }}", "Cook") { cook(i) }
+                }
+            })
+        }
+    }
+
+    private fun cook(i: Int) {
+        val r = Economy.RECIPES.getOrNull(i) ?: return
+        if (!save.takeFromBox(r.needs)) { refreshGrill(); return }
+        save.meal = i
+        audio?.play(Hunt.E_BURST, 0.5f)
+        refreshGrill()
+    }
+
+    // ---- the trader
+
+    private val traderHello = arrayOf(
+        "Odo's the name, trade's the game. Got parts? I've got gold.",
+        "Back again! Let's see what the wilds gave you.",
+        "Fair prices, every time. Well... most times.",
+        "Rare parts fetch the best gold. Just don't sell what the smith needs!")
+    private val traderThanks = arrayOf("Pleasure doing business.", "A fine piece. Here's your gold.", "That'll sell well in the city.", "Bring me more like that!")
+
+    private fun openTrader() {
+        traderLine.text = if (save.box().isEmpty()) "Your pack's empty, friend. Go carve something and come back." else traderHello[rng.nextInt(traderHello.size)]
+        refreshTrader()
+        setView(Hunt.VIEW_TRADER)
+        show(traderPanel)
+    }
+
+    private fun buildTrader(): View = sidePanel({ showCampHub() }) { col ->
+        col.addView(sideHeading("Trader"))
+        col.addView(text("ODO · TRADER", 12f, gold).apply { letterSpacing = 0.15f; setPadding(dp(2f), 0, 0, 0) })
+        traderLine = text("", 14f, warm).apply {
+            setLineSpacing(dp(2f).toFloat(), 1f)
+            background = box(0xB3181010.toInt(), 0x88F2C66A.toInt())
+            setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
+        }
+        col.addView(traderLine, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6f) })
+        traderGold = text("", 15f, gold).apply { setPadding(dp(2f), dp(10f), 0, 0) }
+        col.addView(traderGold)
+        traderList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(traderList, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    private fun refreshTrader() {
+        traderGold.text = "Gold: ${goldText(wallet.gold)}"
+        traderList.removeAllViews()
+        val box = save.box()
+        if (box.isEmpty()) { traderList.addView(text("Nothing to sell. Carve monsters and break their parts.", 13f, soft).apply { setPadding(dp(2f), dp(8f), 0, 0) }); return }
+        traderList.addView(text("Tap something to sell it.", 12f, soft).apply { setPadding(dp(2f), dp(2f), 0, 0) })
+        val own = save.owned()
+        for (sp in listOf(Species.RUKKA, Species.URSAK, Species.VORRUN, Species.BRAMOK, Species.KAELOS, Gear.SMALL)) {
+            val mats = Gear.MATERIALS.filter { it.monster == sp && (box[it.name] ?: 0) > 0 }
+            if (mats.isEmpty()) continue
+            traderList.addView(label((if (sp == Gear.SMALL) "Small monsters" else Species.byId(sp).display).uppercase()))
+            for (m in mats) {
+                val n = box[m.name] ?: 0
+                val price = Economy.price(m.name)
+                // (a word of warning when the smith still needs it for something not forged yet)
+                val wanted = Gear.WEAPONS.filter { w -> w.id !in own && w.type < Gear.READY_TYPES && w.recipe.any { it.first == m.name } }
+                val sub = SpannableStringBuilder("${goldText(price)} gold each · you have $n")
+                if (wanted.isNotEmpty()) {
+                    val st = sub.length
+                    sub.append("\nTessa needs it for: ${wanted.take(2).joinToString(", ") { it.name }}${if (wanted.size > 2) "…" else ""}")
+                    sub.setSpan(ForegroundColorSpan(0xFFE6B48A.toInt()), st, sub.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                traderList.addView(entry(m.name, sub, rarityColor(m.rarity), "×$n", warm) { sellDialog(m.name, n, price, wanted.isNotEmpty()) })
+            }
+        }
+    }
+
+    /** Sell one, or all of them; a confirmation first for rare parts and anything the smith still needs. */
+    private fun sellDialog(item: String, n: Int, price: Int, needed: Boolean) {
+        if (isFinishing) return
+        val warn = when {
+            Gear.rarity(item) >= 3 -> "\n\nThis is a rare part: the strongest weapons need one."
+            needed -> "\n\nTessa still needs this for a weapon you haven't forged."
+            else -> ""
+        }
+        val b = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Sell $item?")
+            .setMessage("Odo pays ${goldText(price)} gold each. You have $n.$warn")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Sell 1 (${goldText(price)} g)") { _, _ -> sell(item, 1, price) }
+        if (n > 1) b.setNeutralButton("Sell all $n (${goldText(price * n)} g)") { _, _ -> sell(item, n, price) }
+        b.create().apply { setCanceledOnTouchOutside(false); show() }
+    }
+
+    private fun sell(item: String, n: Int, price: Int) {
+        if (!save.takeFromBox(listOf(item to n))) { refreshTrader(); return }
+        wallet.gold = wallet.gold + price * n
+        traderLine.text = if (Gear.rarity(item) >= 3) "Now that's something special. Worth every coin." else traderThanks[rng.nextInt(traderThanks.size)]
+        audio?.play(Hunt.E_CARVE, 0.6f)
+        refreshTrader()
+    }
+
+    // ---- the courier cat
+
+    private fun openCat() {
+        val gifts = wallet.gifts().size
+        catLine.text = when {
+            gifts > 0 -> "Mrrow! I brought you something. Have a look in my satchel!"
+            save.wins == 0 -> "A new hunter, huh? I'm Pip. I carry the news round the camps, and the odd present. Stick around!"
+            else -> arrayOf("News from all over! Here's what I heard.", "Pip, courier cat, at your service. The latest, fresh off the road.",
+                "Paws on the ground, ears in the wind. Here's the news.")[rng.nextInt(3)]
+        }
+        refreshCat(Economy.news(rng, save))
+        setView(Hunt.VIEW_CAT)
+        show(catPanel)
+    }
+
+    private fun buildCat(): View = sidePanel({ showCampHub() }) { col ->
+        col.addView(sideHeading("Courier cat"))
+        col.addView(text("PIP · COURIER CAT", 12f, gold).apply { letterSpacing = 0.15f; setPadding(dp(2f), 0, 0, 0) })
+        catLine = text("", 14f, warm).apply {
+            setLineSpacing(dp(2f).toFloat(), 1f)
+            background = box(0xB3181010.toInt(), 0x88F2C66A.toInt())
+            setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
+        }
+        col.addView(catLine, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6f) })
+        catList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(catList, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    private fun refreshCat(news: List<String>) {
+        catList.removeAllViews()
+        val gifts = wallet.gifts()
+        catList.addView(label("GIFTS"))
+        if (gifts.isEmpty()) {
+            catList.addView(text("Nothing in the satchel right now. Pip brings things now and then: after a few hunts, the first time you slay each monster, after a hunt without a scratch, and the more you hunt.", 12f, soft).apply {
+                setLineSpacing(dp(2f).toFloat(), 1f); setPadding(dp(2f), dp(2f), 0, 0)
+            })
+        } else {
+            for (g in gifts) {
+                val what = if (g.gold > 0) "${goldText(g.gold)} gold" else g.items.groupingBy { it }.eachCount().entries.joinToString(", ") { if (it.value > 1) "${it.key} ×${it.value}" else it.key }
+                catList.addView(entry(what, "\"${g.why}\"", if (g.items.any { Gear.rarity(it) >= 3 }) rarityColor(3) else warm, null, onClick = null))
+            }
+            catList.addView(button("Take ${if (gifts.size == 1) "it" else "them all"}", primary = true) {
+                val got = wallet.takeGifts()
+                var goldIn = 0; val items = ArrayList<String>()
+                for (g in got) { goldIn += g.gold; items.addAll(g.items) }
+                if (goldIn > 0) wallet.gold = wallet.gold + goldIn
+                if (items.isNotEmpty()) save.addToBox(items)
+                catLine.text = "All yours! I'll keep my eyes open for more."
+                audio?.play(Hunt.E_FORGED, 0.5f)
+                refreshCat(news)
+            })
+        }
+        catList.addView(label("NEWS"))
+        for (n in news) catList.addView(card(n))
+    }
+
+    // ---- the challenge board
+
+    private fun openChallenges() { challengeNote.text = ""; refreshChallenges(); setView(Hunt.VIEW_CHALLENGE); show(challengePanel) }
+
+    private fun buildChallenges(): View = sidePanel({ showCampHub() }) { col ->
+        col.addView(sideHeading("Challenges"))
+        col.addView(text("Jobs for gold. Every hunt counts toward them, won or not (only what you bring back counts as collected).", 13f, soft).apply {
+            setLineSpacing(dp(2f).toFloat(), 1f); setPadding(dp(2f), 0, 0, dp(2f))
+        })
+        challengeList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(challengeList, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        challengeNote = text("", 13f, gold).apply { setPadding(dp(2f), dp(8f), 0, 0) }
+        col.addView(challengeNote)
+    }
+
+    private fun refreshChallenges() {
+        challengeList.removeAllViews()
+        challengeList.addView(text("Gold: ${goldText(wallet.gold)}", 15f, gold).apply { setPadding(dp(2f), dp(8f), 0, 0) })
+        for ((k, cp) in wallet.challenges(rng).withIndex()) {
+            val (c, p) = cp
+            val done = p >= c.count
+            challengeList.addView(entry(c.text, "Progress: ${min(p, c.count)}/${c.count} · reward ${goldText(c.reward)} gold", if (done) gold else warm,
+                if (done) "Claim" else "${min(p, c.count)}/${c.count}", if (done) gold else soft, selected = done) {
+                if (!done) return@entry
+                val got = wallet.claim(k, rng)
+                if (got > 0) {
+                    challengeNote.text = "+${goldText(got)} gold. A new job is up on the board."
+                    audio?.play(Hunt.E_FORGED, 0.7f)
+                }
+                refreshChallenges()
+            })
         }
     }
 

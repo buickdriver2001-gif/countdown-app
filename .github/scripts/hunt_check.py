@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-Plays Wildmark on the virtual phone like a person would (sideways): the menus; the camp (tent, item box, meals,
-the forge, the quest board); then a hunt with thumbs on the stick and the buttons: into the tent mid-hunt, out of
-camp toward the monster, turning the camera, attacking, rolling, countering, drinking a potion; pausing, leaving
-and coming back, and abandoning the quest. Screenshots along the way, and a check for crashes after every step.
+Plays Wildmark on the virtual phone like a person would (sideways): the menus and arranging the buttons; the camp
+(tent, item box, upgrades, the grill, the trader, the courier cat, the challenge board, the training yard, the forge,
+the quest board); then a hunt with thumbs on the stick and the buttons: into the tent mid-hunt, out of camp toward
+the monster, turning the camera, attacking, rolling, countering, the grappling line, drinking a potion; pausing,
+leaving and coming back, and returning to camp. Screenshots along the way, and a check for crashes after every step.
 
     python3 hunt_check.py Wildmark.apk OUT_DIR
 """
@@ -20,18 +21,20 @@ def start():
     p.sh(f"am start -W -n {PKG}/.MainActivity")
 
 
+# How big the buttons are to begin with (HudView's ControlLayout.DEFAULT_SCALE)
+SCALE = 0.8
+
+
 def button(name):
-    """Where a hunt button is drawn (the same layout as HudView)."""
-    W, H, D = p.W, p.H, p.D
-    return {
-        "attack": (W - 92 * D, H - 90 * D),
-        "spirit": (W - 210 * D, H - 66 * D),
-        "roll": (W - 86 * D, H - 206 * D),
-        "counter": (W - 192 * D, H - 172 * D),
-        "potion": (W - 300 * D, H - 112 * D),
-        "lock": (W - 172 * D, H - 262 * D),
-        "pause": (W - 32 * D, 30 * D),
+    """Where a hunt button is drawn (the same layout as HudView, at its starting size)."""
+    W, H, D, k = p.W, p.H, p.D, SCALE
+    if name == "pause":
+        return (W - 32 * D, 30 * D)
+    dx, dy = {
+        "attack": (92, 90), "spirit": (210, 66), "roll": (86, 206), "counter": (192, 172),
+        "potion": (300, 112), "lock": (172, 262), "grapple": (292, 208),
     }[name]
+    return (W - dx * k * D, H - dy * k * D)
 
 
 def tap(name, wait=0.15):
@@ -70,6 +73,8 @@ def hunt(seconds, label):
             look(random.choice([-120, 120]))
         elif r < 0.9:
             tap("lock")
+        elif r < 0.95:
+            tap("grapple")
         else:
             tap("potion")
         now = time.time()
@@ -97,41 +102,90 @@ def main():
     p.shot("title-later")
     p.alive("first start")
 
-    p.step("How to play, Settings")
+    p.step("How to play, Settings, arranging the buttons")
     if p.tap("How to play", 1.5):
         p.shot("how-to-play")
         p.tap("Back", 1.5)
     if p.tap("Settings", 1.5):
         p.shot("settings")
+        if p.tap("Arrange buttons", 2, scroll=True):
+            D = p.D
+            p.shot("arrange-buttons")
+            # Drag ATTACK up and left, make them all bigger, then Reset and Done (the panel at the top left)
+            ax, ay = button("attack")
+            p.sh(f"input swipe {int(ax)} {int(ay)} {int(ax - 160 * D)} {int(ay - 60 * D)} 900")
+            time.sleep(1)
+            p.tap_xy(250 * D, 78 * D, 1)
+            p.shot("arrange-moved-and-bigger")
+            p.tap_xy(233 * D, 33 * D, 1)
+            p.shot("arrange-reset")
+            p.tap_xy(310 * D, 33 * D, 1.5)
+            if not p.find("Arrange buttons"):
+                p.log("  !! Done didn't come back to Settings")
         p.tap("Back", 1.5)
     p.alive("menus")
 
-    p.step("Camp: the tent (equipment, item box, a meal), the forge, the quest board")
+    p.step("Camp: the tent (equipment, item box, upgrades), the grill, the trader, the courier cat, the challenges")
     p.tap("Enter camp", 3)
     p.shot("camp")
-    if p.tap("Tent", 2.5):
+    side = p.W * 0.2
+    if p.tap("Tent", 2.5, scroll=True, scroll_x=side):
         p.shot("tent-equipment")
         if p.tap("Item box", 2.5):
             p.shot("tent-item-box")
-        if p.tap("Meal", 1.5):
-            p.tap("Hearty stew", 1.5)
-            p.shot("tent-meal")
+        if p.tap("Upgrades", 2):
+            p.shot("tent-upgrades")
         p.tap("Back", 2)
-    if p.tap("Forge", 3):
+    if p.tap("Grill", 2.5, scroll=True, scroll_x=side):
+        p.shot("grill")
+        if p.tap("Hunter's skewers", 1.5, scroll=True, scroll_x=side):
+            p.shot("grill-not-enough")
+            p.tap("OK", 1.2)
+        p.tap("Back", 2)
+    if p.tap("Trader", 2.5, scroll=True, scroll_x=side):
+        p.shot("trader")
+        p.tap("Back", 2)
+    if p.tap("Courier cat", 2.5, scroll=True, scroll_x=side):
+        p.shot("courier-cat")
+        p.tap("Back", 2)
+    if p.tap("Challenges", 2.5, scroll=True, scroll_x=side):
+        p.shot("challenges")
+        p.tap("Back", 2)
+    p.alive("camp corners")
+
+    p.step("The training yard: cuts and the grappling line at the practice post")
+    if p.tap("Training yard", 3, scroll=True, scroll_x=side):
+        time.sleep(2)
+        p.shot("training-yard")
+        for k in range(10):
+            tap("attack", 0.5)
+        tap("grapple", 1.0)
+        tap("attack", 0.6)
+        p.shot("training-cuts")
+        walk(1200, 0.5, -1)
+        tap("grapple", 0.3)
+        p.shot("training-grapple")
+        time.sleep(1)
+        tap("pause", 1.5)
+        p.shot("training-paused")
+        if not p.tap("Leave the training yard", 3):
+            p.key("BACK", 2)
+    p.alive("training yard")
+    if p.tap("Forge", 3, scroll=True, scroll_x=side):
         p.shot("forge")
-        p.tap("Palethunder Longblade", 1.5, scroll=True)
+        p.tap("Palethunder Longblade", 1.5, scroll=True, scroll_x=side)
         p.shot("forge-not-enough")
         p.tap("Back", 2)
     p.alive("camp")
-    if p.tap("Quest board", 2.5):
+    if p.tap("Quest board", 2.5, scroll=True, scroll_x=side):
         p.shot("quest-board")
 
     p.step("The hunt: into the tent, then out of camp toward the monster")
     # (Depart is under the list of quests: scroll down to it)
-    if not p.tap("Depart", 3, scroll=True):
+    if not p.tap("Depart", 3, scroll=True, scroll_x=side):
         p.tap("Enter camp", 3)
-        p.tap("Quest board", 2.5)
-        p.tap("Depart", 3, scroll=True)
+        p.tap("Quest board", 2.5, scroll=True, scroll_x=side)
+        p.tap("Depart", 3, scroll=True, scroll_x=side)
     p.shot("hunt-start")
     # Over to the tent (behind and to the left of where you start), then TENT
     walk(900, 0.48, 0.88)
@@ -201,14 +255,16 @@ def main():
     p.frames("out in the land")
     p.alive("out in the land")
 
-    p.step("Abandoning the quest")
+    p.step("Returning to camp from the field (keeping what was carved)")
     tap("pause", 1.5)
-    if p.tap("Abandon the quest", 1.5):
-        p.tap("Abandon", 3)
+    if p.tap("Return to camp", 1.5):
+        p.tap("Return", 3)
+        p.shot("back-at-camp-results")
+        p.tap("Return to camp", 3)
     p.shot("camp-again")
     p.key("BACK", 2)
     p.shot("title-again")
-    p.alive("abandoning")
+    p.alive("returning to camp")
 
 
 try:

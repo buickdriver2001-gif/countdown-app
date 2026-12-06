@@ -217,8 +217,12 @@ object World {
         b.sway = 0f
         forge(b)
         board(b)
+        grill(b)
+        stall(b, rnd)
+        challengeBoard(b)
+        yard(b)
         // A pennant on a tall pole beyond the supplies (out of the way of the view out of camp)
-        val px = cx + 7.6f; val pz = cz - 4.2f
+        val px = cx + 12.0f; val pz = cz + 2.5f
         shaft(b, px, pz, 0f, 5.5f, 0.07f, 0.05f, 6, woodDk, 0.9f)
         for (k in 0 until 4) {
             val u0 = k / 4f; val u1 = (k + 1) / 4f
@@ -319,6 +323,84 @@ object World {
             ob(b, bx + sp[0] + 0.12f, sp[1] - 0.12f, bz + 0.065f, 0.06f, 0.06f, 0.012f, seal, 0f, 0f, 45f)
             ob(b, bx + sp[0], sp[1] + 0.16f, bz + 0.065f, 0.03f, 0.03f, 0.02f, iron)
         }
+    }
+
+    /** An iron grate over the campfire, with skewers of meat on it: the camp's grill. */
+    private fun grill(b: MeshBuilder) {
+        val gx = Land.GRILL[0]; val gz = Land.GRILL[1]
+        val meat = rgb(0x8A3A2A); val meatDk = rgb(0x5A2418); val fat = rgb(0xD8B88A)
+        // Four stones to rest it on, the grate across them
+        for (k in 0 until 4) { val a = 0.785f + k * 1.5708f; ob(b, gx + sin(a) * 0.55f, 0.18f, gz + cos(a) * 0.55f, 0.28f, 0.36f, 0.28f, stoneDk, k * 23f) }
+        ob(b, gx, 0.38f, gz, 1.0f, 0.03f, 1.0f, rust)
+        for (k in 0 until 6) ob(b, gx - 0.45f + k * 0.18f, 0.41f, gz, 0.025f, 0.03f, 0.95f, iron)
+        // Skewers of meat on the grate
+        for (k in 0 until 3) {
+            val zz = gz - 0.28f + k * 0.28f
+            ob(b, gx, 0.45f, zz, 0.9f, 0.015f, 0.015f, iron)
+            for (j in 0 until 4) ob(b, gx - 0.3f + j * 0.2f, 0.47f, zz, 0.12f, 0.09f, 0.1f, if ((j + k) % 2 == 0) meat else meatDk, j * 17f + k * 9f)
+            ob(b, gx + 0.38f, 0.47f, zz, 0.06f, 0.06f, 0.06f, fat)
+        }
+    }
+
+    /** The trader's stall: a counter under a striped awning, crates and sacks of goods, a set of scales. */
+    private fun stall(b: MeshBuilder, rnd: Random) {
+        val sx = Land.STALL[0]; val sz = Land.STALL[1]
+        val wood = rgb(0x7A5634); val woodDk = rgb(0x4A3220); val awn = rgb(0xB84A3A); val awn2 = rgb(0xE6D2A8)
+        val sack = rgb(0xA8946A); val brass = rgb(0xB8913E)
+        // The counter (facing the camp, -x), posts, and the awning in stripes
+        ob(b, sx, 0.5f, sz, 0.8f, 1.0f, 2.4f, wood)
+        ob(b, sx - 0.02f, 1.02f, sz, 0.9f, 0.06f, 2.5f, woodDk)
+        for (sd in intArrayOf(-1, 1)) for (bk in intArrayOf(-1, 1)) ob(b, sx + bk * 0.5f + 0.45f, 1.25f, sz + sd * 1.25f, 0.09f, 2.5f, 0.09f, woodDk)
+        for (k in 0 until 6) ob(b, sx + 0.45f, 2.55f, sz - 1.35f + k * 0.54f + 0.27f, 1.6f, 0.05f, 0.54f, if (k % 2 == 0) awn else awn2, 0f, 0f, -12f)
+        // On the counter: scales, a few bottles, a ledger
+        ob(b, sx - 0.1f, 1.08f, sz - 0.7f, 0.04f, 0.3f, 0.04f, brass)
+        ob(b, sx - 0.1f, 1.23f, sz - 0.7f, 0.04f, 0.02f, 0.4f, brass)
+        for (sd in intArrayOf(-1, 1)) ob(b, sx - 0.1f, 1.18f, sz - 0.7f + sd * 0.18f, 0.12f, 0.02f, 0.12f, brass)
+        for (k in 0 until 3) shaft(b, sx - 0.15f, sz + 0.3f + k * 0.16f, 1.05f, 1.28f, 0.05f, 0.03f, 6, if (k == 1) rgb(0x3A6A4A) else rgb(0x6A3A2A), 1f)
+        ob(b, sx - 0.15f, 1.07f, sz - 0.1f, 0.3f, 0.04f, 0.22f, rgb(0x5A3A2A), 20f)
+        // Goods round about: crates, sacks, a rolled hide
+        ob(b, sx + 0.9f, 0.35f, sz + 1.6f, 0.7f, 0.7f, 0.7f, wood, 15f)
+        ob(b, sx + 0.9f, 0.85f, sz + 1.6f, 0.5f, 0.3f, 0.5f, woodDk, 40f)
+        for (k in 0 until 3) b.sphere(sx + 0.4f + k * 0.35f, 0.3f, sz - 1.7f - (k % 2) * 0.3f, 0.32f, 3, 8, vary(sack, rnd, 0.06f), 1.0f, 0.9f)
+        shaft(b, sx + 1.1f, sz - 1.4f, 0.25f, 0.25f, 0.25f, 0.25f, 8, rgb(0x8A6A4A), 1f)
+    }
+
+    /** The challenge board: a wider board under its own little roof, jobs pinned up with gold-sealed notes. */
+    private fun challengeBoard(b: MeshBuilder) {
+        val bx = Land.CHALLENGE[0]; val bz = Land.CHALLENGE[1]
+        val wood = rgb(0x5A4030); val woodDk = rgb(0x3A2818); val paper = rgb(0xE6D8B8); val goldSeal = rgb(0xD8A83A)
+        for (sd in intArrayOf(-1, 1)) ob(b, bx + sd * 0.95f, 1.15f, bz, 0.14f, 2.3f, 0.14f, woodDk)
+        ob(b, bx, 1.55f, bz, 1.8f, 1.1f, 0.08f, wood)
+        ob(b, bx, 2.13f, bz, 1.95f, 0.07f, 0.12f, woodDk)
+        ob(b, bx, 0.97f, bz, 1.95f, 0.07f, 0.12f, woodDk)
+        for (sd in intArrayOf(-1, 1)) ob(b, bx, 2.42f, bz + sd * 0.2f, 2.2f, 0.05f, 0.5f, rgb(0x6A2A22), 0f, sd * 30f, 0f)
+        for (k in 0 until 3) {
+            val x = bx - 0.55f + k * 0.55f
+            ob(b, x, 1.6f, bz + 0.05f, 0.42f, 0.6f, 0.01f, paper, 0f, 0f, (k - 1) * 3f)
+            for (j in 0 until 3) ob(b, x, 1.75f - j * 0.12f, bz + 0.06f, 0.3f, 0.02f, 0.01f, rgb(0x5A4A3A), 0f, 0f, (k - 1) * 3f)
+            ob(b, x, 1.38f, bz + 0.065f, 0.09f, 0.09f, 0.012f, goldSeal, 0f, 0f, 45f)
+        }
+        // A sign above: a coin
+        shaft(b, bx, bz + 0.07f, 2.45f, 2.47f, 0.2f, 0.2f, 12, goldSeal, 1f)
+    }
+
+    /** The training yard: a ring of posts with a rope, straw on the stones, the practice post in the middle. */
+    private fun yard(b: MeshBuilder) {
+        val yx = Land.YARD[0]; val yz = Land.YARD[1]
+        val wood = rgb(0x6A4A2E); val rope = rgb(0xB8A070); val straw = rgb(0xC8AA5A)
+        b.annulus(0f, 5.2f, 0.02f, 24, straw, yx, yz)
+        for (k in 0 until 10) {
+            val a = k / 10f * 6.283f
+            val a2 = (k + 1) / 10f * 6.283f
+            // (the way in, toward camp: no rope across it)
+            ob(b, yx + sin(a) * 5.6f, 0.55f, yz + cos(a) * 5.6f, 0.14f, 1.1f, 0.14f, wood)
+            if (k != 3) {
+                val mx = (sin(a) + sin(a2)) / 2 * 5.6f; val mz = (cos(a) + cos(a2)) / 2 * 5.6f
+                ob(b, yx + mx, 0.95f, yz + mz, 3.5f, 0.04f, 0.04f, rope, atan2(sin(a2) - sin(a), cos(a2) - cos(a)) / M4.DEG + 90f)
+            }
+        }
+        // Bales of straw to sit on
+        for (k in 0 until 2) ob(b, yx + 6.6f, 0.3f, yz - 1.5f + k * 1.2f, 0.8f, 0.6f, 1.1f, straw, 5f + k * 10f)
     }
 
     /** Paving in running courses, worn and scorched, with missing flags and weeds in the cracks. */

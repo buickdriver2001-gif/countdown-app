@@ -224,6 +224,12 @@ fun Models.drawSmith(s: Sink, g: Hunt) {
     er = 0f; eg = 0f; eb = 0f
 }
 
+/** How far a spot on the ground is from the camera (squared), for skipping what's too far off to make out. */
+fun camDistance2(g: Hunt, x: Float, z: Float): Float {
+    val dx = g.camX - x; val dz = g.camZ - z
+    return dx * dx + dz * dz
+}
+
 /** How far the smith is from the camera, for skipping her when she's out of sight in the distance. */
 fun smithDistance2(g: Hunt): Float {
     val dx = g.camX - Land.SMITH[0]; val dz = g.camZ - Land.SMITH[1]

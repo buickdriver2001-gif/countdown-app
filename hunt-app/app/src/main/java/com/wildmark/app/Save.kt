@@ -3,8 +3,14 @@ package com.wildmark.app
 import android.content.Context
 
 /** Settings and the hunter's records, kept on the phone. */
-class Save(context: Context) {
+class Save(context: Context) : Store {
     private val p = context.applicationContext.getSharedPreferences("wildmark", Context.MODE_PRIVATE)
+
+    // (the plain store under the gold, the upgrades, the challenge board and the cat's gifts: see Wallet)
+    override fun int(key: String, def: Int): Int = p.getInt(key, def)
+    override fun putInt(key: String, v: Int) { p.edit().putInt(key, v).apply() }
+    override fun str(key: String, def: String): String = p.getString(key, def) ?: def
+    override fun putStr(key: String, v: String) { p.edit().putString(key, v).apply() }
 
     var sound: Boolean
         get() = p.getBoolean("sound", true)
@@ -61,10 +67,19 @@ class Save(context: Context) {
         get() = p.getString("equipped", Gear.STARTERS[0].id)!!.let { id -> if (id in owned()) id else Gear.STARTERS[0].id }
         set(v) = p.edit().putString("equipped", v).apply()
 
-    /** The meal chosen at camp for the next hunt (-1 none). */
+    /** The meal cooked on the grill, waiting for the next hunt (a recipe's number, -1 none). */
     var meal: Int
-        get() = p.getInt("meal", -1).let { if (it in Gear.MEALS.indices) it else -1 }
-        set(v) = p.edit().putInt("meal", v).apply()
+        get() = p.getInt("meal2", -1).let { if (it in Economy.RECIPES.indices) it else -1 }
+        set(v) = p.edit().putInt("meal2", v).apply()
+
+    /** Takes [items] from the box if they're all there (one write: never half taken). */
+    fun takeFromBox(items: List<Pair<String, Int>>): Boolean {
+        val b = box().toMutableMap()
+        if (items.any { (name, n) -> (b[name] ?: 0) < n }) return false
+        for ((name, n) in items) { val left = (b[name] ?: 0) - n; if (left > 0) b[name] = left else b.remove(name) }
+        p.edit().putString("box", b.entries.joinToString(";") { "${it.key}=${it.value}" }).apply()
+        return true
+    }
 
     /** Can [w] be forged now: the materials are in the box, the weapon it's upgraded from is owned, and it isn't owned yet. */
     fun canForge(w: WeaponDef): Boolean {

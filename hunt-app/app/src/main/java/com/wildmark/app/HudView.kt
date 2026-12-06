@@ -15,6 +15,7 @@ import android.view.MotionEvent
 import android.view.View
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -28,8 +29,30 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
     private class Btn(val action: Int) { var x = 0f; var y = 0f; var r = 0f; var pressedUntil = 0L }
 
     private val A_ATTACK = 0; private val A_SPIRIT = 1; private val A_ROLL = 2; private val A_COUNTER = 3; private val A_POTION = 4
-    private val A_LOCK = 5; private val A_PAUSE = 6
-    private val buttons = List(7) { Btn(it) }
+    private val A_LOCK = 5; private val A_PAUSE = 6; private val A_GRAPPLE = 7
+    private val buttons = List(ControlLayout.COUNT) { Btn(it) }
+    /**
+     * Each button's usual place at full size: how far in from the right edge and up from the bottom of the screen,
+     * and its radius (dp). The player's own sizes and places (Settings > Controls) are in [layout].
+     */
+    private val BASE = arrayOf(
+        floatArrayOf(92f, 90f, 50f), floatArrayOf(210f, 66f, 38f), floatArrayOf(86f, 206f, 36f), floatArrayOf(192f, 172f, 34f),
+        floatArrayOf(300f, 112f, 30f), floatArrayOf(172f, 262f, 26f), floatArrayOf(32f, 0f, 20f), floatArrayOf(292f, 208f, 30f))
+
+    /** How big the buttons are and where they sit (set by the activity from what was saved). */
+    var layout = ControlLayout()
+        set(v) { field = v; relayout() }
+    /** Arranging the buttons (Settings > Controls): drag them, size them, then Done. */
+    var editing = false
+        private set
+    var onEditDone: () -> Unit = {}
+    private var selected = -1
+    private var dragId = -1; private var dragBtn = -1; private var dragDX = 0f; private var dragDY = 0f
+    private var slideId = -1; private var slideWhich = 0
+    private val panelRect = RectF(); private val doneRect = RectF(); private val resetRect = RectF()
+    private val track1 = RectF(); private val track2 = RectF()
+    /** The move stick's size (it grows and shrinks a little with the buttons). */
+    private val stickR: Float get() = 58 * d * (0.6f + 0.5f * layout.scale)
 
     private var joyId = -1
     private var joyCX = 0f; private var joyCY = 0f; private var joyX = 0f; private var joyY = 0f
@@ -91,7 +114,8 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
     private val tick = object : Runnable {
         override fun run() {
             if (windowVisibility != View.VISIBLE) return // (out of sight: starts again when it's back)
-            val fresh = renderer.frameNo != drawnFrame && (drewSomething || (active && renderer.hud.mode == Hunt.MODE_HUNT))
+            val m = renderer.hud.mode
+            val fresh = renderer.frameNo != drawnFrame && (drewSomething || (active && (m == Hunt.MODE_HUNT || m == Hunt.MODE_TRAIN)))
             if (fresh || touched) { touched = false; invalidate() } else postOnAnimation(this)
         }
     }
@@ -107,16 +131,7 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-        val bx = w.toFloat(); val by = h.toFloat()
-        fun place(b: Btn, x: Float, y: Float, r: Float) { b.x = x; b.y = y; b.r = r }
-        place(buttons[A_ATTACK], bx - 92 * d, by - 90 * d, 50 * d)
-        place(buttons[A_SPIRIT], bx - 210 * d, by - 66 * d, 38 * d)
-        place(buttons[A_ROLL], bx - 86 * d, by - 206 * d, 36 * d)
-        place(buttons[A_COUNTER], bx - 192 * d, by - 172 * d, 34 * d)
-        place(buttons[A_POTION], bx - 300 * d, by - 112 * d, 30 * d)
-        place(buttons[A_LOCK], bx - 172 * d, by - 262 * d, 26 * d)
-        // Pause alone in the top corner, clear of everything else (the quest clock sits by the health bar)
-        place(buttons[A_PAUSE], bx - 32 * d, 30 * d, 20 * d)
+        val bx = w.toFloat()
         // The minimap: top right, beside the pause button and above the other buttons
         mmR = 38 * d; mmX = bx - 102 * d; mmY = 50 * d
         val px = (mmR * 2).toInt().coerceAtLeast(8)
@@ -128,25 +143,175 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
             }
             mmAtX = 1e9f
         }
+        relayout()
         shaders.clear()
+    }
+
+    /** Puts every button where [layout] says (its usual place, scaled, unless it's been moved), then clears overlaps. */
+    private fun relayout() {
+        val w = width.toFloat(); val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val l = layout
+        for (b in buttons) {
+            val i = b.action
+            // Pause alone in the top corner, clear of everything else (the quest clock sits by the health bar)
+            if (i == A_PAUSE) { b.x = w - 32 * d; b.y = 30 * d; b.r = 20 * d; continue }
+            val base = BASE[i]
+            b.r = base[2] * d * l.scale * l.size[i]
+            if (l.moved(i)) { b.x = l.fx[i] * w; b.y = l.fy[i] * h }
+            else { b.x = w - base[0] * d * l.scale; b.y = h - base[1] * d * l.scale }
+        }
+        resolve(-1)
+        placePanel()
+    }
+
+    /**
+     * Keeps the buttons on screen, off the minimap and the pause button, and apart from each other. With [yields] set,
+     * only that button moves (the one just put down); otherwise they all make room for each other.
+     */
+    private fun resolve(yields: Int) {
+        val w = width.toFloat(); val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val pause = buttons[A_PAUSE]
+        val m = 4 * d
+        fun away(b: Btn, cx: Float, cy: Float, r: Float) {
+            val dx = b.x - cx; val dy = b.y - cy
+            val dd = sqrt(dx * dx + dy * dy); val need = r + b.r + m
+            if (dd >= need) return
+            val ux = if (dd > 0.01f) dx / dd else 0f; val uy = if (dd > 0.01f) dy / dd else 1f
+            b.x = cx + ux * need; b.y = cy + uy * need
+        }
+        fun clamp(b: Btn) {
+            b.x = b.x.coerceIn(b.r + m, max(b.r + m, w - b.r - m)); b.y = b.y.coerceIn(b.r + m, max(b.r + m, h - b.r - m))
+        }
+        repeat(12) {
+            for (b in buttons) {
+                if (b.action == A_PAUSE || (yields >= 0 && b.action != yields)) continue
+                away(b, mmX, mmY, mmR); away(b, pause.x, pause.y, pause.r); clamp(b)
+            }
+            for (i in buttons.indices) for (j in i + 1 until buttons.size) {
+                val a = buttons[i]; val b = buttons[j]
+                if (a.action == A_PAUSE || b.action == A_PAUSE) continue
+                val aMoves = yields < 0 || yields == a.action; val bMoves = yields < 0 || yields == b.action
+                if (!aMoves && !bMoves) continue
+                val dx = b.x - a.x; val dy = b.y - a.y
+                val dd = sqrt(dx * dx + dy * dy); val need = a.r + b.r + m
+                if (dd >= need) continue
+                val ux = if (dd > 0.01f) dx / dd else 1f; val uy = if (dd > 0.01f) dy / dd else 0f
+                val push = need - dd
+                val ka = if (aMoves && bMoves) 0.5f else if (aMoves) 1f else 0f
+                a.x -= ux * push * ka; a.y -= uy * push * ka
+                b.x += ux * push * (1f - ka); b.y += uy * push * (1f - ka)
+            }
+        }
+        for (b in buttons) if (b.action != A_PAUSE) clamp(b)
+    }
+
+    /** The arranging panel: top left (where the health bar goes; the buttons start on the right). */
+    private fun placePanel() {
+        val l = 14 * d; val t = 10 * d
+        val pw = min(340 * d, width - 28 * d)
+        panelRect.set(l, t, l + pw, t + 112 * d)
+        doneRect.set(panelRect.right - 78 * d, t + 8 * d, panelRect.right - 10 * d, t + 38 * d)
+        resetRect.set(doneRect.left - 78 * d, t + 8 * d, doneRect.left - 8 * d, t + 38 * d)
+        track1.set(l + 108 * d, t + 66 * d, panelRect.right - 56 * d, t + 70 * d)
+        track2.set(l + 108 * d, t + 92 * d, panelRect.right - 56 * d, t + 96 * d)
+    }
+
+    /** Starts arranging the buttons (from Settings): the hunt isn't running underneath. */
+    fun startEditing() {
+        releaseAll()
+        editing = true; selected = -1; dragId = -1; slideId = -1
+        relayout()
+        removeCallbacks(tick); postOnAnimation(tick)
+        invalidate()
+    }
+
+    /** Back pressed while arranging: the same as Done. */
+    fun stopEditing() { if (editing) finishEditing() }
+
+    private fun finishEditing() {
+        editing = false; dragId = -1; slideId = -1; selected = -1
+        relayout()
+        invalidate()
+        onEditDone()
+    }
+
+    private fun editTouch(e: MotionEvent): Boolean {
+        touched = true
+        val idx = e.actionIndex
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val x = e.getX(idx); val y = e.getY(idx); val id = e.getPointerId(idx)
+                fun near(r: RectF, pad: Float) = x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad
+                when {
+                    dragId < 0 && slideId < 0 && near(doneRect, 6 * d) -> { finishEditing(); return true }
+                    dragId < 0 && slideId < 0 && near(resetRect, 6 * d) -> { layout.reset(); selected = -1; relayout(); return true }
+                    slideId < 0 && dragId < 0 && near(track1, 14 * d) -> { slideId = id; slideWhich = 0; slide(x) }
+                    slideId < 0 && dragId < 0 && selected >= 0 && near(track2, 14 * d) -> { slideId = id; slideWhich = 1; slide(x) }
+                    dragId < 0 && slideId < 0 -> {
+                        val b = buttons.filter { it.action != A_PAUSE && (x - it.x) * (x - it.x) + (y - it.y) * (y - it.y) < (it.r + 8 * d) * (it.r + 8 * d) }
+                            .minByOrNull { sqrt((x - it.x) * (x - it.x) + (y - it.y) * (y - it.y)) - it.r }
+                        if (b != null) { dragId = id; dragBtn = b.action; dragDX = x - b.x; dragDY = y - b.y; selected = b.action }
+                        else if (!panelRect.contains(x, y)) selected = -1
+                    }
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                for (i in 0 until e.pointerCount) {
+                    val id = e.getPointerId(i); val x = e.getX(i); val y = e.getY(i)
+                    if (id == dragId && dragBtn >= 0) {
+                        val b = buttons[dragBtn]
+                        b.x = (x - dragDX).coerceIn(b.r, max(b.r, width - b.r)); b.y = (y - dragDY).coerceIn(b.r, max(b.r, height - b.r))
+                    } else if (id == slideId) slide(x)
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
+                val id = e.getPointerId(idx)
+                val cancel = e.actionMasked == MotionEvent.ACTION_CANCEL
+                if ((id == dragId || cancel) && dragId >= 0 && dragBtn >= 0) {
+                    // Put down: moved out of the way of anything it landed on, and remembered as a share of the screen
+                    resolve(dragBtn)
+                    val b = buttons[dragBtn]
+                    layout.fx[dragBtn] = (b.x / width).coerceIn(0f, 1f); layout.fy[dragBtn] = (b.y / height).coerceIn(0f, 1f)
+                    dragId = -1
+                }
+                if (id == slideId || cancel) slideId = -1
+            }
+        }
+        return true
+    }
+
+    /** A slider moved: all the buttons' size, or the picked button's own. */
+    private fun slide(x: Float) {
+        val tr = if (slideWhich == 0) track1 else track2
+        val k = ((x - tr.left) / tr.width().coerceAtLeast(1f)).coerceIn(0f, 1f)
+        fun snap(v: Float) = Math.round(v * 20f) / 20f
+        if (slideWhich == 0) layout.scale = snap(ControlLayout.MIN_SCALE + k * (ControlLayout.MAX_SCALE - ControlLayout.MIN_SCALE)).coerceIn(ControlLayout.MIN_SCALE, ControlLayout.MAX_SCALE)
+        else if (selected in 0 until ControlLayout.COUNT) layout.size[selected] = snap(ControlLayout.MIN_SIZE + k * (ControlLayout.MAX_SIZE - ControlLayout.MIN_SIZE)).coerceIn(ControlLayout.MIN_SIZE, ControlLayout.MAX_SIZE)
+        relayout()
     }
 
     // ------------------------------------------------------------------ touch
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (editing) return editTouch(e)
         if (!active) return false
         touched = true
+        val train = s.mode == Hunt.MODE_TRAIN
         val idx = e.actionIndex
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val x = e.getX(idx); val y = e.getY(idx); val id = e.getPointerId(idx)
                 if (s.result == Hunt.RESULT_WON && finishRect.contains(x, y)) { onFinish(); return true }
                 if (s.nearTent && tentRect.contains(x, y)) { releaseAll(); onTent(); return true }
-                val b = buttons.firstOrNull { val dx = x - it.x; val dy = y - it.y; dx * dx + dy * dy < (it.r + 10 * d) * (it.r + 10 * d) }
+                // (the nearest button within reach of the finger: they sit close together)
+                val b = buttons.filter { shows(it) && (x - it.x) * (x - it.x) + (y - it.y) * (y - it.y) < (it.r + 10 * d) * (it.r + 10 * d) }
+                    .minByOrNull { sqrt((x - it.x) * (x - it.x) + (y - it.y) * (y - it.y)) - it.r }
                 if (b != null && b.action == A_LOCK) { b.pressedUntil = System.currentTimeMillis() + 140; lockId = id; lockDownAt = System.currentTimeMillis(); return true }
                 if (b != null) { press(b); return true }
-                if ((x - mmX) * (x - mmX) + (y - mmY) * (y - mmY) < (mmR + 6 * d) * (mmR + 6 * d)) { releaseAll(); onMap(); return true }
+                if (!train && (x - mmX) * (x - mmX) + (y - mmY) * (y - mmY) < (mmR + 6 * d) * (mmR + 6 * d)) { releaseAll(); onMap(); return true }
                 if (x < width * 0.45f && joyId < 0) {
                     joyId = id; joyCX = x; joyCY = y; joyX = x; joyY = y
                 } else if (camId < 0) { camId = id; camLastX = x }
@@ -156,7 +321,7 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
                     val id = e.getPointerId(i); val x = e.getX(i); val y = e.getY(i)
                     if (id == joyId) {
                         var dx = x - joyCX; var dy = y - joyCY
-                        val r = 58 * d
+                        val r = stickR
                         val l = sqrt(dx * dx + dy * dy)
                         if (l > r * 1.4f) { joyCX = x - dx / l * r * 1.4f; joyCY = y - dy / l * r * 1.4f; dx = x - joyCX; dy = y - joyCY }
                         joyX = x; joyY = y
@@ -194,9 +359,13 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
             A_COUNTER -> inp.counter.incrementAndGet()
             A_POTION -> inp.item.incrementAndGet()
             A_LOCK -> inp.lock.incrementAndGet()
+            A_GRAPPLE -> inp.grapple.incrementAndGet()
             A_PAUSE -> { releaseAll(); onPause() }
         }
     }
+
+    /** Whether a button is on screen now (LOCK has nothing to lock onto in the training yard). */
+    private fun shows(b: Btn): Boolean = editing || !(s.mode == Hunt.MODE_TRAIN && b.action == A_LOCK)
 
     // ------------------------------------------------------------------ drawing
 
@@ -214,8 +383,13 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
             if (s.result == Hunt.RESULT_FAILED && s.resultT > 3.2f) { shownResult = s.result; onFailed() }
             if (s.result == Hunt.RESULT_WON) shownResult = s.result
         }
-        drewSomething = active && s.mode == Hunt.MODE_HUNT
-        if (drewSomething) drawHunt(c, dt)
+        if (editing) {
+            drewSomething = false
+            drawEditor(c)
+        } else {
+            drewSomething = active && (s.mode == Hunt.MODE_HUNT || s.mode == Hunt.MODE_TRAIN)
+            if (drewSomething) drawHunt(c, dt)
+        }
         removeCallbacks(tick)
         postOnAnimation(tick)
     }
@@ -239,10 +413,15 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
             s.beastX[i] = h.beastX[i]; s.beastZ[i] = h.beastZ[i]; s.beastYaw[i] = h.beastYaw[i]; s.beastKind[i] = h.beastKind[i]
             s.beastTarget[i] = h.beastTarget[i]; s.beastDoing[i] = h.beastDoing[i]; s.beastName[i] = h.beastName[i]
         }
+        s.buffN = h.buffN
+        for (i in 0 until h.buffN) { s.buffKind[i] = h.buffKind[i]; s.buffFrac[i] = h.buffFrac[i] }
+        s.grapples = h.grapples
     }
 
     private fun drawHunt(c: Canvas, dt: Float) {
         val w = width.toFloat(); val hh = height.toFloat()
+        // (the training yard: the bars, the buttons and the damage numbers; nothing of the hunt itself)
+        val train = s.mode == Hunt.MODE_TRAIN
         // Flashes: red at the edges when hurt, blue-white for a counter, white for a break
         if (s.hurtFlash > 0.02f) {
             fill.shader = RadialGradient(w / 2, hh / 2, w * 0.7f, intArrayOf(0x00000000, Color.argb((150 * s.hurtFlash).toInt(), 180, 10, 10)), floatArrayOf(0.55f, 1f), Shader.TileMode.CLAMP)
@@ -286,10 +465,12 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
             }
         }
         bars(c)
-        clock(c)
+        buffIcons(c)
         notes(c)
-        intro(c)
         controls(c)
+        if (train) return
+        clock(c)
+        intro(c)
         minimap(c, dt)
         tentButton(c)
         if (s.state == HState.FAINT) { fill.color = Color.argb(140, 10, 0, 0); c.drawRect(0f, 0f, w, hh, fill); banner(c, "FAINTED", 0xFFFF8A6A.toInt(), "Carried back to camp...") }
@@ -315,14 +496,15 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         val x = 18 * d; val y = 16 * d; val bw = 250 * d
         ghostHp += (s.hp - ghostHp) * 0.06f
         if (s.hp > ghostHp) ghostHp = s.hp
-        // Health
-        frame(c, x, y, bw, 12 * d)
+        // Health (the bar is longer with more health: upgrades at the tent, a hearty meal)
+        val hw = bw * (s.maxHp / Hunter.MAX_HP).coerceIn(1f, 1.4f)
+        frame(c, x, y, hw, 12 * d)
         fill.color = 0xCC7A1A1A.toInt()
-        c.drawRect(x, y, x + bw * (s.red / s.maxHp).coerceIn(0f, 1f), y + 12 * d, fill)
+        c.drawRect(x, y, x + hw * (s.red / s.maxHp).coerceIn(0f, 1f), y + 12 * d, fill)
         fill.color = 0xCCFFE6C0.toInt()
-        c.drawRect(x, y, x + bw * (ghostHp / s.maxHp).coerceIn(0f, 1f), y + 12 * d, fill)
+        c.drawRect(x, y, x + hw * (ghostHp / s.maxHp).coerceIn(0f, 1f), y + 12 * d, fill)
         fill.shader = gradient("hp", x, x + bw, 0xFF3FA84A.toInt(), 0xFF8AD86A.toInt())
-        c.drawRect(x, y, x + bw * (s.hp / s.maxHp).coerceIn(0f, 1f), y + 12 * d, fill); fill.shader = null
+        c.drawRect(x, y, x + hw * (s.hp / s.maxHp).coerceIn(0f, 1f), y + 12 * d, fill); fill.shader = null
         // Stamina
         val y2 = y + 17 * d
         // (a meal that raises stamina makes the bar longer)
@@ -331,7 +513,7 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         fill.shader = gradient("st", x, x + bw, 0xFFE0B03A.toInt(), 0xFFF8E07A.toInt())
         c.drawRect(x, y2, x + sw * (s.stamina / s.maxStamina).coerceIn(0f, 1f), y2 + 7 * d, fill); fill.shader = null
         // Ailments: a small tag beside the health bar while each lasts
-        var ax = x + bw + 10 * d
+        var ax = x + hw + 10 * d
         for ((left, label, colr) in arrayOf(Triple(s.burn, "BURNING", 0xFFFF8A3A.toInt()), Triple(s.frost, "FROZEN", 0xFF9FDCFF.toInt()), Triple(s.poison, "POISONED", 0xFFC08AF0.toInt()))) {
             if (left <= 0f) continue
             text.textSize = 9f * d; text.textAlign = Paint.Align.LEFT
@@ -522,40 +704,60 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
 
     private fun controls(c: Canvas) {
         val nowMs = System.currentTimeMillis()
-        if (joyId >= 0) {
-            fill.color = 0x33000000; c.drawCircle(joyCX, joyCY, 58 * d, fill)
-            stroke.color = 0x88F2E6C8.toInt(); stroke.strokeWidth = 2f * d; c.drawCircle(joyCX, joyCY, 58 * d, stroke)
-            fill.color = 0xAAF2E6C8.toInt(); c.drawCircle(joyX, joyY, 24 * d, fill)
+        val sr = stickR
+        if (joyId >= 0 && !editing) {
+            fill.color = 0x33000000; c.drawCircle(joyCX, joyCY, sr, fill)
+            stroke.color = 0x88F2E6C8.toInt(); stroke.strokeWidth = 2f * d; c.drawCircle(joyCX, joyCY, sr, stroke)
+            fill.color = 0xAAF2E6C8.toInt(); c.drawCircle(joyX, joyY, sr * 0.41f, fill)
         } else {
-            stroke.color = 0x44F2E6C8; stroke.strokeWidth = 2f * d
-            c.drawCircle(110 * d, height - 100 * d, 58 * d, stroke)
-            text.textSize = 10f * d; text.color = 0x66F2E6C8; c.drawText("MOVE", 110 * d, height - 100 * d + 4 * d, text)
+            val sx = sr + 52 * d; val sy = height - sr - 42 * d
+            stroke.color = if (editing) 0x88F2E6C8.toInt() else 0x44F2E6C8; stroke.strokeWidth = 2f * d
+            c.drawCircle(sx, sy, sr, stroke)
+            text.textSize = 10f * d; text.color = if (editing) 0xAAF2E6C8.toInt() else 0x66F2E6C8; c.drawText("MOVE", sx, sy + 4 * d, text)
+            if (editing) { text.textSize = 9f * d; c.drawText("(anywhere on the left)", sx, sy + sr + 14 * d, text) }
         }
         for (b in buttons) {
-            val pressed = nowMs < b.pressedUntil
+            if (!shows(b)) continue
+            val pressed = nowMs < b.pressedUntil && !editing
             // The attack buttons name the cut they'd do next, so the long sword's combos can be read off them
-            val label = when (b.action) {
+            val label = if (editing) (if (b.action == A_PAUSE) "" else ControlLayout.NAMES[b.action]) else when (b.action) {
                 A_ATTACK -> if (s.carve > 0) "CARVE" else if (s.atkHint >= 0) CUT_NAME[s.atkHint] else "ATTACK"
                 A_SPIRIT -> if (s.spHint >= 0) CUT_NAME[s.spHint] else "SPIRIT"
-                A_ROLL -> "ROLL"; A_COUNTER -> "COUNTER"
+                A_ROLL -> "ROLL"; A_COUNTER -> "COUNTER"; A_GRAPPLE -> "GRAPPLE"
                 A_POTION -> "POTION"; A_LOCK -> if (s.locked && s.lockPart >= 0) LOCK_LABEL[s.lockPart] else "LOCK"; else -> ""
             }
-            val special = (b.action == A_ATTACK && (s.atkHint == Hunter.SP_THRUST || s.atkHint == Hunter.HELM)) || (b.action == A_SPIRIT && s.spHint == Hunter.ROUND)
-            val highlight = (b.action == A_ATTACK && s.carve > 0) || (b.action == A_LOCK && s.locked) || special ||
+            val special = !editing && ((b.action == A_ATTACK && (s.atkHint == Hunter.SP_THRUST || s.atkHint == Hunter.HELM)) || (b.action == A_SPIRIT && s.spHint == Hunter.ROUND))
+            val highlight = if (editing) b.action == selected else (b.action == A_ATTACK && s.carve > 0) || (b.action == A_LOCK && s.locked) || special ||
                 (b.action == A_SPIRIT && s.spirit >= 99.9f)
+            // (the grappling line with no charge ready: the button greys until one comes back)
+            val spent = !editing && b.action == A_GRAPPLE && s.grapples < 1f
             fill.color = if (pressed) 0xCC6A3A22.toInt() else 0x8A140E0A.toInt()
             c.drawCircle(b.x, b.y, b.r, fill)
-            stroke.color = if (highlight || pressed) 0xFFF2C66A.toInt() else 0x99C8A870.toInt()
+            stroke.color = if (highlight || pressed) 0xFFF2C66A.toInt() else if (spent) 0x55C8A870 else 0x99C8A870.toInt()
             stroke.strokeWidth = (if (highlight) 3f else 1.8f) * d
             c.drawCircle(b.x, b.y, b.r, stroke)
-            drawIcon(c, b.action, b.x, b.y - (if (b.action == A_PAUSE) 0f else b.r * 0.18f), b.r * 0.42f, highlight)
+            drawIcon(c, b.action, b.x, b.y - (if (b.action == A_PAUSE) 0f else b.r * 0.18f), b.r * 0.42f, highlight, spent)
             if (label.isNotEmpty()) {
                 text.textSize = (if (b.r > 40 * d) 11f else 9f) * d
                 // (long names shrink to fit inside the button)
                 val tw = text.measureText(label)
                 if (tw > b.r * 1.7f) text.textSize *= b.r * 1.7f / tw
-                text.color = if (special) 0xFFFFE0A0.toInt() else 0xEEF2E6C8.toInt()
+                text.color = if (special) 0xFFFFE0A0.toInt() else if (spent) 0x77F2E6C8 else 0xEEF2E6C8.toInt()
                 c.drawText(label, b.x, b.y + b.r * 0.62f, text)
+            }
+            if (b.action == A_GRAPPLE) {
+                // A pip above it for each charge of the line: full when ready, filling as it comes back
+                for (k in 0 until Hunter.GRAPPLES) {
+                    val px = b.x + (k - (Hunter.GRAPPLES - 1) / 2f) * 12 * d; val py = b.y - b.r - 8 * d
+                    val have = if (editing) 1f else (s.grapples - k).coerceIn(0f, 1f)
+                    fill.color = 0x99000000.toInt(); c.drawCircle(px, py, 4.5f * d, fill)
+                    if (have >= 1f) { fill.color = 0xFF9FE0FF.toInt(); c.drawCircle(px, py, 3.5f * d, fill) }
+                    else if (have > 0f) {
+                        stroke.color = 0xFF9FE0FF.toInt(); stroke.strokeWidth = 1.6f * d
+                        rect.set(px - 3.2f * d, py - 3.2f * d, px + 3.2f * d, py + 3.2f * d)
+                        c.drawArc(rect, -90f, 360f * have, false, stroke)
+                    }
+                }
             }
             if (b.action == A_LOCK && lockId >= 0) {
                 // Holding LOCK: a ring fills; let go once it's full to release the lock
@@ -565,7 +767,7 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
                 c.drawArc(rect, -90f, 360f * k, false, stroke)
                 if (k < 1f) touched = true // keep redrawing while it fills
             }
-            if (b.action == A_POTION) {
+            if (b.action == A_POTION && !editing) {
                 fill.color = if (s.potions > 0) 0xFF3FA84A.toInt() else 0xFF7A3A3A.toInt()
                 c.drawCircle(b.x + b.r * 0.72f, b.y - b.r * 0.72f, 10 * d, fill)
                 text.textSize = 11f * d; text.color = Color.WHITE
@@ -574,8 +776,8 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         }
     }
 
-    private fun drawIcon(c: Canvas, action: Int, cx: Float, cy: Float, sz: Float, hot: Boolean) {
-        icon.color = if (hot) 0xFFFFE0A0.toInt() else 0xEEF2E6C8.toInt()
+    private fun drawIcon(c: Canvas, action: Int, cx: Float, cy: Float, sz: Float, hot: Boolean, dim: Boolean = false) {
+        icon.color = if (hot) 0xFFFFE0A0.toInt() else if (dim) 0x66F2E6C8 else 0xEEF2E6C8.toInt()
         icon.strokeWidth = 2.2f * d
         when (action) {
             A_ATTACK -> {
@@ -592,6 +794,157 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
             A_POTION -> { rect.set(cx - sz * 0.7f, cy - sz * 0.2f, cx + sz * 0.7f, cy + sz); c.drawOval(rect, icon); c.drawLine(cx, cy - sz * 0.2f, cx, cy - sz, icon) }
             A_LOCK -> { c.drawCircle(cx, cy, sz * 0.7f, icon); c.drawLine(cx - sz, cy, cx - sz * 0.4f, cy, icon); c.drawLine(cx + sz * 0.4f, cy, cx + sz, cy, icon); c.drawLine(cx, cy - sz, cx, cy - sz * 0.4f, icon) }
             A_PAUSE -> { c.drawLine(cx - sz * 0.4f, cy - sz * 0.6f, cx - sz * 0.4f, cy + sz * 0.6f, icon); c.drawLine(cx + sz * 0.4f, cy - sz * 0.6f, cx + sz * 0.4f, cy + sz * 0.6f, icon) }
+            A_GRAPPLE -> {
+                // A line flung up and out, a hook at its end
+                c.drawLine(cx - sz * 0.95f, cy + sz * 0.95f, cx + sz * 0.3f, cy - sz * 0.3f, icon)
+                path.reset(); path.moveTo(cx + sz * 0.3f, cy - sz * 0.3f)
+                path.quadTo(cx + sz * 0.95f, cy - sz * 1.05f, cx + sz * 1.0f, cy - sz * 0.25f)
+                path.lineTo(cx + sz * 0.6f, cy - sz * 0.35f)
+                c.drawPath(path, icon)
+                c.drawCircle(cx - sz * 0.95f, cy + sz * 0.95f, sz * 0.12f, icon)
+            }
         }
     }
+
+    /**
+     * The meal's boosts, by the bars: a small picture for each, ringed by a circle that drains as the boost wears off
+     * (no numbers, like the hunt's own clock).
+     */
+    private fun buffIcons(c: Canvas) {
+        val n = s.buffN
+        if (n <= 0) return
+        val r = 10 * d; val gap = 26 * d
+        val x0 = 290 * d; val y0 = 41 * d
+        // (as many as fit before the minimap in a row, then a second row)
+        val maxX = mmX - mmR - 8 * d - r
+        val perRow = max(1, ((maxX - x0) / gap).toInt() + 1)
+        for (i in 0 until n) {
+            val kind = s.buffKind[i]
+            val bk = Economy.BUFFS.getOrNull(kind) ?: continue
+            val cx = x0 + (i % perRow) * gap; val cy = y0 + (i / perRow) * 25 * d
+            fill.color = 0xB3140E0A.toInt(); c.drawCircle(cx, cy, r, fill)
+            stroke.color = 0x40FFFFFF; stroke.strokeWidth = 2.2f * d; c.drawCircle(cx, cy, r, stroke)
+            stroke.color = bk.color
+            rect.set(cx - r, cy - r, cx + r, cy + r)
+            c.drawArc(rect, -90f, 360f * s.buffFrac[i].coerceIn(0f, 1f), false, stroke)
+            buffGlyph(c, kind, cx, cy, r * 0.55f, bk.color)
+        }
+    }
+
+    /** The little picture for each kind of boost. */
+    private fun buffGlyph(c: Canvas, kind: Int, cx: Float, cy: Float, sz: Float, color: Int) {
+        icon.color = color; icon.strokeWidth = 1.6f * d
+        fill.color = color
+        when (kind) {
+            Economy.B_HEALTH -> {
+                path.reset(); path.moveTo(cx, cy + sz * 0.9f)
+                path.cubicTo(cx - sz * 1.3f, cy - sz * 0.1f, cx - sz * 0.6f, cy - sz * 1.1f, cx, cy - sz * 0.35f)
+                path.cubicTo(cx + sz * 0.6f, cy - sz * 1.1f, cx + sz * 1.3f, cy - sz * 0.1f, cx, cy + sz * 0.9f)
+                c.drawPath(path, fill)
+            }
+            Economy.B_STAMINA -> {
+                // a dash: speed lines and an arrow
+                for (k in -1..1) c.drawLine(cx - sz, cy + k * sz * 0.55f, cx + sz * 0.1f - abs(k) * sz * 0.3f, cy + k * sz * 0.55f, icon)
+                c.drawLine(cx + sz * 0.3f, cy - sz * 0.6f, cx + sz, cy, icon); c.drawLine(cx + sz * 0.3f, cy + sz * 0.6f, cx + sz, cy, icon)
+            }
+            Economy.B_ATTACK -> {
+                c.drawLine(cx - sz * 0.8f, cy + sz * 0.8f, cx + sz * 0.9f, cy - sz * 0.9f, icon)
+                c.drawLine(cx - sz * 0.75f, cy + sz * 0.15f, cx - sz * 0.15f, cy + sz * 0.75f, icon)
+            }
+            Economy.B_DEFENSE -> {
+                path.reset(); path.moveTo(cx, cy - sz)
+                path.lineTo(cx + sz * 0.85f, cy - sz * 0.6f); path.quadTo(cx + sz * 0.8f, cy + sz * 0.5f, cx, cy + sz)
+                path.quadTo(cx - sz * 0.8f, cy + sz * 0.5f, cx - sz * 0.85f, cy - sz * 0.6f); path.close()
+                c.drawPath(path, fill)
+            }
+            Economy.B_FIRE_RES -> {
+                path.reset(); path.moveTo(cx, cy - sz)
+                path.cubicTo(cx + sz * 0.9f, cy - sz * 0.1f, cx + sz * 0.8f, cy + sz, cx, cy + sz)
+                path.cubicTo(cx - sz * 0.8f, cy + sz, cx - sz * 0.9f, cy - sz * 0.1f, cx - sz * 0.2f, cy - sz * 0.3f)
+                path.close(); c.drawPath(path, fill)
+            }
+            Economy.B_ICE_RES -> {
+                for (k in 0 until 3) {
+                    val a = k * PI_F / 3f
+                    c.drawLine(cx - cos(a) * sz, cy - sin(a) * sz, cx + cos(a) * sz, cy + sin(a) * sz, icon)
+                }
+            }
+            Economy.B_SHOCK_RES -> {
+                path.reset(); path.moveTo(cx + sz * 0.3f, cy - sz); path.lineTo(cx - sz * 0.5f, cy + sz * 0.1f); path.lineTo(cx + sz * 0.1f, cy + sz * 0.1f)
+                path.lineTo(cx - sz * 0.3f, cy + sz); path.lineTo(cx + sz * 0.6f, cy - sz * 0.2f); path.lineTo(cx, cy - sz * 0.2f); path.close()
+                c.drawPath(path, fill)
+            }
+            Economy.B_POISON_RES -> {
+                path.reset(); path.moveTo(cx, cy - sz)
+                path.quadTo(cx + sz * 0.9f, cy + sz * 0.1f, cx + sz * 0.6f, cy + sz * 0.55f)
+                path.quadTo(cx, cy + sz * 1.2f, cx - sz * 0.6f, cy + sz * 0.55f)
+                path.quadTo(cx - sz * 0.9f, cy + sz * 0.1f, cx, cy - sz); path.close()
+                c.drawPath(path, fill)
+            }
+            Economy.B_REGEN -> {
+                rect.set(cx - sz * 0.8f, cy - sz * 0.8f, cx + sz * 0.8f, cy + sz * 0.8f)
+                c.drawArc(rect, -60f, 290f, false, icon)
+                c.drawLine(cx + sz * 0.4f, cy - sz * 0.7f, cx + sz * 0.9f, cy - sz * 0.95f, icon)
+                c.drawLine(cx + sz * 0.4f, cy - sz * 0.7f, cx + sz * 0.55f, cy - sz * 0.15f, icon)
+            }
+            else -> {
+                // a potion flask
+                rect.set(cx - sz * 0.75f, cy - sz * 0.2f, cx + sz * 0.75f, cy + sz)
+                c.drawOval(rect, fill)
+                c.drawRect(cx - sz * 0.22f, cy - sz, cx + sz * 0.22f, cy - sz * 0.1f, fill)
+            }
+        }
+    }
+
+    /** Arranging the buttons: the buttons as they'll be, the move stick's place, and the panel of sizes, Reset and Done. */
+    private fun drawEditor(c: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat()
+        fill.color = 0x99000000.toInt(); c.drawRect(0f, 0f, w, h, fill)
+        // Where the minimap goes (it stays put)
+        fill.color = 0xB31A100A.toInt(); c.drawCircle(mmX, mmY, mmR, fill)
+        stroke.color = 0x88C8A870.toInt(); stroke.strokeWidth = 2f * d; c.drawCircle(mmX, mmY, mmR, stroke)
+        text.textAlign = Paint.Align.CENTER; text.textSize = 10f * d; text.color = 0xAAF2E6C8.toInt()
+        c.drawText("MAP", mmX, mmY + 4 * d, text)
+        controls(c)
+        // The panel
+        fill.color = 0xF0180F0A.toInt(); c.drawRoundRect(panelRect, 12 * d, 12 * d, fill)
+        stroke.color = 0xAAF2C66A.toInt(); stroke.strokeWidth = 1.5f * d; c.drawRoundRect(panelRect, 12 * d, 12 * d, stroke)
+        text.textAlign = Paint.Align.LEFT
+        text.textSize = 13f * d; text.color = 0xFFF2C66A.toInt()
+        c.drawText("ARRANGE BUTTONS", panelRect.left + 14 * d, panelRect.top + 28 * d, text)
+        text.textSize = 10.5f * d; text.color = 0xCCF2E6C8.toInt()
+        c.drawText("Drag a button to move it. Tap one to size it alone.", panelRect.left + 14 * d, panelRect.top + 52 * d, text)
+        chip(c, resetRect, "Reset", false)
+        chip(c, doneRect, "Done", true)
+        slider(c, track1, "All buttons", layout.scale, ControlLayout.MIN_SCALE, ControlLayout.MAX_SCALE, true)
+        val sel = selected in 0 until ControlLayout.COUNT && selected != A_PAUSE
+        slider(c, track2, if (sel) ControlLayout.NAMES[selected].lowercase().replaceFirstChar { it.uppercase() } else "Tap a button",
+            if (sel) layout.size[selected] else 1f, ControlLayout.MIN_SIZE, ControlLayout.MAX_SIZE, sel)
+        text.textAlign = Paint.Align.CENTER
+    }
+
+    private fun chip(c: Canvas, r: RectF, label: String, primary: Boolean) {
+        fill.color = if (primary) 0xE65A2416.toInt() else 0xCC2A1A12.toInt(); c.drawRoundRect(r, 10 * d, 10 * d, fill)
+        stroke.color = if (primary) 0xFFF2C66A.toInt() else 0x99C9A08C.toInt(); stroke.strokeWidth = 1.2f * d; c.drawRoundRect(r, 10 * d, 10 * d, stroke)
+        text.textAlign = Paint.Align.CENTER; text.textSize = 13f * d; text.color = Color.WHITE
+        c.drawText(label, r.centerX(), r.centerY() + 4.5f * d, text)
+        text.textAlign = Paint.Align.LEFT
+    }
+
+    private fun slider(c: Canvas, tr: RectF, label: String, v: Float, lo: Float, hi: Float, on: Boolean) {
+        val cy = tr.centerY()
+        text.textAlign = Paint.Align.LEFT; text.textSize = 11.5f * d; text.color = if (on) 0xEEF2E6C8.toInt() else 0x77F2E6C8
+        c.drawText(label, panelRect.left + 14 * d, cy + 4 * d, text)
+        val k = ((v - lo) / (hi - lo)).coerceIn(0f, 1f)
+        fill.color = 0x44FFFFFF; c.drawRoundRect(tr, 2 * d, 2 * d, fill)
+        if (on) {
+            fill.color = 0xFFF2C66A.toInt(); c.drawRect(tr.left, tr.top, tr.left + tr.width() * k, tr.bottom, fill)
+            fill.color = 0xFFF2E6DA.toInt(); c.drawCircle(tr.left + tr.width() * k, cy, 8 * d, fill)
+            text.textAlign = Paint.Align.RIGHT; text.color = 0xFFF2E6DA.toInt()
+            c.drawText("${Math.round(v * 100)}%", panelRect.right - 14 * d, cy + 4 * d, text)
+        }
+        text.textAlign = Paint.Align.LEFT
+    }
+
+    private val PI_F = 3.1415927f
 }

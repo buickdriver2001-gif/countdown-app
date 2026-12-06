@@ -249,6 +249,17 @@ class Models {
                 q.legL = 40f * k; q.kneeL = 50f * k; q.legR = 15f * k; q.kneeR = 20f * k; q.headPitch = -10f * k
                 q.kneel = up * (1f - up) * 2f
             }
+            HState.GRAPPLE -> {
+                // Flying on the line: the off hand out ahead holding it, legs drawn up, leaning into the pull
+                val k = (t / h.grappleLen).coerceIn(0f, 1f)
+                val tuck = ease(k / 0.25f) * (1f - ease((k - 0.75f) / 0.25f))
+                q.twoHand = 0f
+                q.armLPitch = -150f; q.armLYaw = 10f; q.elbowL = 10f
+                q.armRPitch = lerp(q.armRPitch, -40f, tuck); q.elbowR = lerp(q.elbowR, 60f, tuck)
+                q.legL = 70f * tuck; q.kneeL = 100f * tuck; q.legR = 45f * tuck; q.kneeR = 90f * tuck
+                q.lean = 25f * tuck; q.headPitch = -10f * tuck
+                if (h.grappleKind == Hunter.G_RECOVER) q.rootPitch = -40f * (1f - k)
+            }
             HState.CARVE -> {
                 // Kneels and carves with a knife
                 val k = ease(t / 0.25f) * (1f - ease((t - 0.95f) / 0.25f))
@@ -393,12 +404,34 @@ class Models {
         if (g.counterFlash > 0f) { er += 0.4f * g.counterFlash; eg += 0.6f * g.counterFlash; eb += 0.8f * g.counterFlash }
         alpha = 1f
         st.reset()
-        st.tr(h.x, 0f, h.z)
+        st.tr(h.x, h.air, h.z)
         st.ry(deg(h.yaw) - roundSpin(h))
         bladeActive = h.state == HState.SWING || h.state == HState.COUNTER
         weaponPulse = g.time * 5f
         body(q, h, g)
         er = 0f; eg = 0f; eb = 0f
+        // The grappling line: from the hand held out ahead to where it's hooked, glowing, gone as you arrive
+        if (h.state == HState.GRAPPLE) {
+            val k = (h.t / h.grappleLen).coerceIn(0f, 1f)
+            if (k < 0.85f) {
+                val fx = sin(h.yaw); val fz = cos(h.yaw)
+                val hx = h.x + fx * 0.45f; val hy = h.air + 1.55f; val hz = h.z + fz * 0.45f
+                val fade = 1f - ease((k - 0.6f) / 0.25f)
+                alpha = 0.85f * fade
+                line(hx, hy, hz, h.hookX, h.hookY, h.hookZ, 0.03f, 0.9f, 1.4f, 1.6f)
+                alpha = 1f
+            }
+        }
+    }
+
+    /** A thin glowing line between two points (the grappling line). */
+    internal fun line(ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float, r: Float, cr: Float, cg: Float, cb: Float) {
+        val dx = bx - ax; val dy = by - ay; val dz = bz - az
+        val horiz = sqrt(dx * dx + dz * dz); val len = sqrt(dx * dx + dy * dy + dz * dz)
+        if (len < 0.05f) return
+        st.reset(); st.tr(ax, ay, az)
+        st.ry(deg(atan2(dx, dz))); st.rx(deg(atan2(horiz, dy)))
+        glow(Shapes.CYL, 0f, 0f, 0f, r, len, r, cr, cg, cb)
     }
 
     internal val sides = intArrayOf(-1, 1)

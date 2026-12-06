@@ -13,7 +13,6 @@ class WeaponDef(val id: String, val type: Int, val name: String, val attack: Int
                 val blade: Int = 0xDCE3EC, val trim: Int = 0xB8913E)
 
 /** A meal at camp before (or during) a hunt: one per hunt. */
-class Meal(val name: String, val about: String, val hp: Float = 0f, val stamina: Float = 0f, val attack: Float = 0f, val defense: Float = 0f)
 
 /** Everything that can be carved, broken off, forged and eaten. */
 object Gear {
@@ -75,7 +74,20 @@ object Gear {
         Material("Inferno Sac", 2, Species.KAELOS, "The source of its fire. Handle with care."),
         Material("Kaelos Plate", 3, Species.KAELOS, "A rare, flawless plate of shell."),
         Material("Sky Ruby", 3, Species.KAELOS, "A rare gem formed in its body over a lifetime."),
+        // The small creatures
+        Material("Raw Meat", 1, SMALL, "A good cut from a Mossback. For the grill."),
+        Material("Mossback Hide", 1, SMALL, "Tough hide, still green with moss."),
+        Material("Mossback Horn", 2, SMALL, "A curling horn, heavy as stone."),
+        Material("Snapjaw Scale", 1, SMALL, "Small teal scales with an orange edge."),
+        Material("Snapjaw Tail", 1, SMALL, "Lean and tasty, they say, grilled."),
+        Material("Snapjaw Fang", 2, SMALL, "A sharp little fang."),
+        Material("Rimehopper Fur", 1, SMALL, "Soft white fur that keeps out any cold."),
+        Material("Rimehopper Fat", 1, SMALL, "Rich fat that keeps a hunter going in the snow."),
+        Material("Cinder Scale", 1, SMALL, "Black scale, warm from the fire beneath it."),
+        Material("Cinder Gland", 2, SMALL, "Hot to hold. Makes a fiery pepper."),
     )
+    /** The [Material.monster] of what comes from the small creatures. */
+    const val SMALL = -2
 
     /** Each monster's weapons: the word for it, its element and strength, the materials (common, common, uncommon, uncommon, rare). */
     private class Line(val monster: Int, val word: String, val element: Int, val elem1: Int, val elem2: Int, val attack: Int, val rarity: Int,
@@ -112,13 +124,6 @@ object Gear {
         }
         out
     }
-
-    val MEALS = listOf(
-        Meal("Hearty stew", "+30 health for the hunt", hp = 30f),
-        Meal("Grilled skewers", "+30 stamina for the hunt", stamina = 30f),
-        Meal("Spiced roast", "Cuts hit 8% harder", attack = 0.08f),
-        Meal("Root broth", "Blows hurt 12% less", defense = 0.12f),
-    )
 
     fun weapon(id: String?): WeaponDef = WEAPONS.firstOrNull { it.id == id } ?: STARTERS[0]
     fun material(name: String): Material? = MATERIALS.firstOrNull { it.name == name }

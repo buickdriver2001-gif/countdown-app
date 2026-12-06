@@ -119,14 +119,16 @@ def tap_xy(x, y, wait=1.2):
     time.sleep(wait)
 
 
-def tap(label, wait=1.2, scroll=False):
+def tap(label, wait=1.2, scroll=False, scroll_x=None):
+    """Taps the button or words [label]; with [scroll], scrolls the list (at [scroll_x] across, default the middle) to find it."""
     for attempt in range(6):
         n = find(label)
         if n:
             tap_xy(n["x"], n["y"], wait)
             return n
         if scroll and attempt < 5:
-            sh(f"input swipe {W // 2} {int(H * 0.75)} {W // 2} {int(H * 0.4)} 450")
+            sx = int(scroll_x) if scroll_x is not None else W // 2
+            sh(f"input swipe {sx} {int(H * 0.75)} {sx} {int(H * 0.4)} 450")
             time.sleep(1.0)
         else:
             break

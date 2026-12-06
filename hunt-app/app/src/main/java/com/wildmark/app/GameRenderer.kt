@@ -46,11 +46,17 @@ class HudState {
      */
     var hunterX = 0f; var hunterZ = 0f; var hunterYaw = 0f; var camYaw = 0f; var area = 0
     var beastN = 0
+    /** The meal's boosts still going: which (Economy.B_*), and how much of each is left (1 → 0). */
+    var buffN = 0
+    val buffKind = IntArray(MAX_BUFFS); val buffFrac = FloatArray(MAX_BUFFS)
+    /** Grappling line charges ready (fractional while one refills). */
+    var grapples = 0f
     val beastX = FloatArray(MAX_BEASTS); val beastZ = FloatArray(MAX_BEASTS); val beastYaw = FloatArray(MAX_BEASTS)
     val beastKind = IntArray(MAX_BEASTS); val beastTarget = BooleanArray(MAX_BEASTS); val beastDoing = IntArray(MAX_BEASTS)
     val beastName = arrayOfNulls<String>(MAX_BEASTS)
     companion object {
         const val MAX_BEASTS = 4
+        const val MAX_BUFFS = 10
         const val BEAST_ROAMING = 0; const val BEAST_FIGHTING = 1; const val BEAST_LIMPING = 2; const val BEAST_SLEEPING = 3; const val BEAST_DEAD = 4
     }
 }
@@ -383,7 +389,15 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
             models.drawTail(sink, g)
         }
         g.use(was)
+        // The small creatures within sight
+        if (g.mode == Hunt.MODE_HUNT) models.drawCritters(sink, g) { c ->
+            (c.x - g.camX) * (c.x - g.camX) + (c.z - g.camZ) * (c.z - g.camZ) < 100f * 100f && sphereVisible(c.x, c.kind.height * 0.5f, c.z, c.kind.height + 0.6f)
+        }
         if (smithDistance2(g) < 70f * 70f) models.drawSmith(sink, g)
+        // The trader, the courier cat and the training yard's post (only when near enough to make out)
+        if (camDistance2(g, Land.TRADER[0], Land.TRADER[1]) < 70f * 70f) models.drawTrader(sink, g)
+        if (camDistance2(g, Land.CAT[0], Land.CAT[1]) < 60f * 60f) models.drawCat(sink, g)
+        if (camDistance2(g, Land.YARD[0], Land.YARD[1]) < 80f * 80f) models.drawPost(sink, g)
         models.drawHunter(sink, g, frameDt)
         models.drawStorm(sink, g)
         models.drawLife(sink, g)
@@ -491,6 +505,10 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
                 val a = (0.36f * (1f - h / 12f)).coerceIn(0.05f, 0.36f)
                 blob(b.hsX[i], b.hsZ[i], b.hsR[i] * (1.2f + h * 0.05f), a)
             }
+        }
+        if (g.mode == Hunt.MODE_HUNT) for (c in g.critters.list) {
+            if ((c.x - g.camX) * (c.x - g.camX) + (c.z - g.camZ) * (c.z - g.camZ) > 60f * 60f) continue
+            blob(c.x, c.z, c.kind.radius * 1.15f, if (c.state == Critter.DEAD) 0.25f else 0.35f)
         }
         GLES20.glDepthMask(true); GLES20.glDisable(GLES20.GL_BLEND)
         GLES20.glUniform1f(uAlpha, 1f)
@@ -702,6 +720,14 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
             hud.beastN = bn
             hud.burn = h.burnT; hud.frost = h.frostT; hud.poison = h.poisonT
             hud.nearTent = g.nearTent()
+            var bf = 0
+            for (b in g.buffs) {
+                if (bf >= HudState.MAX_BUFFS) break
+                hud.buffKind[bf] = b.kind; hud.buffFrac[bf] = if (b.total > 0f) (b.left / b.total).coerceIn(0f, 1f) else 0f
+                bf++
+            }
+            hud.buffN = bf
+            hud.grapples = h.grapples
         }
     }
 
