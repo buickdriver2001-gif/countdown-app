@@ -158,6 +158,19 @@ def main():
     p.frames("the hunt")
     p.alive("the hunt")
 
+    p.step("The map: from the minimap (top right), and from the pause menu")
+    p.tap_xy(p.W - 102 * p.D, 50 * p.D, 2)
+    p.shot("map")
+    if not p.tap("Back to the hunt", 1.5):
+        p.log("  !! the map didn't open from the minimap")
+    p.alive("map")
+    tap("pause", 1.5)
+    if p.tap("Map", 2):
+        p.shot("map-from-pause")
+        p.tap("Back to the hunt", 1.5)
+    p.tap("Keep hunting", 1.5)
+    p.alive("map from pause")
+
     p.step("Pause and settings from the pause menu")
     tap("pause", 1.5)
     p.shot("paused")
@@ -177,8 +190,16 @@ def main():
     p.alive("home and back")
 
     p.step("Hunting on")
-    hunt(90, "hunt-more")
+    hunt(60, "hunt-more")
     p.alive("hunting on")
+
+    p.step("Out into the land: back through camp and the castle gate")
+    p.sh(f"dumpsys gfxinfo {PKG} reset")
+    for k in range(5):
+        walk(3000, 0, 1)
+        p.shot(f"outside-{k + 1}")
+    p.frames("out in the land")
+    p.alive("out in the land")
 
     p.step("Abandoning the quest")
     tap("pause", 1.5)

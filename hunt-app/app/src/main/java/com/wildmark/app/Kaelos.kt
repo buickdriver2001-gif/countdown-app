@@ -162,15 +162,12 @@ object Kaelos : Species(KAELOS) {
                     if (t < 1.4f) g.turnToward(toH, 45f, dt)
                     g.walk(13f, dt)
                     g.bodyHit(1 shl Monster.HEAD or (1 shl Monster.BODY) or (1 shl Monster.LEGS) or (1 shl Monster.NECK), 22f, true, 1)
-                    for (tr in Land.TREES) {
-                        val tx = tr[0] - m.x; val tz = tr[1] - m.z
-                        if (tx * tx + tz * tz < (tr[2] + 3.0f) * (tr[2] + 3.0f) && abs(wrapAngle(atan2(tx, tz) - m.yaw)) < 0.8f) {
-                            m.state = WState.DAZED; m.t = 0f; m.move = -1; m.downLen = 2.6f
-                            g.event(Hunt.E_CRASH, m.x, 3f, m.z); g.shake = max(g.shake, 0.7f)
-                            g.note("Kaelos crashes into a column!", 0xFFF0D890.toInt())
-                            repeat(40) { g.sparks.add(Spark(tr[0] + (g.rnd.nextFloat() - 0.5f) * 3f, 2f + g.rnd.nextFloat() * 6f, tr[1] + (g.rnd.nextFloat() - 0.5f) * 3f, (g.rnd.nextFloat() - 0.5f) * 3f, g.rnd.nextFloat() * 2f, (g.rnd.nextFloat() - 0.5f) * 3f, 2f, Hunt.P_DUST)) }
-                            return
-                        }
+                    g.obstacleAhead(3.0f)?.let { tr ->
+                        m.state = WState.DAZED; m.t = 0f; m.move = -1; m.downLen = 2.6f
+                        g.event(Hunt.E_CRASH, m.x, 3f, m.z); g.shake = max(g.shake, 0.7f)
+                        g.note("Kaelos crashes into ${g.obstacleName(tr)}!", 0xFFF0D890.toInt())
+                        repeat(40) { g.sparks.add(Spark(tr[0] + (g.rnd.nextFloat() - 0.5f) * 3f, 2f + g.rnd.nextFloat() * 6f, tr[1] + (g.rnd.nextFloat() - 0.5f) * 3f, (g.rnd.nextFloat() - 0.5f) * 3f, g.rnd.nextFloat() * 2f, (g.rnd.nextFloat() - 0.5f) * 3f, 2f, Hunt.P_DUST)) }
+                        return
                     }
                 } else {
                     if (m.ty == 0f) m.ty = t   // (when the run ended: it may stop early, once it's run past you)

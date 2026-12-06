@@ -49,6 +49,10 @@ class MainActivity : Activity() {
 
     private lateinit var titlePanel: View
     private lateinit var pausePanel: View
+    /** The full map (from the minimap or the pause menu), and whether Back from it returns to the pause menu. */
+    private lateinit var mapPanel: View
+    private lateinit var mapView: MapView
+    private var mapFromPause = false
     private lateinit var settingsPanel: View
     private lateinit var howPanel: View
     private lateinit var resultPanel: View
@@ -124,6 +128,7 @@ class MainActivity : Activity() {
         hud.onFailed = { runOnUiThread { showResults() } }
         hud.onMusic = { which -> wantMusic = which; updateMusic() }
         hud.onTent = { runOnUiThread { openTentMidHunt() } }
+        hud.onMap = { runOnUiThread { if (shown == null) openMap(false) } }
         val a = Sound(this)
         a.effectsOn = save.sound
         audio = a
@@ -144,6 +149,7 @@ class MainActivity : Activity() {
         tentPanel = add(buildTent())
         forgePanel = add(buildForge())
         pausePanel = add(buildPause())
+        mapPanel = add(buildMap())
         settingsPanel = add(buildSettings())
         howPanel = add(buildHow())
         resultPanel = add(buildResult())
@@ -208,6 +214,29 @@ class MainActivity : Activity() {
         hud.active = true
     }
 
+    /** The full map: the hunt waits while it's open. */
+    private fun openMap(fromPause: Boolean) {
+        if (game.mode != Hunt.MODE_HUNT) return
+        game.paused = true
+        hud.releaseAll()
+        mapFromPause = fromPause
+        mapView.refresh()
+        show(mapPanel)
+    }
+
+    private fun closeMap() { if (mapFromPause) show(pausePanel) else resume() }
+
+    private fun buildMap(): View {
+        val frame = FrameLayout(this).apply { visibility = View.GONE; isClickable = true; isFocusable = true }
+        mapView = MapView(this, renderer)
+        val side = min(dp(250f), (resources.displayMetrics.widthPixels * 0.34f).toInt())
+        mapView.sideWidth = side.toFloat()
+        frame.addView(mapView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        frame.addView(button("Back to the hunt", primary = true) { closeMap() },
+            FrameLayout.LayoutParams(side - dp(16f), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.BOTTOM).apply { rightMargin = dp(16f); bottomMargin = dp(14f) })
+        return frame
+    }
+
     private fun toTitle() {
         glView.queueEvent { game.toTitle() }
         hud.active = false
@@ -219,7 +248,7 @@ class MainActivity : Activity() {
     /** To camp: from the title, after a hunt, or abandoning one. */
     private fun toCamp() {
         val w = Gear.weapon(save.equipped)
-        glView.queueEvent { game.toCamp(game.species, w) }
+        glView.queueEvent { game.toCamp(game.target.species, w) }
         hud.active = false
         hud.releaseAll()
         tentMidHunt = false
@@ -238,7 +267,7 @@ class MainActivity : Activity() {
         var newForge = false
         if (won) {
             val t = game.questT
-            save.recordWin(game.species.id, t)
+            save.recordWin(game.target.species.id, t)
             if (save.best == 0f || t < save.best) save.best = t
             val before = forgeable()
             save.addToBox(rewards)
@@ -247,8 +276,8 @@ class MainActivity : Activity() {
         resultTitle.text = if (won) "Quest complete" else "Quest failed"
         resultTitle.setTextColor(if (won) gold else 0xFFE08A6A.toInt())
         val mm = (game.questT / 60).toInt(); val ss = (game.questT % 60).toInt()
-        resultSub.text = if (won) String.format("%s slain in %d:%02d · fainted %d time%s", game.species.display, mm, ss, game.hunter.faints, if (game.hunter.faints == 1) "" else "s")
-                         else if (game.hunter.faints >= Hunt.MAX_FAINTS) "You fainted three times." else "Time ran out."
+        resultSub.text = if (won) String.format("%s slain in %d:%02d · fainted %d time%s", game.target.species.display, mm, ss, game.hunter.faints, if (game.hunter.faints == 1) "" else "s")
+                         else "You fainted three times."
         resultList.removeAllViews()
         if (won) {
             resultList.addView(text("REWARDS", 12f, gold).apply { letterSpacing = 0.15f; setPadding(0, dp(10f), 0, dp(2f)) })
@@ -315,6 +344,7 @@ class MainActivity : Activity() {
         when (shown) {
             null -> if (game.mode == Hunt.MODE_HUNT) pauseGame() else @Suppress("DEPRECATION") super.onBackPressed()
             pausePanel -> resume()
+            mapPanel -> closeMap()
             settingsPanel, howPanel -> show(returnTo ?: titlePanel)
             resultPanel -> toCamp()
             campPanel -> toTitle()
@@ -464,6 +494,7 @@ class MainActivity : Activity() {
     private fun buildPause(): View = panel(200, null) { col ->
         col.addView(heading("Paused"))
         col.addView(button("Keep hunting", primary = true) { resume() })
+        col.addView(button("Map") { openMap(true) })
         col.addView(button("How to play") { openFrom(pausePanel, howPanel) })
         col.addView(button("Settings") { openFrom(pausePanel, settingsPanel) })
         col.addView(button("Abandon the quest") { confirm("Abandon the quest?", "You'll return to camp. Nothing from this hunt is kept.", "Abandon") { toCamp() } })
@@ -502,7 +533,9 @@ class MainActivity : Activity() {
     private fun buildHow(): View = panel(230, { show(returnTo ?: titlePanel) }) { col ->
         col.addView(heading("How to play"))
         col.addView(card("Camp is where every hunt starts. Pick a quest on the quest board. In the tent: change your weapon, look through your item box, and order a meal for your next hunt. At the forge, Tessa makes weapons from the materials you bring back; the strongest need a rare part."))
-        col.addView(card("Your quest: slay the monster within 30 minutes. Faint three times and the quest fails. It prowls the courtyard of the ruined castle; step out of camp and it will notice you soon enough. During a hunt, walk up to the tent in camp and press TENT to rest (health, stamina and potions back), eat if you haven't, or change weapon."))
+        col.addView(card("Your quest: slay the monster on the quest board. There's no time limit, but faint three times and the quest fails. Other monsters roam the land too: they'll join a fight close by, and you can hunt them for their parts as well. Open the map (tap the minimap) to see where everything is. During a hunt, walk up to the tent in camp and press TENT to rest (health, stamina and potions back), eat if you haven't, or change weapon."))
+        col.addView(card("The land: the castle courtyard, where camp is, and six more areas round it, numbered on the map: 2 Gate Meadow (out through the castle gate), 3 Whisperwood, 4 Mirefen, 5 Windswept Highlands, 6 Frost Hollow and 7 Ember Peak. Each monster has a home area and a nest, and roams from area to area; they come and go by the breaches in the castle walls (too big for the gate)."))
+        col.addView(card("The minimap (top right) turns with your camera: you're the arrow in the middle, the monsters are the coloured discs, the quest's monster has a gold ring (pinned to the edge when it's further off). Tap the minimap, or Map in the pause menu, for the whole land: the hunt waits while the map is open."))
         col.addView(card("Move with the stick on the left (it appears where your thumb lands). Drag anywhere else on the right to turn the camera."))
         col.addView(card("LOCK: locks onto the monster's head. Tap again to move to the next part: neck, body, a wing, legs, tail. Hold LOCK to let go. The camera follows the part and your cuts aim for it. The mark turns orange on a weak point."))
         col.addView(card("The long sword. ATTACK: overhead slash, thrust, rising slash, round and round. Pull the stick back and ATTACK for a fade slash, cutting as you hop away. Every cut that lands fills your SPIRIT gauge."))
@@ -514,13 +547,13 @@ class MainActivity : Activity() {
         col.addView(card("Where you cut matters. Enough damage breaks its head and tears its wings, and enough on the tail cuts it right off: each gives materials, sometimes a rare one. Hurt its legs and it falls: hit hard while it's down. A weapon's element (fire, thunder, ice) adds damage, much more against a monster weak to it."))
         col.addView(card("Five monsters, from easiest: Rukka, the Ember Beak (a jumpy bird wyvern that lobs burning oil); Ursak, the Frost Maw (a white-furred beast: swipes, frost slams, belly slides, rolling ice); Vorrun, the Pale Thunder; Bramok, the Stone Ram (a wingless brute with a stone crown and a club tail: its tremors stagger you); Kaelos, the Sky Flame (a great fire wyvern that flies, rains fireballs and dives with poisoned talons). The quest board shows what each is weak to."))
         col.addView(card("Vorrun, the Pale Thunder, is blind and finds you by smell: watch for it lifting its head to sniff, an opening. It bites, shoots its neck out long, swings its neck round at you when you're at its side, bumps you with its hip, charges, pounces, makes a big clumsy leap, and spits balls of lightning that roll in straight lines along the ground (sometimes three at once): step out of their line. When it crouches crackling, it's about to discharge all around itself: get clear, or roll through it. Angry, it's supercharged: fiercer, and its leap lands with a discharge. Tired, its charge only sputters."))
-        col.addView(card("Hurt badly, it limps to the keep doors to sleep. Your first cut on a sleeping beast does double damage. When it falls, carve its body (three times) and its severed tail for materials, then return to camp."))
+        col.addView(card("Hurt badly, a monster limps off to its nest to sleep (follow it on the map). Your first cut on a sleeping beast does double damage. When it falls, carve its body (three times) and its severed tail for materials, then return to camp."))
     }
 
     // ------------------------------------------------------------------ camp
 
     /** A camp menu down the left of the screen, the camp itself showing on the right; [back] pinned at the bottom. */
-    private fun sidePanel(back: (() -> Unit)?, build: (LinearLayout) -> Unit): FrameLayout {
+    private fun sidePanel(back: (() -> Unit)?, primary: Pair<String, () -> Unit>? = null, build: (LinearLayout) -> Unit): FrameLayout {
         val frame = FrameLayout(this).apply { visibility = View.GONE; isClickable = true; isFocusable = true }
         frame.background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xEB0A0404.toInt(), 0xC00A0404.toInt(), 0x400A0404, 0x00000000))
         val width = sideWidth()
@@ -532,7 +565,13 @@ class MainActivity : Activity() {
         }
         val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20f), 0, dp(8f), 0) }
         outer.addView(scroll, LinearLayout.LayoutParams(width, 0, 1f))
-        if (back != null) outer.addView(button("Back") { back() }, LinearLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4f); bottomMargin = dp(10f) })
+        if (back != null && primary != null) {
+            // Back and the main action side by side, always in reach (never scrolled out of sight)
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(button("Back") { back() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(4f) })
+            row.addView(button(primary.first, primary = true) { primary.second() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(4f) })
+            outer.addView(row, LinearLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4f); bottomMargin = dp(10f) })
+        } else if (back != null) outer.addView(button("Back") { back() }, LinearLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4f); bottomMargin = dp(10f) })
         frame.addView(outer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START))
         return frame
     }
@@ -620,14 +659,13 @@ class MainActivity : Activity() {
 
     private fun openBoard() { refreshBoard(); setView(Hunt.VIEW_BOARD); show(boardPanel) }
 
-    private fun buildBoard(): View = sidePanel({ showCampHub() }) { col ->
+    private fun buildBoard(): View = sidePanel({ showCampHub() }, "Depart" to { depart() }) { col ->
         col.addView(sideHeading("Quest board"))
-        col.addView(text("Pick a quest: 30 minutes, three faints.", 13f, soft).apply { setPadding(dp(2f), 0, 0, dp(2f)) })
+        col.addView(text("Pick a quest: no time limit, three faints.", 13f, soft).apply { setPadding(dp(2f), 0, 0, dp(2f)) })
         boardList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(boardList, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         departInfo = text("", 13f, soft).apply { setLineSpacing(dp(2f).toFloat(), 1f); setPadding(dp(2f), dp(10f), 0, 0) }
         col.addView(departInfo)
-        col.addView(button("Depart", primary = true) { depart() })
     }
 
     private fun refreshBoard() {

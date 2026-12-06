@@ -60,6 +60,13 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
     /** The TENT button, by the tent in camp during a hunt. */
     var onTent: () -> Unit = {}
     private val tentRect = RectF()
+    /** Tapping the minimap opens the full map. */
+    var onMap: () -> Unit = {}
+    /** The minimap: where it sits and how big (worked out with the buttons, clear of all of them). */
+    private var mmX = 0f; private var mmY = 0f; private var mmR = 0f
+    private val mmView = MapArt.View2()
+    private val mmClip = Path()
+    private var pulse = 0f
     private var music = -2
     @Volatile var active = false
     /** The 3D frame last drawn over, and whether that draw put anything on screen. */
@@ -100,6 +107,9 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         place(buttons[A_LOCK], bx - 172 * d, by - 262 * d, 26 * d)
         // Pause alone in the top corner, clear of everything else (the quest clock sits by the health bar)
         place(buttons[A_PAUSE], bx - 32 * d, 30 * d, 20 * d)
+        // The minimap: top right, beside the pause button and above the other buttons
+        mmR = 38 * d; mmX = bx - 102 * d; mmY = 50 * d
+        mmClip.reset(); mmClip.addCircle(mmX, mmY, mmR, Path.Direction.CW)
         shaders.clear()
     }
 
@@ -118,6 +128,7 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
                 val b = buttons.firstOrNull { val dx = x - it.x; val dy = y - it.y; dx * dx + dy * dy < (it.r + 10 * d) * (it.r + 10 * d) }
                 if (b != null && b.action == A_LOCK) { b.pressedUntil = System.currentTimeMillis() + 140; lockId = id; lockDownAt = System.currentTimeMillis(); return true }
                 if (b != null) { press(b); return true }
+                if ((x - mmX) * (x - mmX) + (y - mmY) * (y - mmY) < (mmR + 6 * d) * (mmR + 6 * d)) { releaseAll(); onMap(); return true }
                 if (x < width * 0.45f && joyId < 0) {
                     joyId = id; joyCX = x; joyCY = y; joyX = x; joyY = y
                 } else if (camId < 0) { camId = id; camLastX = x }
@@ -205,6 +216,11 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         s.rewards = h.rewards
         s.maxHp = h.maxHp; s.maxStamina = h.maxStamina; s.monName = h.monName; s.monTitle = h.monTitle; s.monColor = h.monColor
         s.lockName = h.lockName; s.burn = h.burn; s.frost = h.frost; s.poison = h.poison; s.nearTent = h.nearTent
+        s.hunterX = h.hunterX; s.hunterZ = h.hunterZ; s.hunterYaw = h.hunterYaw; s.camYaw = h.camYaw; s.area = h.area; s.beastN = h.beastN
+        for (i in 0 until h.beastN) {
+            s.beastX[i] = h.beastX[i]; s.beastZ[i] = h.beastZ[i]; s.beastYaw[i] = h.beastYaw[i]; s.beastKind[i] = h.beastKind[i]
+            s.beastTarget[i] = h.beastTarget[i]; s.beastDoing[i] = h.beastDoing[i]; s.beastName[i] = h.beastName[i]
+        }
     }
 
     private fun drawHunt(c: Canvas, dt: Float) {
@@ -256,6 +272,7 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         notes(c)
         intro(c)
         controls(c)
+        minimap(c, dt)
         tentButton(c)
         if (s.state == HState.FAINT) { fill.color = Color.argb(140, 10, 0, 0); c.drawRect(0f, 0f, w, hh, fill); banner(c, "FAINTED", 0xFFFF8A6A.toInt(), "Carried back to camp...") }
         if (s.result == Hunt.RESULT_WON) won(c)
@@ -328,17 +345,17 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         c.drawRoundRect(rect, 3 * d, 3 * d, stroke)
     }
 
-    /** Time left on the quest, how many faints are left, and how Vorrun is doing. */
+    /** How long the hunt has gone on, how many faints are left, and how the monster you face is doing. */
     private fun clock(c: Canvas) {
         val w = width.toFloat()
-        val left = (Hunt.QUEST_TIME - s.questT).coerceAtLeast(0f)
-        val mm = (left / 60).toInt(); val ss = (left % 60).toInt()
+        // How long the hunt has gone on: the ring fills over each ten minutes
+        val mm = (s.questT / 60).toInt(); val ss = (s.questT % 60).toInt()
         val cx = 40 * d; val cy = 80 * d
         fill.color = 0x99000000.toInt(); c.drawCircle(cx, cy + 4 * d, 22 * d, fill)
         stroke.color = 0xAAC8A870.toInt(); stroke.strokeWidth = 2f * d; c.drawCircle(cx, cy + 4 * d, 22 * d, stroke)
         stroke.color = 0xFFF2D28A.toInt(); stroke.strokeWidth = 3f * d
         rect.set(cx - 18 * d, cy + 4 * d - 18 * d, cx + 18 * d, cy + 4 * d + 18 * d)
-        c.drawArc(rect, -90f, 360f * left / Hunt.QUEST_TIME, false, stroke)
+        c.drawArc(rect, -90f, 360f * ((s.questT % 600f) / 600f), false, stroke)
         text.textSize = 11f * d; text.color = Color.WHITE
         c.drawText(String.format("%d:%02d", mm, ss), cx, cy + 8 * d, text)
         // Faints left, to the clock's right; under them how Vorrun is doing
@@ -419,6 +436,52 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
     }
 
     // ------------------------------------------------------------------ the buttons and the stick
+
+    /**
+     * The minimap: the land round you, turned so up is the way the camera looks; you in the middle, the camp, the
+     * monsters near you (the quest's ringed in gold, and shown at the rim when it's further off), and the number of
+     * the area you're in. Tap it for the full map.
+     */
+    private fun minimap(c: Canvas, dt: Float) {
+        pulse = (pulse + dt * 2.5f) % 6.2831855f
+        val range = 60f
+        mmView.cx = mmX; mmView.cy = mmY; mmView.wx = s.hunterX; mmView.wz = s.hunterZ; mmView.k = mmR / range; mmView.yaw = s.camYaw
+        fill.color = 0xCC1A100A.toInt(); c.drawCircle(mmX, mmY, mmR, fill)
+        c.save()
+        c.clipPath(mmClip)
+        MapArt.land(c, mmView, fill, 2.5f, 0xFFB09A74.toInt(), 0xFF2A1C12.toInt())
+        // The camp
+        val cx = mmView.sx(Land.CAMP[0], Land.CAMP[1]); val cy = mmView.sy(Land.CAMP[0], Land.CAMP[1])
+        MapArt.tent(c, cx, cy, 5 * d, fill)
+        c.restore()
+        val pz = 0.5f + 0.5f * sin(pulse)
+        for (i in 0 until s.beastN) {
+            var x = mmView.sx(s.beastX[i], s.beastZ[i]); var y = mmView.sy(s.beastX[i], s.beastZ[i])
+            val dx = x - mmX; val dy = y - mmY; val dd = sqrt(dx * dx + dy * dy)
+            if (dd > mmR - 6 * d) {
+                // Out of range: only the quest's monster, pinned to the rim in its direction
+                if (!s.beastTarget[i] || s.beastDoing[i] == HudState.BEAST_DEAD) continue
+                x = mmX + dx / dd * (mmR - 6 * d); y = mmY + dy / dd * (mmR - 6 * d)
+            }
+            MapArt.beast(c, x, y, 5.5f * d, s.beastKind[i], s.beastTarget[i], s.beastDoing[i], fill, text, pz)
+        }
+        MapArt.hunter(c, mmX, mmY, s.camYaw - s.hunterYaw, 7 * d, fill)
+        text.textAlign = Paint.Align.CENTER
+        stroke.color = 0xCCC8A870.toInt(); stroke.strokeWidth = 2f * d; c.drawCircle(mmX, mmY, mmR, stroke)
+        // North, on the rim
+        val nx = mmView.sx(s.hunterX, s.hunterZ + 1000f) - mmX; val ny = mmView.sy(s.hunterX, s.hunterZ + 1000f) - mmY
+        val nl = sqrt(nx * nx + ny * ny).coerceAtLeast(0.001f)
+        val ux = mmX + nx / nl * mmR; val uy = mmY + ny / nl * mmR
+        fill.color = 0xFF2A1A10.toInt(); c.drawCircle(ux, uy, 7 * d, fill)
+        text.textSize = 9f * d; text.color = 0xFFF2C66A.toInt(); c.drawText("N", ux, uy + 3 * d, text)
+        // The number of the area you're in, on the rim (its name shows as you enter it)
+        val a = Atlas.AREAS.firstOrNull { it.kind == s.area }
+        if (a != null) {
+            val bx = mmX - mmR * 0.72f; val by = mmY + mmR * 0.72f
+            fill.color = 0xFFF2C66A.toInt(); c.drawCircle(bx, by, 8 * d, fill)
+            text.textSize = 11f * d; text.color = 0xFF2A1A10.toInt(); c.drawText(a.no.toString(), bx, by + 4 * d, text)
+        }
+    }
 
     /** TENT: shown while you stand by the tent in camp during a hunt (rest, eat, change weapon). */
     private fun tentButton(c: Canvas) {

@@ -102,7 +102,7 @@ object Ursak : Species(URSAK) {
             val a = g.rnd.nextFloat() * 6.283f; val s = radius * (1.2f + g.rnd.nextFloat())
             g.sparks.add(Spark(x, 0.3f, z, sin(a) * s, 0.5f + g.rnd.nextFloat() * 2f, cos(a) * s, 0.5f + g.rnd.nextFloat() * 0.3f, Hunt.P_MIST))
         }
-        g.patches.add(Patch(Shot.ICE, x, z, radius * 0.6f, 4f))
+        g.patch(Patch(Shot.ICE, x, z, radius * 0.6f, 4f))
     }
 
     override fun chooseMove(g: Hunt, dist: Float, rel: Float) {
@@ -166,16 +166,13 @@ object Ursak : Species(URSAK) {
                     m.walkAmt *= 0.8f
                     g.bodyHit(1 shl Monster.HEAD or (1 shl Monster.BODY) or (1 shl Monster.NECK) or (1 shl Monster.WING_L) or (1 shl Monster.WING_R), 18f, true, 1, status = Hunter.ST_FROST)
                     m.tick -= dt
-                    if (m.tick <= 0f) { m.tick = 0.35f; g.patches.add(Patch(Shot.ICE, m.x, m.z, 1.4f, 3.5f)) }
+                    if (m.tick <= 0f) { m.tick = 0.35f; g.patch(Patch(Shot.ICE, m.x, m.z, 1.4f, 3.5f)) }
                     if (g.rnd.nextFloat() < dt * 30f) g.sparks.add(Spark(m.x, 0.2f, m.z, (g.rnd.nextFloat() - 0.5f) * 3f, 0.8f, (g.rnd.nextFloat() - 0.5f) * 3f, 0.7f, Hunt.P_MIST))
-                    for (tr in Land.TREES) {
-                        val tx = tr[0] - m.x; val tz = tr[1] - m.z
-                        if (tx * tx + tz * tz < (tr[2] + 2.4f) * (tr[2] + 2.4f) && abs(wrapAngle(atan2(tx, tz) - m.yaw)) < 0.8f) {
-                            m.state = WState.DAZED; m.t = 0f; m.move = -1; m.downLen = 3.0f
-                            g.event(Hunt.E_CRASH, m.x, 2f, m.z); g.shake = max(g.shake, 0.6f)
-                            g.note("Ursak slides into a column!", 0xFFF0D890.toInt())
-                            return
-                        }
+                    g.obstacleAhead(2.4f)?.let { tr ->
+                        m.state = WState.DAZED; m.t = 0f; m.move = -1; m.downLen = 3.0f
+                        g.event(Hunt.E_CRASH, m.x, 2f, m.z); g.shake = max(g.shake, 0.6f)
+                        g.note("Ursak slides into ${g.obstacleName(tr)}!", 0xFFF0D890.toInt())
+                        return
                     }
                 } else {
                     val v = 13f * (1f - ease((t - 2.9f) / 0.5f))

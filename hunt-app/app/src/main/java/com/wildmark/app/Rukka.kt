@@ -150,14 +150,11 @@ object Rukka : Species(RUKKA) {
                     if (t < 1.3f) g.turnToward(toH, 55f, dt)
                     g.walk(10f, dt)
                     g.bodyHit(1 shl Monster.HEAD or (1 shl Monster.BODY) or (1 shl Monster.LEGS) or (1 shl Monster.NECK), 16f, true, 1)
-                    for (tr in Land.TREES) {
-                        val tx = tr[0] - m.x; val tz = tr[1] - m.z
-                        if (tx * tx + tz * tz < (tr[2] + 2.0f) * (tr[2] + 2.0f) && abs(wrapAngle(atan2(tx, tz) - m.yaw)) < 0.8f) {
-                            m.state = WState.DAZED; m.t = 0f; m.move = -1; m.downLen = 3.0f
-                            g.event(Hunt.E_CRASH, m.x, 2f, m.z); g.shake = max(g.shake, 0.5f)
-                            g.note("Rukka runs headlong into a column!", 0xFFF0D890.toInt())
-                            return
-                        }
+                    g.obstacleAhead(2.0f)?.let { tr ->
+                        m.state = WState.DAZED; m.t = 0f; m.move = -1; m.downLen = 3.0f
+                        g.event(Hunt.E_CRASH, m.x, 2f, m.z); g.shake = max(g.shake, 0.5f)
+                        g.note("Rukka runs headlong into ${g.obstacleName(tr)}!", 0xFFF0D890.toInt())
+                        return
                     }
                 } else {
                     if (m.trip && t < 2.8f) {

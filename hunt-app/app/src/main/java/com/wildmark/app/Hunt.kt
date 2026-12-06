@@ -202,26 +202,84 @@ class DmgNum(val x: Float, val y: Float, val z: Float, val value: Int, val weak:
 class Shot(val kind: Int, var x: Float, var y: Float, var z: Float, var vx: Float, var vy: Float, var vz: Float, val life: Float,
            val dmg: Float, val radius: Float) {
     var t = 0f
+    /** The monster that threw it. */
+    var owner: Beast? = null
     companion object { const val ORB = 0; const val FIRE = 1; const val ICE = 2; const val MUD = 3 }
 }
 
 /** Ground left burning (or frozen) where a fireball (or ice) burst. */
-class Patch(val kind: Int, val x: Float, val z: Float, val r: Float, val life: Float) { var t = 0f; var tick = 0f }
+class Patch(val kind: Int, val x: Float, val z: Float, val r: Float, val life: Float) { var t = 0f; var tick = 0f; var owner: Beast? = null }
 class Note(val text: String, val color: Int) { var t = 0f }
 class TailPiece(val x: Float, val z: Float, val yaw: Float) { var t = 0f; var carved = false }
 
 /**
- * The whole hunt: one hunter, one pale beast, one ruined castle. No Android code, so it can be checked and played by a test
+ * One monster loose in the land: its kind, its body and how it's doing, its skeleton and poses, the spheres a blade
+ * can strike, its severed tail, how many carves are left on it, and where it's going.
+ */
+class Beast(val species: Species, val target: Boolean) {
+    val mon = Monster(species.maxHp)
+    val rig = WyvernRig().also { it.spec = species.rig }
+    val pose = WPose()
+    internal val want = WPose()
+    var hsCount = 0
+    val hsX = FloatArray(32); val hsY = FloatArray(32); val hsZ = FloatArray(32); val hsR = FloatArray(32); val hsP = IntArray(32)
+    var tail: TailPiece? = null
+    var carvesLeft = 3
+    /** The area it's in (or was last), and the points it's walking through to get to another. */
+    var area = Atlas.home(species.id)
+    val route = ArrayList<FloatArray>()
+    /** Seconds the hunter has been out of its reach while it was fighting (it gives up after a while). */
+    var lostT = 0f
+    /** Seconds after losing you before it'll notice you again (unless you strike it). */
+    var calmT = 0f
+    /** Where it's wandering to (in area [goalArea]), and whether it has somewhere to go; seconds until it roams on to another area. */
+    var goalX = 0f; var goalZ = 0f; var goalArea = 0; var hasGoal = false
+    var roamT = 60f
+    /** The point it's heading for right now on its way (worked out a few times a second), and when to look again. */
+    var steerX = 0f; var steerZ = 0f; var steerT = 0f
+    /** The way it worked out (from area [routeFrom] to [routeTo]). */
+    var routeFrom = -1; var routeTo = -1
+    /** Shouldered by another monster it should make way for (in a narrow pass, say): this frame, and since when (-1 not). */
+    var bumped = false; var bumpSince = -1f
+    /** Close enough to the hunter to be worked out in full (skeleton and hit spheres) this frame. */
+    var near = true
+    /** Its first roar has shown its name card. */
+    var introShown = false
+    /** How far its body reaches from where it stands: it's kept that far inside the land. */
+    val bulk = when (species.id) { Species.RUKKA -> 1.6f; Species.URSAK -> 2.2f; Species.VORRUN -> 2.6f; else -> 3.0f }
+}
+
+/**
+ * The whole hunt: one hunter, the monsters loose in the land round the ruined castle. No Android code, so it can be checked and played by a test
  * hunter anywhere. The phone calls [update] once a frame and draws what it finds here.
  */
 class Hunt(seed: Int = 1) {
     val rnd = Random(seed)
     val input = Input()
     var hunter = Hunter()
-    var mon = Monster()
-    val rig = WyvernRig()
-    val pose = WPose()
-    private val want = WPose()
+    /** The monsters loose in the land this hunt; the one the quest is for; the one being worked on right now. */
+    val beasts = ArrayList<Beast>()
+    var target = Beast(Vorrun, true)
+    private var cur = target
+    /** Works on beast [b] from now on: [mon], [rig], [pose], [species], the hit spheres and so on are its. */
+    fun use(b: Beast) { cur = b }
+    /** The beast being worked on right now (to put it back after working on another). */
+    val current: Beast get() = cur
+    val mon: Monster get() = cur.mon
+    val rig: WyvernRig get() = cur.rig
+    val pose: WPose get() = cur.pose
+    private val want: WPose get() = cur.want
+    /** The beast the hunter is dealing with: the one locked on, or else the nearest that's after you (or the quest's). */
+    fun focus(): Beast {
+        lockBeast?.let { if (locked) return it }
+        var best: Beast? = null; var bd = 1e9f
+        for (b in beasts) {
+            if (b.mon.state == WState.DEAD && b !== target) continue
+            val d = Atlas.dist(b.mon.x, b.mon.z, hunter.x, hunter.z) - (if (b.mon.noticed) 25f else 0f)
+            if (d < bd) { bd = d; best = b }
+        }
+        return best ?: target
+    }
     var time = 0f
     var mode = MODE_TITLE
     var questT = 0f
@@ -233,17 +291,24 @@ class Hunt(seed: Int = 1) {
     val nums = ArrayList<DmgNum>()
     val shots = ArrayList<Shot>()
     val patches = ArrayList<Patch>()
-    /** The monster this hunt is against, the weapon in your hands, the meal you ate (-1 none). */
-    var species: Species = Vorrun
+    /** The kind of beast being worked on; the weapon in your hands, the meal you ate (-1 none). */
+    val species: Species get() = cur.species
     var weapon: WeaponDef = Gear.STARTERS[0]
     var meal = -1
     /** Once it's enraged: seconds to the next flash of far lightning. */
     private var skyFlashT = 6f
     val notes = ArrayList<Note>()
-    var tail: TailPiece? = null
-    /** The big name card when Vorrun first roars (seconds shown, -1 = not showing). */
+    var tail: TailPiece?
+        get() = cur.tail
+        set(v) { cur.tail = v }
+    /** The big name card when a monster first roars (seconds shown, -1 = not showing), and which monster. */
     var introCard = -1f
-    var carvesLeft = 3
+    var introBeast: Beast? = null
+    var carvesLeft: Int
+        get() = cur.carvesLeft
+        set(v) { cur.carvesLeft = v }
+    /** The beast whose body (or tail) the hunter is carving. */
+    private var carveBeast: Beast? = null
     val rewards = ArrayList<String>()
     /** A short slowing of time: hits bite (hit-stop), counters and the final blow linger. */
     private var stopT = 0f; private var slowT = 0f; private var slowK = 1f
@@ -255,8 +320,9 @@ class Hunt(seed: Int = 1) {
     // Camera
     var camYaw = 0f
     var locked = false
-    /** The part the camera and your cuts are locked on (one of Monster's parts; -1 when not locked). */
+    /** The part the camera and your cuts are locked on (one of Monster's parts; -1 when not locked), and on which beast. */
     var lockPart = -1
+    var lockBeast: Beast? = null
     /** Where the locked part is this frame (the middle of its hit spheres). */
     var lockX = 0f; var lockY = 0f; var lockZ = 0f
     /** Seconds since the locked part changed (the mark shows the part's name for a moment). */
@@ -267,10 +333,18 @@ class Hunt(seed: Int = 1) {
     var lookX = 0f; var lookY = 1.5f; var lookZ = -48f
     var shake = 0f
 
-    // Hit spheres on Vorrun (worked out from the skeleton every frame)
+    // Hit spheres on the beast being worked on (worked out from its skeleton every frame)
     val hsN get() = hsCount
-    internal var hsCount = 0
-    val hsX = FloatArray(32); val hsY = FloatArray(32); val hsZ = FloatArray(32); val hsR = FloatArray(32); val hsP = IntArray(32)
+    internal var hsCount: Int
+        get() = cur.hsCount
+        set(v) { cur.hsCount = v }
+    val hsX: FloatArray get() = cur.hsX
+    val hsY: FloatArray get() = cur.hsY
+    val hsZ: FloatArray get() = cur.hsZ
+    val hsR: FloatArray get() = cur.hsR
+    val hsP: IntArray get() = cur.hsP
+    /** The area the hunter is in (-1 between them, which can't happen: the land is all areas and passes). */
+    var hunterArea = Atlas.COURTYARD
     internal val tmp3 = FloatArray(3)
 
     // Events for sounds and vibration: kind, then where
@@ -294,7 +368,6 @@ class Hunt(seed: Int = 1) {
         /** The smith's hammer: one blow every so many seconds. */
         const val SMITH_BEAT = 1.35f
         const val RESULT_NONE = 0; const val RESULT_WON = 1; const val RESULT_FAILED = 2
-        const val QUEST_TIME = 1800f
         const val MAX_FAINTS = 3
         // Event kinds
         const val E_SWING = 0; const val E_HIT = 1; const val E_HIT_WEAK = 2; const val E_COUNTER = 3; const val E_ROLL = 4
@@ -316,7 +389,7 @@ class Hunt(seed: Int = 1) {
         // Particle kinds
         const val P_SPARK = 0; const val P_EMBER = 1; const val P_DUST = 2; const val P_SMOKE = 3; const val P_ASH = 4
         const val P_DROP = 5; const val P_FLAME = 6; const val P_LEAF = 7; const val P_HEAL = 8; const val P_STAR = 9; const val P_ZZZ = 10
-        const val P_MIST = 11; const val P_BLOOD = 12; const val P_ZAP = 13; const val P_POISON = 14
+        const val P_MIST = 11; const val P_BLOOD = 12; const val P_ZAP = 13; const val P_POISON = 14; const val P_SNOW = 15
     }
 
     fun event(kind: Int, x: Float, y: Float, z: Float) {
@@ -346,12 +419,14 @@ class Hunt(seed: Int = 1) {
     var smithStruck = -9f
 
     /** Back to camp from the title or after a hunt: the hunter by the fire, the camera on the whole camp. */
-    fun toCamp(sp: Species = species, w: WeaponDef = weapon) {
-        species = sp; weapon = w; rig.spec = sp.rig
-        hunter = Hunter(); mon = Monster(sp.maxHp)
+    fun toCamp(sp: Species = target.species, w: WeaponDef = weapon) {
+        weapon = w
+        hunter = Hunter()
+        // (no monsters at camp: a quiet one stands in for the "current" beast, never drawn)
+        beasts.clear(); target = Beast(sp, true); use(target); lockBeast = null; introBeast = null
         mon.x = 0f; mon.z = 60f
         sparks.clear(); nums.clear(); shots.clear(); patches.clear(); notes.clear(); rewards.clear()
-        tail = null; introCard = -1f; hsCount = 0
+        introCard = -1f; hsCount = 0
         mode = MODE_CAMP; result = RESULT_NONE; resultT = 0f; paused = false; unlock()
         input.clear()
         campView = VIEW_CAMP
@@ -455,33 +530,55 @@ class Hunt(seed: Int = 1) {
         }
     }
 
-    fun startHunt(sp: Species = species, w: WeaponDef = weapon, mealNo: Int = -1) {
-        species = sp; weapon = w; meal = mealNo
-        rig.spec = sp.rig
+    fun startHunt(sp: Species = target.species, w: WeaponDef = weapon, mealNo: Int = -1) {
+        weapon = w; meal = mealNo
         hunter = Hunter()
-        mon = Monster(sp.maxHp)
+        spawnBeasts(sp)
         Gear.MEALS.getOrNull(mealNo)?.let { ml ->
             hunter.maxHp += ml.hp; hunter.hp = hunter.maxHp; hunter.red = hunter.maxHp
             hunter.maxStamina += ml.stamina; hunter.stamina = hunter.maxStamina
         }
         sparks.clear(); nums.clear(); shots.clear(); patches.clear(); notes.clear(); rewards.clear(); skyFlashT = 6f
-        tail = null; introCard = -1f; carvesLeft = 3
+        introCard = -1f; introBeast = null; carveBeast = null; hunterArea = Atlas.COURTYARD
         mode = MODE_HUNT; questT = 0f; result = RESULT_NONE; resultT = 0f
         camYaw = 0f; unlock(); dodgeFlash = 0f
         camX = hunter.x; camY = 3f; camZ = hunter.z - 7f
         input.clear()
         paused = false
         stopT = 0f; slowT = 0f
-        pose.reset(); want.reset()
-        for (i in 0 until WyvernRig.TAIL_N) { rig.tailYawNow[i] = 0f; rig.tailPitchNow[i] = 0f }
+        use(target)
+        // Where to start looking
+        val a = Atlas.AREAS[target.area]
+        note("Quest: ${target.species.display}, last seen in area ${a.no}, ${a.name}", 0xFFF2C66A.toInt())
     }
 
-    /** Back to the title screen: a fresh valley, Vorrun wandering, the camera circling. */
-    fun toTitle(sp: Species = species) {
-        species = sp; rig.spec = sp.rig
-        hunter = Hunter(); mon = Monster(sp.maxHp)
+    /**
+     * The monsters for a hunt: the quest's, in its own part of the land, and two others roaming elsewhere (never
+     * starting in the courtyard by the camp unless the quest is for the beast that lives there).
+     */
+    private fun spawnBeasts(sp: Species) {
+        beasts.clear(); lockBeast = null
+        target = Beast(sp, true)
+        beasts.add(target)
+        val others = Species.ALL.filter { it.id != sp.id }.shuffled(java.util.Random(rnd.nextLong()))
+        for (o in others.take(2)) beasts.add(Beast(o, false))
+        for (b in beasts) {
+            val m = b.mon
+            var a = Atlas.home(b.species.id)
+            if (a == Atlas.COURTYARD && !b.target) a = if (rnd.nextBoolean()) Atlas.MARSH else Atlas.HIGHLANDS
+            if (b.target && b.species.id == Species.VORRUN) { m.x = 4f; m.z = 14f; m.yaw = PI.toFloat() * 0.8f }
+            else { val p = Atlas.spotIn(a, rnd, b.bulk + 1f); m.x = p[0]; m.z = p[1]; m.yaw = rnd.nextFloat() * 6.283f }
+            b.area = a
+            m.wanderT = rnd.nextFloat() * 4f
+        }
+    }
+
+    /** Back to the title screen: a fresh valley, a monster wandering the courtyard, the camera circling. */
+    fun toTitle(sp: Species = target.species) {
+        hunter = Hunter()
+        beasts.clear(); target = Beast(sp, true); beasts.add(target); use(target); lockBeast = null; introBeast = null
         sparks.clear(); nums.clear(); shots.clear(); patches.clear(); notes.clear()
-        tail = null; introCard = -1f
+        introCard = -1f
         mode = MODE_TITLE; result = RESULT_NONE; resultT = 0f; paused = false; unlock()
         input.clear()
     }
@@ -507,19 +604,24 @@ class Hunt(seed: Int = 1) {
         }
         if (mode == MODE_TITLE) {
             camYaw += raw * 0.06f
-            monsterAmbient(dt)
-            poseAndRig(dt)
+            for (b in beasts) { use(b); monsterAmbient(dt); poseAndRig(dt) }
+            use(target)
             updateParticles(dt)
             updateCamera(raw)
             return
         }
-        if (mode == MODE_HUNT && result == RESULT_NONE) {
-            questT += dt
-            if (questT >= QUEST_TIME) fail()
+        // How long the hunt has taken (no time limit: the land is yours to roam)
+        if (mode == MODE_HUNT && result == RESULT_NONE) questT += dt
+        Atlas.areaFirm(hunter.x, hunter.z, hunterArea).let {
+            // Into a new area: its number and name (as on the map)
+            if (it >= 0 && it != hunterArea) {
+                hunterArea = it
+                val a = Atlas.AREAS[it]
+                note("Area ${a.no} · ${a.name}", 0xFFF2E6C8.toInt())
+            }
         }
         updateHunter(dt)
-        updateMonster(dt)
-        poseAndRig(dt)
+        for (b in beasts) { use(b); updateBeast(dt) }
         collide()
         updateStorm(dt)
         updateParticles(dt)
@@ -529,8 +631,37 @@ class Hunt(seed: Int = 1) {
         for (n in notes) n.t += raw
         notes.removeAll { it.t > 3.2f }
         if (introCard >= 0f) { introCard += raw; if (introCard > 4.2f) introCard = -1f }
-        tail?.let { it.t += dt }
+        for (b in beasts) b.tail?.let { it.t += dt }
         if (result != RESULT_NONE) resultT += raw
+        use(focus())
+    }
+
+    /**
+     * One monster's step: in full when it's near the hunter (or after you), otherwise only its wandering (no skeleton,
+     * no hit spheres: nothing far off can touch you).
+     */
+    private fun updateBeast(dt: Float) {
+        val b = cur; val m = mon
+        val d = Atlas.dist(m.x, m.z, hunter.x, hunter.z)
+        b.near = d < 140f || (m.state != WState.AMBIENT && m.state != WState.SLEEP && d < 170f)
+        Atlas.areaAt(m.x, m.z).let { if (it >= 0) b.area = it }
+        // Blocked by another monster for a while (two can't pass in the narrow breaches): it turns back to let it by
+        if (!b.bumped) b.bumpSince = -1f else if (b.bumpSince < 0f) b.bumpSince = time
+        b.bumped = false
+        if (b.bumpSince >= 0f && time - b.bumpSince > 2.5f && m.state == WState.AMBIENT) {
+            b.bumpSince = -1f
+            keep[0] = m.x - sin(m.yaw) * 14f; keep[1] = m.z - cos(m.yaw) * 14f
+            Atlas.keepIn(keep, b.bulk + 1f, true)
+            b.goalX = keep[0]; b.goalZ = keep[1]; b.goalArea = Atlas.areaAt(keep[0], keep[1]).coerceAtLeast(0)
+            b.hasGoal = true; b.steerT = 0f; b.roamT = 0f; m.sniff = 0f
+        }
+        if (!b.near) {
+            hsCount = 0
+            if (m.state == WState.AMBIENT) { monsterAmbient(dt); return }
+            if (m.state != WState.LIMP && m.state != WState.SLEEP && m.state != WState.DEAD) loseTrack(false)
+        }
+        updateMonster(dt)
+        if (b.near) poseAndRig(dt)
     }
 
     private fun fail() {
@@ -564,32 +695,53 @@ class Hunt(seed: Int = 1) {
         }
     }
 
-    /** Within reach to carve: Vorrun's body, or the severed tail. */
+    /** Within reach to carve: a slain monster's body (1), or a severed tail (2); 0 nothing. Which beast: [carveBeast]. */
     fun carveTarget(): Int {
         val h = hunter
-        if (mon.state == WState.DEAD && carvesLeft > 0) {
-            for (i in 0 until hsCount) if (hsP[i] == Monster.BODY || hsP[i] == Monster.NECK) {
-                val dx = hsX[i] - h.x; val dz = hsZ[i] - h.z
-                if (dx * dx + dz * dz < (hsR[i] + 2.2f) * (hsR[i] + 2.2f)) return 1
+        for (b in beasts) {
+            val m = b.mon
+            if (m.state == WState.DEAD && b.carvesLeft > 0) {
+                for (i in 0 until b.hsCount) if (b.hsP[i] == Monster.BODY || b.hsP[i] == Monster.NECK) {
+                    val dx = b.hsX[i] - h.x; val dz = b.hsZ[i] - h.z
+                    if (dx * dx + dz * dz < (b.hsR[i] + 2.2f) * (b.hsR[i] + 2.2f)) { carveBeast = b; return 1 }
+                }
             }
-        }
-        val tp = tail
-        if (tp != null && !tp.carved) {
-            val dx = tp.x - h.x; val dz = tp.z - h.z
-            if (dx * dx + dz * dz < 2.6f * 2.6f) return 2
+            val tp = b.tail
+            if (tp != null && !tp.carved) {
+                val dx = tp.x - h.x; val dz = tp.z - h.z
+                if (dx * dx + dz * dz < 2.6f * 2.6f) { carveBeast = b; return 2 }
+            }
         }
         return 0
     }
+
+    /** Carves left in all (for the test hunter): bodies not yet fully carved, tails not yet carved. */
+    fun carvesLeftAll(): Int = beasts.sumOf { b -> (if (b.mon.state == WState.DEAD) b.carvesLeft else 0) + (if (b.tail != null && !b.tail!!.carved) 1 else 0) }
 
     // ---- lock-on: the camera and your cuts follow one part of Vorrun
 
     private val LOCK_ORDER = intArrayOf(Monster.HEAD, Monster.NECK, Monster.BODY, Monster.WING_L, Monster.LEGS, Monster.TAIL)
 
-    /** LOCK: on Vorrun's head first, then each press the next part along (head, neck, body, a wing, legs, tail). */
+    /**
+     * LOCK: on the nearest monster's head first, then each press the next part along (head, neck, body, a wing, legs,
+     * tail); after its tail, on to the next monster nearby if there is one.
+     */
     fun cycleLock() {
-        if (mode != MODE_HUNT || mon.state == WState.DEAD) return
-        val cur = if (lockPart == Monster.WING_R) Monster.WING_L else lockPart
-        val i = LOCK_ORDER.indexOf(cur)
+        if (mode != MODE_HUNT) return
+        val h = hunter
+        fun d(b: Beast) = Atlas.dist(b.mon.x, b.mon.z, h.x, h.z)
+        val standing = beasts.filter { it.mon.state != WState.DEAD && it.near && it.hsCount > 0 && d(it) < 50f }.sortedBy { d(it) }
+        if (standing.isEmpty()) { unlock(); return }
+        var b = lockBeast
+        if (!locked || b == null || b !in standing) { b = standing[0]; locked = false }
+        else if (lockPart == Monster.TAIL && standing.size > 1) {
+            // Past the tail: the next monster along
+            b = standing[(standing.indexOf(b) + 1) % standing.size]; locked = false
+        }
+        lockBeast = b
+        use(b)
+        val now = if (lockPart == Monster.WING_R) Monster.WING_L else lockPart
+        val i = LOCK_ORDER.indexOf(now)
         var next = if (!locked || i < 0) Monster.HEAD else LOCK_ORDER[(i + 1) % LOCK_ORDER.size]
         if (next == Monster.WING_L) {
             // Whichever wing is nearer
@@ -604,19 +756,33 @@ class Hunt(seed: Int = 1) {
         updateLockPoint()
     }
 
-    fun unlock() { locked = false; lockPart = -1 }
+    fun unlock() { locked = false; lockPart = -1; lockBeast = null }
 
     /** Is the locked part a weak point right now (the head, the tail's pad, the neck while it's stretched)? */
-    fun lockWeak(): Boolean = locked && hitzone(lockPart) >= 0.6f
-    /** What the locked part is called on the mark. */
-    fun lockName(): String = if (lockPart in 0 until Monster.PARTS) species.partNames[lockPart] else ""
+    fun lockWeak(): Boolean {
+        val b = lockBeast ?: return false
+        if (!locked) return false
+        val was = cur; use(b)
+        val w = hitzone(lockPart) >= 0.6f
+        use(was)
+        return w
+    }
+    /** What the locked part is called on the mark (with the monster's name when there's more than one about). */
+    fun lockName(): String {
+        val b = lockBeast ?: return ""
+        return if (lockPart in 0 until Monster.PARTS) b.species.partNames[lockPart] else ""
+    }
 
     /** How well a blade bites this part right now. */
     fun hitzone(part: Int): Float = species.hitzoneNow(this, part.coerceIn(0, Monster.PARTS - 1))
 
     /** Where the locked part is: the middle of its hit spheres (the nearer leg; the end of the tail, where the pad is). */
     private fun updateLockPoint() {
-        if (!locked || hsCount == 0) return
+        if (!locked) return
+        val b = lockBeast
+        if (b == null || b.mon.state == WState.DEAD || !b.near || Atlas.dist(b.mon.x, b.mon.z, hunter.x, hunter.z) > 60f) { unlock(); return }
+        use(b)
+        if (hsCount == 0) return
         val h = hunter
         var sx = 0f; var sy = 0f; var sz = 0f; var n = 0
         when (lockPart) {
@@ -654,8 +820,9 @@ class Hunt(seed: Int = 1) {
         if (input.lock.getAndSet(0) > 0) cycleLock()
         if (input.unlock.getAndSet(0) > 0) unlock()
         bufAttack -= dt; bufSpirit -= dt; bufCounter -= dt; bufRoll -= dt; bufItem -= dt
-        if (mon.state == WState.DEAD && locked) unlock()
         updateLockPoint()
+        // Everything below deals with the monster the hunter is facing up to
+        use(focus())
 
         // Stamina, the recoverable (red) part of health, potions taking effect, the spirit gauge and level wearing off
         if (h.staminaDelay > 0f) h.staminaDelay -= dt
@@ -665,6 +832,9 @@ class Hunt(seed: Int = 1) {
             val a = min(h.healLeft, 40f * dt)
             h.healLeft -= a; h.hp = min(h.maxHp, h.hp + a); h.red = max(h.red, h.hp)
         }
+        // Wading into the lava pool on the Ember Peak sets you alight
+        if (h.state != HState.FAINT && hunterArea == Atlas.PEAK && !invulnerable &&
+            Atlas.dist(h.x, h.z, Atlas.LAVA[0], Atlas.LAVA[1]) < Atlas.LAVA[2] - 0.3f) h.burnT = max(h.burnT, 3f)
         // Burning, chilled, poisoned: burning and poison wear you down; a chill slows you and your stamina
         if (h.state != HState.FAINT && (h.burnT > 0f || h.poisonT > 0f || h.frostT > 0f)) {
             h.burnT = max(0f, h.burnT - dt); h.poisonT = max(0f, h.poisonT - dt); h.frostT = max(0f, h.frostT - dt)
@@ -708,7 +878,11 @@ class Hunt(seed: Int = 1) {
             val carve = carveTarget()
             when {
                 bufRoll > 0f && useStamina(h, Hunter.ROLL_COST) -> startRoll(h, wx, wz, stick)
-                bufAttack > 0f && carve > 0 -> { bufAttack = 0f; h.state = HState.CARVE; h.t = 0f; h.swing = carve; faceTo(h, if (carve == 1) atan2(m.x - h.x, m.z - h.z) else atan2(tail!!.x - h.x, tail!!.z - h.z)) }
+                bufAttack > 0f && carve > 0 -> {
+                    bufAttack = 0f; h.state = HState.CARVE; h.t = 0f; h.swing = carve
+                    val cb = carveBeast ?: target
+                    faceTo(h, if (carve == 1) atan2(cb.mon.x - h.x, cb.mon.z - h.z) else cb.tail?.let { atan2(it.x - h.x, it.z - h.z) } ?: h.yaw)
+                }
                 bufCounter > 0f && useStamina(h, 15f) -> startCounter(h, monYaw, nearMon)
                 bufSpirit > 0f -> startSwing(h, Hunter.S1, monYaw, nearMon, wx, wz, stick)
                 bufAttack > 0f -> startSwing(h, if (!h.drawn) Hunter.DRAW else if (backStick) Hunter.FADE else Hunter.OVER, monYaw, nearMon, wx, wz, stick)
@@ -774,7 +948,8 @@ class Hunt(seed: Int = 1) {
                 if (h.t > 0.75f && h.t - dt <= 0.75f) {
                     event(E_CARVE, h.x, 0.8f, h.z)
                     repeat(8) { sparks.add(Spark(h.x + sin(h.yaw) * 0.9f, 0.6f, h.z + cos(h.yaw) * 0.9f, (rnd.nextFloat() - 0.5f) * 2f, rnd.nextFloat() * 2f, (rnd.nextFloat() - 0.5f) * 2f, 0.5f, P_BLOOD)) }
-                    val item = if (h.swing == 1) { carvesLeft--; pickWeighted(species.carves, rnd) } else { tail?.carved = true; pickWeighted(species.tailCarves, rnd) }
+                    val cb = carveBeast ?: target
+                    val item = if (h.swing == 1) { cb.carvesLeft--; pickWeighted(cb.species.carves, rnd) } else { cb.tail?.carved = true; pickWeighted(cb.species.tailCarves, rnd) }
                     rewards.add(item)
                     note("Carved: $item", 0xFFF0C878.toInt())
                 }
@@ -922,28 +1097,32 @@ class Hunt(seed: Int = 1) {
 
     /** The blade meets Vorrun: finds the part it bites (the locked one, when it can), and how hard. True if it hit anything. */
     private fun swingHit(h: Hunter, sw: Swing, mv: Float): Boolean {
-        val m = mon
-        if (m.state == WState.DEAD || hsCount == 0) return false
         val fx = sin(h.yaw); val fz = cos(h.yaw)
         val sweetX = h.x + fx * 2.1f; val sweetZ = h.z + fz * 2.1f
         val sweetY = if (h.swing == Hunter.HELM) 3.2f else 1.6f
-        var best = -1; var bestD = 1e9f
-        for (i in 0 until hsCount) {
-            val dx = hsX[i] - h.x; val dz = hsZ[i] - h.z
-            val d = sqrt(dx * dx + dz * dz)
-            if (d - hsR[i] > sw.reach) continue
-            if (hsY[i] - hsR[i] > sw.hMax || hsY[i] + hsR[i] < sw.hMin) continue
-            if (sw.arc < 3f && d > hsR[i]) {
-                val ang = abs(wrapAngle(atan2(dx, dz) - h.yaw))
-                val slack = atan2(hsR[i], d)
-                if (ang - slack > sw.arc) continue
+        var best = -1; var bestD = 1e9f; var bestB: Beast? = null
+        // Whichever monster the blade meets (the locked part of the locked one first, when it can)
+        for (b in beasts) {
+            if (b.mon.state == WState.DEAD || b.hsCount == 0 || !b.near) continue
+            for (i in 0 until b.hsCount) {
+                val dx = b.hsX[i] - h.x; val dz = b.hsZ[i] - h.z
+                val d = sqrt(dx * dx + dz * dz)
+                if (d - b.hsR[i] > sw.reach) continue
+                if (b.hsY[i] - b.hsR[i] > sw.hMax || b.hsY[i] + b.hsR[i] < sw.hMin) continue
+                if (sw.arc < 3f && d > b.hsR[i]) {
+                    val ang = abs(wrapAngle(atan2(dx, dz) - h.yaw))
+                    val slack = atan2(b.hsR[i], d)
+                    if (ang - slack > sw.arc) continue
+                }
+                val sx = b.hsX[i] - sweetX; val sz = b.hsZ[i] - sweetZ; val sy = b.hsY[i] - sweetY
+                var score = sx * sx + sz * sz + sy * sy * 0.5f - b.hsR[i] * b.hsR[i]
+                if (locked && b === lockBeast && b.hsP[i] == lockPart) score -= 8f
+                if (score < bestD) { bestD = score; best = i; bestB = b }
             }
-            val sx = hsX[i] - sweetX; val sz = hsZ[i] - sweetZ; val sy = hsY[i] - sweetY
-            var score = sx * sx + sz * sz + sy * sy * 0.5f - hsR[i] * hsR[i]
-            if (locked && hsP[i] == lockPart) score -= 8f
-            if (score < bestD) { bestD = score; best = i }
         }
-        if (best < 0) return false
+        if (best < 0 || bestB == null) return false
+        use(bestB)
+        val m = mon
         val part = hsP[best]
         val zone = hitzone(part)
         // The weapon's strength, and its element against what this monster is weak to (more on soft parts)
@@ -991,9 +1170,15 @@ class Hunt(seed: Int = 1) {
         h.vx *= 0.9f; h.vz *= 0.9f
         h.x += h.vx * dt; h.z += h.vz * dt
         if (h.t > 3.2f && h.t - dt <= 3.2f) {
-            h.faints++
-            if (h.faints >= MAX_FAINTS) { fail(); return }
-            note("Fainted (${h.faints}/$MAX_FAINTS): carried back to camp", 0xFFFF8A6A.toInt())
+            if (result == RESULT_NONE) {
+                h.faints++
+                if (h.faints >= MAX_FAINTS) { fail(); return }
+                note("Fainted (${h.faints}/$MAX_FAINTS): carried back to camp", 0xFFFF8A6A.toInt())
+            } else note("Fainted: carried back to camp", 0xFFFF8A6A.toInt())
+            val was = cur
+            for (b in beasts) { use(b); loseTrack(false) }
+            use(was)
+            shots.clear()
             // Back at camp, rested
             h.x = Land.CAMP[0]; h.z = Land.CAMP[1] + 2f; h.yaw = 0f; h.vx = 0f; h.vz = 0f
             h.hp = h.maxHp; h.red = h.maxHp; h.stamina = h.maxStamina; h.burnT = 0f; h.frostT = 0f; h.poisonT = 0f
@@ -1158,23 +1343,136 @@ class Hunt(seed: Int = 1) {
     }
 
     private fun kill() {
-        val m = mon
+        val b = cur; val m = mon
         m.hp = 0f
         m.state = WState.DEAD; m.t = 0f; m.move = -1; m.y = 0f
-        shots.clear(); patches.clear()
+        shots.removeAll { it.owner === b }; patches.removeAll { it.owner === b }
         slowT = 1.4f; slowK = 0.35f
-        result = RESULT_WON; resultT = 0f
-        event(E_COMPLETE, m.x, 2f, m.z)
-        note("Quest complete!", 0xFFFFE08A.toInt())
-        unlock()
+        if (b.target && result == RESULT_NONE) {
+            result = RESULT_WON; resultT = 0f
+            event(E_COMPLETE, m.x, 2f, m.z)
+            note("Quest complete!", 0xFFFFE08A.toInt())
+        } else {
+            event(E_TOPPLE, m.x, 0f, m.z); shake = max(shake, 0.5f)
+            note("${species.display} slain: carve it for materials", 0xFFFFE08A.toInt())
+        }
+        if (lockBeast === b) unlock()
     }
 
     private fun notice() {
-        val m = mon
+        val b = cur; val m = mon
         if (m.noticed) return
-        m.noticed = true
+        m.noticed = true; b.lostT = 0f; b.hasGoal = false
         startRoar()
-        introCard = 0f
+        // Its name card the first time it finds you
+        if (!b.introShown) { b.introShown = true; introCard = 0f; introBeast = b }
+    }
+
+    /** The beast being worked on gives up on the hunter (out of reach too long, or you fainted) and goes back to roaming. */
+    private fun loseTrack(say: Boolean) {
+        val b = cur; val m = mon
+        if (m.state == WState.DEAD || m.state == WState.SLEEP || m.state == WState.LIMP) return
+        m.noticed = false; m.state = WState.AMBIENT; m.t = 0f; m.move = -1; m.y = 0f; m.sniffT = 0f
+        b.lostT = 0f; b.calmT = 10f; b.hasGoal = false; m.wanderT = 2f + rnd.nextFloat() * 2f; m.sniff = 2.5f
+        if (lockBeast === b) unlock()
+        if (say) note("${species.display} has lost track of you", 0xFFB8D8FF.toInt())
+    }
+
+    /** Is (x, z) inside the camp, where no monster follows? */
+    private fun inCamp(x: Float, z: Float): Boolean = Atlas.dist(x, z, Land.CAMP[0], Land.CAMP[1]) < 13f
+
+    /** Can a beast of [b]'s size walk in a straight line from (x0, z0) to (x1, z1)? */
+    private fun clearWay(b: Beast, x0: Float, z0: Float, x1: Float, z1: Float): Boolean {
+        val l = Atlas.dist(x0, z0, x1, z1)
+        val n = (l / 2.5f).toInt() + 1
+        val margin = b.bulk + 0.4f
+        for (i in 1..n) {
+            val t = i.toFloat() / n
+            if (Atlas.room(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, margin, true) < 0f) return false
+        }
+        return true
+    }
+
+    /**
+     * Works out where beast [b] heads next on its way to (gx, gz) in area [ga]: straight there when it can walk it,
+     * otherwise the furthest point along its way (through the passes) that it can walk straight to. Into
+     * [Beast.steerX] / [Beast.steerZ]; looked at again a couple of times a second.
+     */
+    private fun steer(b: Beast, gx: Float, gz: Float, ga: Int, dt: Float) {
+        b.steerT -= dt
+        if (b.steerT > 0f) return
+        b.steerT = 0.4f + rnd.nextFloat() * 0.25f
+        val m = b.mon
+        // Squeezed into a corner where a pass meets an area: first back out into the open
+        if (Atlas.room(m.x, m.z, b.bulk, true) < -0.05f) {
+            keep[0] = m.x; keep[1] = m.z
+            Atlas.keepIn(keep, b.bulk + 1.5f, true)
+            b.steerX = keep[0]; b.steerZ = keep[1]; b.steerT = 0.25f
+            return
+        }
+        if (clearWay(b, m.x, m.z, gx, gz)) { b.steerX = gx; b.steerZ = gz; avoidObstacle(b); return }
+        // (worked out from the clearing it's in or nearest: in a pass, that's where it's coming from or going to)
+        val from = Atlas.nearestDisc(m.x, m.z)
+        if (b.routeFrom != from || b.routeTo != ga) {
+            b.route.clear(); b.route.addAll(Atlas.route(from, ga)); b.routeFrom = from; b.routeTo = ga
+        }
+        // Candidates in order along the way: the passes, the middle of the area it's going to, then the goal
+        val ar = Atlas.AREAS[ga.coerceIn(0, Atlas.AREAS.size - 1)]
+        var px = gx; var pz = gz; var found = false
+        if (clearWay(b, m.x, m.z, ar.x, ar.z)) { px = ar.x; pz = ar.z; found = true }
+        else for (i in b.route.indices.reversed()) {
+            val q = b.route[i]
+            if (clearWay(b, m.x, m.z, q[0], q[1])) { px = q[0]; pz = q[1]; found = true; break }
+        }
+        if (!found) {
+            // Nowhere on the way in plain sight (pressed against an edge): step in toward the open first
+            keep[0] = m.x; keep[1] = m.z
+            Atlas.keepIn(keep, b.bulk + 2.5f, true)
+            if (Atlas.dist(keep[0], keep[1], m.x, m.z) > 0.3f) { px = keep[0]; pz = keep[1]; b.steerT = 0.3f }
+            else if (b.route.isNotEmpty()) { px = b.route[0][0]; pz = b.route[0][1] }
+        }
+        b.steerX = px; b.steerZ = pz
+        avoidObstacle(b)
+    }
+
+    /** A tree or rock right in the way to the steering point: head round it instead (on the nearer side). */
+    private fun avoidObstacle(b: Beast) {
+        val m = b.mon
+        val dx = b.steerX - m.x; val dz = b.steerZ - m.z
+        val l = sqrt(dx * dx + dz * dz)
+        if (l < 0.5f) return
+        val ux = dx / l; val uz = dz / l
+        var best: FloatArray? = null; var bestT = 1e9f
+        for (o in Atlas.OBSTACLES) {
+            val ox = o[0] - m.x; val oz = o[1] - m.z
+            val t = ox * ux + oz * uz
+            if (t < 0f || t > l + o[2]) continue
+            val side = abs(ox * uz - oz * ux)
+            if (side < o[2] + b.bulk * 0.8f && t < bestT) { bestT = t; best = o }
+        }
+        val o = best ?: return
+        // Round the side the line passes nearer to
+        val ox = o[0] - m.x; val oz = o[1] - m.z
+        val cross = ox * uz - oz * ux
+        val px = uz; val pz = -ux // (perpendicular)
+        val sgn = if (cross > 0f) -1f else 1f
+        val r = o[2] + b.bulk + 1.2f
+        b.steerX = o[0] + px * r * sgn; b.steerZ = o[1] + pz * r * sgn
+    }
+
+    /** Somewhere new for beast [b] to wander to: in the area it's in, or now and then another (often its home). */
+    private fun pickGoal(b: Beast) {
+        var a = b.area
+        if (b.roamT <= 0f) {
+            b.roamT = (if (b.target) 110f else 70f) + rnd.nextFloat() * 80f
+            val home = Atlas.home(b.species.id)
+            val near = Atlas.neighbours(b.area)
+            a = if (b.area != home && rnd.nextFloat() < 0.55f) home else if (near.isNotEmpty()) near[rnd.nextInt(near.size)] else b.area
+            // (the others keep out of the courtyard by the camp for the first couple of minutes)
+            if (a == Atlas.COURTYARD && home != Atlas.COURTYARD && questT < 120f) a = b.area
+        }
+        val p = Atlas.spotIn(a, rnd, b.bulk + 1f, floatArrayOf(Land.CAMP[0], Land.CAMP[1], 17f))
+        b.goalX = p[0]; b.goalZ = p[1]; b.goalArea = a; b.hasGoal = true; b.steerT = 0f
     }
 
     private fun startRoar() {
@@ -1183,9 +1481,25 @@ class Hunt(seed: Int = 1) {
     }
 
     private fun monsterAmbient(dt: Float) {
-        val m = mon
+        val b = cur; val m = mon
         m.t += dt
         m.wanderT -= dt
+        if (b.calmT > 0f) b.calmT -= dt
+        if (mode != MODE_TITLE) {
+            // Out in the land: wanders its area, now and then roams on to another
+            b.roamT -= dt
+            if (!b.hasGoal && m.wanderT <= 0f) pickGoal(b)
+            if (m.sniff > 0f) { m.sniff -= dt; m.walkAmt += (0f - m.walkAmt) * min(1f, dt * 3f); return }
+            if (!b.hasGoal) { m.walkAmt += (0f - m.walkAmt) * min(1f, dt * 3f); return }
+            if (Atlas.dist(m.x, m.z, b.goalX, b.goalZ) < 2.5f) {
+                b.hasGoal = false; m.wanderT = 3f + rnd.nextFloat() * 6f; m.sniff = if (rnd.nextFloat() < 0.5f) 3f else 0f
+                return
+            }
+            steer(b, b.goalX, b.goalZ, b.goalArea, dt)
+            turnToward(atan2(b.steerX - m.x, b.steerZ - m.z), 40f, dt)
+            walk(if (b.goalArea != b.area) 2.2f else 1.4f, dt)
+            return
+        }
         if (m.wanderT <= 0f) {
             val a = rnd.nextFloat() * 6.283f; val r = 4f + rnd.nextFloat() * 20f
             m.tx = sin(a) * r; m.tz = cos(a) * r + 6f
@@ -1228,8 +1542,10 @@ class Hunt(seed: Int = 1) {
 
     internal fun footstep() {
         val m = mon
+        val d = Atlas.dist(m.x, m.z, hunter.x, hunter.z)
+        if (d > 70f && mode == MODE_HUNT) return
         event(E_STOMP, m.x, 0f, m.z)
-        if (m.walkAmt > 0.8f) shake = max(shake, 0.05f * m.walkAmt)
+        if (m.walkAmt > 0.8f && d < 30f) shake = max(shake, 0.05f * m.walkAmt)
         repeat(4) { sparks.add(Spark(m.x + (rnd.nextFloat() - 0.5f) * 2f, 0.1f, m.z + (rnd.nextFloat() - 0.5f) * 2f, (rnd.nextFloat() - 0.5f) * 1.5f, 0.5f + rnd.nextFloat(), (rnd.nextFloat() - 0.5f) * 1.5f, 1.1f, P_DUST)) }
     }
 
@@ -1252,9 +1568,9 @@ class Hunt(seed: Int = 1) {
         val toH = atan2(dx, dz)
         val rel = wrapAngle(toH - m.yaw)
         // Its element showing through it (sparks, smoke, frost), drool when it's tired
-        if (m.state != WState.DEAD && mode == MODE_HUNT) species.ambient(this, dt)
+        if (m.state != WState.DEAD && mode == MODE_HUNT && cur.near && dist < 90f) species.ambient(this, dt)
         // While it's supercharged the sky answers: far lightning now and then
-        if (m.enraged && m.state != WState.DEAD && result == RESULT_NONE && mode == MODE_HUNT) {
+        if (m.enraged && m.state != WState.DEAD && result == RESULT_NONE && mode == MODE_HUNT && dist < 70f) {
             skyFlashT -= dt
             if (skyFlashT <= 0f) { skyFlashT = 7f + rnd.nextFloat() * 9f; flash = max(flash, 0.22f); event(E_THUNDER, camX, 20f, camZ) }
         }
@@ -1263,7 +1579,12 @@ class Hunt(seed: Int = 1) {
             WState.AMBIENT -> {
                 monsterAmbient(dt)
                 val front = abs(rel) < 1.2f
-                if (h.state != HState.FAINT && (dist < 9f || dist < 24f && front)) notice()
+                if (mode == MODE_HUNT && h.state != HState.FAINT && cur.calmT <= 0f && !inCamp(h.x, h.z)) {
+                    if (dist < 9f || dist < 24f && front) notice()
+                    // Another monster fighting the hunter close by draws it in
+                    else if (dist < 40f && beasts.any { o -> o !== cur && o.mon.noticed && o.mon.state != WState.DEAD && o.mon.state != WState.LIMP &&
+                                o.mon.state != WState.SLEEP && Atlas.dist(o.mon.x, o.mon.z, m.x, m.z) < 35f }) notice()
+                }
             }
             WState.ROAR -> {
                 if (m.t < 0.6f) turnToward(toH, 70f, dt)
@@ -1295,11 +1616,23 @@ class Hunt(seed: Int = 1) {
                     m.walkAmt += (0f - m.walkAmt) * min(1f, dt * 4f)
                     return
                 }
+                // Out of its reach (far off, in the camp, or where it can't follow) too long: it gives up
+                val b = cur
+                val reachable = Atlas.room(h.x, h.z, 0f, true) > -1.5f && !inCamp(h.x, h.z)
+                if (dist > 45f || !reachable) b.lostT += dt else b.lostT = max(0f, b.lostT - dt * 2f)
+                if (b.lostT > (if (dist > 90f) 3f else 12f)) { loseTrack(dist < 120f); return }
+                if (dist > 18f && !clearWay(b, m.x, m.z, h.x, h.z)) {
+                    // Can't come straight at you: round by the way through the passes
+                    steer(b, h.x, h.z, hunterArea, dt)
+                    turnToward(atan2(b.steerX - m.x, b.steerZ - m.z), 55f, dt)
+                    walk(4.6f, dt)
+                    return
+                }
                 turnToward(toH, 55f, dt)
                 if (dist > 22f) walk(4.6f, dt)
                 else if (dist > 10f && abs(rel) < 1f) walk(2.6f, dt)
                 else m.walkAmt += (0f - m.walkAmt) * min(1f, dt * 4f)
-                if (m.cooldown <= 0f) species.chooseMove(this, dist, rel)
+                if (m.cooldown <= 0f && reachable) species.chooseMove(this, dist, rel)
             }
             WState.MOVE -> updateMove(dt, dist, toH)
             WState.FLINCH -> { m.walkAmt *= 0.9f; if (m.t > 1.1f) toIdle(0.5f) }
@@ -1313,18 +1646,26 @@ class Hunt(seed: Int = 1) {
                 if (m.t > m.downLen + 0.9f) toIdle(0.6f)
             }
             WState.LIMP -> {
-                val nx = Land.NEST[0] - m.x; val nz = Land.NEST[1] - m.z
+                val b = cur
+                val nest = Atlas.nest(species.id)
+                val nx = nest[0] - m.x; val nz = nest[1] - m.z
                 val nd = sqrt(nx * nx + nz * nz)
-                if (nd < 2.5f) { m.state = WState.SLEEP; m.t = 0f; m.nestHeal = m.maxHp * 0.06f; note("${species.display} has fallen asleep by the keep doors", 0xFFB8D8FF.toInt()); return }
-                turnToward(atan2(nx, nz), 50f, dt)
-                walk(2.0f, dt)
+                if (nd < 2.5f) {
+                    m.state = WState.SLEEP; m.t = 0f; m.nestHeal = m.maxHp * 0.06f
+                    note("${species.display} has fallen asleep ${Atlas.nestWords(species.id)}", 0xFFB8D8FF.toInt())
+                    return
+                }
+                steer(b, nest[0], nest[1], Atlas.areaAt(nest[0], nest[1]).coerceAtLeast(0), dt)
+                turnToward(atan2(b.steerX - m.x, b.steerZ - m.z), 50f, dt)
+                // (quicker when you're far behind, so the chase across the land doesn't drag)
+                walk(if (dist > 40f) 3.4f else 2.2f, dt)
                 // Struck while limping: sometimes it turns and fights
                 if (m.hurtFlash > 0.95f && rnd.nextFloat() < 0.25f) { m.limp = 0.5f; toIdle(0.4f); m.enraged = true; m.rageT = 30f }
             }
             WState.SLEEP -> {
                 m.walkAmt *= 0.9f
                 if (m.nestHeal > 0f) { val a = min(m.nestHeal, 18f * dt); m.nestHeal -= a; m.hp = min(m.maxHp, m.hp + a) }
-                if (rnd.nextFloat() < dt * 0.9f) { rig.at(WyvernRig.HEAD, 0f, 1f, 0.8f, tmp3); sparks.add(Spark(tmp3[0], tmp3[1], tmp3[2], 0.2f, 0.6f, 0f, 2.2f, P_ZZZ)) }
+                if (cur.near && rnd.nextFloat() < dt * 0.9f) { rig.at(WyvernRig.HEAD, 0f, 1f, 0.8f, tmp3); sparks.add(Spark(tmp3[0], tmp3[1], tmp3[2], 0.2f, 0.6f, 0f, 2.2f, P_ZZZ)) }
             }
             WState.DEAD -> { m.walkAmt = 0f; m.y = max(0f, m.y - dt * 9f) }
         }
@@ -1363,7 +1704,38 @@ class Hunt(seed: Int = 1) {
     }
 
     /** Something spat or thrown. */
-    internal fun shoot(sh: Shot) { shots.add(sh) }
+    internal fun shoot(sh: Shot) { sh.owner = cur; shots.add(sh) }
+    /** Ground left burning or frozen by the monster being worked on. */
+    internal fun patch(pa: Patch) { pa.owner = cur; patches.add(pa) }
+
+    /**
+     * Something a charging monster is about to run into, within [reach] of its front: a column, a tree, a rock (its
+     * x, z, radius, height, kind), or the cliff or castle wall at the edge of the land (kind -1, at the point it hits);
+     * null when the way is clear.
+     */
+    internal fun obstacleAhead(reach: Float): FloatArray? {
+        val m = mon
+        if (m.y > 2f) return null
+        for (o in Atlas.OBSTACLES) {
+            val tx = o[0] - m.x; val tz = o[1] - m.z
+            if (tx * tx + tz * tz < (o[2] + reach) * (o[2] + reach) && abs(wrapAngle(atan2(tx, tz) - m.yaw)) < 0.8f) return o
+        }
+        val fx = m.x + sin(m.yaw) * (reach + 0.8f); val fz = m.z + cos(m.yaw) * (reach + 0.8f)
+        if (Atlas.room(fx, fz, 0f, true) < -0.6f && Atlas.room(m.x, m.z, 0f, true) > -0.5f) return floatArrayOf(fx, fz, 1f, 8f, -1f)
+        return null
+    }
+
+    /** What [o] (from [obstacleAhead]) is called: "a column", "a tree", "the cliff"... */
+    internal fun obstacleName(o: FloatArray): String = when (o[4].toInt()) {
+        Atlas.OB_COLUMN -> "a column"
+        Atlas.OB_TREE, Atlas.OB_OAK -> "a tree"
+        Atlas.OB_DEAD_TREE -> "a dead tree"
+        Atlas.OB_STONE -> "a standing stone"
+        Atlas.OB_SPIRE -> "a spire of ice"
+        Atlas.OB_BASALT -> "a column of rock"
+        Atlas.OB_TOWER -> "a tower of rock"
+        else -> if (Atlas.areaAt(o[0], o[1]) == Atlas.COURTYARD || Atlas.dist(o[0], o[1], 0f, 0f) < 50f) "the castle wall" else "the cliff"
+    }
 
     /** A few sparks (of [kind]) crawling on the surface of a sphere (one of its hit spheres, so they follow the body). */
     internal fun crawl(x: Float, y: Float, z: Float, r: Float, n: Int, kind: Int) {
@@ -1431,6 +1803,11 @@ class Hunt(seed: Int = 1) {
     // ------------------------------------------------------------------ what it spits and throws
 
     private fun updateStorm(dt: Float) {
+        updateShots(dt)
+        use(focus())
+    }
+
+    private fun updateShots(dt: Float) {
         val h = hunter
         val it = shots.iterator()
         while (it.hasNext()) {
@@ -1442,8 +1819,13 @@ class Hunt(seed: Int = 1) {
             val trail = when (o.kind) { Shot.ORB -> P_ZAP; Shot.FIRE -> P_FLAME; Shot.ICE -> P_MIST; else -> P_DUST }
             if (rnd.nextFloat() < dt * 50f) sparks.add(Spark(o.x, o.y, o.z, (rnd.nextFloat() - 0.5f) * 3f, (rnd.nextFloat() - 0.3f) * 2.5f, (rnd.nextFloat() - 0.5f) * 3f, 0.25f, trail))
             val dx = h.x - o.x; val dz = h.z - o.z
-            var gone = o.t > o.life || o.x * o.x + o.z * o.z > (Land.R - 1f) * (Land.R - 1f)
-            for (tr in Land.TREES) { val cx = o.x - tr[0]; val cz = o.z - tr[1]; if (cx * cx + cz * cz < (tr[2] + 0.4f) * (tr[2] + 0.4f) && o.y < tr[3]) gone = true }
+            var gone = o.t > o.life || Atlas.room(o.x, o.z, -1f) < 0f
+            for (tr in Atlas.OBSTACLES) {
+                if (abs(tr[0] - o.x) > tr[2] + 0.5f || abs(tr[1] - o.z) > tr[2] + 0.5f) continue
+                val cx = o.x - tr[0]; val cz = o.z - tr[1]
+                if (cx * cx + cz * cz < (tr[2] + 0.4f) * (tr[2] + 0.4f) && o.y < tr[3]) gone = true
+            }
+            o.owner?.let { use(it) }
             val landed = flying && o.y <= 0.35f
             val status = when (o.kind) { Shot.ORB -> Hunter.ST_SHOCK; Shot.FIRE -> Hunter.ST_BURN; Shot.ICE -> Hunter.ST_FROST; else -> Hunter.ST_NONE }
             var hit = false
@@ -1453,7 +1835,7 @@ class Hunt(seed: Int = 1) {
                 // Bursts where it lands: catches you if you're close
                 val r = if (o.kind == Shot.MUD) 2.4f else 2.0f
                 if (dx * dx + dz * dz < r * r) hit = hurtHunter(o.dmg * 0.7f, o.x, o.z, false, status)
-                if (o.kind == Shot.FIRE) patches.add(Patch(Shot.FIRE, o.x, o.z, 1.6f, 3.5f))
+                if (o.kind == Shot.FIRE) patches.add(Patch(Shot.FIRE, o.x, o.z, 1.6f, 3.5f).also { it.owner = o.owner })
             }
             if (hit || gone || landed) {
                 it.remove()
@@ -1589,30 +1971,78 @@ class Hunt(seed: Int = 1) {
 
     // ------------------------------------------------------------------ the courtyard
 
+    private val keep = FloatArray(2)
+
     private fun collide() {
-        val h = hunter; val m = mon
-        // The hunter can't stand inside Vorrun (unless it's in the air)
-        if (m.state != WState.DEAD || true) {
-            for (i in 0 until hsCount) {
-                if (hsP[i] != Monster.BODY && hsP[i] != Monster.LEGS) continue
-                if (hsY[i] - hsR[i] > 1.8f) continue
-                val dx = h.x - hsX[i]; val dz = h.z - hsZ[i]
-                val d = sqrt(dx * dx + dz * dz); val mn = hsR[i] * 0.85f + Hunter.RADIUS
-                if (d < mn && d > 0.001f) { h.x = hsX[i] + dx / d * mn; h.z = hsZ[i] + dz / d * mn }
+        val h = hunter
+        // The hunter can't stand inside a monster (unless it's in the air)
+        for (b in beasts) {
+            if (!b.near) continue
+            for (i in 0 until b.hsCount) {
+                if (b.hsP[i] != Monster.BODY && b.hsP[i] != Monster.LEGS) continue
+                if (b.hsY[i] - b.hsR[i] > 1.8f) continue
+                val dx = h.x - b.hsX[i]; val dz = h.z - b.hsZ[i]
+                val d = sqrt(dx * dx + dz * dz); val mn = b.hsR[i] * 0.85f + Hunter.RADIUS
+                if (d < mn && d > 0.001f) { h.x = b.hsX[i] + dx / d * mn; h.z = b.hsZ[i] + dz / d * mn }
             }
         }
-        for (tr in Land.TREES) {
-            push(h, tr[0], tr[1], tr[2] + Hunter.RADIUS, true)
-            if (m.y < 4f) push(null, tr[0], tr[1], tr[2] + 2.4f, false)
+        // Columns, trees and rocks; the braziers and the camp's things; the edge of the land (cliffs, the castle walls)
+        for (o in Atlas.OBSTACLES) {
+            if (abs(o[0] - h.x) > o[2] + 2f || abs(o[1] - h.z) > o[2] + 2f) continue
+            push(h, o[0], o[1], o[2] + Hunter.RADIUS, true)
         }
-        for (br in Land.BRAZIERS) push(h, br[0], br[1], 0.7f + Hunter.RADIUS, true)
-        for (pr in Land.PROPS) push(h, pr[0], pr[1], pr[2] + Hunter.RADIUS, true)
-        val d = sqrt(h.x * h.x + h.z * h.z)
-        if (d > Land.R - 3f) { h.x *= (Land.R - 3f) / d; h.z *= (Land.R - 3f) / d }
-        // The camp is safe: the beast won't come into it
-        if (m.state != WState.DEAD) push(null, Land.CAMP[0], Land.CAMP[1], 11f, false)
-        val md = sqrt(m.x * m.x + m.z * m.z)
-        if (md > Land.R - 8f) { m.x *= (Land.R - 8f) / md; m.z *= (Land.R - 8f) / md }
+        if (Atlas.dist(h.x, h.z, 0f, 0f) < 50f) {
+            for (br in Land.BRAZIERS) push(h, br[0], br[1], 0.7f + Hunter.RADIUS, true)
+            for (pr in Land.PROPS) push(h, pr[0], pr[1], pr[2] + Hunter.RADIUS, true)
+        }
+        keep[0] = h.x; keep[1] = h.z
+        if (Atlas.keepIn(keep, Hunter.RADIUS, false)) { h.x = keep[0]; h.z = keep[1] }
+        for ((k, b) in beasts.withIndex()) {
+            use(b)
+            val m = mon
+            if (m.state == WState.DEAD) continue
+            if (m.y < 4f) for (o in Atlas.OBSTACLES) {
+                val r = o[2] + b.bulk * 0.85f
+                if (abs(o[0] - m.x) > r || abs(o[1] - m.z) > r) continue
+                val ox = m.x - o[0]; val oz = m.z - o[1]
+                if (ox * ox + oz * oz >= r * r) continue
+                push(null, o[0], o[1], r, false)
+                // ...and slips round it rather than pressing on into it head first
+                if (m.state == WState.AMBIENT || m.state == WState.LIMP || m.state == WState.IDLE) {
+                    val l = sqrt(ox * ox + oz * oz).coerceAtLeast(0.01f)
+                    val tx = oz / l; val tz = -ox / l
+                    val sgn = if (tx * sin(m.yaw) + tz * cos(m.yaw) >= 0f) 1f else -1f
+                    m.x += tx * sgn * 0.04f; m.z += tz * sgn * 0.04f
+                }
+            }
+            // The camp is safe: no monster comes into it
+            push(null, Land.CAMP[0], Land.CAMP[1], 12f, false)
+            // Monsters shoulder each other aside
+            for (j in k + 1 until beasts.size) {
+                val o = beasts[j].mon
+                if (o.state == WState.DEAD) continue
+                val dx = m.x - o.x; val dz = m.z - o.z; val dd = sqrt(dx * dx + dz * dz)
+                val mn = (b.bulk + beasts[j].bulk) * 0.9f
+                if (dd < mn + 0.6f && m.state == WState.AMBIENT && o.state == WState.AMBIENT) {
+                    // Too close to get by: one gives way (never the quest's monster; else the smaller)
+                    val ob = beasts[j]
+                    val yielder = if (b.target) ob else if (ob.target) b else if (b.bulk <= ob.bulk) b else ob
+                    yielder.bumped = true
+                }
+                if (dd < mn && dd > 0.001f) {
+                    val e = (mn - dd) * 0.5f
+                    m.x += dx / dd * e; m.z += dz / dd * e; o.x -= dx / dd * e; o.z -= dz / dd * e
+                    // Meeting head on (in a pass, say): each keeps to its right and they get by each other
+                    for (q in arrayOf(m, o)) if (q.state == WState.AMBIENT || q.state == WState.LIMP) {
+                        q.x -= cos(q.yaw) * 0.05f; q.z += sin(q.yaw) * 0.05f
+                    }
+
+                }
+            }
+            keep[0] = m.x; keep[1] = m.z
+            if (Atlas.keepIn(keep, b.bulk, true)) { m.x = keep[0]; m.z = keep[1] }
+        }
+        use(focus())
     }
 
     private fun push(h: Hunter?, x: Float, z: Float, r: Float, hunter: Boolean) {
@@ -1644,19 +2074,32 @@ class Hunt(seed: Int = 1) {
                 P_ZAP -> { s.vx *= 1f - min(1f, dt * 5f); s.vy *= 1f - min(1f, dt * 5f); s.vz *= 1f - min(1f, dt * 5f) }
                 P_HEAL, P_STAR, P_ZZZ -> {}
                 P_MIST -> { s.vy *= 0.99f }
+                P_SNOW -> { s.vx = 0.4f + sin(s.life * 2f + s.z) * 0.5f; if (s.y < 0.05f) { s.y = 0.05f; s.vy = 0f; s.vx = 0f } }
             }
         }
         // Embers and ash drifting through the dusk, the braziers' and the campfire's flames
         if (sparks.size < 800) {
             val cx0 = if (mode == MODE_TITLE) camX * 0.5f else hunter.x
             val cz0 = if (mode == MODE_TITLE) camZ * 0.5f else hunter.z
-            if (rnd.nextFloat() < dt * 14f) {
+            // Each part of the land has its own air: embers and ash near the burning city, leaves in the wood, mist
+            // over the fen, snow in the hollow, sparks and ash on the volcano
+            val area = if (mode == MODE_TITLE) Atlas.COURTYARD else hunterArea
+            val rateK = when (area) { Atlas.FOREST -> 10f; Atlas.MARSH -> 8f; Atlas.FROST -> 30f; Atlas.PEAK -> 22f; Atlas.HIGHLANDS -> 6f; else -> 14f }
+            if (rnd.nextFloat() < dt * rateK) {
                 val a = rnd.nextFloat() * 6.283f; val r = rnd.nextFloat() * 30f
                 val cx = cx0 + sin(a) * r; val cz = cz0 + cos(a) * r
-                if (rnd.nextFloat() < 0.4f) sparks.add(Spark(cx, 0.3f + rnd.nextFloat() * 3f, cz, 0.6f + rnd.nextFloat() * 0.6f, 0.3f + rnd.nextFloat() * 0.5f, (rnd.nextFloat() - 0.5f) * 0.4f, 4f + rnd.nextFloat() * 3f, P_EMBER))
-                else sparks.add(Spark(cx, 3f + rnd.nextFloat() * 6f, cz, 0.5f, -0.25f, 0.2f, 6f + rnd.nextFloat() * 4f, P_ASH))
+                when (area) {
+                    Atlas.FOREST -> sparks.add(Spark(cx, 4f + rnd.nextFloat() * 8f, cz, 0f, -0.9f, 0f, 9f + rnd.nextFloat() * 4f, P_LEAF))
+                    Atlas.MARSH -> sparks.add(Spark(cx, 0.2f + rnd.nextFloat() * 0.8f, cz, 0.3f, 0.05f, 0.1f, 4f + rnd.nextFloat() * 3f, P_MIST))
+                    Atlas.FROST -> sparks.add(Spark(cx, 6f + rnd.nextFloat() * 8f, cz, 0.4f, -1.1f - rnd.nextFloat() * 0.5f, 0.15f, 10f + rnd.nextFloat() * 4f, P_SNOW))
+                    Atlas.HIGHLANDS -> sparks.add(Spark(cx, 0.5f + rnd.nextFloat() * 3f, cz, 2.2f + rnd.nextFloat(), 0.1f, 0.6f, 5f + rnd.nextFloat() * 3f, P_LEAF))
+                    else -> {
+                        if (rnd.nextFloat() < (if (area == Atlas.PEAK) 0.6f else 0.4f)) sparks.add(Spark(cx, 0.3f + rnd.nextFloat() * 3f, cz, 0.6f + rnd.nextFloat() * 0.6f, 0.3f + rnd.nextFloat() * 0.5f, (rnd.nextFloat() - 0.5f) * 0.4f, 4f + rnd.nextFloat() * 3f, P_EMBER))
+                        else sparks.add(Spark(cx, 3f + rnd.nextFloat() * 6f, cz, 0.5f, -0.25f, 0.2f, 6f + rnd.nextFloat() * 4f, P_ASH))
+                    }
+                }
             }
-            for (b in Land.BRAZIERS) if (rnd.nextFloat() < dt * 6f) sparks.add(Spark(b[0] + (rnd.nextFloat() - 0.5f) * 0.5f, 1.75f, b[1] + (rnd.nextFloat() - 0.5f) * 0.5f, (rnd.nextFloat() - 0.5f) * 0.3f, 1.2f + rnd.nextFloat(), (rnd.nextFloat() - 0.5f) * 0.3f, 0.7f, P_FLAME))
+            if (Atlas.dist(cx0, cz0, 0f, 0f) < 90f) for (b in Land.BRAZIERS) if (rnd.nextFloat() < dt * 6f) sparks.add(Spark(b[0] + (rnd.nextFloat() - 0.5f) * 0.5f, 1.75f, b[1] + (rnd.nextFloat() - 0.5f) * 0.5f, (rnd.nextFloat() - 0.5f) * 0.3f, 1.2f + rnd.nextFloat(), (rnd.nextFloat() - 0.5f) * 0.3f, 0.7f, P_FLAME))
             if (rnd.nextFloat() < dt * 9f) sparks.add(Spark(Land.CAMP[0] + 3f + (rnd.nextFloat() - 0.5f) * 0.5f, 0.3f, Land.CAMP[1] + 1.5f + (rnd.nextFloat() - 0.5f) * 0.5f, (rnd.nextFloat() - 0.5f) * 0.3f, 1.3f + rnd.nextFloat(), (rnd.nextFloat() - 0.5f) * 0.3f, 0.8f, P_FLAME))
             // The forge's coals, and smoke from its chimney
             if (rnd.nextFloat() < dt * 7f) sparks.add(Spark(Land.FORGE[0] + (rnd.nextFloat() - 0.5f) * 0.7f, 1.0f, Land.FORGE[1] + 0.35f + (rnd.nextFloat() - 0.5f) * 0.4f, (rnd.nextFloat() - 0.5f) * 0.2f, 0.9f + rnd.nextFloat() * 0.6f, (rnd.nextFloat() - 0.5f) * 0.2f, 0.6f, P_FLAME))
@@ -1675,7 +2118,7 @@ class Hunt(seed: Int = 1) {
             } else camYaw = wrapAngle(camYaw + drag)
         }
         val fx = sin(camYaw); val fz = cos(camYaw)
-        // A little further back near Vorrun, so it fits on screen
+        // A little further back near the monster you're facing, so it fits on screen
         val near = if (!title && m.state != WState.DEAD) {
             val dx = m.x - h.x; val dz = m.z - h.z
             (1f - (sqrt(dx * dx + dz * dz) - 8f) / 24f).coerceIn(0f, 1f)
@@ -1689,11 +2132,17 @@ class Hunt(seed: Int = 1) {
         // (where whatever is in the way begins), rises a little and looks down a little more
         var squeeze = 0f
         if (!title) {
-            val camR = World.CAMERA_R
-            val pf = cx0 * fx + cz0 * fz
-            val disc = pf * pf - (cx0 * cx0 + cz0 * cz0 - camR * camR)
-            var d = min(dist, if (disc >= 0f) pf + sqrt(disc) else 0f)
+            // How far back the line from the hunter stays over open land (not into a cliff or the castle walls)
+            var d = dist
+            run {
+                var t = 0.5f
+                while (t <= dist) {
+                    if (Atlas.cameraRoom(cx0 - fx * t, cz0 - fz * t) < 0f) { d = t - 0.5f; break }
+                    t += 0.5f
+                }
+            }
             for (c in World.CAMERA_BLOCKS) {
+                if (abs(c[0] - cx0) > dist + c[2] || abs(c[1] - cz0) > dist + c[2]) continue
                 // Where the line back from the hunter first meets this circle, if it does before the camera
                 val wx = cx0 - c[0]; val wz = cz0 - c[1]
                 val wf = wx * fx + wz * fz
@@ -1707,9 +2156,13 @@ class Hunt(seed: Int = 1) {
             d = d.coerceIn(2.4f, dist)
             tx = cx0 - fx * d; tz = cz0 - fz * d
             // Too close to back off any further: then just never inside anything
-            val cr = sqrt(tx * tx + tz * tz)
-            if (cr > camR) { tx *= camR / cr; tz *= camR / cr }
+            run {
+                var back = d
+                while (back > 0.3f && Atlas.cameraRoom(cx0 - fx * back, cz0 - fz * back) < 0f) back -= 0.25f
+                tx = cx0 - fx * back; tz = cz0 - fz * back
+            }
             for (c in World.CAMERA_BLOCKS) {
+                if (abs(c[0] - tx) > c[2] || abs(c[1] - tz) > c[2]) continue
                 var bx = tx - c[0]; var bz = tz - c[1]; var bd = sqrt(bx * bx + bz * bz)
                 if (bd < 0.01f) { bx = fz; bz = -fx; bd = 1f } // dead centre: step aside
                 if (bd < c[2]) { tx = c[0] + bx / bd * c[2]; tz = c[1] + bz / bd * c[2] }
@@ -1717,15 +2170,18 @@ class Hunt(seed: Int = 1) {
             val back = sqrt((tx - cx0) * (tx - cx0) + (tz - cz0) * (tz - cz0))
             squeeze = (dist - back).coerceAtLeast(0f)
             height += min(1.5f, squeeze * 0.2f)
-            // Never inside Vorrun: where the camera would be within its body, neck, tail or legs, it rises over them
+            // Never inside a monster: where the camera would be within a body, neck, tail or legs, it rises over them
             run {
                 var need = 0f
-                for (i in 0 until hsCount) {
-                    if (hsP[i] == Monster.WING_L || hsP[i] == Monster.WING_R) continue
-                    val ex = tx - hsX[i]; val ez = tz - hsZ[i]
-                    val rr = hsR[i] + 0.7f
-                    val dh2 = ex * ex + ez * ez
-                    if (dh2 < rr * rr) need = max(need, hsY[i] + sqrt(rr * rr - dh2))
+                for (b in beasts) {
+                    if (!b.near) continue
+                    for (i in 0 until b.hsCount) {
+                        if (b.hsP[i] == Monster.WING_L || b.hsP[i] == Monster.WING_R) continue
+                        val ex = tx - b.hsX[i]; val ez = tz - b.hsZ[i]
+                        val rr = b.hsR[i] + 0.7f
+                        val dh2 = ex * ex + ez * ez
+                        if (dh2 < rr * rr) need = max(need, b.hsY[i] + sqrt(rr * rr - dh2))
+                    }
                 }
                 if (need > height) height = min(need, height + 6f)
             }

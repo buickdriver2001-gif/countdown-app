@@ -181,15 +181,12 @@ object Vorrun : Species(VORRUN) {
                     if (t < 1.5f) g.turnToward(toH, 35f, dt)
                     g.walk(11f * (0.25f + 0.75f * ease((t - 1.0f) / 0.4f)), dt)
                     g.bodyHit(1 shl Monster.HEAD or (1 shl Monster.BODY) or (1 shl Monster.LEGS) or (1 shl Monster.NECK), 22f, true, 1)
-                    for (tr in Land.TREES) {
-                        val tx = tr[0] - m.x; val tz = tr[1] - m.z
-                        if (tx * tx + tz * tz < (tr[2] + 3.0f) * (tr[2] + 3.0f) && abs(wrapAngle(atan2(tx, tz) - m.yaw)) < 0.8f) {
-                            m.state = WState.DAZED; m.t = 0f; m.move = -1; m.downLen = 3.0f
-                            g.event(Hunt.E_CRASH, m.x, 3f, m.z); g.shake = max(g.shake, 0.7f)
-                            g.note("Vorrun crashes into a column!", 0xFFF0D890.toInt())
-                            repeat(40) { g.sparks.add(Spark(tr[0] + (g.rnd.nextFloat() - 0.5f) * 3f, 2f + g.rnd.nextFloat() * 6f, tr[1] + (g.rnd.nextFloat() - 0.5f) * 3f, (g.rnd.nextFloat() - 0.5f) * 3f, g.rnd.nextFloat() * 2f, (g.rnd.nextFloat() - 0.5f) * 3f, 2f, Hunt.P_DUST)) }
-                            return
-                        }
+                    g.obstacleAhead(3.0f)?.let { tr ->
+                        m.state = WState.DAZED; m.t = 0f; m.move = -1; m.downLen = 3.0f
+                        g.event(Hunt.E_CRASH, m.x, 3f, m.z); g.shake = max(g.shake, 0.7f)
+                        g.note("Vorrun crashes into ${g.obstacleName(tr)}!", 0xFFF0D890.toInt())
+                        repeat(40) { g.sparks.add(Spark(tr[0] + (g.rnd.nextFloat() - 0.5f) * 3f, 2f + g.rnd.nextFloat() * 6f, tr[1] + (g.rnd.nextFloat() - 0.5f) * 3f, (g.rnd.nextFloat() - 0.5f) * 3f, g.rnd.nextFloat() * 2f, (g.rnd.nextFloat() - 0.5f) * 3f, 2f, Hunt.P_DUST)) }
+                        return
                     }
                 } else {
                     if (m.trip && t < 3.1f) {

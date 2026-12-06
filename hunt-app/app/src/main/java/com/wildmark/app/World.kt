@@ -46,7 +46,8 @@ object World {
     val FOG = floatArrayOf(0.5f, 0.27f, 0.24f)
 
     /** Where the curtain wall is broken open (angle, half-width in radians). */
-    private val BREACHES = arrayOf(floatArrayOf(0.9f, 0.13f), floatArrayOf(-2.05f, 0.1f))
+    /** Where the curtain wall is broken open (angle, half-width of the ragged part in radians): the land's ways in. */
+    private val BREACHES = arrayOf(floatArrayOf(Atlas.BREACH_NE, Atlas.BREACH_HALF * 2f), floatArrayOf(Atlas.BREACH_W, Atlas.BREACH_HALF * 2f))
     private const val GATE = PI.toFloat()
     private val TOWERS = floatArrayOf(0.62f, -0.62f, 2.3f, -2.3f)
     private const val WALL_R = 48f
@@ -67,6 +68,8 @@ object World {
         for (sd in intArrayOf(-1, 1)) list.add(floatArrayOf(sd * 7.4f, 43.6f, 3.0f))
         // The smith's forge, with its hood and chimney
         list.add(floatArrayOf(Land.FORGE[0], Land.FORGE[1], 1.9f))
+        // Out in the wilds: the trees, stones, spires and columns of rock
+        for (o in Atlas.OBSTACLES) if (o[4].toInt() != Atlas.OB_COLUMN) list.add(floatArrayOf(o[0], o[1], o[2] + 0.6f))
         list.toTypedArray()
     }
 
@@ -152,6 +155,7 @@ object World {
 
     // ------------------------------------------------------------------ the whole castle
 
+    /** The castle and its courtyard (the land round it is built by [Wilds]). */
     fun build(): MeshBuilder {
         val b = MeshBuilder()
         val rnd = Random(11)
@@ -166,7 +170,6 @@ object World {
         north(b, rnd)
         banners(b)
         camp(b, rnd)
-        far(b, rnd)
         return b
     }
 
@@ -500,6 +503,8 @@ object World {
             val a = (i + 0.5f) / n * 2 * PI.toFloat()
             if (abs(wrapAngle(a - GATE)) < 0.2f) continue // the gatehouse stands here
             val br = breach(a)
+            // The middle of each breach is knocked clean away: the way through for the beasts (and for you)
+            if (Atlas.breachOpen(a)) continue
             val c = vary(stone, rnd, 0.07f)
             val full = 11f + fbm(a * 3f, 2f) * 2.5f
             if (br > 0f) {
@@ -641,7 +646,10 @@ object World {
         // The block over the gate, the passage dark beneath, a pointed arch of voussoirs round the opening
         val gx = sin(a) * WALL_R; val gz = cos(a) * WALL_R
         ob(b, gx, 15f, gz, 9f, 12f, WALL_T + 0.6f, c, yaw)
-        ob(b, gx, 4.5f, gz - cos(a) * 0.3f, 6f, 9f, WALL_T, mortar, yaw)
+        // The way through, between the gatehouse towers: worn flagstones, the vault's dark underside overhead
+        ob(b, gx, 0.015f, gz - 0.3f, 5.8f, 0.03f, 9.4f, shade(stoneDk, 0.85f), yaw)
+        ob(b, gx, 8.95f, gz, 5.9f, 0.1f, WALL_T + 0.6f, shade(mortar, 1.2f), yaw)
+        for (k in 0 until 4) ob(b, gx, 0.04f, gz - 3.5f + k * 2.3f, 5.6f, 0.02f, 0.12f, mortar, yaw)
         val front = -WALL_T / 2 - 0.35f
         arch(6.8f, 5.6f, 0.62f, 7) { x, y, len, ang, k ->
             val p = rot(x, 0f, front, yaw, 0f, 0f)
@@ -651,10 +659,10 @@ object World {
         // The portcullis, half raised: iron bars, cross bars, points at the bottom
         for (k in 0 until 7) {
             val p = rot(-2.7f + k * 0.9f, 0f, -WALL_T / 2 + 0.2f, yaw, 0f, 0f)
-            ob(b, gx + p[0], 7.4f, gz + p[2], 0.14f, 4.4f, 0.14f, iron, yaw)
-            ob(b, gx + p[0], 5.0f, gz + p[2], 0.14f, 0.4f, 0.14f, rust, yaw, 0f, 45f)
+            ob(b, gx + p[0], 8.9f, gz + p[2], 0.14f, 4.4f, 0.14f, iron, yaw)
+            ob(b, gx + p[0], 6.5f, gz + p[2], 0.14f, 0.4f, 0.14f, rust, yaw, 0f, 45f)
         }
-        for (k in 0 until 4) { val p = rot(0f, 0f, -WALL_T / 2 + 0.2f, yaw, 0f, 0f); ob(b, gx + p[0], 5.8f + k * 1.2f, gz + p[2], 6.2f, 0.14f, 0.14f, iron, yaw) }
+        for (k in 0 until 4) { val p = rot(0f, 0f, -WALL_T / 2 + 0.2f, yaw, 0f, 0f); ob(b, gx + p[0], 7.3f + k * 1.2f, gz + p[2], 6.2f, 0.14f, 0.14f, iron, yaw) }
     }
 
     /** The north side: an arcade along the wall, the keep's great door between two kneeling stone knights, the keep above. */

@@ -8,6 +8,7 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -38,21 +39,41 @@ class HudState {
     var burn = 0f; var frost = 0f; var poison = 0f
     /** Standing by the tent in camp during a hunt (the TENT button shows). */
     var nearTent = false
+    /**
+     * For the map and the minimap: the hunter (where, which way it faces, which way the camera looks, the area it's
+     * in), and each monster in the land (where, which kind, the quest's or not, and what it's doing: one of the
+     * BEAST_* values).
+     */
+    var hunterX = 0f; var hunterZ = 0f; var hunterYaw = 0f; var camYaw = 0f; var area = 0
+    var beastN = 0
+    val beastX = FloatArray(MAX_BEASTS); val beastZ = FloatArray(MAX_BEASTS); val beastYaw = FloatArray(MAX_BEASTS)
+    val beastKind = IntArray(MAX_BEASTS); val beastTarget = BooleanArray(MAX_BEASTS); val beastDoing = IntArray(MAX_BEASTS)
+    val beastName = arrayOfNulls<String>(MAX_BEASTS)
+    companion object {
+        const val MAX_BEASTS = 4
+        const val BEAST_ROAMING = 0; const val BEAST_FIGHTING = 1; const val BEAST_LIMPING = 2; const val BEAST_SLEEPING = 3; const val BEAST_DEAD = 4
+    }
 }
 
 class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
 
     private var prog = 0
     private var aPos = 0; private var aNor = 0; private var aCol = 0; private var aSway = 0
-    private var uMVP = 0; private var uModel = 0; private var uTint = 0; private var uEmit = 0; private var uLight = 0; private var uCam = 0
+    private var uMVP = 0; private var uModel = 0; private var uTint = 0; private var uEmit = 0; private var uLight = 0
     private var uFog = 0; private var uAlpha = 0; private var uPL = 0; private var uPC = 0; private var uTex = 0; private var uMat = 0
     private var uLocal = 0; private var uTexScale = 0; private var uSpec = 0; private var uTexK = 0; private var uTime = 0; private var uSky = 0
     private var uAmb = 0; private var uSun = 0; private var uWind = 0; private var uTexAmt = 0; private var uFlick = 0
+    private var uCamV = 0; private var uTexO = 0; private var uFogMax = 0
     private var pProg = 0; private var pPos = 0; private var pCol = 0; private var pSize = 0; private var pMVP = 0; private var pScale = 0
     private var tProg = 0; private var tPos = 0; private var tVP = 0; private var tColor = 0
 
     private lateinit var world: Mesh
     private lateinit var sky: Mesh
+    /** The land beyond the castle walls, a piece per area (handed to the graphics card a piece a frame), and the far peaks. */
+    private val wild = ArrayList<Mesh>()
+    private val wildBox = ArrayList<FloatArray>()
+    private var horizon: Mesh? = null
+    private var wildUploaded = 0
     private val shapes = arrayOfNulls<Mesh>(Shapes.COUNT)
     /** Plainer round shapes for whatever is far from the camera (most of Vorrun, most of the time). */
     private val lowShapes = arrayOfNulls<Mesh>(Shapes.COUNT)
@@ -65,6 +86,9 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
      */
     private class Built(val texture: IntArray, val shapes: Array<MeshBuilder>, val low: Array<MeshBuilder?>, val world: MeshBuilder, val sky: MeshBuilder)
     @Volatile private var built: Built? = null
+    /** The land outside (made after the castle, so the castle is on screen sooner). */
+    private class WildBuilt(val chunks: List<Wilds.Chunk>, val horizon: Wilds.Chunk)
+    @Volatile private var wildBuilt: WildBuilt? = null
     private val buildStarted = java.util.concurrent.atomic.AtomicBoolean(false)
     private var uploaded = false
     private val models = Models()
@@ -109,6 +133,9 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
                 fun trim(m: MeshBuilder) = m.also { it.data = it.data.copyOf(it.size) }
                 built = Built(TextureGen.build(), Array(Shapes.COUNT) { trim(Shapes.build(it)) }, Array(Shapes.COUNT) { Shapes.buildLow(it)?.let { m -> trim(m) } },
                     trim(World.build()), trim(World.sky()))
+                val chunks = Wilds.build(); for (c in chunks) trim(c.mesh)
+                val hz = Wilds.horizon(); trim(hz.mesh)
+                wildBuilt = WildBuilt(chunks, hz)
             } catch (e: Throwable) {
                 android.util.Log.e("Wildmark", "Couldn't build the castle", e)
                 buildStarted.set(false)
@@ -133,6 +160,44 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         for (k in 0 until Shapes.COUNT) { shapes[k] = Mesh(b.shapes[k]); lowShapes[k] = b.low[k]?.let { Mesh(it) } }
         world = Mesh(b.world)
         sky = Mesh(b.sky)
+        wild.clear(); wildBox.clear(); horizon = null; wildUploaded = 0
+    }
+
+    /** One more piece of the land outside to the graphics card (one a frame, so no frame waits long). */
+    private fun uploadWild() {
+        val w = wildBuilt ?: return
+        if (horizon == null) { horizon = Mesh(w.horizon.mesh); return }
+        if (wildUploaded >= w.chunks.size) return
+        val c = w.chunks[wildUploaded++]
+        wild.add(Mesh(c.mesh))
+        wildBox.add(floatArrayOf(c.minX, c.minY, c.minZ, c.maxX, c.maxY, c.maxZ))
+    }
+
+    /** The view's side planes (left, right, bottom, top), from the camera matrix: for leaving out what's off screen. */
+    private val planes = FloatArray(16)
+    private fun findPlanes() {
+        val m = vp
+        // (rows of the matrix; OpenGL keeps it column by column)
+        for (k in 0 until 4) {
+            val r = k / 2; val sg = if (k % 2 == 0) 1f else -1f
+            planes[k * 4] = m[3] + sg * m[r]; planes[k * 4 + 1] = m[7] + sg * m[4 + r]
+            planes[k * 4 + 2] = m[11] + sg * m[8 + r]; planes[k * 4 + 3] = m[15] + sg * m[12 + r]
+        }
+    }
+    /** Could any of this box be on screen? */
+    private fun boxVisible(b: FloatArray): Boolean {
+        for (k in 0 until 4) {
+            val a = planes[k * 4]; val bb = planes[k * 4 + 1]; val c = planes[k * 4 + 2]; val d = planes[k * 4 + 3]
+            // The box's corner furthest along the plane's normal
+            val x = if (a >= 0f) b[3] else b[0]; val y = if (bb >= 0f) b[4] else b[1]; val z = if (c >= 0f) b[5] else b[2]
+            if (a * x + bb * y + c * z + d < 0f) return false
+        }
+        return true
+    }
+    private val sphereBox = FloatArray(6)
+    private fun sphereVisible(x: Float, y: Float, z: Float, r: Float): Boolean {
+        sphereBox[0] = x - r; sphereBox[1] = y - r; sphereBox[2] = z - r; sphereBox[3] = x + r; sphereBox[4] = y + r; sphereBox[5] = z + r
+        return boxVisible(sphereBox)
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -140,10 +205,11 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         aPos = GLES20.glGetAttribLocation(prog, "aPos"); aNor = GLES20.glGetAttribLocation(prog, "aNor")
         aCol = GLES20.glGetAttribLocation(prog, "aCol"); aSway = GLES20.glGetAttribLocation(prog, "aSway")
         fun u(n: String) = GLES20.glGetUniformLocation(prog, n)
-        uMVP = u("uMVP"); uModel = u("uModel"); uTint = u("uTint"); uEmit = u("uEmit"); uLight = u("uLight"); uCam = u("uCam")
+        uMVP = u("uMVP"); uModel = u("uModel"); uTint = u("uTint"); uEmit = u("uEmit"); uLight = u("uLight")
         uFog = u("uFog"); uAlpha = u("uAlpha"); uPL = u("uPL"); uPC = u("uPC"); uTex = u("uTex"); uMat = u("uMat")
         uLocal = u("uLocal"); uTexScale = u("uTexScale"); uSpec = u("uSpec"); uTexK = u("uTexK"); uTime = u("uTime"); uSky = u("uSky")
         uAmb = u("uAmb"); uSun = u("uSun"); uWind = u("uWind"); uTexAmt = u("uTexAmt"); uFlick = u("uFlick")
+        uCamV = u("uCamV"); uTexO = u("uTexO"); uFogMax = u("uFogMax")
         pProg = link(PVS, PFS)
         pPos = GLES20.glGetAttribLocation(pProg, "aPos"); pCol = GLES20.glGetAttribLocation(pProg, "aCol"); pSize = GLES20.glGetAttribLocation(pProg, "aSize")
         pMVP = GLES20.glGetUniformLocation(pProg, "uMVP"); pScale = GLES20.glGetUniformLocation(pProg, "uScale")
@@ -163,7 +229,7 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
     override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
         width = w; height = h
         GLES20.glViewport(0, 0, w, h)
-        Matrix.perspectiveM(proj, 0, 58f, w.toFloat() / h, 0.2f, 900f)
+        Matrix.perspectiveM(proj, 0, 58f, w.toFloat() / h, 0.3f, 900f)
     }
 
     // ------------------------------------------------------------------ the shapes, drawn by the graphics card
@@ -208,7 +274,7 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
             }
             upload(b)
             uploaded = true
-        }
+        } else uploadWild()
         val now = System.nanoTime()
         val raw = if (lastNs == 0L) 0f else ((now - lastNs) / 1e9f)
         lastNs = now
@@ -230,6 +296,7 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         val jx = (Math.random().toFloat() - 0.5f) * sh; val jy = (Math.random().toFloat() - 0.5f) * sh
         Matrix.setLookAtM(view, 0, g.camX + jx, g.camY + jy, g.camZ, g.lookX, g.lookY + jy, g.lookZ, 0f, 1f, 0f)
         Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
+        findPlanes()
 
         GLES20.glUseProgram(prog)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -237,7 +304,13 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         GLES20.glUniform1i(uTex, 0)
         GLES20.glUniform1f(uTexK, 0.35f)
         GLES20.glUniform3f(uLight, lightDir[0], lightDir[1], lightDir[2])
-        GLES20.glUniform3f(uCam, g.camX, g.camY, g.camZ)
+        // Shading is worked out relative to the camera (so it stays exact far out in the land), and the texture is
+        // laid from a point near the camera a whole number of repeats from the middle (so it looks the same wherever
+        // that point is, without the numbers getting big)
+        GLES20.glUniform3f(uCamV, g.camX, g.camY, g.camZ)
+        val rep = 4f / 0.35f
+        GLES20.glUniform3f(uTexO, floor(g.camX / rep) * rep, 0f, floor(g.camZ / rep) * rep)
+        GLES20.glUniform1f(uFogMax, 1f)
         eyeX = g.camX; eyeY = g.camY; eyeZ = g.camZ
         GLES20.glUniform3f(uFog, fog[0], fog[1], fog[2])
         GLES20.glUniform3f(uAmb, World.AMB[0], World.AMB[1], World.AMB[2])
@@ -261,14 +334,22 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         GLES20.glEnable(GLES20.GL_DEPTH_TEST); GLES20.glDepthMask(true)
         GLES20.glUniform1f(uSky, 0f)
 
-        // The castle
+        // The far peaks (never lost entirely in the haze), the castle, and the land outside within sight
         GLES20.glUniform1f(uMat, Mat.EARTH.toFloat()); curMat = Mat.EARTH.toFloat()
         GLES20.glUniform1f(uLocal, 0f); curLocal = 0f
         GLES20.glUniform1f(uSpec, 0.08f)
         GLES20.glUniform1f(uTexAmt, 0.35f)
         GLES20.glUniformMatrix4fv(uMVP, 1, false, vp, 0)
         GLES20.glUniformMatrix4fv(uModel, 1, false, ident, 0)
+        horizon?.let { GLES20.glUniform1f(uFogMax, 0.8f); it.draw(aPos, aNor, aCol, aSway); GLES20.glUniform1f(uFogMax, 1f) }
         world.draw(aPos, aNor, aCol, aSway)
+        for (i in wild.indices) {
+            val bx = wildBox[i]
+            val nx = g.camX.coerceIn(bx[0], bx[3]); val nz = g.camZ.coerceIn(bx[2], bx[5])
+            if ((nx - g.camX) * (nx - g.camX) + (nz - g.camZ) * (nz - g.camZ) > SIGHT * SIGHT) continue
+            if (!boxVisible(bx)) continue
+            wild[i].draw(aPos, aNor, aCol, aSway)
+        }
         GLES20.glUniform1f(uTexAmt, 1f)
 
         shadows(g)
@@ -276,8 +357,18 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         // Everything that moves (no wind on them)
         GLES20.glDisableVertexAttribArray(aSway)
         GLES20.glVertexAttrib1f(aSway, 0f)
-        if (g.mode != Hunt.MODE_CAMP) models.drawBoss(sink, g)
-        models.drawTail(sink, g)
+        // Each monster within sight (the one being dealt with is put back afterwards)
+        val was = g.current
+        for (b in g.beasts) {
+            if (g.mode == Hunt.MODE_CAMP || !b.near) continue
+            val m = b.mon
+            if ((m.x - g.camX) * (m.x - g.camX) + (m.z - g.camZ) * (m.z - g.camZ) > SIGHT * SIGHT) continue
+            if (!sphereVisible(m.x, m.y + 4f, m.z, 16f) && b.tail == null) continue
+            g.use(b)
+            models.drawBoss(sink, g)
+            models.drawTail(sink, g)
+        }
+        g.use(was)
         if (smithDistance2(g) < 70f * 70f) models.drawSmith(sink, g)
         models.drawHunter(sink, g, frameDt)
         models.drawStorm(sink, g)
@@ -321,7 +412,9 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
             // Quieter the further away from the camera
             val dx = evPos[0] - game.camX; val dy = evPos[1] - game.camY; val dz = evPos[2] - game.camZ
             val d = sqrt(dx * dx + dy * dy + dz * dz)
-            cb(k, (1.2f - d / 60f).coerceIn(0.15f, 1f))
+            // (out of earshot: nothing)
+            if (d > 90f) continue
+            cb(k, (1.2f - d / 60f).coerceIn(0.12f, 1f))
         }
     }
 
@@ -359,6 +452,8 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         }
         plPos[6] = fx; plPos[7] = fy; plPos[8] = fz
         plCol[6] = k * cr; plCol[7] = k * cg; plCol[8] = k * cb
+        // (the shader works relative to the camera)
+        for (i in 0 until 3) { plPos[i * 3] -= g.camX; plPos[i * 3 + 1] -= g.camY; plPos[i * 3 + 2] -= g.camZ }
         GLES20.glUniform3fv(uPL, 3, plPos, 0)
         GLES20.glUniform3fv(uPC, 3, plCol, 0)
     }
@@ -372,12 +467,16 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
         GLES20.glEnable(GLES20.GL_BLEND); GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         GLES20.glDepthMask(false)
         blob(g.hunter.x, g.hunter.z, 0.55f, 0.45f)
-        if (g.mode != Hunt.MODE_CAMP) for (i in 0 until g.hsN) {
-            val p = g.hsP[i]
-            if ((p == Monster.WING_L || p == Monster.WING_R) && g.species.hasWings) continue
-            val h = g.hsY[i]
-            val a = (0.36f * (1f - h / 12f)).coerceIn(0.05f, 0.36f)
-            blob(g.hsX[i], g.hsZ[i], g.hsR[i] * (1.2f + h * 0.05f), a)
+        if (g.mode != Hunt.MODE_CAMP) for (b in g.beasts) {
+            if (!b.near) continue
+            if ((b.mon.x - g.camX) * (b.mon.x - g.camX) + (b.mon.z - g.camZ) * (b.mon.z - g.camZ) > 120f * 120f) continue
+            for (i in 0 until b.hsCount) {
+                val p = b.hsP[i]
+                if ((p == Monster.WING_L || p == Monster.WING_R) && b.species.hasWings) continue
+                val h = b.hsY[i]
+                val a = (0.36f * (1f - h / 12f)).coerceIn(0.05f, 0.36f)
+                blob(b.hsX[i], b.hsZ[i], b.hsR[i] * (1.2f + h * 0.05f), a)
+            }
         }
         GLES20.glDepthMask(true); GLES20.glDisable(GLES20.GL_BLEND)
         GLES20.glUniform1f(uAlpha, 1f)
@@ -571,7 +670,22 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
             hud.noteN = k
             if (g.result != Hunt.RESULT_NONE && hud.rewards.size != g.rewards.size) hud.rewards = ArrayList(g.rewards)
             hud.maxHp = h.maxHp; hud.maxStamina = h.maxStamina
-            hud.monName = g.species.name; hud.monTitle = g.species.title; hud.monColor = g.species.titleColor; hud.lockName = g.lockName()
+            val card = (if (g.introCard >= 0f) g.introBeast else null)?.species ?: g.species
+            hud.monName = card.name; hud.monTitle = card.title; hud.monColor = card.titleColor; hud.lockName = g.lockName()
+            hud.hunterX = h.x; hud.hunterZ = h.z; hud.hunterYaw = h.yaw; hud.camYaw = g.camYaw; hud.area = g.hunterArea
+            var bn = 0
+            for (b in g.beasts) {
+                if (bn >= HudState.MAX_BEASTS) break
+                val bm = b.mon
+                hud.beastX[bn] = bm.x; hud.beastZ[bn] = bm.z; hud.beastYaw[bn] = bm.yaw
+                hud.beastKind[bn] = b.species.id; hud.beastTarget[bn] = b.target; hud.beastName[bn] = b.species.display
+                hud.beastDoing[bn] = when (bm.state) {
+                    WState.DEAD -> HudState.BEAST_DEAD; WState.SLEEP -> HudState.BEAST_SLEEPING; WState.LIMP -> HudState.BEAST_LIMPING
+                    WState.AMBIENT -> HudState.BEAST_ROAMING; else -> HudState.BEAST_FIGHTING
+                }
+                bn++
+            }
+            hud.beastN = bn
             hud.burn = h.burnT; hud.frost = h.frostT; hud.poison = h.poisonT
             hud.nearTent = g.nearTent()
         }
@@ -601,22 +715,28 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
     }
 
     companion object {
+        /** How far the land is drawn (it's lost in the haze by then). */
+        const val SIGHT = 240f
         const val VS = """
             uniform mat4 uMVP;
             uniform mat4 uModel;
             uniform vec3 uTexScale;
             uniform float uTime;
             uniform float uWind;
+            uniform vec3 uCamV;
+            uniform vec3 uTexO;
+            uniform float uTexK;
             attribute vec3 aPos;
             attribute vec3 aNor;
             attribute vec3 aCol;
             attribute float aSway;
             varying vec3 vCol;
             varying vec3 vNor;
-            varying vec3 vWorld;
+            varying vec3 vRel;
+            varying vec3 vTexW;
             varying vec3 vLocal;
             varying vec3 vLNor;
-            varying float vSway;
+            varying vec2 vSY;
             void main() {
                 vec3 p = aPos;
                 if (aSway > 0.01 && aSway < 1.5) {
@@ -627,12 +747,13 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
                     p.z += cos(ph * 0.83) * 0.08 * aSway * uWind * gust;
                 }
                 vec4 w = uModel * vec4(p, 1.0);
-                vWorld = w.xyz;
+                vRel = w.xyz - uCamV;
+                vTexW = (w.xyz - uTexO) * uTexK;
                 vNor = (uModel * vec4(aNor, 0.0)).xyz;
                 vLocal = aPos * uTexScale;
                 vLNor = aNor;
                 vCol = aCol;
-                vSway = aSway;
+                vSY = vec2(aSway, w.y);
                 gl_Position = uMVP * vec4(p, 1.0);
             }
         """
@@ -641,8 +762,8 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
             uniform vec3 uTint;
             uniform vec3 uEmit;
             uniform vec3 uLight;
-            uniform vec3 uCam;
             uniform vec3 uFog;
+            uniform float uFogMax;
             uniform vec3 uAmb;
             uniform vec3 uSun;
             uniform float uAlpha;
@@ -652,29 +773,31 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
             uniform float uMat;
             uniform float uLocal;
             uniform float uSpec;
-            uniform float uTexK;
             uniform float uTexAmt;
             uniform float uFlick;
             uniform float uSky;
             varying vec3 vCol;
             varying vec3 vNor;
-            varying vec3 vWorld;
+            varying vec3 vRel;
+            varying vec3 vTexW;
             varying vec3 vLocal;
             varying vec3 vLNor;
-            varying float vSway;
+            varying vec2 vSY;
             void main() {
                 if (uSky > 0.5) { gl_FragColor = vec4(vCol, 1.0); return; }
-                float fogK = clamp((length(vWorld - uCam) - 45.0) / 260.0, 0.0, 0.85);
-                if (vSway > 3.5) {
+                // Haze thickening with distance, so the land fades out by the edge of sight
+                float fd = clamp((length(vRel) - 50.0) / 190.0, 0.0, 1.0);
+                float fogK = min(fd * fd * (0.6 + 0.4 * fd) + fd * 0.25 * (1.0 - fd), uFogMax);
+                if (vSY.x > 3.5) {
                     // Lit from within (windows, coals, the sunset on the clouds): a slow flicker, half lost in the haze
-                    vec3 e = vCol * (1.04 + 0.1 * sin(uFlick + vWorld.x * 1.3 + vWorld.z * 0.7));
+                    vec3 e = vCol * (1.04 + 0.1 * sin(uFlick + vTexW.x * 3.7 + vTexW.z * 2.0));
                     gl_FragColor = vec4(mix(e, uFog, fogK * 0.6), uAlpha);
                     return;
                 }
                 vec3 n = normalize(vNor);
                 float m = 0.75;
                 if (uMat < 2.5) {
-                    vec3 p = mix(vWorld * uTexK, vLocal, uLocal);
+                    vec3 p = mix(vTexW, vLocal, uLocal);
                     vec3 an = abs(normalize(mix(vNor, vLNor, uLocal)));
                     an = an / (an.x + an.y + an.z);
                     vec4 tx = texture2D(uTex, p.yz) * an.x + texture2D(uTex, p.xz) * an.y + texture2D(uTex, p.xy) * an.z;
@@ -682,14 +805,14 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
                     m = mix(0.75, m, uTexAmt);
                 }
                 vec3 base = vCol * uTint * (0.5 + 0.65 * m);
-                vec3 V = normalize(uCam - vWorld);
+                vec3 V = normalize(-vRel);
                 float dif = max(dot(n, -uLight), 0.0);
                 float skyK = 0.6 + 0.4 * n.y;
                 vec3 c = base * (uAmb * skyK + uSun * dif);
                 vec3 H = normalize(V - uLight);
                 c += uSun * pow(max(dot(n, H), 0.0), 28.0) * uSpec * (0.3 + m) * dif;
                 for (int i = 0; i < 3; i++) {
-                    vec3 L = uPL[i] - vWorld;
+                    vec3 L = uPL[i] - vRel;
                     float d = length(L);
                     vec3 l = L / d;
                     float att = 1.0 / (1.0 + d * d * 0.05);
@@ -698,7 +821,7 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
                 // A warm rim of sunset round the figures so they stand out against the stone
                 c += vec3(0.42, 0.22, 0.12) * pow(1.0 - max(dot(n, V), 0.0), 3.0) * uLocal * 0.7;
                 // Figures darken toward the ground they stand on (a soft contact shadow)
-                c *= 1.0 - uLocal * 0.3 * (1.0 - clamp(vWorld.y / 0.8, 0.0, 1.0));
+                c *= 1.0 - uLocal * 0.3 * (1.0 - clamp(vSY.y / 0.8, 0.0, 1.0));
                 c += uEmit;
                 c = mix(c, uFog, fogK);
                 gl_FragColor = vec4(c, uAlpha);
