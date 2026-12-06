@@ -146,9 +146,82 @@ object Wilds {
         frost(b[Atlas.FROST], rnd)
         peak(b[Atlas.PEAK], rnd)
         for (o in Atlas.OBSTACLES) obstacle(b[owner(o[0], o[1])], o, rnd)
-        val out = ArrayList<Chunk>()
-        for (i in 0 until Atlas.COUNT) { val c = Chunk(b[i], i); c.measure(); out.add(c) }
+        return split(b)
+    }
+
+    /** The side of the square tiles the land is cut into for drawing (only tiles in sight are drawn). */
+    const val TILE = 48f
+
+    /**
+     * Cuts the areas' meshes into square tiles (each triangle goes to the tile its middle is in), so what's drawn
+     * is only what's in front of the camera and within sight, not a whole area at a time.
+     */
+    private fun split(b: Array<MeshBuilder>): List<Chunk> {
+        val tiles = HashMap<Long, Chunk>()
+        val tri = MeshBuilder.VERT * 3
+        for ((area, m) in b.withIndex()) {
+            val d = m.data
+            var i = 0
+            while (i + tri <= m.size) {
+                val cx = (d[i] + d[i + MeshBuilder.VERT] + d[i + 2 * MeshBuilder.VERT]) / 3f
+                val cz = (d[i + 2] + d[i + MeshBuilder.VERT + 2] + d[i + 2 * MeshBuilder.VERT + 2]) / 3f
+                val key = (floor(cx / TILE).toLong() shl 32) or (floor(cz / TILE).toLong() and 0xFFFFFFFFL)
+                val c = tiles.getOrPut(key) { Chunk(MeshBuilder(), area) }
+                val o = c.mesh
+                if (o.size + tri > o.data.size) o.data = o.data.copyOf(max(o.data.size * 2, o.size + tri))
+                System.arraycopy(d, i, o.data, o.size, tri)
+                o.size += tri
+                i += tri
+            }
+        }
+        val out = ArrayList<Chunk>(tiles.values)
+        for (c in out) c.measure()
         return out
+    }
+
+    /**
+     * From inside the castle courtyard, is everything in [box] (min x, y, z, max x, y, z) hidden behind the castle
+     * walls (at least 11 m high all round, but for the breaches and the gate)? Then it needn't be drawn.
+     */
+    fun hiddenByWalls(cx: Float, cy: Float, cz: Float, box: FloatArray): Boolean {
+        val inner = 46.4f
+        if (cx * cx + cz * cz > 43f * 43f || cy > 10f) return false
+        // Where the sight lines to the box's corners leave the courtyard: never through a gap in the walls
+        var farWall = 0f
+        for (k in 0 until 4) {
+            val tx = if (k % 2 == 0) box[0] else box[3]; val tz = if (k < 2) box[2] else box[5]
+            val dx = tx - cx; val dz = tz - cz
+            val l = sqrt(dx * dx + dz * dz)
+            if (l < 1f) return false
+            val ux = dx / l; val uz = dz / l
+            // (the ray from the camera meets the wall's inner face at distance t)
+            val pf = cx * ux + cz * uz
+            val t = -pf + sqrt(pf * pf - (cx * cx + cz * cz - inner * inner))
+            if (t >= l) return false // the corner is inside the walls
+            val wx = cx + ux * t; val wz = cz + uz * t
+            val a = atan2(wx, wz)
+            if (abs(wrapAngle(a - PI.toFloat())) < 0.3f) return false // the gate
+            if (abs(wrapAngle(a - Atlas.BREACH_NE)) < Atlas.BREACH_HALF * 2.2f || abs(wrapAngle(a - Atlas.BREACH_W)) < Atlas.BREACH_HALF * 2.2f) return false
+            farWall = max(farWall, t)
+        }
+        // A corner's sight line could pass a gap between corners: also the box's middle
+        run {
+            val dx = (box[0] + box[3]) / 2 - cx; val dz = (box[2] + box[5]) / 2 - cz
+            val l = sqrt(dx * dx + dz * dz)
+            if (l > 1f) {
+                val ux = dx / l; val uz = dz / l
+                val pf = cx * ux + cz * uz
+                val t = -pf + sqrt(pf * pf - (cx * cx + cz * cz - inner * inner))
+                val a = atan2(cx + ux * t, cz + uz * t)
+                if (abs(wrapAngle(a - PI.toFloat())) < 0.3f) return false
+                if (abs(wrapAngle(a - Atlas.BREACH_NE)) < Atlas.BREACH_HALF * 2.2f || abs(wrapAngle(a - Atlas.BREACH_W)) < Atlas.BREACH_HALF * 2.2f) return false
+            }
+        }
+        // The nearest the box comes, and how high a sight line just clearing the walls is by then
+        val nx = cx.coerceIn(box[0], box[3]); val nz = cz.coerceIn(box[2], box[5])
+        val near = sqrt((nx - cx) * (nx - cx) + (nz - cz) * (nz - cz))
+        val clear = cy + (11f - cy) * near / farWall
+        return box[4] < clear - 0.5f
     }
 
     /** A dark rocky floor under all of it, a little below the ground, so nothing ever shows through to the sky. */

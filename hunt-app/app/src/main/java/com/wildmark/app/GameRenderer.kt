@@ -348,6 +348,7 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
             val nx = g.camX.coerceIn(bx[0], bx[3]); val nz = g.camZ.coerceIn(bx[2], bx[5])
             if ((nx - g.camX) * (nx - g.camX) + (nz - g.camZ) * (nz - g.camZ) > SIGHT * SIGHT) continue
             if (!boxVisible(bx)) continue
+            if (Wilds.hiddenByWalls(g.camX, g.camY, g.camZ, bx)) continue
             wild[i].draw(aPos, aNor, aCol, aSway)
         }
         GLES20.glUniform1f(uTexAmt, 1f)

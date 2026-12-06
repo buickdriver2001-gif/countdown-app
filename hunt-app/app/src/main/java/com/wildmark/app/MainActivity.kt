@@ -229,11 +229,9 @@ class MainActivity : Activity() {
     private fun buildMap(): View {
         val frame = FrameLayout(this).apply { visibility = View.GONE; isClickable = true; isFocusable = true }
         mapView = MapView(this, renderer)
-        val side = min(dp(250f), (resources.displayMetrics.widthPixels * 0.34f).toInt())
-        mapView.sideWidth = side.toFloat()
         frame.addView(mapView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         frame.addView(button("Back to the hunt", primary = true) { closeMap() },
-            FrameLayout.LayoutParams(side - dp(16f), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.BOTTOM).apply { rightMargin = dp(16f); bottomMargin = dp(14f) })
+            FrameLayout.LayoutParams(dp(196f), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.BOTTOM).apply { rightMargin = dp(16f); bottomMargin = dp(14f) })
         return frame
     }
 

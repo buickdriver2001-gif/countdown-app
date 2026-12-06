@@ -13,6 +13,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.view.MotionEvent
 import android.view.View
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
@@ -65,8 +66,17 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
     /** The minimap: where it sits and how big (worked out with the buttons, clear of all of them). */
     private var mmX = 0f; private var mmY = 0f; private var mmR = 0f
     private val mmView = MapArt.View2()
-    private val mmClip = Path()
     private var pulse = 0f
+    private val mmMatrix = android.graphics.Matrix()
+    /**
+     * The minimap's land, drawn into a small picture of its own and redrawn only when you've moved or turned (so the
+     * screen doesn't redo it every frame), then shown through a round window.
+     */
+    private var mmBmp: android.graphics.Bitmap? = null
+    private var mmCanvas: Canvas? = null
+    private val mmPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val mmShow = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private var mmAtX = 1e9f; private var mmAtZ = 1e9f; private var mmAtYaw = 1e9f
     private var music = -2
     @Volatile var active = false
     /** The 3D frame last drawn over, and whether that draw put anything on screen. */
@@ -109,7 +119,15 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         place(buttons[A_PAUSE], bx - 32 * d, 30 * d, 20 * d)
         // The minimap: top right, beside the pause button and above the other buttons
         mmR = 38 * d; mmX = bx - 102 * d; mmY = 50 * d
-        mmClip.reset(); mmClip.addCircle(mmX, mmY, mmR, Path.Direction.CW)
+        val px = (mmR * 2).toInt().coerceAtLeast(8)
+        if (mmBmp?.width != px) {
+            mmBmp?.recycle()
+            mmBmp = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888).also {
+                mmCanvas = Canvas(it)
+                mmShow.shader = android.graphics.BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            }
+            mmAtX = 1e9f
+        }
         shaders.clear()
     }
 
@@ -445,15 +463,22 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
     private fun minimap(c: Canvas, dt: Float) {
         pulse = (pulse + dt * 2.5f) % 6.2831855f
         val range = 60f
+        val bmp = mmBmp ?: return
+        val bc = mmCanvas ?: return
+        val half = bmp.width / 2f
+        // The land and the camp, into the small picture (centred on it), when you've moved or turned enough to show
+        if (Atlas.dist(s.hunterX, s.hunterZ, mmAtX, mmAtZ) > 0.4f || abs(wrapAngle(s.camYaw - mmAtYaw)) > 0.012f) {
+            mmAtX = s.hunterX; mmAtZ = s.hunterZ; mmAtYaw = s.camYaw
+            bmp.eraseColor(0xE61A100A.toInt())
+            mmView.cx = half; mmView.cy = half; mmView.wx = s.hunterX; mmView.wz = s.hunterZ; mmView.k = mmR / range; mmView.yaw = s.camYaw
+            MapArt.land(bc, mmView, mmPaint, 2.5f, 0xFFB09A74.toInt(), 0xFF2A1C12.toInt())
+            MapArt.tent(bc, mmView.sx(Land.CAMP[0], Land.CAMP[1]), mmView.sy(Land.CAMP[0], Land.CAMP[1]), 5 * d, mmPaint)
+        }
+        val sh = mmShow.shader ?: return
+        mmMatrix.setTranslate(mmX - half, mmY - half); sh.setLocalMatrix(mmMatrix)
+        c.drawCircle(mmX, mmY, mmR, mmShow)
+        // (the rest is placed on screen directly)
         mmView.cx = mmX; mmView.cy = mmY; mmView.wx = s.hunterX; mmView.wz = s.hunterZ; mmView.k = mmR / range; mmView.yaw = s.camYaw
-        fill.color = 0xCC1A100A.toInt(); c.drawCircle(mmX, mmY, mmR, fill)
-        c.save()
-        c.clipPath(mmClip)
-        MapArt.land(c, mmView, fill, 2.5f, 0xFFB09A74.toInt(), 0xFF2A1C12.toInt())
-        // The camp
-        val cx = mmView.sx(Land.CAMP[0], Land.CAMP[1]); val cy = mmView.sy(Land.CAMP[0], Land.CAMP[1])
-        MapArt.tent(c, cx, cy, 5 * d, fill)
-        c.restore()
         val pz = 0.5f + 0.5f * sin(pulse)
         for (i in 0 until s.beastN) {
             var x = mmView.sx(s.beastX[i], s.beastZ[i]); var y = mmView.sy(s.beastX[i], s.beastZ[i])

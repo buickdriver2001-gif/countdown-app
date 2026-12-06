@@ -148,6 +148,14 @@ object MapArt {
  */
 @SuppressLint("ViewConstructor")
 class MapView(context: Context, private val renderer: GameRenderer) : View(context) {
+    /** [str] shortened with an ellipsis to fit [width] in the text paint's current size. */
+    private fun fit(str: String, width: Float): String {
+        if (text.measureText(str) <= width) return str
+        var n = str.length
+        while (n > 1 && text.measureText(str.substring(0, n) + "…") > width) n--
+        return str.substring(0, n) + "…"
+    }
+
     private val d = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD }
@@ -155,8 +163,9 @@ class MapView(context: Context, private val renderer: GameRenderer) : View(conte
     private val v = MapArt.View2()
     private val rect = RectF()
     private val s = HudState()
-    /** Room kept clear on the right for the list of monsters and the Back button. */
-    var sideWidth = 0f
+    /** Room kept clear on the right for the list of monsters and the Back button (worked out from the width). */
+    private var sideWidth = 0f
+    private val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD); style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
 
     /** Takes a fresh look at the hunt (call when the map opens). */
     fun refresh() {
@@ -173,6 +182,7 @@ class MapView(context: Context, private val renderer: GameRenderer) : View(conte
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val hh = height.toFloat()
+        sideWidth = min(260 * d, w * 0.36f)
         c.drawColor(Color.argb(235, 18, 11, 8))
         val b = MapArt.BOUNDS
         val mapW = w - sideWidth - 24 * d; val mapH = hh - 24 * d
@@ -189,7 +199,10 @@ class MapView(context: Context, private val renderer: GameRenderer) : View(conte
             text.textAlign = Paint.Align.CENTER; text.textSize = 14f * d
             text.color = if (here) 0xFF2A1A10.toInt() else 0xFFF2E6C8.toInt()
             c.drawText(a.no.toString(), x, y + 5 * d, text)
-            serif.textAlign = Paint.Align.CENTER; serif.textSize = 12f * d; serif.color = 0xFF2A1A10.toInt()
+            // (a dark edge round the letters, so the name reads over the land, the cliffs or the dark)
+            serif.textAlign = Paint.Align.CENTER; serif.textSize = 12f * d; serif.color = 0xFFF5E6C8.toInt()
+            halo.textAlign = Paint.Align.CENTER; halo.textSize = 12f * d; halo.color = 0xE6140C08.toInt(); halo.strokeWidth = 3f * d
+            c.drawText(a.name, x, y + 29 * d, halo)
             c.drawText(a.name, x, y + 29 * d, serif)
         }
         val campX = v.sx(Land.CAMP[0], Land.CAMP[1]); val campY = v.sy(Land.CAMP[0], Land.CAMP[1])
@@ -210,7 +223,10 @@ class MapView(context: Context, private val renderer: GameRenderer) : View(conte
             y += 26 * d
             text.textAlign = Paint.Align.LEFT
             val here = Atlas.AREAS.firstOrNull { it.kind == s.area }
-            if (here != null) { text.textSize = 12f * d; text.color = 0xFFF2C66A.toInt(); c.drawText("You're in area ${here.no}: ${here.name}", x0, y, text); y += 24 * d }
+            if (here != null) {
+                text.textSize = 11f * d; text.color = 0xFFC9A08C.toInt(); c.drawText("YOU'RE IN", x0, y, text); y += 16 * d
+                text.textSize = 13f * d; text.color = 0xFFF2C66A.toInt(); c.drawText(fit("${here.no} · ${here.name}", sideWidth - 12 * d), x0, y, text); y += 24 * d
+            }
             text.textSize = 11f * d; text.color = 0xFFC9A08C.toInt(); c.drawText("MONSTERS", x0, y, text); y += 8 * d
             for (i in 0 until s.beastN) {
                 y += 26 * d
@@ -218,9 +234,13 @@ class MapView(context: Context, private val renderer: GameRenderer) : View(conte
                 text.textAlign = Paint.Align.LEFT; text.textSize = 13f * d; text.color = 0xFFF2E6C8.toInt()
                 val sp = Species.byId(s.beastKind[i])
                 val area = Atlas.AREAS.firstOrNull { it.kind == Atlas.areaAt(s.beastX[i], s.beastZ[i]) }
-                c.drawText(sp.name + if (s.beastTarget[i]) "  · QUEST" else "", x0 + 26 * d, y - 6 * d, text)
+                c.drawText(sp.display, x0 + 26 * d, y - 6 * d, text)
+                if (s.beastTarget[i]) {
+                    val nw = text.measureText(sp.display)
+                    text.textSize = 10f * d; text.color = 0xFFFFD27A.toInt(); c.drawText("QUEST", x0 + 32 * d + nw, y - 6 * d, text)
+                }
                 text.textSize = 11f * d; text.color = 0xFFC9A08C.toInt()
-                c.drawText(MapArt.doingWords(s.beastDoing[i]) + (if (area != null) " · area ${area.no}" else ""), x0 + 26 * d, y + 8 * d, text)
+                c.drawText(fit(MapArt.doingWords(s.beastDoing[i]) + (if (area != null) " · area ${area.no}" else ""), sideWidth - 32 * d), x0 + 26 * d, y + 8 * d, text)
                 y += 10 * d
             }
         }
