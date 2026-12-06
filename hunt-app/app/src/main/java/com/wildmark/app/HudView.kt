@@ -442,6 +442,8 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         s.buffN = h.buffN
         for (i in 0 until h.buffN) { s.buffKind[i] = h.buffKind[i]; s.buffFrac[i] = h.buffFrac[i] }
         s.grapples = h.grapples
+        s.carveLeft = h.carveLeft; s.carveT = h.carveT
+        s.carveMark = h.carveMark; s.carveMX = h.carveMX; s.carveMY = h.carveMY; s.carveDist = h.carveDist
     }
 
     private fun drawHunt(c: Canvas, dt: Float) {
