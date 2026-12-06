@@ -309,6 +309,8 @@ class Hunt(seed: Int = 1) {
         set(v) { cur.carvesLeft = v }
     /** The beast whose body (or tail) the hunter is carving. */
     private var carveBeast: Beast? = null
+    /** What the carve under way is on (fixed as it starts, so it can't change under the knife). */
+    private var carvingBeast: Beast? = null
     val rewards = ArrayList<String>()
     /** A short slowing of time: hits bite (hit-stop), counters and the final blow linger. */
     private var stopT = 0f; private var slowT = 0f; private var slowK = 1f
@@ -881,6 +883,7 @@ class Hunt(seed: Int = 1) {
                 bufAttack > 0f && carve > 0 -> {
                     bufAttack = 0f; h.state = HState.CARVE; h.t = 0f; h.swing = carve
                     val cb = carveBeast ?: target
+                    carvingBeast = cb
                     faceTo(h, if (carve == 1) atan2(cb.mon.x - h.x, cb.mon.z - h.z) else cb.tail?.let { atan2(it.x - h.x, it.z - h.z) } ?: h.yaw)
                 }
                 bufCounter > 0f && useStamina(h, 15f) -> startCounter(h, monYaw, nearMon)
@@ -948,10 +951,14 @@ class Hunt(seed: Int = 1) {
                 if (h.t > 0.75f && h.t - dt <= 0.75f) {
                     event(E_CARVE, h.x, 0.8f, h.z)
                     repeat(8) { sparks.add(Spark(h.x + sin(h.yaw) * 0.9f, 0.6f, h.z + cos(h.yaw) * 0.9f, (rnd.nextFloat() - 0.5f) * 2f, rnd.nextFloat() * 2f, (rnd.nextFloat() - 0.5f) * 2f, 0.5f, P_BLOOD)) }
-                    val cb = carveBeast ?: target
-                    val item = if (h.swing == 1) { cb.carvesLeft--; pickWeighted(cb.species.carves, rnd) } else { cb.tail?.carved = true; pickWeighted(cb.species.tailCarves, rnd) }
-                    rewards.add(item)
-                    note("Carved: $item", 0xFFF0C878.toInt())
+                    val cb = carvingBeast ?: target
+                    val tp = cb.tail
+                    val item = if (h.swing == 1) { if (cb.carvesLeft > 0) { cb.carvesLeft--; pickWeighted(cb.species.carves, rnd) } else null }
+                               else { if (tp != null && !tp.carved) { tp.carved = true; pickWeighted(cb.species.tailCarves, rnd) } else null }
+                    if (item != null) {
+                        rewards.add(item)
+                        note("Carved: $item", 0xFFF0C878.toInt())
+                    }
                 }
                 if (h.t >= 1.2f) { h.state = HState.IDLE; h.t = 0f }
             }

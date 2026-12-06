@@ -298,7 +298,15 @@ class MainActivity : Activity() {
      * How much of the screen's resolution the 3D view draws at: at most 1920 pixels across (more can't be seen on a
      * phone, and costs battery), stepping down if the phone can't keep up. The controls on top always stay sharp.
      */
-    private var renderScale = 1f
+    /**
+     * The share of the screen's pixels the 3D view draws at. A virtual phone (as used for testing) draws its 3D in
+     * software, slowly: there it starts at the fewest pixels allowed, so the test is about the game, not the drawing.
+     */
+    private var renderScale = if (isVirtualPhone()) 0.4f else 1f
+
+    private fun isVirtualPhone(): Boolean = try {
+        Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish" || Build.FINGERPRINT.startsWith("generic") || Build.PRODUCT.startsWith("sdk_")
+    } catch (_: Throwable) { false }
 
     private fun applyRenderScale() {
         val w = glView.width; val h = glView.height
@@ -453,6 +461,13 @@ class MainActivity : Activity() {
     private fun show(p: View?) {
         for (v in panels) v.visibility = if (v === p) View.VISIBLE else View.GONE
         shown = p
+        // Full speed for the hunt itself; behind the camp's menus thirty frames a second; behind a menu over a
+        // paused hunt (the pause menu, the map, the tent, the results) twelve
+        renderer.maxFps = when {
+            p == null -> 0
+            game.mode == Hunt.MODE_HUNT -> 12
+            else -> 30
+        }
         if (p === titlePanel) refreshTitle()
         if (p === campPanel) refreshCamp()
     }

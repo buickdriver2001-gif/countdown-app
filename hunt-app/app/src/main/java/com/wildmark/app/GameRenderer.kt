@@ -105,6 +105,12 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
     @Volatile var hudH = 0
     /** Called (on the drawing thread) when the phone hasn't kept up for a few seconds: the activity then draws the 3D view at fewer pixels. */
     @Volatile var onSlow: (() -> Unit)? = null
+    /**
+     * The most frames a second worth drawing right now (0: as many as the screen shows). Behind a menu or with the
+     * hunt paused there's no call for sixty: fewer frames save the battery and leave the phone cool.
+     */
+    @Volatile var maxFps = 0
+    private var frameStartNs = 0L
     private var avgFrame = 0f; private var settleT = 0f; private var slowT = 0f
     private var lastNs = 0L
     private var smoothDt = 0f; private var timeDebt = 0f; private var frameDt = 0f
@@ -264,6 +270,13 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
     // ------------------------------------------------------------------ frame
 
     override fun onDrawFrame(gl: GL10?) {
+        // Held to [maxFps] when it's set (a short wait here, on the drawing thread, never on the screen's)
+        val cap = maxFps
+        if (cap > 0 && frameStartNs != 0L) {
+            val waitMs = (1000L / cap) - (System.nanoTime() - frameStartNs) / 1_000_000L
+            if (waitMs in 1..200) try { Thread.sleep(waitMs) } catch (_: InterruptedException) {}
+        }
+        frameStartNs = System.nanoTime()
         if (!uploaded) {
             val b = built
             if (b == null) {
