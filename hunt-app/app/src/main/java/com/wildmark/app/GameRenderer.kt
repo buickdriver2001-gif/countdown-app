@@ -46,6 +46,12 @@ class HudState {
      */
     var hunterX = 0f; var hunterZ = 0f; var hunterYaw = 0f; var camYaw = 0f; var area = 0
     var beastN = 0
+    /**
+     * Carving: how many carves are left on what's in reach, how far through the carve under way (0 → 1), and the
+     * marker over the nearest body still to carve (on screen at [carveMX], [carveMY], [carveDist] metres off).
+     */
+    var carveLeft = 0; var carveT = -1f
+    var carveMark = false; var carveMX = 0f; var carveMY = 0f; var carveDist = 0f
     /** The meal's boosts still going: which (Economy.B_*), and how much of each is left (1 → 0). */
     var buffN = 0
     val buffKind = IntArray(MAX_BUFFS); val buffFrac = FloatArray(MAX_BUFFS)
@@ -663,6 +669,8 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
 
     // ------------------------------------------------------------------ the overlay's copy
 
+    private val carve4 = FloatArray(4)
+
     private fun project(x: Float, y: Float, z: Float): Boolean {
         tmp4[0] = x; tmp4[1] = y; tmp4[2] = z; tmp4[3] = 1f
         Matrix.multiplyMV(out4, 0, vp, 0, tmp4, 0)
@@ -681,6 +689,10 @@ class GameRenderer(private val game: Hunt) : GLSurfaceView.Renderer {
             hud.hp = h.hp; hud.red = h.red; hud.stamina = h.stamina; hud.spirit = h.spirit; hud.level = h.level
             hud.potions = h.potions; hud.shocked = h.shockT > 0f; hud.faints = h.faints; hud.questT = g.questT
             hud.introCard = g.introCard; hud.carve = g.carveTarget()
+            hud.carveLeft = g.carvesLeftHere(hud.carve)
+            hud.carveT = if (h.state == HState.CARVE) (h.t / 1.2f).coerceIn(0f, 1f) else -1f
+            hud.carveMark = g.mode == Hunt.MODE_HUNT && g.carveSpot(carve4) && project(carve4[0], carve4[1], carve4[2])
+            hud.carveMX = out4[0]; hud.carveMY = out4[1]; hud.carveDist = carve4[3]
             hud.enraged = m.enraged && m.state != WState.DEAD; hud.tired = m.tired && m.state != WState.DEAD
             hud.limping = m.state == WState.LIMP; hud.sleeping = m.state == WState.SLEEP; hud.dead = m.state == WState.DEAD
             hud.hurtFlash = h.hurtFlash; hud.counterFlash = g.counterFlash; hud.flash = g.flash

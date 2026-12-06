@@ -26,6 +26,11 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
 
     private val d = resources.displayMetrics.density
 
+    init {
+        // (named, so a test can find where the controls sit on the screen)
+        contentDescription = "Hunt controls"
+    }
+
     private class Btn(val action: Int) { var x = 0f; var y = 0f; var r = 0f; var pressedUntil = 0L }
 
     private val A_ATTACK = 0; private val A_SPIRIT = 1; private val A_ROLL = 2; private val A_COUNTER = 3; private val A_POTION = 4
@@ -49,6 +54,8 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
     private var selected = -1
     private var dragId = -1; private var dragBtn = -1; private var dragDX = 0f; private var dragDY = 0f
     private var slideId = -1; private var slideWhich = 0
+    /** Which finger is holding each button down (-1: none), for buttons that do something while held. */
+    private val heldBy = IntArray(ControlLayout.COUNT) { -1 }
     private val panelRect = RectF(); private val doneRect = RectF(); private val resetRect = RectF()
     private val track1 = RectF(); private val track2 = RectF()
     /** The move stick's size (it grows and shrinks a little with the buttons). */
@@ -270,7 +277,12 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
                 val id = e.getPointerId(idx)
                 val cancel = e.actionMasked == MotionEvent.ACTION_CANCEL
                 if ((id == dragId || cancel) && dragId >= 0 && dragBtn >= 0) {
-                    // Put down: moved out of the way of anything it landed on, and remembered as a share of the screen
+                    // Put down where the finger left it (some phones send few moves), out of the way of anything it
+                    // landed on, and remembered as a share of the screen
+                    if (!cancel) {
+                        val bb = buttons[dragBtn]
+                        bb.x = (e.getX(idx) - dragDX).coerceIn(bb.r, max(bb.r, width - bb.r)); bb.y = (e.getY(idx) - dragDY).coerceIn(bb.r, max(bb.r, height - bb.r))
+                    }
                     resolve(dragBtn)
                     val b = buttons[dragBtn]
                     layout.fx[dragBtn] = (b.x / width).coerceIn(0f, 1f); layout.fy[dragBtn] = (b.y / height).coerceIn(0f, 1f)
@@ -310,7 +322,7 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
                 val b = buttons.filter { shows(it) && (x - it.x) * (x - it.x) + (y - it.y) * (y - it.y) < (it.r + 10 * d) * (it.r + 10 * d) }
                     .minByOrNull { sqrt((x - it.x) * (x - it.x) + (y - it.y) * (y - it.y)) - it.r }
                 if (b != null && b.action == A_LOCK) { b.pressedUntil = System.currentTimeMillis() + 140; lockId = id; lockDownAt = System.currentTimeMillis(); return true }
-                if (b != null) { press(b); return true }
+                if (b != null) { press(b); heldBy[b.action] = id; setHeld(b.action, true); return true }
                 if (!train && (x - mmX) * (x - mmX) + (y - mmY) * (y - mmY) < (mmR + 6 * d) * (mmR + 6 * d)) { releaseAll(); onMap(); return true }
                 if (x < width * 0.45f && joyId < 0) {
                     joyId = id; joyCX = x; joyCY = y; joyX = x; joyY = y
@@ -342,12 +354,26 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
                 }
                 if (e.actionMasked == MotionEvent.ACTION_CANCEL || id == joyId) { if (id == joyId || e.actionMasked == MotionEvent.ACTION_CANCEL) { joyId = -1; game.input.moveX = 0f; game.input.moveY = 0f } }
                 if (id == camId || e.actionMasked == MotionEvent.ACTION_CANCEL) camId = -1
+                for (a in heldBy.indices) if (heldBy[a] >= 0 && (heldBy[a] == id || e.actionMasked == MotionEvent.ACTION_CANCEL)) { heldBy[a] = -1; setHeld(a, false) }
             }
         }
         return true
     }
 
-    fun releaseAll() { joyId = -1; camId = -1; lockId = -1; game.input.moveX = 0f; game.input.moveY = 0f }
+    fun releaseAll() {
+        joyId = -1; camId = -1; lockId = -1; game.input.moveX = 0f; game.input.moveY = 0f
+        for (a in heldBy.indices) { heldBy[a] = -1; setHeld(a, false) }
+    }
+
+    /** Tells the hunt a button is held down (or let go). */
+    private fun setHeld(action: Int, on: Boolean) {
+        val inp = game.input
+        when (action) {
+            A_ATTACK -> inp.attackHeld = on
+            A_SPIRIT -> inp.specialHeld = on
+            A_COUNTER -> inp.guardHeld = on
+        }
+    }
 
     private fun press(b: Btn) {
         b.pressedUntil = System.currentTimeMillis() + 140
@@ -467,6 +493,7 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         bars(c)
         buffIcons(c)
         notes(c)
+        if (!train) carving(c)
         controls(c)
         if (train) return
         clock(c)
@@ -631,7 +658,7 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
             stroke.color = 0xFFF2C66A.toInt(); stroke.strokeWidth = 1.5f * d; c.drawRoundRect(finishRect, 12 * d, 12 * d, stroke)
             text.textSize = 15f * d; text.color = Color.WHITE
             c.drawText("RETURN TO CAMP", finishRect.centerX(), finishRect.centerY() + 5 * d, text)
-            if (s.carve == 0) { text.textSize = 12f * d; text.color = 0xCCF2E6C8.toInt(); c.drawText("Walk up to the body (or its severed tail) and press CARVE", w / 2, finishRect.bottom + 18 * d, text) }
+            if (s.carve == 0) { text.textSize = 12f * d; text.color = 0xCCF2E6C8.toInt(); c.drawText("Walk up to the body (or its severed tail) and hold ATTACK to carve", w / 2, finishRect.bottom + 18 * d, text) }
         }
     }
 
@@ -718,7 +745,7 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         }
         for (b in buttons) {
             if (!shows(b)) continue
-            val pressed = nowMs < b.pressedUntil && !editing
+            val pressed = (nowMs < b.pressedUntil || heldBy[b.action] >= 0) && !editing
             // The attack buttons name the cut they'd do next, so the long sword's combos can be read off them
             val label = if (editing) (if (b.action == A_PAUSE) "" else ControlLayout.NAMES[b.action]) else when (b.action) {
                 A_ATTACK -> if (s.carve > 0) "CARVE" else if (s.atkHint >= 0) CUT_NAME[s.atkHint] else "ATTACK"
@@ -804,6 +831,72 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
                 c.drawCircle(cx - sz * 0.95f, cy + sz * 0.95f, sz * 0.12f, icon)
             }
         }
+    }
+
+    /**
+     * Carving, shown plainly: a marker over the nearest body still to carve (with how far it is), and once it's in reach
+     * a card above the buttons, "Hold ATTACK to carve", with how many carves are left and a ring filling as you carve.
+     */
+    private fun carving(c: Canvas) {
+        val now = System.currentTimeMillis()
+        val bob = sin((now % 100000L) / 1000f * 4f) * 4f * d
+        if (s.carveMark && s.carve == 0 && s.carveDist > 2.5f) {
+            val x = s.carveMX; val y = s.carveMY + bob
+            if (x > 0f && x < width && y > 0f && y < height) {
+                // A knife badge with an arrow under it, pointing down at the body
+                fill.color = 0xCC140E0A.toInt(); c.drawCircle(x, y, 15 * d, fill)
+                stroke.color = 0xFFF2C66A.toInt(); stroke.strokeWidth = 2f * d; c.drawCircle(x, y, 15 * d, stroke)
+                knife(c, x, y, 8 * d, 0xFFF2E6C8.toInt())
+                path.reset(); path.moveTo(x - 7 * d, y + 19 * d); path.lineTo(x + 7 * d, y + 19 * d); path.lineTo(x, y + 27 * d); path.close()
+                fill.color = 0xFFF2C66A.toInt(); c.drawPath(path, fill)
+                text.textAlign = Paint.Align.CENTER; text.textSize = 11f * d
+                text.color = 0xFF000000.toInt(); c.drawText("CARVE · ${s.carveDist.toInt()} m", x + 1 * d, y - 21 * d + 1 * d, text)
+                text.color = 0xFFF2E6C8.toInt(); c.drawText("CARVE · ${s.carveDist.toInt()} m", x, y - 21 * d, text)
+            }
+        }
+        if (s.carve > 0 && (s.state == HState.IDLE || s.state == HState.CARVE)) {
+            val atk = buttons[A_ATTACK]
+            val cw = 220 * d; val ch = 44 * d
+            // Above the ATTACK button, kept on screen
+            val cx = (atk.x - atk.r * 0.3f).coerceIn(cw / 2 + 8 * d, width - cw / 2 - 8 * d)
+            val cy = (atk.y - atk.r - 70 * d).coerceAtLeast(ch / 2 + 90 * d)
+            rect.set(cx - cw / 2, cy - ch / 2, cx + cw / 2, cy + ch / 2)
+            fill.color = 0xE6140E0A.toInt(); c.drawRoundRect(rect, 12 * d, 12 * d, fill)
+            val pulse = 0.6f + 0.4f * sin((now % 100000L) / 1000f * 5f)
+            stroke.color = Color.argb((255 * pulse).toInt(), 0xF2, 0xC6, 0x6A); stroke.strokeWidth = 2f * d
+            c.drawRoundRect(rect, 12 * d, 12 * d, stroke)
+            // The knife, ringed by the carve's progress
+            val kx = rect.left + 24 * d; val ky = cy
+            fill.color = 0x553A2A1A; c.drawCircle(kx, ky, 15 * d, fill)
+            if (s.carveT >= 0f) {
+                stroke.color = 0xFFF2C66A.toInt(); stroke.strokeWidth = 3f * d
+                ringRect.set(kx - 15 * d, ky - 15 * d, kx + 15 * d, ky + 15 * d)
+                c.drawArc(ringRect, -90f, 360f * s.carveT, false, stroke)
+            }
+            knife(c, kx, ky, 8 * d, 0xFFF2E6C8.toInt())
+            text.textAlign = Paint.Align.LEFT
+            text.textSize = 14f * d; text.color = 0xFFFFFFFF.toInt()
+            c.drawText(if (s.carveT >= 0f) "Carving..." else "Hold ATTACK to carve", rect.left + 46 * d, cy - 1 * d, text)
+            text.textSize = 11f * d; text.color = 0xCCF2E6C8.toInt()
+            val what = when (s.carve) { 2 -> "the severed tail"; 3 -> "a small monster"; else -> "the body" }
+            c.drawText("${s.carveLeft} carve${if (s.carveLeft == 1) "" else "s"} left on $what", rect.left + 46 * d, cy + 14 * d, text)
+            text.textAlign = Paint.Align.CENTER
+        }
+    }
+
+    private val ringRect = RectF()
+
+    /** A small carving knife, point up. */
+    private fun knife(c: Canvas, x: Float, y: Float, sz: Float, color: Int) {
+        fill.color = color
+        path.reset()
+        path.moveTo(x, y - sz); path.quadTo(x + sz * 0.55f, y - sz * 0.2f, x + sz * 0.3f, y + sz * 0.15f)
+        path.lineTo(x - sz * 0.3f, y + sz * 0.15f); path.close()
+        c.drawPath(path, fill)
+        fill.color = 0xFF8A5A3A.toInt()
+        c.drawRect(x - sz * 0.18f, y + sz * 0.2f, x + sz * 0.18f, y + sz * 1.0f, fill)
+        fill.color = 0xFFB8913E.toInt()
+        c.drawRect(x - sz * 0.42f, y + sz * 0.12f, x + sz * 0.42f, y + sz * 0.26f, fill)
     }
 
     /**

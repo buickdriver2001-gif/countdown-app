@@ -20,9 +20,14 @@ class Input {
     val attack = AtomicInteger(); val spirit = AtomicInteger(); val counter = AtomicInteger()
     val roll = AtomicInteger(); val item = AtomicInteger(); val lock = AtomicInteger(); val unlock = AtomicInteger()
     val grapple = AtomicInteger()
+    /** Buttons held down (charging a cut, holding up a guard, siege fire). */
+    @Volatile var attackHeld = false
+    @Volatile var specialHeld = false
+    @Volatile var guardHeld = false
     fun addDrag(d: Float) { while (true) { val v = drag.get(); if (drag.compareAndSet(v, v + d)) return } }
     fun takeDrag(): Float = drag.getAndSet(0f)
-    fun clear() { attack.set(0); spirit.set(0); counter.set(0); roll.set(0); item.set(0); lock.set(0); unlock.set(0); grapple.set(0); takeDrag(); moveX = 0f; moveY = 0f }
+    fun clear() { attack.set(0); spirit.set(0); counter.set(0); roll.set(0); item.set(0); lock.set(0); unlock.set(0); grapple.set(0); takeDrag(); moveX = 0f; moveY = 0f
+        attackHeld = false; specialHeld = false; guardHeld = false }
 }
 
 fun wrapAngle(a: Float): Float {
@@ -853,6 +858,44 @@ class Hunt(seed: Int = 1) {
         return 0
     }
 
+    /** How many carves are left on what's in reach ([kind] from [carveTarget]: 1 a body, 2 a tail, 3 a small creature). */
+    fun carvesLeftHere(kind: Int): Int = when (kind) {
+        1 -> carveBeast?.carvesLeft ?: 0
+        2 -> 1
+        3 -> carveCritter?.carvesLeft ?: 0
+        else -> 0
+    }
+
+    /**
+     * The nearest thing still to be carved (a slain monster, a severed tail, a fallen small creature) within [range]
+     * metres: where to put a marker over it (x, y, z in [out]), and how far it is ([out][3]). False if there's none.
+     */
+    fun carveSpot(out: FloatArray, range: Float = 45f): Boolean {
+        val h = hunter
+        var best = range
+        var found = false
+        for (b in beasts) {
+            if (b.mon.state == WState.DEAD && b.carvesLeft > 0) {
+                for (i in 0 until b.hsCount) if (b.hsP[i] == Monster.BODY) {
+                    val d = Atlas.dist(b.hsX[i], b.hsZ[i], h.x, h.z)
+                    if (d < best) { best = d; found = true; out[0] = b.hsX[i]; out[1] = b.hsY[i] + b.hsR[i] + 1.1f; out[2] = b.hsZ[i] }
+                }
+            }
+            val tp = b.tail
+            if (tp != null && !tp.carved) {
+                val d = Atlas.dist(tp.x, tp.z, h.x, h.z)
+                if (d < best) { best = d; found = true; out[0] = tp.x; out[1] = 1.6f; out[2] = tp.z }
+            }
+        }
+        for (c in critters.list) {
+            if (c.state != Critter.DEAD || c.carvesLeft <= 0) continue
+            val d = Atlas.dist(c.x, c.z, h.x, h.z)
+            if (d < best) { best = d; found = true; out[0] = c.x; out[1] = c.kind.height + 0.9f; out[2] = c.z }
+        }
+        out[3] = best
+        return found
+    }
+
     /** Carves left in all (for the test hunter): bodies not yet fully carved, tails not yet carved. */
     fun carvesLeftAll(): Int = beasts.sumOf { b -> (if (b.mon.state == WState.DEAD) b.carvesLeft else 0) + (if (b.tail != null && !b.tail!!.carved) 1 else 0) }
 
@@ -1033,7 +1076,8 @@ class Hunt(seed: Int = 1) {
             when {
                 bufRoll > 0f && useStamina(h, Hunter.ROLL_COST) -> startRoll(h, wx, wz, stick)
                 bufGrapple > 0f && h.grapples >= 1f -> startGrapple(h, wx, wz, stick)
-                bufAttack > 0f && carve > 0 -> {
+                // Carving: a press carves once; holding ATTACK keeps carving while there's anything left
+                (bufAttack > 0f || input.attackHeld) && carve > 0 -> {
                     bufAttack = 0f; h.state = HState.CARVE; h.t = 0f; h.swing = carve
                     val cb = carveBeast ?: target
                     val cc = carveCritter
@@ -1673,7 +1717,7 @@ class Hunt(seed: Int = 1) {
             note("Quest complete!", 0xFFFFE08A.toInt())
         } else {
             event(E_TOPPLE, m.x, 0f, m.z); shake = max(shake, 0.5f)
-            note("${species.display} slain: carve it for materials", 0xFFFFE08A.toInt())
+            note("${species.display} slain: hold ATTACK by it to carve", 0xFFFFE08A.toInt())
         }
         if (lockBeast === b) unlock()
     }

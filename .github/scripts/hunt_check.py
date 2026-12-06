@@ -108,20 +108,26 @@ def main():
         p.tap("Back", 1.5)
     if p.tap("Settings", 1.5):
         p.shot("settings")
-        if p.tap("Arrange buttons", 2, scroll=True):
+        if p.tap("Arrange buttons", 3, scroll=True):
             D = p.D
+            time.sleep(1.5)
             p.shot("arrange-buttons")
+            # Where the controls start on the screen (a notch can push them in from the left edge)
+            hud = p.find("Hunt controls")
+            left = max(0, 2 * hud["x"] - p.W) if hud else 0
+            p.log(f"  controls start {left}px in from the left")
             # Drag ATTACK up and left, make them all bigger, then Reset and Done (the panel at the top left)
             ax, ay = button("attack")
             p.sh(f"input swipe {int(ax)} {int(ay)} {int(ax - 160 * D)} {int(ay - 60 * D)} 900")
-            time.sleep(1)
-            p.tap_xy(250 * D, 78 * D, 1)
+            time.sleep(1.5)
+            p.tap_xy(left + 250 * D, 78 * D, 1.5)
             p.shot("arrange-moved-and-bigger")
-            p.tap_xy(233 * D, 33 * D, 1)
+            p.tap_xy(left + 233 * D, 33 * D, 1.5)
             p.shot("arrange-reset")
-            p.tap_xy(310 * D, 33 * D, 1.5)
+            p.tap_xy(left + 310 * D, 33 * D, 2)
             if not p.find("Arrange buttons"):
                 p.log("  !! Done didn't come back to Settings")
+                p.key("BACK", 2)
         p.tap("Back", 1.5)
     p.alive("menus")
 

@@ -11,8 +11,8 @@ android {
         applicationId = "com.wildmark.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "3.6.0"
+        versionCode = 19
+        versionName = "3.6.1"
     }
 
     signingConfigs {
