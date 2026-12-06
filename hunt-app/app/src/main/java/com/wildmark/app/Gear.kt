@@ -16,17 +16,36 @@ class WeaponDef(val id: String, val type: Int, val name: String, val attack: Int
 
 /** Everything that can be carved, broken off, forged and eaten. */
 object Gear {
-    // Weapon types
+    // Weapon types (the numbers are kept in saves: new ones only ever go on the end)
     const val LONG_SWORD = 0; const val SWORD_SHIELD = 1; const val GREAT_SWORD = 2; const val DUAL_BLADES = 3
-    const val TYPES = 4
+    const val HAMMER = 4; const val WAR_HORN = 5; const val LANCE = 6; const val CANNON_LANCE = 7
+    const val SHIFT_AXE = 8; const val BULWARK = 9; const val VAULT_STAFF = 10; const val BOW = 11
+    const val LIGHT_XBOW = 12; const val HEAVY_XBOW = 13
+    const val TYPES = 14
     /** Weapon types with their moves made so far (the first [READY_TYPES] types): only these are offered. */
-    const val READY_TYPES = 1
-    val TYPE_NAME = arrayOf("Long Sword", "Sword & Shield", "Great Sword", "Dual Blades")
+    const val READY_TYPES = 14
+    /** The order the types are listed in (the heaviest blades first, the bows and crossbows last). */
+    val TYPE_ORDER = intArrayOf(GREAT_SWORD, LONG_SWORD, SWORD_SHIELD, DUAL_BLADES, HAMMER, WAR_HORN, LANCE, CANNON_LANCE,
+        SHIFT_AXE, BULWARK, VAULT_STAFF, BOW, LIGHT_XBOW, HEAVY_XBOW)
+    val TYPE_NAME = arrayOf("Long Sword", "Sword & Shield", "Great Sword", "Dual Blades", "Hammer", "War Horn", "Lance",
+        "Cannon Lance", "Shift Axe", "Bulwark Blade", "Vault Staff", "Bow", "Light Crossbow", "Heavy Crossbow")
     val TYPE_ABOUT = arrayOf(
         "Long, flowing combos. Fill the spirit gauge, roundslash to raise your blade's level, counter its blows.",
-        "Quick cuts and shield bashes; guard with the shield; drink potions with your weapon out.",
-        "Slow and mighty. Hold to charge your cuts; guard with the broad blade.",
-        "A whirlwind of cuts. Demon mode makes you faster and fiercer while your stamina lasts.")
+        "Quick cuts and shield bashes. Guard with the shield; drink potions with your weapon out.",
+        "Slow and mighty. Hold ATTACK to charge a cut, three charges in a row; guard with the broad blade.",
+        "A whirlwind of cuts. Demon mode makes you faster and fiercer while your stamina lasts: then the blade dance.",
+        "Crushing blows that stun a monster struck on the head. Hold SPECIAL to charge a big swing, or spin into it.",
+        "Every swing plays a note; the right notes make a song. Perform your songs for boosts: attack, defense, healing, speed.",
+        "Long reach and the best guard of all. Thrust and thrust again; counter-thrust straight out of a block.",
+        "A lance with a cannon in it: thrusts, explosive shells that ignore hard hide, and a great blast now and then.",
+        "An axe that becomes a sword. Axe blows build the switch gauge; the sword spends it, ending in an element discharge.",
+        "A sword and shield that join into a great axe. The sword fills your energy; the axe bursts it out in blasts.",
+        "A staff for leaping: vault into the air and cut as you fall. Your beetle gathers extracts from the monster's parts.",
+        "Arrows, charged as you hold. Each shot raises the next one's charge; power shots pierce through.",
+        "Quick to move and to reload: switch between normal, piercing, spread and elemental shot.",
+        "Slow but heavy shots, and siege fire: a storm of bolts while you hold SPECIAL.")
+    /** Bows and crossbows: they shoot from range instead of cutting. */
+    fun ranged(type: Int) = type == BOW || type == LIGHT_XBOW || type == HEAVY_XBOW
     // Elements
     const val NONE = 0; const val FIRE = 1; const val THUNDER = 2; const val ICE = 3
     val ELEMENT_NAME = arrayOf("None", "Fire", "Thunder", "Ice")
@@ -100,8 +119,9 @@ object Gear {
         Line(Species.BRAMOK, "Stoneram", NONE, 0, 0, 158, 4, "Bramok Hide", "Bramok Shell", "Bramok Tusk", "Bramok Plate", "Heartstone", 0xB8A890, 0x8A6A4A),
         Line(Species.KAELOS, "Skyflame", FIRE, 26, 36, 165, 5, "Kaelos Scale", "Kaelos Shell", "Kaelos Crest", "Inferno Sac", "Sky Ruby", 0xF0C8A0, 0xE04A2A),
     )
-    private val NOUN = arrayOf("Longblade", "Sword", "Greatblade", "Twinblades")
-    private val TYPE_ID = arrayOf("ls", "sns", "gs", "db")
+    private val NOUN = arrayOf("Longblade", "Sword", "Greatblade", "Twinblades", "Maul", "Warhorn", "Lance", "Cannonlance",
+        "Shiftaxe", "Bulwark", "Vaultstaff", "Bow", "Repeater", "Arbalest")
+    private val TYPE_ID = arrayOf("ls", "sns", "gs", "db", "hm", "horn", "lance", "cl", "sa", "bb", "vs", "bow", "lxb", "hxb")
 
     /** One starter of each type, free from the start. */
     val STARTERS: List<WeaponDef> = listOf(
@@ -109,13 +129,25 @@ object Gear {
         WeaponDef("iron_sns", SWORD_SHIELD, "Hunter's Sword", 100, NONE, 0, 1, -1, emptyList()),
         WeaponDef("iron_gs", GREAT_SWORD, "Iron Greatblade", 100, NONE, 0, 1, -1, emptyList()),
         WeaponDef("iron_db", DUAL_BLADES, "Twin Daggers", 100, NONE, 0, 1, -1, emptyList()),
+        WeaponDef("iron_hm", HAMMER, "Iron Maul", 100, NONE, 0, 1, -1, emptyList()),
+        WeaponDef("iron_horn", WAR_HORN, "Bone Warhorn", 100, NONE, 0, 1, -1, emptyList(), blade = 0xE6DCC8, trim = 0x8A6A4A),
+        WeaponDef("iron_lance", LANCE, "Iron Lance", 100, NONE, 0, 1, -1, emptyList()),
+        WeaponDef("iron_cl", CANNON_LANCE, "Iron Cannonlance", 100, NONE, 0, 1, -1, emptyList()),
+        WeaponDef("iron_sa", SHIFT_AXE, "Iron Shiftaxe", 100, NONE, 0, 1, -1, emptyList()),
+        WeaponDef("iron_bb", BULWARK, "Iron Bulwark", 100, NONE, 0, 1, -1, emptyList()),
+        WeaponDef("iron_vs", VAULT_STAFF, "Iron Vaultstaff", 100, NONE, 0, 1, -1, emptyList()),
+        WeaponDef("iron_bow", BOW, "Hunter's Bow", 100, NONE, 0, 1, -1, emptyList(), blade = 0xB89A6A, trim = 0x6A4A2A),
+        WeaponDef("iron_lxb", LIGHT_XBOW, "Iron Repeater", 100, NONE, 0, 1, -1, emptyList()),
+        WeaponDef("iron_hxb", HEAVY_XBOW, "Iron Arbalest", 100, NONE, 0, 1, -1, emptyList()),
     )
 
     val WEAPONS: List<WeaponDef> = run {
         val out = ArrayList<WeaponDef>(STARTERS)
         for (l in LINES) for (t in 0 until TYPES) {
-            // Each type asks for a slightly different mix (great swords want more shell, dual blades more of the soft parts)
-            val c1 = if (t == GREAT_SWORD) 4 else 3; val c2 = if (t == DUAL_BLADES) 3 else 2
+            // Each type asks for a slightly different mix (the heavy ones want more shell, the light ones more of the soft parts)
+            val heavy = t == GREAT_SWORD || t == HAMMER || t == LANCE || t == CANNON_LANCE || t == HEAVY_XBOW
+            val light = t == DUAL_BLADES || t == BOW || t == VAULT_STAFF || t == LIGHT_XBOW
+            val c1 = if (heavy) 4 else 3; val c2 = if (light) 3 else 2
             val id1 = "${TYPE_ID[t]}_${l.monster}_1"
             out.add(WeaponDef(id1, t, "${l.word} ${NOUN[t]}", l.attack, l.element, l.elem1, l.rarity, l.monster,
                 listOf(l.c1 to c1, l.c2 to c2, l.u1 to 1, l.u2 to 1), null, l.blade, l.trim))

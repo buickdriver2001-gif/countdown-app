@@ -20,6 +20,8 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+      - name: Every screen field the overlay reads is passed to it
+        run: python3 ../.github/scripts/hud_fields_check.py
       - run: chmod +x gradlew && ./gradlew assembleDebug
       - run: cp app/build/outputs/apk/debug/app-debug.apk Wildmark.apk
       - uses: softprops/action-gh-release@v2

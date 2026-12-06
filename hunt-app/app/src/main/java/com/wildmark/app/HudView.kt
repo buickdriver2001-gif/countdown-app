@@ -444,6 +444,10 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         s.grapples = h.grapples
         s.carveLeft = h.carveLeft; s.carveT = h.carveT
         s.carveMark = h.carveMark; s.carveMX = h.carveMX; s.carveMY = h.carveMY; s.carveDist = h.carveDist
+        s.weaponType = h.weaponType; s.atkName = h.atkName; s.spName = h.spName; s.thirdName = h.thirdName
+        s.gaugeName = h.gaugeName; s.gauge = h.gauge; s.gaugeColor = h.gaugeColor
+        s.pips = h.pips; s.pipMax = h.pipMax; s.pipColor = h.pipColor; s.tag = h.tag; s.tagColor = h.tagColor
+        s.hornN = h.hornN; for (i in 0 until 3) s.hornNotes[i] = h.hornNotes[i]
     }
 
     private fun drawHunt(c: Canvas, dt: Float) {
@@ -551,8 +555,9 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
             text.color = colr; c.drawText(label, ax + 5 * d, y + 9.5f * d, text)
             ax += tw + 5 * d
         }
-        // Spirit gauge: the blade's colour shows its level
         val y3 = y2 + 12 * d
+        if (s.weaponType != Gear.LONG_SWORD) { kitGauge(c, x, y3, bw); return }
+        // Spirit gauge: the blade's colour shows its level
         frame(c, x, y3, bw * 0.7f, 7 * d)
         val col = when (s.level) { 3 -> 0xFFFF4A3A.toInt(); 2 -> 0xFFFFD24A.toInt(); 1 -> 0xFFF4F4F4.toInt(); else -> 0xFFB8D8F0.toInt() }
         fill.color = col
@@ -564,6 +569,45 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         }
         text.textSize = 9f * d; text.color = 0xCCFFFFFF.toInt(); text.textAlign = Paint.Align.LEFT
         c.drawText("SPIRIT", x + bw * 0.7f + 46 * d, y3 + 7 * d, text)
+        text.textAlign = Paint.Align.CENTER
+    }
+
+    /**
+     * The weapon's own gauge where the long sword's spirit gauge goes: a bar (the switch gauge, energy, siege fire),
+     * pips (shells, phials, ammunition, songs, extracts, charge), its name, a tag (FURY, AMPED...), the horn's notes.
+     */
+    private fun kitGauge(c: Canvas, x: Float, y3: Float, bw: Float) {
+        var cx = x
+        text.textAlign = Paint.Align.LEFT
+        if (s.gauge >= 0f) {
+            frame(c, x, y3, bw * 0.5f, 7 * d)
+            fill.color = s.gaugeColor; c.drawRect(x, y3, x + bw * 0.5f * s.gauge.coerceIn(0f, 1f), y3 + 7 * d, fill)
+            cx = x + bw * 0.5f + 8 * d
+        }
+        if (s.pipMax > 0) {
+            for (k in 0 until s.pipMax) {
+                fill.color = if (k < s.pips) s.pipColor else 0x44FFFFFF
+                c.drawCircle(cx + 4 * d + k * 11 * d, y3 + 3.5f * d, 3.8f * d, fill)
+            }
+            cx += s.pipMax * 11 * d + 6 * d
+        }
+        if (s.hornN > 0) {
+            // The last notes played, each its own colour
+            for (k in 0 until s.hornN) {
+                fill.color = when (s.hornNotes[k]) { 1 -> 0xFFFF7A6A.toInt(); 2 -> 0xFF7AC8FF.toInt(); else -> 0xFFFFE07A.toInt() }
+                c.drawCircle(cx + 5 * d + k * 13 * d, y3 + 3.5f * d, 4.5f * d, fill)
+            }
+            cx += s.hornN * 13 * d + 6 * d
+        }
+        if (s.gaugeName.isNotEmpty()) {
+            text.textSize = 9f * d; text.color = 0xCCFFFFFF.toInt()
+            c.drawText(s.gaugeName, cx, y3 + 7 * d, text)
+            cx += text.measureText(s.gaugeName) + 8 * d
+        }
+        if (s.tag.isNotEmpty()) {
+            text.textSize = 10f * d; text.color = s.tagColor
+            c.drawText(s.tag, cx, y3 + 7.5f * d, text)
+        }
         text.textAlign = Paint.Align.CENTER
     }
 
@@ -750,22 +794,25 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
             val pressed = (nowMs < b.pressedUntil || heldBy[b.action] >= 0) && !editing
             // The attack buttons name the cut they'd do next, so the long sword's combos can be read off them
             val label = if (editing) (if (b.action == A_PAUSE) "" else ControlLayout.NAMES[b.action]) else when (b.action) {
-                A_ATTACK -> if (s.carve > 0) "CARVE" else if (s.atkHint >= 0) CUT_NAME[s.atkHint] else "ATTACK"
-                A_SPIRIT -> if (s.spHint >= 0) CUT_NAME[s.spHint] else "SPIRIT"
-                A_ROLL -> "ROLL"; A_COUNTER -> "COUNTER"; A_GRAPPLE -> "GRAPPLE"
+                A_ATTACK -> if (s.carve > 0) "CARVE" else s.atkName?.ifEmpty { "ATTACK" } ?: if (s.atkHint >= 0) CUT_NAME[s.atkHint] else "ATTACK"
+                A_SPIRIT -> s.spName?.ifEmpty { SPECIAL_NAME[s.weaponType] } ?: if (s.spHint >= 0) CUT_NAME[s.spHint] else "SPIRIT"
+                A_ROLL -> "ROLL"; A_GRAPPLE -> "GRAPPLE"
+                A_COUNTER -> s.thirdName?.ifEmpty { THIRD_NAME[s.weaponType] } ?: "COUNTER"
                 A_POTION -> "POTION"; A_LOCK -> if (s.locked && s.lockPart >= 0) LOCK_LABEL[s.lockPart] else "LOCK"; else -> ""
             }
             val special = !editing && ((b.action == A_ATTACK && (s.atkHint == Hunter.SP_THRUST || s.atkHint == Hunter.HELM)) || (b.action == A_SPIRIT && s.spHint == Hunter.ROUND))
             val highlight = if (editing) b.action == selected else (b.action == A_ATTACK && s.carve > 0) || (b.action == A_LOCK && s.locked) || special ||
                 (b.action == A_SPIRIT && s.spirit >= 99.9f)
-            // (the grappling line with no charge ready: the button greys until one comes back)
-            val spent = !editing && b.action == A_GRAPPLE && s.grapples < 1f
+            // (the grappling line with no charge ready: the button greys until one comes back; so does a button with
+            // nothing to do just now, like the beetle's while it's out)
+            val spent = !editing && (b.action == A_GRAPPLE && s.grapples < 1f ||
+                b.action == A_COUNTER && s.thirdName == "" || b.action == A_SPIRIT && s.spName == "")
             fill.color = if (pressed) 0xCC6A3A22.toInt() else 0x8A140E0A.toInt()
             c.drawCircle(b.x, b.y, b.r, fill)
             stroke.color = if (highlight || pressed) 0xFFF2C66A.toInt() else if (spent) 0x55C8A870 else 0x99C8A870.toInt()
             stroke.strokeWidth = (if (highlight) 3f else 1.8f) * d
             c.drawCircle(b.x, b.y, b.r, stroke)
-            drawIcon(c, b.action, b.x, b.y - (if (b.action == A_PAUSE) 0f else b.r * 0.18f), b.r * 0.42f, highlight, spent)
+            drawIcon(c, b.action, b.x, b.y - (if (b.action == A_PAUSE) 0f else b.r * 0.18f), b.r * 0.42f, highlight, spent, label)
             if (label.isNotEmpty()) {
                 text.textSize = (if (b.r > 40 * d) 11f else 9f) * d
                 // (long names shrink to fit inside the button)
@@ -805,9 +852,13 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
         }
     }
 
-    private fun drawIcon(c: Canvas, action: Int, cx: Float, cy: Float, sz: Float, hot: Boolean, dim: Boolean = false) {
+    private fun drawIcon(c: Canvas, action: Int, cx: Float, cy: Float, sz: Float, hot: Boolean, dim: Boolean = false, label: String = "") {
         icon.color = if (hot) 0xFFFFE0A0.toInt() else if (dim) 0x66F2E6C8 else 0xEEF2E6C8.toInt()
         icon.strokeWidth = 2.2f * d
+        // The other weapons' buttons: a picture for what the button does now
+        if (s.weaponType != Gear.LONG_SWORD && !editing && (action == A_SPIRIT || action == A_COUNTER || (action == A_ATTACK && s.carve == 0))) {
+            if (kitIcon(c, label, cx, cy, sz)) return
+        }
         when (action) {
             A_ATTACK -> {
                 if (s.carve > 0) { c.drawLine(cx - sz, cy + sz * 0.6f, cx + sz * 0.8f, cy - sz * 0.6f, icon); c.drawLine(cx - sz * 0.6f, cy + sz, cx - sz, cy + sz * 0.6f, icon) }
@@ -833,6 +884,53 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
                 c.drawCircle(cx - sz * 0.95f, cy + sz * 0.95f, sz * 0.12f, icon)
             }
         }
+    }
+
+    /** A picture for a weapon's button by what it does (false: none, the usual one is drawn). */
+    private fun kitIcon(c: Canvas, label: String, cx: Float, cy: Float, sz: Float): Boolean {
+        val l = label.uppercase()
+        when {
+            l.contains("GUARD") && !l.contains("THRUST") -> {
+                path.reset(); path.moveTo(cx, cy - sz); path.lineTo(cx + sz * 0.85f, cy - sz * 0.6f); path.quadTo(cx + sz * 0.8f, cy + sz * 0.5f, cx, cy + sz)
+                path.quadTo(cx - sz * 0.8f, cy + sz * 0.5f, cx - sz * 0.85f, cy - sz * 0.6f); path.close(); c.drawPath(path, icon)
+            }
+            l.startsWith("TO ") || l.contains("MORPH") -> {
+                rect.set(cx - sz * 0.8f, cy - sz * 0.8f, cx + sz * 0.8f, cy + sz * 0.8f)
+                c.drawArc(rect, 200f, 140f, false, icon); c.drawArc(rect, 20f, 140f, false, icon)
+                c.drawLine(cx + sz * 0.75f, cy - sz * 0.25f, cx + sz * 0.85f, cy - sz * 0.75f, icon); c.drawLine(cx - sz * 0.75f, cy + sz * 0.25f, cx - sz * 0.85f, cy + sz * 0.75f, icon)
+            }
+            l.contains("RELOAD") || l.startsWith("AMMO") -> for (k in -1..1) {
+                c.drawRect(cx + k * sz * 0.55f - sz * 0.18f, cy - sz * 0.5f, cx + k * sz * 0.55f + sz * 0.18f, cy + sz * 0.9f, icon)
+                c.drawLine(cx + k * sz * 0.55f - sz * 0.18f, cy - sz * 0.5f, cx + k * sz * 0.55f, cy - sz, icon); c.drawLine(cx + k * sz * 0.55f + sz * 0.18f, cy - sz * 0.5f, cx + k * sz * 0.55f, cy - sz, icon)
+            }
+            l == "FURY" || l == "CALM" -> {
+                path.reset(); path.moveTo(cx, cy - sz)
+                path.cubicTo(cx + sz, cy - sz * 0.1f, cx + sz * 0.8f, cy + sz, cx, cy + sz)
+                path.cubicTo(cx - sz * 0.8f, cy + sz, cx - sz, cy - sz * 0.1f, cx - sz * 0.2f, cy - sz * 0.3f); path.close(); c.drawPath(path, icon)
+            }
+            l.contains("BEETLE") -> { rect.set(cx - sz * 0.55f, cy - sz * 0.8f, cx + sz * 0.55f, cy + sz * 0.8f); c.drawOval(rect, icon); c.drawLine(cx, cy - sz * 0.8f, cx, cy + sz * 0.8f, icon); c.drawLine(cx - sz * 0.3f, cy - sz * 0.8f, cx - sz * 0.6f, cy - sz * 1.1f, icon); c.drawLine(cx + sz * 0.3f, cy - sz * 0.8f, cx + sz * 0.6f, cy - sz * 1.1f, icon) }
+            l.contains("PERFORM") || l.startsWith("NOTE") -> {
+                c.drawCircle(cx - sz * 0.35f, cy + sz * 0.6f, sz * 0.3f, icon)
+                c.drawLine(cx - sz * 0.05f, cy + sz * 0.6f, cx - sz * 0.05f, cy - sz * 0.9f, icon); c.drawLine(cx - sz * 0.05f, cy - sz * 0.9f, cx + sz * 0.7f, cy - sz * 0.5f, icon)
+            }
+            l.contains("STEP") -> { c.drawLine(cx - sz, cy, cx + sz, cy, icon); c.drawLine(cx + sz * 0.4f, cy - sz * 0.5f, cx + sz, cy, icon); c.drawLine(cx + sz * 0.4f, cy + sz * 0.5f, cx + sz, cy, icon) }
+            l.contains("VAULT") -> { c.drawLine(cx, cy + sz, cx, cy - sz, icon); c.drawLine(cx - sz * 0.6f, cy - sz * 0.4f, cx, cy - sz, icon); c.drawLine(cx + sz * 0.6f, cy - sz * 0.4f, cx, cy - sz, icon) }
+            l.contains("SHELL") || l.contains("BLAST") || l.contains("BURST") || l.contains("DISCHARGE") || l.contains("SIEGE") -> {
+                for (k in 0 until 8) { val a = k * 0.785f; c.drawLine(cx + cos(a) * sz * 0.35f, cy + sin(a) * sz * 0.35f, cx + cos(a) * sz, cy + sin(a) * sz, icon) }
+            }
+            l.contains("SHOOT") || l.contains("SHOT") || l == "FIRE" || l.startsWith("LEVEL") -> {
+                c.drawCircle(cx, cy, sz * 0.7f, icon); c.drawCircle(cx, cy, sz * 0.15f, icon)
+                c.drawLine(cx, cy - sz, cx, cy - sz * 0.45f, icon); c.drawLine(cx, cy + sz * 0.45f, cx, cy + sz, icon)
+            }
+            l.contains("CHARGE") -> {
+                c.drawLine(cx - sz * 0.9f, cy + sz * 0.9f, cx + sz * 0.9f, cy - sz * 0.9f, icon)
+                for (k in 0 until 3) c.drawCircle(cx - sz * 0.6f + k * sz * 0.6f, cy + sz * 0.95f, sz * 0.1f, icon)
+            }
+            l.contains("BASH") -> { c.drawCircle(cx, cy, sz * 0.8f, icon); c.drawCircle(cx, cy, sz * 0.25f, icon) }
+            l.contains("SPIN") || l.contains("DANCE") -> { rect.set(cx - sz, cy - sz, cx + sz, cy + sz); c.drawArc(rect, 0f, 300f, false, icon); c.drawLine(cx + sz, cy, cx + sz * 0.6f, cy - sz * 0.4f, icon) }
+            else -> return false
+        }
+        return true
     }
 
     /**
@@ -1042,4 +1140,10 @@ class HudView(context: Context, private val game: Hunt, private val renderer: Ga
     }
 
     private val PI_F = 3.1415927f
+
+    /** What the SPECIAL and third buttons are called when they've nothing to do just now (by weapon type). */
+    private val SPECIAL_NAME = arrayOf("SPIRIT", "SHIELD BASH", "WIDE SLASH", "LUNGE", "CHARGE", "NOTE 2", "HIGH THRUST", "SHELL",
+        "WILD SWING", "TO AXE", "VAULT", "POWER SHOT", "AMMO", "SIEGE FIRE")
+    private val THIRD_NAME = arrayOf("COUNTER", "GUARD", "GUARD", "FURY", "SPIN", "NOTE 3", "GUARD", "GUARD", "MORPH", "GUARD",
+        "BEETLE", "STEP", "RELOAD", "RELOAD")
 }

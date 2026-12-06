@@ -23,6 +23,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -661,6 +662,20 @@ class MainActivity : Activity() {
         col.addView(card("The minimap (top right) turns with your camera: you're the arrow in the middle, the monsters are the coloured discs, the quest's monster has a gold ring (pinned to the edge when it's further off). Tap the minimap, or Map in the pause menu, for the whole land: the hunt waits while the map is open."))
         col.addView(card("Move with the stick on the left (it appears where your thumb lands). Drag anywhere else on the right to turn the camera."))
         col.addView(card("LOCK: locks onto the monster's head. Tap again to move to the next part: neck, body, a wing, legs, tail. Hold LOCK to let go. The camera follows the part and your cuts aim for it. The mark turns orange on a weak point."))
+        col.addView(card("Fourteen kinds of weapon, each with its own moves: change weapon in the tent, forge new ones at the forge, and try them out in the training yard. The three buttons (ATTACK, the one below it and the one above) always show what they'd do next with the weapon in hand, and the weapon's own gauge sits under your stamina."))
+        col.addView(card("Great Sword. Hold ATTACK to charge a slash (it glows brighter at each of three levels; let go to strike). Charge again straight after for a strong charged slash, and again for the true charged slash, the hardest blow there is. SPECIAL: a wide slash. Hold GUARD to block with the broad blade."))
+        col.addView(card("Sword & Shield. ATTACK: quick chops, side slash, return stroke, roundslash. SPECIAL: shield bash, then a hard bash (bashes to the head stun). Pull the stick back and ATTACK to backstep, then ATTACK for a three-hit rush. Hold GUARD to block with the shield. You can drink a potion with the sword out."))
+        col.addView(card("Dual Blades. ATTACK: a flurry of double slashes. SPECIAL: a lunge. FURY (the third button) makes you faster and fiercer while your stamina drains; in fury, ATTACK is a storm of cuts and SPECIAL is the blade dance. Press FURY again (CALM) to end it, or it ends when your stamina runs out."))
+        col.addView(card("Hammer. ATTACK: overhead smashes and a big upswing. Hold SPECIAL to charge (you can walk while charging): let go at level 1 for a side blow, level 2 for an upswing, level 3 for a leaping slam. SPIN (the third button) spins you forward into a golf swing. Blows to the head build up and stun the monster."))
+        col.addView(card("War Horn. ATTACK, SPECIAL and the third button each swing the horn and play a note (1, 2, 3). The right notes make a song: 1-2-1 Battle hymn (attack up), 2-2-3 Iron hymn (defense up), 3-1-2 Healing air, 2-3-2 Steady ears (no covering your ears at roars), 1-1 Swift tune (faster). Songs wait until you PERFORM them (the third button, once a song is ready): a ringing blow and all their boosts at once."))
+        col.addView(card("Lance. ATTACK: thrust, thrust, thrust (long reach). SPECIAL: a high thrust, for heads and wings. Hold GUARD: the lance's great shield blocks almost anything. ATTACK while guarding is a guard thrust; straight after blocking a blow it's a counter-thrust, much harder."))
+        col.addView(card("Cannon Lance. ATTACK: thrusts and an upward slash. SPECIAL fires a shell: an explosion that hits just as hard on hard hide as soft. Five shells, then SPECIAL reloads. Hold SPECIAL to charge a shell; hold it longer, when the great blast is ready, for a huge blast (then a minute before the next). Hold GUARD to block; SPECIAL while guarding reloads."))
+        col.addView(card("Shift Axe. As an axe: overhead and side slashes, and SPECIAL for wild swings. MORPH (the third button) turns it into a sword: faster cuts that fill the amp gauge (full: amped, harder hits), and SPECIAL for a long element discharge that ends back in axe form. The sword spends the switch gauge (the bar); the axe fills it again. MORPH back any time."))
+        col.addView(card("Bulwark Blade. As sword and shield: quick cuts that build energy (the bar), and hold GUARD to block. SPECIAL joins them into a great axe, loading the energy into phials (the dots). As an axe: ATTACK cuts and blasts, each blast spending a phial; SPECIAL is a burst that spends every phial at once and returns to the sword. The third button turns the axe back, blocking as it does."))
+        col.addView(card("Vault Staff. ATTACK: quick slashes and a reaping spin. SPECIAL: vault high into the air, then ATTACK to cut as you fall (up to three cuts, bouncing up a little each time). BEETLE (the third button) sends your beetle at the part you're locked on (or what's ahead): it nips it and brings back an extract. Head: red (attack up). Wings or body: white (speed up). Legs or tail: orange (defense up). All three at once last longer."))
+        col.addView(card("Bow. Hold ATTACK to draw (you can walk slowly); let go to shoot. The longer you hold, the more arrows fly (up to four). Each shot raises the next one's charge if you shoot again quickly. SPECIAL: a power shot that pierces through several parts. STEP (the third button): a quick hop to the side that also raises your next charge. Lock on to aim at a part; otherwise you aim where the camera looks."))
+        col.addView(card("Light Crossbow. ATTACK fires (it reloads when empty). SPECIAL switches ammunition: normal, piercing (through several parts), spread (a burst of pellets, best close up) and, on a weapon with an element, elemental shot. RELOAD (the third button) any time. Quick on your feet."))
+        col.addView(card("Heavy Crossbow. ATTACK fires heavy bolts (four to a load). Hold SPECIAL for siege fire: a stream of bolts while the siege gauge (the bar) lasts; it refills when you stop. RELOAD with the third button. Slow to move with it out."))
         col.addView(card("The long sword. ATTACK: overhead slash, thrust, rising slash, round and round. Pull the stick back and ATTACK for a fade slash, cutting as you hop away. Every cut that lands fills your SPIRIT gauge."))
         col.addView(card("SPIRIT: spirit blade I, II, III, then the spirit roundslash. If the roundslash lands, your blade's level goes up (white, yellow, red) and every cut hits harder. You can switch from ATTACK into SPIRIT at any point in a combo."))
         col.addView(card("With a level on your blade, ATTACK straight after a roundslash or a counter is a spirit thrust. If it lands, ATTACK again for the helm breaker: you leap and come down on it, harder the higher your level. It spends one level."))
@@ -892,19 +907,27 @@ class MainActivity : Activity() {
     }
 
     private fun tentEquipment() {
-        tentBody.addView(label("WEAPONS"))
         val own = save.owned()
         val eq = save.equipped
-        for (w in Gear.WEAPONS) {
-            if (w.id !in own || w.type >= Gear.READY_TYPES) continue
-            val on = w.id == eq
-            tentBody.addView(entry(w.name, weaponLine(w), rarityColor(w.rarity), if (on) "EQUIPPED" else "Equip", if (on) gold else soft, selected = on) {
-                save.equipped = w.id
-                glView.queueEvent { game.equip(w) }
-                refreshTent()
-            })
+        tentBody.addView(text("Fourteen kinds of weapon, each with its own moves. Try any of them in the training yard; Tessa forges stronger ones at the forge.", 12f, soft).apply {
+            setLineSpacing(dp(2f).toFloat(), 1f); setPadding(dp(2f), dp(8f), 0, 0)
+        })
+        // Grouped by type, in the usual order (the one in hand first)
+        val first = Gear.weapon(eq).type
+        for (t in listOf(first) + Gear.TYPE_ORDER.filter { it != first }) {
+            if (t >= Gear.READY_TYPES) continue
+            val mine = Gear.WEAPONS.filter { it.type == t && it.id in own }
+            if (mine.isEmpty()) continue
+            tentBody.addView(label(Gear.TYPE_NAME[t].uppercase()))
+            for (w in mine) {
+                val on = w.id == eq
+                tentBody.addView(entry(w.name, weaponLine(w), rarityColor(w.rarity), if (on) "EQUIPPED" else "Equip", if (on) gold else soft, selected = on) {
+                    save.equipped = w.id
+                    glView.queueEvent { game.equip(w) }
+                    refreshTent()
+                })
+            }
         }
-        tentBody.addView(text("Tessa forges new weapons at the forge.", 12f, soft).apply { setPadding(dp(2f), dp(8f), 0, 0) })
     }
 
     private fun tentItems() {
@@ -1050,12 +1073,42 @@ class MainActivity : Activity() {
         col.addView(forgeList, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
+    /** The weapon type the forge is showing (it starts on the type in hand). */
+    private var forgeType = -1
+
     private fun refreshForge() {
         forgeList.removeAllViews()
         val own = save.owned(); val box = save.box(); val eq = save.equipped
         val good = 0xFF8AD86A.toInt(); val short = 0xFFE08A6A.toInt()
+        if (forgeType !in 0 until Gear.TYPES) forgeType = Gear.weapon(eq).type
+        // A row of the weapon types to choose from (it scrolls sideways)
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8f), 0, dp(2f)) }
+        for (t in Gear.TYPE_ORDER) {
+            if (t >= Gear.READY_TYPES) continue
+            val on = t == forgeType
+            val chip = text(Gear.TYPE_NAME[t], 13f, if (on) 0xFFFFFFFF.toInt() else soft).apply {
+                background = this@MainActivity.box(if (on) 0xE65A2416.toInt() else 0xB3181010.toInt(), if (on) gold else 0x66C9A08C)
+                setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
+                contentDescription = Gear.TYPE_NAME[t]
+                isClickable = true; isFocusable = true
+                setOnClickListener { forgeType = t; refreshForge() }
+            }
+            row.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(6f) })
+        }
+        forgeList.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) })
+        forgeList.addView(text(Gear.TYPE_ABOUT[forgeType], 12f, soft).apply { setLineSpacing(dp(2f).toFloat(), 1f); setPadding(dp(2f), dp(6f), 0, 0) })
+        // The free starter of this type
+        Gear.STARTERS.firstOrNull { it.type == forgeType }?.let { w ->
+            val on = w.id == eq
+            forgeList.addView(entry(w.name, weaponLine(w) + "\nYours from the start", rarityColor(w.rarity), if (on) "EQUIPPED" else "Equip", if (on) gold else soft, selected = on) {
+                save.equipped = w.id
+                glView.queueEvent { game.equip(w) }
+                smithLine.text = "A good place to start. Get a feel for it in the training yard."
+                refreshForge()
+            })
+        }
         for (sp in Species.ALL) {
-            val list = Gear.WEAPONS.filter { it.monster == sp.id && it.type < Gear.READY_TYPES }
+            val list = Gear.WEAPONS.filter { it.monster == sp.id && it.type == forgeType }
             if (list.isEmpty()) continue
             forgeList.addView(label("FROM ${sp.display.uppercase()}"))
             for (w in list) {

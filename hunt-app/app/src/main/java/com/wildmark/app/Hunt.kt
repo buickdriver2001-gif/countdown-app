@@ -84,7 +84,7 @@ object Land {
     val BRAZIERS = Array(8) { i -> val a = ((i + 0.5) / 8.0 * 2 * PI).toFloat(); floatArrayOf(sin(a) * 41.5f, cos(a) * 41.5f) }
 }
 
-enum class HState { IDLE, SWING, COUNTER, ROLL, DRINK, FLINCH, KNOCK, EARS, STAGGER, CARVE, FAINT, GRAPPLE }
+enum class HState { IDLE, SWING, COUNTER, ROLL, DRINK, FLINCH, KNOCK, EARS, STAGGER, CARVE, FAINT, GRAPPLE, GUARD, CHARGE }
 
 /** One cut of the long sword: when it lands, how hard, how far it reaches and how wide (radians either side). */
 class Swing(val len: Float, val hit0: Float, val hit1: Float, val mv: Float, val reach: Float, val arc: Float, val hMin: Float, val hMax: Float,
@@ -138,6 +138,8 @@ class Hunter {
     var burnT = 0f; var frostT = 0f; var poisonT = 0f; var statusTick = 0f
     /** Health and stamina caps for this hunt (a meal raises them). */
     var maxHp = MAX_HP; var maxStamina = MAX_STAMINA
+    /** The weapon in hand, if it isn't the long sword: its gauges, shells, phials, notes, beetle, ammunition... */
+    val k = KitState()
 
     companion object {
         /** Grappling-line charges, and how many seconds each takes to come back. */
@@ -215,6 +217,8 @@ class Monster(val maxHp: Float = 11500f) {
     val flinchDmg = FloatArray(PARTS)
     var legTopple = 480f
     var headBroken = false; var tailCut = false
+    /** Blunt blows to the head build toward a stun ([koCount] stuns so far: each takes more). */
+    var ko = 0f; var koCount = 0
     val wingTorn = BooleanArray(2)
 
     companion object {
@@ -361,6 +365,8 @@ class Hunt(seed: Int = 1) {
     /** Small creatures slain this hunt, by kind (for the challenge board). */
     val critterKills = IntArray(Critters.KINDS.size)
     val rewards = ArrayList<String>()
+    /** Arrows and bolts in flight from the hunter's bow or crossbow. */
+    val bolts = ArrayList<Bolt>()
     /** A short slowing of time: hits bite (hit-stop), counters and the final blow linger. */
     private var stopT = 0f; private var slowT = 0f; private var slowK = 1f
     var flash = 0f
@@ -492,7 +498,7 @@ class Hunt(seed: Int = 1) {
         beasts.clear(); target = Beast(sp, true); use(target); lockBeast = null; introBeast = null
         critters.list.clear()
         mon.x = 0f; mon.z = 60f
-        sparks.clear(); nums.clear(); shots.clear(); patches.clear(); notes.clear(); rewards.clear()
+        sparks.clear(); nums.clear(); shots.clear(); patches.clear(); bolts.clear(); notes.clear(); rewards.clear()
         introCard = -1f; hsCount = 0
         mode = MODE_CAMP; result = RESULT_NONE; resultT = 0f; paused = false; unlock()
         input.clear(); clearBuffers()
@@ -510,7 +516,7 @@ class Hunt(seed: Int = 1) {
         beasts.clear(); target = Beast(target.species, true); use(target); lockBeast = null; introBeast = null
         critters.list.clear()
         mon.x = 0f; mon.z = 60f
-        sparks.clear(); nums.clear(); shots.clear(); patches.clear(); notes.clear(); rewards.clear(); buffs.clear()
+        sparks.clear(); nums.clear(); shots.clear(); patches.clear(); bolts.clear(); notes.clear(); rewards.clear(); buffs.clear()
         introCard = -1f; hsCount = 0
         mode = MODE_TRAIN; result = RESULT_NONE; resultT = 0f; paused = false; unlock()
         input.clear(); clearBuffers()
@@ -547,7 +553,8 @@ class Hunt(seed: Int = 1) {
     /** Changes weapon (at camp, or in the tent during a hunt). */
     fun equip(w: WeaponDef) {
         weapon = w
-        if (hunter.state == HState.IDLE) hunter.drawn = false
+        hunter.k.reset()
+        if (hunter.state == HState.IDLE || hunter.state == HState.GUARD || hunter.state == HState.CHARGE) { hunter.state = HState.IDLE; hunter.drawn = false }
     }
 
     /** Close enough to the tent to use it, during a hunt (and not in the middle of anything). */
@@ -663,7 +670,7 @@ class Hunt(seed: Int = 1) {
         buffs.clear(); stats = HuntStats(); stats.target = sp.id
         spawnBeasts(sp)
         Economy.RECIPES.getOrNull(mealNo)?.let { applyMeal(it) }
-        sparks.clear(); nums.clear(); shots.clear(); patches.clear(); notes.clear(); rewards.clear(); skyFlashT = 6f
+        sparks.clear(); nums.clear(); shots.clear(); patches.clear(); bolts.clear(); notes.clear(); rewards.clear(); skyFlashT = 6f
         introCard = -1f; introBeast = null; carveBeast = null; carveCritter = null; hunterArea = Atlas.COURTYARD
         critters.start(); critterKills.fill(0)
         mode = MODE_HUNT; questT = 0f; result = RESULT_NONE; resultT = 0f
@@ -704,7 +711,7 @@ class Hunt(seed: Int = 1) {
         hunter = Hunter()
         beasts.clear(); target = Beast(sp, true); beasts.add(target); use(target); lockBeast = null; introBeast = null
         critters.list.clear()
-        sparks.clear(); nums.clear(); shots.clear(); patches.clear(); notes.clear()
+        sparks.clear(); nums.clear(); shots.clear(); patches.clear(); bolts.clear(); notes.clear()
         introCard = -1f
         mode = MODE_TITLE; result = RESULT_NONE; resultT = 0f; paused = false; unlock()
         input.clear(); clearBuffers()
@@ -757,6 +764,7 @@ class Hunt(seed: Int = 1) {
             }
         }
         updateHunter(dt)
+        updateBolts(dt)
         for (b in beasts) { use(b); updateBeast(dt) }
         if (mode == MODE_HUNT) critters.update(dt)
         collide()
@@ -815,6 +823,10 @@ class Hunt(seed: Int = 1) {
     private fun clearBuffers() { bufAttack = 0f; bufSpirit = 0f; bufCounter = 0f; bufRoll = 0f; bufItem = 0f; bufGrapple = 0f }
     /** The stick pulled back, away from where the hunter faces (attack then is the fade slash). */
     private var backStick = false
+    internal val backStickNow: Boolean get() = backStick
+    /** Everything that makes blows hit harder (a meal, a red extract, a battle hymn), and blows taken hurt less. */
+    internal fun attackBoost(): Float = 1f + buff(Economy.B_ATTACK) + buff(Economy.B_RED) + buff(Economy.B_SONG_ATK)
+    internal fun defenseBoost(): Float = min(0.6f, buff(Economy.B_DEFENSE) + buff(Economy.B_ORANGE) + buff(Economy.B_SONG_DEF))
 
     private fun useStamina(h: Hunter, a: Float): Boolean {
         if (h.stamina <= 0f) return false
@@ -828,7 +840,8 @@ class Hunt(seed: Int = 1) {
         return when (h.state) {
             HState.ROLL -> h.t <= Hunter.ROLL_SAFE
             HState.COUNTER -> h.t in 0.04f..0.5f
-            HState.SWING -> h.swing == Hunter.COUNTER_CUT || h.swing == Hunter.HELM && h.t in 0.08f..0.58f
+            HState.SWING -> if (weapon.type == Gear.LONG_SWORD) h.swing == Hunter.COUNTER_CUT || h.swing == Hunter.HELM && h.t in 0.08f..0.58f
+                else Arms.of(weapon.type)?.moves?.getOrNull(h.swing)?.let { m -> (m.has(Arms.F_STEP) || m.has(Arms.F_BACK)) && h.t < 0.28f } ?: false
             HState.KNOCK -> h.t > 0.35f
             HState.GRAPPLE -> h.grappleKind == Hunter.G_RECOVER || h.t < h.grappleLen * 0.7f
             HState.FAINT, HState.CARVE -> true
@@ -1012,10 +1025,13 @@ class Hunt(seed: Int = 1) {
         if (input.lock.getAndSet(0) > 0) cycleLock()
         if (input.unlock.getAndSet(0) > 0) unlock()
         bufAttack -= dt; bufSpirit -= dt; bufCounter -= dt; bufRoll -= dt; bufItem -= dt; bufGrapple -= dt
-        // The grappling line's charges come back over time; off the ground only while flying on it
+        // The weapon's own gauges (shells, phials, the switch gauge, fury, the beetle...)
+        val kit = Arms.of(weapon.type)
+        if (kit != null) kitTick(h, dt)
+        // The grappling line's charges come back over time; off the ground only while flying on it (or vaulting)
         if (h.state != HState.GRAPPLE) {
             h.grapples = min(Hunter.GRAPPLES.toFloat(), h.grapples + dt / Hunter.GRAPPLE_REFILL)
-            h.air = max(0f, h.air - dt * 9f)
+            if (!h.vaulting) h.air = max(0f, h.air - dt * 9f)
         }
         updateLockPoint()
         // Everything below deals with the monster the hunter is facing up to
@@ -1023,7 +1039,7 @@ class Hunt(seed: Int = 1) {
 
         // Stamina, the recoverable (red) part of health, potions taking effect, the spirit gauge and level wearing off
         if (h.staminaDelay > 0f) h.staminaDelay -= dt
-        else if (h.state != HState.ROLL && h.state != HState.COUNTER) h.stamina = min(h.maxStamina, h.stamina + 38f * dt * (if (h.frostT > 0f) 0.5f else 1f) * (1f + loadout.wind + buff(Economy.B_REGEN)))
+        else if (h.state != HState.ROLL && h.state != HState.COUNTER && !h.k.fury && h.state != HState.GUARD) h.stamina = min(h.maxStamina, h.stamina + 38f * dt * (if (h.frostT > 0f) 0.5f else 1f) * (1f + loadout.wind + buff(Economy.B_REGEN)))
         if (h.sinceHit > 2f && h.hp < h.red && h.state != HState.FAINT) h.hp = min(h.red, h.hp + 1.6f * dt)
         if (h.healLeft > 0f) {
             val a = min(h.healLeft, 40f * dt)
@@ -1068,6 +1084,8 @@ class Hunt(seed: Int = 1) {
         // Where to aim: the locked part, or Vorrun itself
         val monYaw = if (locked) atan2(lockX - h.x, lockZ - h.z) else atan2(toX, toZ)
         val nearMon = dist < 14f && m.state != WState.DEAD
+        // A bow or crossbow aims where the camera looks (or at the part locked on)
+        val aimYaw = if (kit != null && Gear.ranged(weapon.type) && !locked) camYaw else monYaw
         backStick = stick > 0.5f && (wx * sin(h.yaw) + wz * cos(h.yaw)) / max(stick, 0.001f) < -0.55f
 
         val free = h.state == HState.IDLE
@@ -1084,13 +1102,19 @@ class Hunt(seed: Int = 1) {
                     carvingBeast = cb; carvingCritter = if (carve == 3) cc else null
                     faceTo(h, if (carve == 3 && cc != null) atan2(cc.x - h.x, cc.z - h.z) else if (carve == 1) atan2(cb.mon.x - h.x, cb.mon.z - h.z) else cb.tail?.let { atan2(it.x - h.x, it.z - h.z) } ?: h.yaw)
                 }
-                bufCounter > 0f && useStamina(h, 15f) -> startCounter(h, monYaw, nearMon)
-                bufSpirit > 0f -> startSwing(h, Hunter.S1, monYaw, nearMon, wx, wz, stick)
-                bufAttack > 0f -> startSwing(h, if (!h.drawn) Hunter.DRAW else if (backStick) Hunter.FADE else Hunter.OVER, monYaw, nearMon, wx, wz, stick)
+                kit != null && bufCounter > 0f -> kitPress(h, 2, aimYaw, nearMon, wx, wz, stick)
+                kit != null && bufSpirit > 0f -> kitPress(h, 1, aimYaw, nearMon, wx, wz, stick)
+                kit != null && bufAttack > 0f -> kitPress(h, 0, aimYaw, nearMon, wx, wz, stick)
+                kit == null && bufCounter > 0f && useStamina(h, 15f) -> startCounter(h, monYaw, nearMon)
+                kit == null && bufSpirit > 0f -> startSwing(h, Hunter.S1, monYaw, nearMon, wx, wz, stick)
+                kit == null && bufAttack > 0f -> startSwing(h, if (!h.drawn) Hunter.DRAW else if (backStick) Hunter.FADE else Hunter.OVER, monYaw, nearMon, wx, wz, stick)
                 bufItem > 0f && h.potions > 0 && h.hp < h.maxHp -> {
                     bufItem = 0f; h.state = HState.DRINK; h.t = 0f; h.potions--
-                    if (h.drawn) event(E_SHEATHE, h.x, 1f, h.z)
-                    h.drawn = false
+                    // (the sword and shield can drink with the sword out; anything else is put away first)
+                    if (weapon.type != Gear.SWORD_SHIELD) {
+                        if (h.drawn) event(E_SHEATHE, h.x, 1f, h.z)
+                        h.drawn = false
+                    }
                 }
             }
         }
@@ -1100,13 +1124,27 @@ class Hunt(seed: Int = 1) {
         var speed = 0f
         when (h.state) {
             HState.IDLE -> {
-                speed = (if (h.drawn) Hunter.RUN_DRAWN else Hunter.RUN) * stick * (1f + loadout.speed)
+                speed = (if (h.drawn) (kit?.speed ?: Hunter.RUN_DRAWN) * (if (h.k.fury) 1.07f else 1f) else Hunter.RUN) * stick * speedBoost()
                 if (stick > 0.05f) {
                     val wantYaw = if (locked && h.drawn) monYaw else atan2(wx, wz)
                     h.yaw += wrapAngle(wantYaw - h.yaw) * min(1f, dt * 18f)
                 } else if (locked) h.yaw += wrapAngle(monYaw - h.yaw) * min(1f, dt * 10f)
             }
-            HState.SWING -> updateSwing(h, dt, monYaw, nearMon, wx, wz, stick)
+            HState.SWING -> if (kit == null) updateSwing(h, dt, monYaw, nearMon, wx, wz, stick) else {
+                val pA = bufAttack > 0f; val pB = bufSpirit > 0f; val pC = bufCounter > 0f; val pR = bufRoll > 0f
+                val next = kitSwing(h, dt, aimYaw, nearMon, wx, wz, stick, backStick, pA, pB, pC, pR)
+                if (next != Arms.NONE) kitGo(h, next, if (pC) 2 else if (pB) 1 else 0, aimYaw, nearMon, wx, wz, stick)
+            }
+            HState.GUARD -> {
+                val next = kitGuarding(h, dt, input.guardHeld, aimYaw, nearMon, wx, wz, stick, bufAttack > 0f, bufSpirit > 0f, bufRoll > 0f)
+                if (next != Arms.NONE) kitGo(h, next, if (bufSpirit > 0f) 1 else 0, aimYaw, nearMon, wx, wz, stick)
+                h.vx *= 1f - min(1f, dt * 6f); h.vz *= 1f - min(1f, dt * 6f)
+            }
+            HState.CHARGE -> {
+                val held = if (h.k.chargeBtn == 0) input.attackHeld else input.specialHeld
+                val next = kitCharging(h, dt, held, aimYaw, wx, wz, stick)
+                if (next >= 0) { bufAttack = 0f; bufSpirit = 0f; kitStart(h, next, aimYaw, nearMon, wx, wz, stick, fromCharge = true) }
+            }
             HState.COUNTER -> {
                 // Stepping back into the stance: a moment where its blow is turned into your cut
                 if (h.t < 0.3f) { h.x -= sin(h.yaw) * 2.2f * dt; h.z -= cos(h.yaw) * 2.2f * dt }
@@ -1120,6 +1158,8 @@ class Hunt(seed: Int = 1) {
                     // Straight into another roll: the cover carries on with no gap between them
                     h.t >= 0.3f && bufRoll > 0f && useStamina(h, Hunter.ROLL_COST) -> startRoll(h, wx, wz, stick)
                     // Or out of the roll into a cut
+                    kit != null && h.t >= 0.36f && (bufAttack > 0f || bufSpirit > 0f || bufCounter > 0f) && carveTarget() == 0 ->
+                        kitPress(h, if (bufCounter > 0f) 2 else if (bufSpirit > 0f) 1 else 0, aimYaw, nearMon, wx, wz, stick)
                     h.t >= 0.36f && h.drawn && bufSpirit > 0f -> startSwing(h, Hunter.S1, monYaw, nearMon, wx, wz, stick)
                     h.t >= 0.36f && bufAttack > 0f && carveTarget() == 0 -> startSwing(h, if (h.drawn) Hunter.OVER else Hunter.DRAW, monYaw, nearMon, wx, wz, stick)
                     h.t >= 0.36f && bufCounter > 0f && useStamina(h, 15f) -> startCounter(h, monYaw, nearMon)
@@ -1259,12 +1299,17 @@ class Hunt(seed: Int = 1) {
             h.vx = 0f; h.vz = 0f
             when {
                 // Pulled in to the part: straight into a plunging cut
-                h.grappleKind == Hunter.G_STRIKE || h.airCut -> {
+                (h.grappleKind == Hunter.G_STRIKE || h.airCut) && (weapon.type == Gear.LONG_SWORD || Arms.plunge(weapon.type) >= 0) -> {
                     if (!h.drawn) { event(E_DRAW, h.x, 1f, h.z); h.drawn = true }
-                    h.state = HState.SWING; h.swing = Hunter.HELM; h.t = 0.3f; h.hits = 0; h.helmLevel = max(1, h.level)
-                    h.sinceAttack = 0f
                     if (locked) h.yaw = atan2(lockX - h.x, lockZ - h.z)
                     else if (mode == MODE_TRAIN) h.yaw = atan2(Land.YARD[0] - h.x, Land.YARD[1] - h.z)
+                    if (weapon.type == Gear.LONG_SWORD) {
+                        h.state = HState.SWING; h.swing = Hunter.HELM; h.t = 0.3f; h.hits = 0; h.helmLevel = max(1, h.level)
+                    } else {
+                        // Another weapon comes down in its own heaviest blow
+                        kitStart(h, Arms.plunge(weapon.type), h.yaw, true, 0f, 0f, 0f)
+                    }
+                    h.sinceAttack = 0f
                 }
                 else -> { h.state = HState.IDLE; h.t = 0f }
             }
@@ -1390,11 +1435,65 @@ class Hunt(seed: Int = 1) {
         if (h.state == HState.SWING && h.t >= sw.len) { h.state = HState.IDLE; h.t = 0f }
     }
 
+    /** A press of ATTACK (0), SPECIAL (1) or the third button (2) with a weapon other than the long sword. */
+    private fun kitPress(h: Hunter, btn: Int, aimYaw: Float, near: Boolean, wx: Float, wz: Float, stick: Float) {
+        val p = kitPick(h, btn, if (h.state == HState.SWING) h.swing else -1, backStick)
+        kitGo(h, p, btn, aimYaw, near, wx, wz, stick)
+    }
+
+    /** Does what a press picked: a move, the guard, a charge, a roll (-10). */
+    private fun kitGo(h: Hunter, p: Int, btn: Int, aimYaw: Float, near: Boolean, wx: Float, wz: Float, stick: Float) {
+        bufAttack = 0f; bufSpirit = 0f; bufCounter = 0f
+        when {
+            p == -10 -> if (useStamina(h, Hunter.ROLL_COST)) startRoll(h, wx, wz, stick)
+            p == Arms.GUARD -> {
+                if (!h.drawn) event(E_DRAW, h.x, 1f, h.z)
+                h.drawn = true; h.sinceAttack = 0f
+                h.state = HState.GUARD; h.t = 0f
+                if (locked || near) h.yaw = aimYaw
+            }
+            p == Arms.CHARGE -> kitCharge(h, btn, aimYaw)
+            p >= 0 -> kitStart(h, p, aimYaw, near, wx, wz, stick)
+        }
+    }
+
+    /** How much faster the hunter moves: the tent's upgrade, a swift tune, a white extract. */
+    internal fun speedBoost(): Float = 1f + loadout.speed + buff(Economy.B_SPEED) + buff(Economy.B_WHITE)
+
+    /** An arrow or bolt into the practice post. */
+    internal fun trainingHit(dmg: Float, y: Float, weak: Boolean) {
+        hitDummy(dmg, y, weak)
+        event(if (weak) E_HIT_WEAK else E_HIT, Land.YARD[0], y, Land.YARD[1])
+        repeat(6) { sparks.add(Spark(Land.YARD[0], y, Land.YARD[1], (rnd.nextFloat() - 0.5f) * 4f, rnd.nextFloat() * 3f, (rnd.nextFloat() - 0.5f) * 4f, 0.3f, P_SPARK)) }
+    }
+
+    /** An arrow or bolt into a monster's part (the monster dealt with is set first). */
+    internal fun boltDamage(dmg: Float, part: Int, x: Float, y: Float, z: Float, weak: Boolean) {
+        damageMonster(dmg, part, x, y, z, weak)
+        event(if (weak) E_HIT_WEAK else E_HIT, x, y, z)
+        repeat(if (weak) 8 else 5) { sparks.add(Spark(x, y, z, (rnd.nextFloat() - 0.5f) * 5f, rnd.nextFloat() * 3f, (rnd.nextFloat() - 0.5f) * 5f, 0.3f, P_SPARK)) }
+        hunter.sinceCut = 0f
+    }
+
+    /** The vault staff's beetle nips a part (a small blow). */
+    internal fun damageBug(part: Int, x: Float, y: Float, z: Float) {
+        if (mon.state == WState.DEAD) return
+        damageMonster(7f * 1.8f * (weapon.attack / 100f), part, x, y, z, false)
+    }
+
     /** The blade meets Vorrun: finds the part it bites (the locked one, when it can), and how hard. True if it hit anything. */
-    private fun swingHit(h: Hunter, sw: Swing, mv: Float): Boolean {
+    /**
+     * For the other weapons too: [kitMul] multiplies the blow (a charge, fury...), [blunt] blows to the head build a
+     * stun, [heavy] blows bite with a longer hit-stop, [sweet] is the height the blow aims at (-1: the usual), and a
+     * [fixed] amount (shells, blasts) ignores how hard the hide is.
+     */
+    internal fun swingHit(h: Hunter, sw: Swing, mv: Float, kitMul: Float = 1f, blunt: Boolean = false, heavy: Boolean = false,
+                          sweet: Float = -1f, fixed: Float = -1f): Boolean {
+        // (the long sword's spirit, levels and helm breaker only count for the long sword)
+        val ls = weapon.type == Gear.LONG_SWORD
         val fx = sin(h.yaw); val fz = cos(h.yaw)
         val sweetX = h.x + fx * 2.1f; val sweetZ = h.z + fz * 2.1f
-        val sweetY = if (h.swing == Hunter.HELM) 3.2f else 1.6f
+        val sweetY = if (sweet >= 0f) sweet else if (ls && h.swing == Hunter.HELM) 3.2f else 1.6f
         if (mode == MODE_TRAIN) {
             // The practice post: its body (a sack) and its head (a board, the "weak point")
             var hit = false
@@ -1404,18 +1503,20 @@ class Hunt(seed: Int = 1) {
                 if (d - r > sw.reach || y - r > sw.hMax || y + r < sw.hMin) continue
                 if (sw.arc < 3f && d > r && abs(wrapAngle(atan2(dx, dz) - h.yaw)) - atan2(r, d) > sw.arc) continue
                 val w = weapon
-                var dmg = mv * 1.8f * (if (weak) 1.0f else 0.75f) * (w.attack / 100f) * (1f + buff(Economy.B_ATTACK))
-                dmg *= when (h.level) { 1 -> 1.05f; 2 -> 1.1f; 3 -> 1.2f; else -> 1f }
-                if (h.swing == Hunter.HELM) dmg *= 1f + 0.3f * h.helmLevel
+                var dmg = if (fixed >= 0f) fixed else mv * 1.8f * (if (weak) 1.0f else 0.75f) * (w.attack / 100f) * attackBoost() * kitMul
                 h.sinceCut = 0f
-                val sw0 = Hunter.SWINGS[h.swing]
-                if (sw0.gain > 0f) h.spirit = min(100f, h.spirit + sw0.gain * (1f + h.level * 0.1f))
-                if (h.swing == Hunter.ROUND && h.spirit > 0f) {
-                    if (h.level < 3) { h.level++; event(E_LEVEL, h.x, 1.5f, h.z); note(arrayOf("", "Spirit level: white", "Spirit level: yellow", "Spirit level: red")[h.level], arrayOf(0, 0xFFFFFFFF.toInt(), 0xFFFFD84A.toInt(), 0xFFFF5A3A.toInt())[h.level]) }
-                    h.levelT = 50f
+                if (ls) {
+                    dmg *= when (h.level) { 1 -> 1.05f; 2 -> 1.1f; 3 -> 1.2f; else -> 1f }
+                    if (h.swing == Hunter.HELM) dmg *= 1f + 0.3f * h.helmLevel
+                    val sw0 = Hunter.SWINGS[h.swing]
+                    if (sw0.gain > 0f) h.spirit = min(100f, h.spirit + sw0.gain * (1f + h.level * 0.1f))
+                    if (h.swing == Hunter.ROUND && h.spirit > 0f) {
+                        if (h.level < 3) { h.level++; event(E_LEVEL, h.x, 1.5f, h.z); note(arrayOf("", "Spirit level: white", "Spirit level: yellow", "Spirit level: red")[h.level], arrayOf(0, 0xFFFFFFFF.toInt(), 0xFFFFD84A.toInt(), 0xFFFF5A3A.toInt())[h.level]) }
+                        h.levelT = 50f
+                    }
                 }
                 hitDummy(dmg, y, weak)
-                stopT = if (weak) 0.06f else 0.045f
+                stopT = if (heavy) 0.08f else if (weak) 0.06f else 0.045f
                 event(if (weak) E_HIT_WEAK else E_HIT, Land.YARD[0], y, Land.YARD[1])
                 repeat(if (weak) 12 else 8) { sparks.add(Spark(Land.YARD[0], y, Land.YARD[1], (rnd.nextFloat() - 0.5f) * 6f, rnd.nextFloat() * 4f, (rnd.nextFloat() - 0.5f) * 6f, 0.3f + rnd.nextFloat() * 0.3f, P_SPARK)) }
                 repeat(5) { sparks.add(Spark(Land.YARD[0], y, Land.YARD[1], (rnd.nextFloat() - 0.5f) * 3f, rnd.nextFloat() * 2f, (rnd.nextFloat() - 0.5f) * 3f, 1.2f, P_DUST)) }
@@ -1462,11 +1563,13 @@ class Hunt(seed: Int = 1) {
         if (bestC != null) {
             val c = bestC
             val w = weapon
-            var dmg = mv * 1.8f * (w.attack / 100f) * (1f + buff(Economy.B_ATTACK))
-            dmg *= when (h.level) { 1 -> 1.05f; 2 -> 1.1f; 3 -> 1.2f; else -> 1f }
+            var dmg = if (fixed >= 0f) fixed else mv * 1.8f * (w.attack / 100f) * attackBoost() * kitMul
             h.sinceCut = 0f
-            val sw0 = Hunter.SWINGS[h.swing]
-            if (sw0.gain > 0f) h.spirit = min(100f, h.spirit + sw0.gain * 0.5f)
+            if (ls) {
+                dmg *= when (h.level) { 1 -> 1.05f; 2 -> 1.1f; 3 -> 1.2f; else -> 1f }
+                val sw0 = Hunter.SWINGS[h.swing]
+                if (sw0.gain > 0f) h.spirit = min(100f, h.spirit + sw0.gain * 0.5f)
+            }
             critters.hit(c, dmg)
             stopT = 0.04f
             val cy = c.kind.height * 0.6f
@@ -1483,26 +1586,45 @@ class Hunt(seed: Int = 1) {
         val zone = hitzone(part)
         // The weapon's strength, and its element against what this monster is weak to (more on soft parts)
         val w = weapon
-        var dmg = mv * 1.8f * zone * (w.attack / 100f) * (1f + buff(Economy.B_ATTACK))
-        if (w.element != Gear.NONE) dmg += w.elemValue * 0.11f * species.weak[w.element] * (0.5f + zone)
-        dmg *= when (h.level) { 1 -> 1.05f; 2 -> 1.1f; 3 -> 1.2f; else -> 1f }
-        if (h.swing == Hunter.HELM) dmg *= 1f + 0.3f * h.helmLevel
-        if (sw.cost > 0f && h.spirit <= 0f) dmg *= 0.75f
+        var dmg: Float
+        if (fixed >= 0f) dmg = fixed
+        else {
+            dmg = mv * 1.8f * zone * (w.attack / 100f) * attackBoost() * kitMul
+            if (w.element != Gear.NONE) dmg += w.elemValue * 0.11f * species.weak[w.element] * (0.5f + zone)
+        }
+        if (ls) {
+            dmg *= when (h.level) { 1 -> 1.05f; 2 -> 1.1f; 3 -> 1.2f; else -> 1f }
+            if (h.swing == Hunter.HELM) dmg *= 1f + 0.3f * h.helmLevel
+            if (sw.cost > 0f && h.spirit <= 0f) dmg *= 0.75f
+        }
         if (m.state == WState.TOPPLE || m.state == WState.DAZED) dmg *= 1.1f
         val sleeping = m.state == WState.SLEEP
         if (sleeping) dmg *= 2f
         h.sinceCut = 0f
         // Spirit: plain cuts fill the gauge; the roundslash, landing with spirit in it, raises the blade's level
-        val sw0 = Hunter.SWINGS[h.swing]
-        if (sw0.gain > 0f) h.spirit = min(100f, h.spirit + sw0.gain * (1f + h.level * 0.1f))
-        if (h.swing == Hunter.ROUND && h.spirit > 0f) {
-            if (h.level < 3) { h.level++; event(E_LEVEL, h.x, 1.5f, h.z); note(arrayOf("", "Spirit level: white", "Spirit level: yellow", "Spirit level: red")[h.level], arrayOf(0, 0xFFFFFFFF.toInt(), 0xFFFFD84A.toInt(), 0xFFFF5A3A.toInt())[h.level]) }
-            h.levelT = 50f
+        if (ls) {
+            val sw0 = Hunter.SWINGS[h.swing]
+            if (sw0.gain > 0f) h.spirit = min(100f, h.spirit + sw0.gain * (1f + h.level * 0.1f))
+            if (h.swing == Hunter.ROUND && h.spirit > 0f) {
+                if (h.level < 3) { h.level++; event(E_LEVEL, h.x, 1.5f, h.z); note(arrayOf("", "Spirit level: white", "Spirit level: yellow", "Spirit level: red")[h.level], arrayOf(0, 0xFFFFFFFF.toInt(), 0xFFFFD84A.toInt(), 0xFFFF5A3A.toInt())[h.level]) }
+                h.levelT = 50f
+            }
         }
         val weak = zone >= 0.6f
-        damageMonster(dmg, part, hsX[best], hsY[best], hsZ[best], weak)
+        val hx = hsX[best]; val hy = hsY[best]; val hz = hsZ[best]
+        damageMonster(dmg, part, hx, hy, hz, weak)
+        // Blunt blows to the head: enough of them and it's stunned (each stun takes more)
+        if (blunt && part == Monster.HEAD && m.state != WState.DEAD) {
+            m.ko += dmg
+            if (m.ko >= 260f + 160f * m.koCount && m.state != WState.TOPPLE) {
+                m.ko = 0f; m.koCount++
+                note("${species.display} is stunned!", 0xFFFFE08A.toInt())
+                topple(5f)
+                repeat(12) { sparks.add(Spark(m.x, hy + 1f, m.z, (rnd.nextFloat() - 0.5f) * 2f, rnd.nextFloat() * 1.5f, (rnd.nextFloat() - 0.5f) * 2f, 1.2f, P_STAR)) }
+            }
+        }
         // Hit-stop: a bigger bite for heavier cuts
-        stopT = if (h.swing == Hunter.ROUND || h.swing == Hunter.COUNTER_CUT || h.swing == Hunter.HELM) 0.09f else if (weak) 0.06f else 0.045f
+        stopT = if (heavy || ls && (h.swing == Hunter.ROUND || h.swing == Hunter.COUNTER_CUT || h.swing == Hunter.HELM)) 0.09f else if (weak) 0.06f else 0.045f
         event(if (weak) E_HIT_WEAK else E_HIT, hsX[best], hsY[best], hsZ[best])
         val n = if (weak) 14 else 9
         repeat(n) {
@@ -1551,7 +1673,9 @@ class Hunt(seed: Int = 1) {
         if (h.state == HState.COUNTER && h.t in 0.04f..0.5f) { counterSuccess(fromX, fromZ); return false }
         if (h.state == HState.ROLL && h.t <= Hunter.ROLL_SAFE) { dodged(h); return false }
         if (invulnerable) return false
-        val dmg = dmg0 * (if (mon.enraged) 1.1f else 1f) * (1f - buff(Economy.B_DEFENSE)) * (1f - loadout.plating)
+        // Held up a guard in time (from in front): blocked, a little gets through
+        if (weapon.type != Gear.LONG_SWORD && kitBlocks(h, dmg0 * (if (mon.enraged) 1.1f else 1f), fromX, fromZ, heavy)) return false
+        val dmg = dmg0 * (if (mon.enraged) 1.1f else 1f) * (1f - defenseBoost()) * (1f - loadout.plating)
         dmgBy[(mon.move + 1).coerceIn(0, 13)] += dmg
         h.hp -= dmg; h.red = min(h.maxHp, h.hp + dmg * 0.6f)
         when (status) {
@@ -1957,7 +2081,8 @@ class Hunt(seed: Int = 1) {
                     event(E_ROAR, m.x, 4f, m.z)
                     shake = max(shake, 0.6f)
                     // Too close and you can only cover your ears (unless you rolled through it)
-                    if (dist < 16f && !invulnerable && h.state != HState.FAINT && h.state != HState.KNOCK) {
+                    if (dist < 16f && !invulnerable && h.state != HState.FAINT && h.state != HState.KNOCK && buff(Economy.B_EARS) <= 0f &&
+                        !(h.state == HState.GUARD && Arms.of(weapon.type)?.guard?.let { it > 0f } == true)) {
                         h.state = HState.EARS; h.t = 0f; h.stunLen = 1.2f
                     } else if (h.state == HState.ROLL && dist < 16f) dodged(h)
                     repeat(30) { val a = rnd.nextFloat() * 6.283f; sparks.add(Spark(m.x + sin(a) * 3f, 0.2f, m.z + cos(a) * 3f, sin(a) * 6f, 0.4f, cos(a) * 6f, 0.9f, P_DUST)) }

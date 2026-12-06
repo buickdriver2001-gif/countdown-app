@@ -127,14 +127,14 @@ class Models {
 
     // ------------------------------------------------------------------ colours (made once)
 
-    private val cBlack = rgb(0x000000)
+    internal val cBlack = rgb(0x000000)
     // Hunter
-    private val leather = rgb(0x5A3A24); private val leatherDk = rgb(0x3A2618); private val leatherLt = rgb(0x8A6240)
+    internal val leather = rgb(0x5A3A24); internal val leatherDk = rgb(0x3A2618); internal val leatherLt = rgb(0x8A6240)
     private val padding = rgb(0xB8A27E); private val fur = rgb(0xC9BDA6); private val furDk = rgb(0x8C7F6A)
     private val skin = rgb(0xC48E6A); private val hair = rgb(0x2A1C14); private val scarf = rgb(0x9A2A22)
-    private val iron = rgb(0x6E7480); private val ironDk = rgb(0x3E434C); private val brass = rgb(0xB8913E)
-    private val bladeC = rgb(0xDCE3EC); private val hamon = rgb(0xF4F8FF); private val trimC = rgb(0xB8913E); private val gripC = rgb(0x1E2A44); private val gripLt = rgb(0x6A7898)
-    private val sayaC = rgb(0x2A1412); private val bone = rgb(0xE0D2B4); private val potionC = rgb(0x4ADA6A); private val glass = rgb(0xBFE8E0)
+    internal val iron = rgb(0x6E7480); internal val ironDk = rgb(0x3E434C); internal val brass = rgb(0xB8913E)
+    internal val bladeC = rgb(0xDCE3EC); internal val hamon = rgb(0xF4F8FF); internal val trimC = rgb(0xB8913E); internal val gripC = rgb(0x1E2A44); internal val gripLt = rgb(0x6A7898)
+    private val sayaC = rgb(0x2A1412); internal val bone = rgb(0xE0D2B4); private val potionC = rgb(0x4ADA6A); private val glass = rgb(0xBFE8E0)
     // Vorrun: pale, rubbery, veined
     private val pale = rgb(0xE6D8D2); private val paleLt = rgb(0xF2E8E2); private val paleDk = rgb(0xC8B2AC); private val fold = rgb(0xC2ACA6)
     private val veinC = rgb(0x6A4262); private val claw = rgb(0x4E4442); private val membrane = rgb(0xD6BCB6); private val membraneDk = rgb(0xB89A96)
@@ -176,7 +176,13 @@ class Models {
             q.rootRoll += (-turnSm * 3.2f * s).coerceIn(-14f, 14f)
             q.lean += (accelSm * 0.35f).coerceIn(-10f, 12f)
         }
-        if (h.drawn && h.state != HState.ROLL) {
+        val type = g.weapon.type
+        if (h.drawn && h.state != HState.ROLL && type != Gear.LONG_SWORD) {
+            // Another weapon drawn: each type is held its own way
+            val run = ((s - 0.25f) / 0.45f).coerceIn(0f, 1f)
+            kitHeld(q, type, h.k, run, sin(h.walkPhase * 0.85f))
+            if (s < 0.3f) { val k = 1f - s / 0.3f; q.kneeL += 14f * k; q.kneeR += 10f * k; q.legL += 12f * k; q.legR -= 10f * k; q.lift -= 0.04f * k }
+        } else if (h.drawn && h.state != HState.ROLL) {
             // Sword drawn. Standing: both hands on the grip, the blade held out ready. Running: one hand, the blade
             // trailing low behind, the free arm pumping
             val run = ((s - 0.25f) / 0.45f).coerceIn(0f, 1f)
@@ -199,7 +205,9 @@ class Models {
         }
         val t = h.t
         when (h.state) {
-            HState.SWING -> swingPose(q, h.swing, t)
+            HState.SWING -> if (type == Gear.LONG_SWORD) swingPose(q, h.swing, t) else Arms.of(type)?.moves?.getOrNull(h.swing)?.let { kitMovePose(q, h, type, it, h.k) }
+            HState.GUARD -> kitGuardPose(q, type, h.k, t)
+            HState.CHARGE -> kitChargePose(q, type, h.k, t, time)
             HState.COUNTER -> {
                 // Steps back into a low iai stance, blade drawn back along the hip, ready to answer
                 val k = ease(t / 0.12f)
@@ -388,7 +396,8 @@ class Models {
     }
 
     /** Extra spin of the whole body during the roundslash (degrees). */
-    private fun roundSpin(h: Hunter): Float {
+    private fun roundSpin(h: Hunter, type: Int): Float {
+        if (type != Gear.LONG_SWORD) return kitSpin(h, type)
         if (h.state != HState.SWING || h.swing != Hunter.ROUND) return 0f
         return 360f * ease((h.t - 0.3f) / 0.32f)
     }
@@ -405,8 +414,10 @@ class Models {
         alpha = 1f
         st.reset()
         st.tr(h.x, h.air, h.z)
-        st.ry(deg(h.yaw) - roundSpin(h))
-        bladeActive = h.state == HState.SWING || h.state == HState.COUNTER
+        val type = g.weapon.type
+        st.ry(deg(h.yaw) - roundSpin(h, type))
+        bladeActive = if (type == Gear.LONG_SWORD) h.state == HState.SWING || h.state == HState.COUNTER
+            else h.state == HState.SWING && !Gear.ranged(type) && (Arms.of(type)?.moves?.getOrNull(h.swing)?.mvs?.any { it > 0f } == true)
         weaponPulse = g.time * 5f
         body(q, h, g)
         er = 0f; eg = 0f; eb = 0f
@@ -513,6 +524,11 @@ class Models {
             p(Shapes.BOX, 0f, -0.18f, 0f, 0.08f, 0.38f, 0.02f, scarf, Mat.HIDE, 0.05f)
             st.pop()
         }
+        val type = g.weapon.type
+        if (type != Gear.LONG_SWORD) {
+            // Another weapon: on the back when put away
+            if (!h.drawn) kitBack(type, h.k)
+        } else {
         // Scabbard on the back: hilt over the right shoulder, running down to the left hip
         // (long enough to hold the whole blade: only the hilt shows, over the shoulder)
         st.push(); st.tr(0f, 0.38f, -0.2f); st.rz(-38f)
@@ -524,6 +540,7 @@ class Models {
             st.push(); st.tr(0f, 0.88f, 0f); sword(false); st.pop()
         }
         st.pop()
+        }
         // Head: a rounded face, a leather helm with a fur rim, an iron brow and two swept horns, the scarf over the chin
         st.push(); st.tr(0f, 0.72f, 0f); st.ry(q.headYaw); st.rx(q.headPitch)
         p(Shapes.CYL, 0f, -0.04f, 0f, 0.06f, 0.08f, 0.06f, skin)                            // neck
@@ -561,7 +578,7 @@ class Models {
         st.push(); st.tr(0f, -0.22f, 0f); st.rx(q.wristR); st.ry(q.wristRoll)
         p(Shapes.BLOB, 0f, 0f, 0f, 0.058f, 0.06f, 0.062f, leatherDk)                       // glove
         if (h.drawn || h.state == HState.SWING) {
-            sword(true)
+            if (type == Gear.LONG_SWORD) sword(true) else kitRight(type, h.k, bladeActive)
         } else if (h.state == HState.CARVE) {
             p(Shapes.BOX, 0f, -0.14f, 0f, 0.02f, 0.2f, 0.04f, iron, Mat.METAL, 1.2f)
         }
@@ -574,6 +591,7 @@ class Models {
         st.rx(-q.elbowL)
         forearm()
         p(Shapes.BLOB, 0f, -0.24f, 0f, 0.058f, 0.06f, 0.062f, leatherDk)
+        if (type != Gear.LONG_SWORD) kitLeft(type, h.k, h.drawn, bowDraw(h, type))
         if (h.state == HState.DRINK && h.t < 1.0f) {
             p(Shapes.CYL, 0f, -0.42f, 0.06f, 0.05f, 0.16f, 0.05f, glass, Mat.PLAIN, 0.8f)
             val a = er; val b = eg; val c = eb
@@ -583,6 +601,23 @@ class Models {
         }
         st.pop(); st.pop()
         st.pop()
+    }
+
+    /** How far back the bowstring is drawn (0 slack → 1 full). */
+    private fun bowDraw(h: Hunter, type: Int): Float {
+        if (type != Gear.BOW) return 0f
+        return when (h.state) {
+            HState.CHARGE -> min(1f, h.t / 0.25f)
+            HState.SWING -> {
+                val mv = Arms.BOWK.moves.getOrNull(h.swing) ?: return 0f
+                when (mv.anim) {
+                    Arms.A_SHOOT -> max(0f, 1f - h.t / 0.06f)
+                    Arms.A_POWER -> if (h.t < mv.hits[0]) min(1f, h.t / (mv.hits[0] * 0.8f)) else 0f
+                    else -> 0f
+                }
+            }
+            else -> 0f
+        }
     }
 
     /** An upper arm: a rounded sleeve from the shoulder to the elbow. */
@@ -602,8 +637,8 @@ class Models {
 
     /** The weapon's own colours: its blade (and the bright edge, a little lighter), its fittings, a glow for its element. */
     private var weaponId = ""
-    private var weaponPulse = 0f
-    private var elemGlow = 0f; private var elemR = 0f; private var elemG = 0f; private var elemB = 0f
+    internal var weaponPulse = 0f
+    internal var elemGlow = 0f; internal var elemR = 0f; internal var elemG = 0f; internal var elemB = 0f
     private fun setWeapon(w: WeaponDef) {
         if (w.id == weaponId) return
         weaponId = w.id

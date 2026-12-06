@@ -76,6 +76,9 @@ object Economy {
     const val B_HEALTH = 0; const val B_STAMINA = 1; const val B_ATTACK = 2; const val B_DEFENSE = 3
     const val B_FIRE_RES = 4; const val B_ICE_RES = 5; const val B_SHOCK_RES = 6; const val B_POISON_RES = 7
     const val B_REGEN = 8; const val B_HEAL = 9
+    // (from the war horn's songs and the vault staff's beetle, not meals: kept apart so they don't replace a meal's boost)
+    const val B_SPEED = 10; const val B_RED = 11; const val B_WHITE = 12; const val B_ORANGE = 13
+    const val B_SONG_ATK = 14; const val B_SONG_DEF = 15; const val B_EARS = 16
     val BUFFS = listOf(
         BuffKind(B_HEALTH, "Health up", "health", 0xFF6AD86A.toInt(), "+"),
         BuffKind(B_STAMINA, "Stamina up", "stamina", 0xFFF2D24A.toInt(), "S"),
@@ -87,6 +90,13 @@ object Economy {
         BuffKind(B_POISON_RES, "Poisonproof", "poison", 0xFFC88AE8.toInt(), "P"),
         BuffKind(B_REGEN, "Quick breath", "stamina recovery", 0xFFE8E0A0.toInt(), "R"),
         BuffKind(B_HEAL, "Strong potions", "potions", 0xFF7AE0B0.toInt(), "H"),
+        BuffKind(B_SPEED, "Swift tune", "speed", 0xFF8AE0C8.toInt(), "W"),
+        BuffKind(B_RED, "Red extract", "attack", 0xFFFF6A5A.toInt(), "R"),
+        BuffKind(B_WHITE, "White extract", "speed", 0xFFF2F2F2.toInt(), "W"),
+        BuffKind(B_ORANGE, "Orange extract", "defense", 0xFFFFB84A.toInt(), "O"),
+        BuffKind(B_SONG_ATK, "Battle hymn", "attack", 0xFFFF9A7A.toInt(), "A"),
+        BuffKind(B_SONG_DEF, "Iron hymn", "defense", 0xFF9AC8FF.toInt(), "D"),
+        BuffKind(B_EARS, "Steady ears", "roars", 0xFFD8C8FF.toInt(), "E"),
     )
     /** How long a meal's boosts last (seconds of the hunt). */
     const val MEAL_TIME = 900f

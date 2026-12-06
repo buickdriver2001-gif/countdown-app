@@ -159,14 +159,26 @@ def main():
         p.tap("Back", 2)
     p.alive("camp corners")
 
-    p.step("The training yard: cuts and the grappling line at the practice post")
+    p.step("The training yard with the great sword: charged slashes, the guard, the grappling line")
+    # Into the tent first to take up the great sword
+    if p.tap("Tent", 2.5, scroll=True, scroll_x=side):
+        if p.tap("Iron Greatblade", 1.5, scroll=True, scroll_x=side):
+            p.shot("tent-great-sword")
+        p.tap("Back", 2)
     if p.tap("Training yard", 3, scroll=True, scroll_x=side):
         time.sleep(2)
         p.shot("training-yard")
-        for k in range(10):
-            tap("attack", 0.5)
+        # Hold ATTACK to charge (a long press), let go to strike; then hold the guard
+        ax, ay = button("attack")
+        p.sh(f"input swipe {int(ax)} {int(ay)} {int(ax)} {int(ay)} 1700")
+        time.sleep(0.3)
+        p.shot("training-charged-slash")
+        for k in range(4):
+            tap("attack", 0.6)
+        cx, cy = button("counter")
+        p.sh(f"input swipe {int(cx)} {int(cy)} {int(cx)} {int(cy)} 1200")
+        tap("spirit", 1.0)
         tap("grapple", 1.0)
-        tap("attack", 0.6)
         p.shot("training-cuts")
         walk(1200, 0.5, -1)
         tap("grapple", 0.3)
@@ -179,10 +191,17 @@ def main():
     p.alive("training yard")
     if p.tap("Forge", 3, scroll=True, scroll_x=side):
         p.shot("forge")
+        # (the forge opens on the weapon type in hand: pick the long swords)
+        p.tap("Long Sword", 1.5)
         p.tap("Palethunder Longblade", 1.5, scroll=True, scroll_x=side)
         p.shot("forge-not-enough")
         p.tap("Back", 2)
     p.alive("camp")
+    # Out on the hunt with the bow this time (arrows in flight)
+    if p.tap("Tent", 2.5, scroll=True, scroll_x=side):
+        p.tap("Hunter's Bow", 1.5, scroll=True, scroll_x=side)
+        p.shot("tent-bow")
+        p.tap("Back", 2)
     if p.tap("Quest board", 2.5, scroll=True, scroll_x=side):
         p.shot("quest-board")
 
