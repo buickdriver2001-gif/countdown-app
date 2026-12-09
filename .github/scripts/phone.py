@@ -43,11 +43,16 @@ def shot(name):
 
 def nodes():
     """Everything on screen with a label (text or description, and its middle), or [] if Android couldn't say."""
-    try:
-        r = subprocess.run(["adb", "shell", "uiautomator dump /sdcard/ui.xml"], capture_output=True, timeout=40)
-        out = (r.stdout + r.stderr).decode(errors="replace")
-    except subprocess.TimeoutExpired:
-        out = "timed out"
+    out = ""
+    for attempt in range(2):
+        try:
+            r = subprocess.run(["adb", "shell", "uiautomator dump /sdcard/ui.xml"], capture_output=True, timeout=40)
+            out = (r.stdout + r.stderr).decode(errors="replace")
+        except subprocess.TimeoutExpired:
+            out = "timed out"
+        if "dumped" in out:
+            break
+        time.sleep(1.5)  # (Android's screen reader sometimes isn't ready the first time: once more)
     if "dumped" not in out:
         log(f"  (couldn't read the screen: {out.strip()[:120] or 'no answer'})")
         return []

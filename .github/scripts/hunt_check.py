@@ -111,13 +111,28 @@ def main():
         p.tap("Back", 1.5)
     if p.tap("Settings", 1.5):
         p.shot("settings")
+        # The look: Classic, then back to Detailed (it changes at once)
+        if p.tap("Classic", 2, scroll=True):
+            p.shot("settings-classic")
+            if not p.tap("Detailed", 2, scroll=True):
+                p.log("  !! couldn't switch back to Detailed")
         if p.tap("Arrange buttons", 3, scroll=True):
             D = p.D
             time.sleep(1.5)
             p.shot("arrange-buttons")
             # Where the controls start on the screen (a notch can push them in from the left edge)
-            hud = p.find("Hunt controls")
+            hud = None
+            for k in range(3):
+                hud = p.find("Hunt controls")
+                if hud:
+                    break
+                time.sleep(1.5)
             left = max(0, 2 * hud["x"] - p.W) if hud else 0
+            if not hud:
+                # (or from where the arranging panel's Reset is drawn)
+                r = p.ocr_find("Reset")
+                if r:
+                    left = max(0, int(r["x"] - 233 * D))
             p.log(f"  controls start {left}px in from the left")
             LEFT = left
             # Drag ATTACK up and left, make them all bigger, then Reset and Done (the panel at the top left)
@@ -129,14 +144,10 @@ def main():
             p.tap_xy(left + 233 * D, 33 * D, 1.5)
             p.shot("arrange-reset")
             p.tap_xy(left + 310 * D, 33 * D, 2)
-            if not p.find("Arrange buttons"):
-                p.log("  !! Done didn't come back to Settings")
+            # (still arranging? Back also finishes it)
+            if p.ocr_find("Reset"):
+                p.log("  !! Done didn't close the arranging (pressing Back)")
                 p.key("BACK", 2)
-        # The look: Classic, then back to Detailed (it changes at once)
-        if p.tap("Classic", 2, scroll=True):
-            p.shot("settings-classic")
-            if not p.tap("Detailed", 2, scroll=True):
-                p.log("  !! couldn't switch back to Detailed")
         p.tap("Back", 1.5)
     p.alive("menus")
 
