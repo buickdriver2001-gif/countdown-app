@@ -119,14 +119,25 @@ def tap_xy(x, y, wait=1.2):
     time.sleep(wait)
 
 
-def tap(label, wait=1.2, scroll=False, scroll_x=None):
-    """Taps the button or words [label]; with [scroll], scrolls the list (at [scroll_x] across, default the middle) to find it."""
-    for attempt in range(6):
+def wait_for(label, seconds=8.0):
+    """Looks for [label] until it shows or [seconds] pass (the virtual phone can be slow to draw a new panel)."""
+    end = time.time() + seconds
+    while True:
+        n = find(label)
+        if n or time.time() > end:
+            return n
+        time.sleep(1.0)
+
+
+def tap(label, wait=1.2, scroll=False, scroll_x=None, tries=6):
+    """Taps the button or words [label]; with [scroll], scrolls the list (at [scroll_x] across, default the middle) to
+    find it, up to [tries] looks."""
+    for attempt in range(tries):
         n = find(label)
         if n:
             tap_xy(n["x"], n["y"], wait)
             return n
-        if scroll and attempt < 5:
+        if scroll and attempt < tries - 1:
             sx = int(scroll_x) if scroll_x is not None else W // 2
             sh(f"input swipe {sx} {int(H * 0.75)} {sx} {int(H * 0.4)} 450")
             time.sleep(1.0)

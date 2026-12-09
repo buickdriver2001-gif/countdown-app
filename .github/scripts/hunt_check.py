@@ -23,6 +23,8 @@ def start():
 
 # How big the buttons are to begin with (HudView's ControlLayout.DEFAULT_SCALE)
 SCALE = 0.8
+# How far in from the left edge the controls start (a notch can push them in); measured in Settings
+LEFT = 0
 
 
 def button(name):
@@ -87,6 +89,7 @@ def hunt(seconds, label):
 
 
 def main():
+    global LEFT
     p.step("Setting up")
     p.setup(sys.argv[1], PKG, sys.argv[2])
     # (Android's one-time "Viewing full screen" tip would sit over the game: on a real phone it's seen once and gone)
@@ -116,6 +119,7 @@ def main():
             hud = p.find("Hunt controls")
             left = max(0, 2 * hud["x"] - p.W) if hud else 0
             p.log(f"  controls start {left}px in from the left")
+            LEFT = left
             # Drag ATTACK up and left, make them all bigger, then Reset and Done (the panel at the top left)
             ax, ay = button("attack")
             p.sh(f"input swipe {int(ax)} {int(ay)} {int(ax - 160 * D)} {int(ay - 60 * D)} 900")
@@ -128,6 +132,11 @@ def main():
             if not p.find("Arrange buttons"):
                 p.log("  !! Done didn't come back to Settings")
                 p.key("BACK", 2)
+        # The look: Classic, then back to Detailed (it changes at once)
+        if p.tap("Classic", 2, scroll=True):
+            p.shot("settings-classic")
+            if not p.tap("Detailed", 2, scroll=True):
+                p.log("  !! couldn't switch back to Detailed")
         p.tap("Back", 1.5)
     p.alive("menus")
 
@@ -193,13 +202,13 @@ def main():
         p.shot("forge")
         # (the forge opens on the weapon type in hand: pick the long swords)
         p.tap("Long Sword", 1.5)
-        p.tap("Palethunder Longblade", 1.5, scroll=True, scroll_x=side)
+        p.tap("Palethunder Longblade", 1.5, scroll=True, scroll_x=side, tries=14)
         p.shot("forge-not-enough")
         p.tap("Back", 2)
     p.alive("camp")
     # Out on the hunt with the bow this time (arrows in flight)
     if p.tap("Tent", 2.5, scroll=True, scroll_x=side):
-        p.tap("Hunter's Bow", 1.5, scroll=True, scroll_x=side)
+        p.tap("Hunter's Bow", 1.5, scroll=True, scroll_x=side, tries=14)
         p.shot("tent-bow")
         p.tap("Back", 2)
     if p.tap("Quest board", 2.5, scroll=True, scroll_x=side):
@@ -216,8 +225,8 @@ def main():
     walk(900, 0.48, 0.88)
     time.sleep(0.6)
     p.shot("by-the-tent")
-    p.tap_xy(90 * p.D, p.H - 211 * p.D, 2)
-    if p.find("Rest"):
+    p.tap_xy(LEFT + 90 * p.D, p.H - 211 * p.D, 2)
+    if p.wait_for("Rest", 10):
         p.shot("tent-mid-hunt")
         p.tap("Rest", 1.2)
         p.tap("Rest a while", 1.2)
@@ -225,6 +234,9 @@ def main():
         p.tap("Back", 2)
     else:
         p.log("  (the TENT button wasn't reached this time)")
+    # (never walk on with a panel left open over the hunt)
+    if p.find("Back"):
+        p.tap("Back", 2)
     p.alive("tent mid-hunt")
     p.sh(f"dumpsys gfxinfo {PKG} reset")
     for k in range(6):
@@ -250,13 +262,22 @@ def main():
     p.tap("Keep hunting", 1.5)
     p.alive("map from pause")
 
-    p.step("Pause and settings from the pause menu")
+    p.step("Pause and settings from the pause menu; switching the look mid-hunt")
     tap("pause", 1.5)
     p.shot("paused")
     if p.tap("Settings", 1.5):
         p.shot("settings-from-pause")
         p.tap("Back", 1.5)
-    p.tap("Keep hunting", 1.5)
+    if p.tap("Switch the look", 1.5):
+        p.tap("Keep hunting", 2.5)
+        p.shot("hunt-classic")
+        tap("pause", 1.5)
+        if not p.tap("Switch the look", 1.5):
+            p.log("  !! couldn't switch back to Detailed")
+        p.tap("Keep hunting", 2.5)
+        p.shot("hunt-detailed")
+    else:
+        p.tap("Keep hunting", 1.5)
     p.alive("pause")
 
     p.step("Leaving mid-hunt (Home) and coming back: it should be paused")

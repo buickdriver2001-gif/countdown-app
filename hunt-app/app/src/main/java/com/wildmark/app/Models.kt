@@ -61,6 +61,8 @@ class Models {
     private val triM = FloatArray(16)
     private var lastState = HState.IDLE
     private var sinceRoll = 9f
+    /** Where the hunter's eyes are (the head turned toward the beast), eased so it never snaps. */
+    private var lookYawSm = 0f; private var lookPitchSm = 0f
     /** For leaning into turns and against starts and stops. */
     private var lastYaw = 0f; private var turnSm = 0f; private var lastSpeed = 0f; private var accelSm = 0f
     /** The coat tails' swing (degrees back) and how fast it's swinging: a spring, so they lag and settle. */
@@ -197,6 +199,25 @@ class Models {
         val breathe = sin(time * 2.1f) * still
         q.lift += breathe * 0.012f; q.armLPitch += breathe * 2f
         q.rootRoll += sin(time * 0.7f) * 1.1f * still; q.headYaw += sin(time * 0.35f) * 8f * still
+        // Eyes on the beast: with one close and after you (or locked on), the head turns toward it as far as the neck
+        // allows and tips up toward it; when it's right behind, the hunter doesn't crane round
+        var wantYaw = 0f; var wantPitch = 0f
+        if (g.mode == Hunt.MODE_HUNT && (h.state == HState.IDLE || h.state == HState.GUARD || h.state == HState.CHARGE)) {
+            val m = g.focus().mon
+            if (m.state != WState.DEAD && (m.noticed || g.locked)) {
+                val dx = m.x - h.x; val dz = m.z - h.z
+                val d = sqrt(dx * dx + dz * dz)
+                if (d > 1f && d < 32f) {
+                    val a = deg(wrapAngle(atan2(dx, dz) - h.yaw))
+                    val k = (1f - ((d - 24f) / 8f).coerceIn(0f, 1f)) * (1f - 0.45f * s) * (1f - ((abs(a) - 110f) / 40f).coerceIn(0f, 1f))
+                    wantYaw = a.coerceIn(-62f, 62f) * k
+                    wantPitch = -min(24f, deg(atan2(2.4f, d))) * 0.6f * k
+                }
+            }
+        }
+        lookYawSm += (wantYaw - lookYawSm) * min(1f, dt * 5f)
+        lookPitchSm += (wantPitch - lookPitchSm) * min(1f, dt * 5f)
+        q.headYaw += lookYawSm; q.headPitch += lookPitchSm
         if (lastState == HState.ROLL && h.state != HState.ROLL) sinceRoll = 0f else sinceRoll += dt
         lastState = h.state
         if (h.state == HState.IDLE && sinceRoll < 0.3f) {

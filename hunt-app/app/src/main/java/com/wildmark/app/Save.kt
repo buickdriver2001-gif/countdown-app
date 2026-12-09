@@ -24,6 +24,10 @@ class Save(context: Context) : Store {
     var numbers: Boolean
         get() = p.getBoolean("numbers", true)
         set(v) = p.edit().putBoolean("numbers", v).apply()
+    /** The Detailed look (true) or the Classic one. */
+    var detailed: Boolean
+        get() = p.getBoolean("detailed", true)
+        set(v) = p.edit().putBoolean("detailed", v).apply()
     var hunts: Int
         get() = p.getInt("hunts", 0)
         set(v) = p.edit().putInt("hunts", v).apply()

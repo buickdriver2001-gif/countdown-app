@@ -72,8 +72,24 @@ class MeshBuilder {
     }
 
     /** An upright cylinder from y = cy up h, narrowing to rTop (0 = a cone). */
-    fun cylinder(cx: Float, cy: Float, cz: Float, r: Float, h: Float, sides: Int, c: FloatArray, top: Boolean = true, rTop: Float = r, bottom: Boolean = false) {
+    fun cylinder(cx: Float, cy: Float, cz: Float, r: Float, h: Float, sides: Int, c: FloatArray, top: Boolean = true, rTop: Float = r, bottom: Boolean = false,
+                 smooth: Boolean = false) {
         val slope = (r - rTop) / h
+        if (smooth) {
+            // Shaded round (each corner's own normal), for the Detailed look
+            val nl = sqrt(1 + slope * slope)
+            for (i in 0 until sides) {
+                val a0 = (i.toFloat() / sides * 2 * PI).toFloat(); val a1 = ((i + 1).toFloat() / sides * 2 * PI).toFloat()
+                val n0x = sin(a0) / nl; val n0z = cos(a0) / nl; val n1x = sin(a1) / nl; val n1z = cos(a1) / nl; val ny = slope / nl
+                val x0 = cx + sin(a0) * r; val z0 = cz + cos(a0) * r; val x1 = cx + sin(a1) * r; val z1 = cz + cos(a1) * r
+                val tx0 = cx + sin(a0) * rTop; val tz0 = cz + cos(a0) * rTop; val tx1 = cx + sin(a1) * rTop; val tz1 = cz + cos(a1) * rTop
+                vert(x0, cy, z0, n0x, ny, n0z, c); vert(x1, cy, z1, n1x, ny, n1z, c); vert(tx1, cy + h, tz1, n1x, ny, n1z, c)
+                vert(x0, cy, z0, n0x, ny, n0z, c); vert(tx1, cy + h, tz1, n1x, ny, n1z, c); vert(tx0, cy + h, tz0, n0x, ny, n0z, c)
+                if (top && rTop > 0f) tri(floatArrayOf(cx, cy + h, cz), floatArrayOf(tx0, cy + h, tz0), floatArrayOf(tx1, cy + h, tz1), floatArrayOf(0f, 1f, 0f), c)
+                if (bottom) tri(floatArrayOf(cx, cy, cz), floatArrayOf(x1, cy, z1), floatArrayOf(x0, cy, z0), floatArrayOf(0f, -1f, 0f), c)
+            }
+            return
+        }
         for (i in 0 until sides) {
             val a0 = (i.toFloat() / sides * 2 * PI).toFloat(); val a1 = ((i + 1).toFloat() / sides * 2 * PI).toFloat()
             val am = (a0 + a1) / 2
@@ -117,6 +133,42 @@ class MeshBuilder {
         }
     }
 
+    /**
+     * A unit box (±0.5) with its edges and corners rounded off by [r], shaded smoothly round them: each face a grid
+     * (closer together toward the edges), each point pulled onto the rounded surface.
+     */
+    fun roundBox(r: Float, c: FloatArray) {
+        val k = 0.5f - r
+        val ts = floatArrayOf(-0.5f, -k - r * 0.5f, -k, k, k + r * 0.5f, 0.5f)
+        val n = ts.size
+        val px = FloatArray(n * n * 3); val nv = FloatArray(n * n * 3)
+        for (f in FACES) {
+            val u = if (f[0] != 0f) floatArrayOf(0f, 1f, 0f) else floatArrayOf(1f, 0f, 0f)
+            val v = floatArrayOf(f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0])
+            for (i in 0 until n) for (j in 0 until n) {
+                // A point on the face of the plain box, then onto the rounded one
+                val x = f[0] * 0.5f + u[0] * ts[i] + v[0] * ts[j]
+                val y = f[1] * 0.5f + u[1] * ts[i] + v[1] * ts[j]
+                val z = f[2] * 0.5f + u[2] * ts[i] + v[2] * ts[j]
+                val qx = x.coerceIn(-k, k); val qy = y.coerceIn(-k, k); val qz = z.coerceIn(-k, k)
+                var dx = x - qx; var dy = y - qy; var dz = z - qz
+                val l = sqrt(dx * dx + dy * dy + dz * dz)
+                if (l < 1e-6f) { dx = f[0]; dy = f[1]; dz = f[2] } else { dx /= l; dy /= l; dz /= l }
+                val o = (i * n + j) * 3
+                px[o] = qx + dx * r; px[o + 1] = qy + dy * r; px[o + 2] = qz + dz * r
+                nv[o] = dx; nv[o + 1] = dy; nv[o + 2] = dz
+            }
+            // (wound so each face points out)
+            val cx = u[1] * v[2] - u[2] * v[1]; val cy = u[2] * v[0] - u[0] * v[2]; val cz = u[0] * v[1] - u[1] * v[0]
+            val flip = cx * f[0] + cy * f[1] + cz * f[2] < 0f
+            fun put(i: Int, j: Int) { val o = (i * n + j) * 3; vert(px[o], px[o + 1], px[o + 2], nv[o], nv[o + 1], nv[o + 2], c) }
+            for (i in 0 until n - 1) for (j in 0 until n - 1) {
+                if (!flip) { put(i, j); put(i + 1, j); put(i + 1, j + 1); put(i, j); put(i + 1, j + 1); put(i, j + 1) }
+                else { put(i, j); put(i + 1, j + 1); put(i + 1, j); put(i, j); put(i, j + 1); put(i + 1, j + 1) }
+            }
+        }
+    }
+
     companion object {
         const val VERT = 10
         private val FACES = arrayOf(
@@ -149,6 +201,27 @@ object Shapes {
         }
         return b
     }
+
+    /**
+     * The shapes made smoother for the Detailed look: the round ones with more facets, boxes with rounded edges
+     * (what Classic draws stays as it was).
+     */
+    fun buildFine(kind: Int): MeshBuilder {
+        val w = floatArrayOf(1f, 1f, 1f)
+        val b = MeshBuilder()
+        when (kind) {
+            BOX -> b.roundBox(0.07f, w)
+            BALL -> b.sphere(0f, 0f, 0f, 1f, 16, 24, w)
+            CONE -> b.cylinder(0f, 0f, 0f, 1f, 1f, 22, w, top = false, rTop = 0f, bottom = true, smooth = true)
+            CYL -> b.cylinder(0f, 0f, 0f, 1f, 1f, 26, w, top = true, bottom = true, smooth = true)
+            BLOB -> b.sphere(0f, 0f, 0f, 1f, 22, 32, w)
+            else -> return build(kind)
+        }
+        return b
+    }
+
+    /** A softer box for the Detailed look: leather, cloth, wood, hide (metal keeps the crisper [buildFine] box). */
+    fun buildSoftBox(): MeshBuilder = MeshBuilder().also { it.roundBox(0.2f, floatArrayOf(1f, 1f, 1f)) }
 
     fun build(kind: Int): MeshBuilder {
         val w = floatArrayOf(1f, 1f, 1f)

@@ -127,6 +127,7 @@ class MainActivity : Activity() {
         renderer = GameRenderer(game)
         renderer.prepare()
         renderer.showNumbers = save.numbers
+        renderer.detailed = save.detailed
         glView = GLSurfaceView(this).apply {
             setEGLContextClientVersion(2)
             setEGLConfigChooser(SmoothConfigChooser())
@@ -592,6 +593,8 @@ class MainActivity : Activity() {
         col.addView(button("Map") { openMap(true) })
         col.addView(button("How to play") { openFrom(pausePanel, howPanel) })
         col.addView(button("Settings") { openFrom(pausePanel, settingsPanel) })
+        // The quick switch between the two looks (see it change behind the menu)
+        lookPause = button(lookLabel()) { setLook(!save.detailed) }.also { it.contentDescription = "Switch the look"; col.addView(it) }
         col.addView(button("Return to camp") {
             confirm("Return to camp?", "The quest is left unfinished, but you keep everything you've carved so far.", "Return") { returnFromField() }
         })
@@ -611,12 +614,42 @@ class MainActivity : Activity() {
         col.addView(switchRow("Music", "Stays off while other music or a video is playing", save.music) { on -> save.music = on; updateMusic() })
         col.addView(switchRow("Vibration", null, save.vibration) { on -> save.vibration = on })
         col.addView(switchRow("Damage numbers", "How hard each cut lands (orange: a weak spot)", save.numbers) { on -> save.numbers = on; renderer.showNumbers = on })
+        col.addView(label("GRAPHICS"))
+        lookRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        col.addView(lookRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6f) })
+        col.addView(text("Detailed: smoother shapes, richer light and real shadows. Classic: the original look, lighter on the phone. It changes at once, even mid-hunt (there's a quick switch in the pause menu too).", 12f, soft).apply {
+            setLineSpacing(dp(2f).toFloat(), 1f); setPadding(dp(4f), dp(4f), dp(4f), 0)
+        })
+        refreshLook()
         col.addView(label("CONTROLS"))
         col.addView(button("Arrange buttons") { arrangeButtons() })
         col.addView(text("Make the on-screen buttons bigger or smaller (all together or one at a time) and drag them where your thumbs like them.", 12f, soft).apply {
             setLineSpacing(dp(2f).toFloat(), 1f); setPadding(dp(4f), dp(4f), dp(4f), 0)
         })
     }
+
+    private lateinit var lookRow: LinearLayout
+    private var lookPause: TextView? = null
+
+    /** The Classic / Detailed choice (both places it's shown). */
+    private fun setLook(detailed: Boolean) {
+        save.detailed = detailed
+        renderer.detailed = detailed
+        refreshLook()
+    }
+
+    private fun refreshLook() {
+        lookRow.removeAllViews()
+        for ((on, name) in listOf(false to "Classic", true to "Detailed")) {
+            val sel = save.detailed == on
+            val b = button(name, primary = sel) { setLook(on) }
+            b.contentDescription = "Graphics: $name"
+            lookRow.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (on) leftMargin = dp(4f) else rightMargin = dp(4f) })
+        }
+        lookPause?.text = lookLabel()
+    }
+
+    private fun lookLabel() = if (save.detailed) "Look: Detailed (tap for Classic)" else "Look: Classic (tap for Detailed)"
 
     /** Settings > Arrange buttons: the menus step aside and the buttons can be moved and sized; Done comes back here. */
     private fun arrangeButtons() {
@@ -657,6 +690,7 @@ class MainActivity : Activity() {
         col.addView(card("The training yard, by the camp: try out any of your weapons on the practice post, with nothing to fear and no clock. Damage numbers show how hard each cut lands (the post's head is its weak point). Pause to leave."))
         col.addView(card("The grappling line: GRAPPLE flings a line and pulls you through the air, 9 metres the way you push the stick (or the way you face). Locked on a monster 3 to 16 metres away, it pulls you straight at the part and into a plunging cut. Thrown by a blow? Press GRAPPLE as you fly to recover on your feet a few steps away. Two charges, shown by the pips above the button; each comes back after a few seconds. You can't be hurt while the line pulls you."))
         col.addView(card("Buttons too big, or not where your thumbs like them? Settings > Arrange buttons: make them bigger or smaller (all together, or tap one to size it alone) and drag them anywhere. Reset puts them back."))
+        col.addView(card("Two looks: Settings > Graphics. Detailed (smoother shapes, richer light, real shadows) or Classic (the original look, lighter on the phone). It changes at once, and the pause menu has a quick switch to compare them mid-hunt. If the phone can't keep up, the game eases the detail on its own."))
         col.addView(card("Your quest: slay the monster on the quest board. There's no time limit, but faint three times and the quest fails (and what you carved is lost). Other monsters roam the land too: they'll join a fight close by, and you can hunt them for their parts as well. Open the map (tap the minimap) to see where everything is. During a hunt, walk up to the tent in camp and press TENT to rest (health, stamina and potions back), eat if you haven't, or change weapon. Return to camp from the pause menu to leave early, keeping what you've carved."))
         col.addView(card("The land: the castle courtyard, where camp is, and six more areas round it, numbered on the map: 2 Gate Meadow (out through the castle gate), 3 Whisperwood, 4 Mirefen, 5 Windswept Highlands, 6 Frost Hollow and 7 Ember Peak. Each monster has a home area and a nest, and roams from area to area; they come and go by the breaches in the castle walls (too big for the gate)."))
         col.addView(card("The minimap (top right) turns with your camera: you're the arrow in the middle, the monsters are the coloured discs, the quest's monster has a gold ring (pinned to the edge when it's further off). Tap the minimap, or Map in the pause menu, for the whole land: the hunt waits while the map is open."))
