@@ -126,6 +126,10 @@ def main():
         p.tap("Smooth", 2)
         p.shot("settings-smooth")
         p.tap("Balanced", 2)
+        if p.tap("Arrange buttons", 3, scroll=True):
+            p.shot("arrange-buttons")
+            p.tap_xy(int(p.W / 2 + 68 * p.D), int(83 * p.D), 3)     # DONE
+            p.shot("arranged")
         p.tap("Back", 2, scroll=True)
     if p.tap("How to play", 2):
         p.shot("how-to-play")
