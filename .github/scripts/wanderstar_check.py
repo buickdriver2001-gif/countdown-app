@@ -122,10 +122,10 @@ def main():
         p.tap("Smooth", 2)
         p.shot("settings-smooth")
         p.tap("Balanced", 2)
-        p.tap("Back", 2)
+        p.tap("Back", 2, scroll=True)
     if p.tap("How to play", 2):
         p.shot("how-to-play")
-        p.tap("Back", 2)
+        p.tap("Back", 2, scroll=True)
     p.tap("Carry on", 3)
     p.shot("carried-on")
     p.alive("pause menu")

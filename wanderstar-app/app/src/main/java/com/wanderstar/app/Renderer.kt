@@ -222,6 +222,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.bindFramebuffer(sceneFb)
         gl.viewport(0, 0, fbW, fbH)
         gl.clearColor(0f, 0f, 0f, 1f)
+        // (depth writes must be on for a clear to reach the depth buffer)
+        gl.depthMask(true)
         gl.clear(Gl.COLOR_BUFFER_BIT or Gl.DEPTH_BUFFER_BIT)
 
         // The air the camera is in decides how bright things look
@@ -258,6 +260,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             val far = (dist + b.reach * 1.02).toFloat()
             M4.perspective(proj, s.fov, aspect, near, max(far, near * 10f))
             M4.mul(vp, proj, view)
+            gl.depthMask(true)
             gl.clear(Gl.DEPTH_BUFFER_BIT)
             drawPlanet(s, b, rx, ry, rz, inAir === b, far)
             if (shipHere || (s.onFoot && s.near === b)) {
@@ -270,6 +273,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         if (!shipDone) {
             M4.perspective(proj, s.fov, aspect, 0.25f, 3000f)
             M4.mul(vp, proj, view)
+            gl.depthMask(true)
             gl.clear(Gl.DEPTH_BUFFER_BIT)
             if (s.shipShown) drawShip(s, s.near)
             fx.draw(gl, pFx, vp, s, enc, ship)
