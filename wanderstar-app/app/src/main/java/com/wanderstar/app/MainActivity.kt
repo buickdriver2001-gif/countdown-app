@@ -17,6 +17,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -44,6 +45,8 @@ class MainActivity : Activity() {
     private lateinit var pausePanel: FrameLayout
     private lateinit var settingsPanel: FrameLayout
     private lateinit var howPanel: FrameLayout
+    private lateinit var shipsPanel: FrameLayout
+    private val shipButtons = ArrayList<TextView>()
     @Volatile private var paused = false
 
     // Settings
@@ -81,7 +84,8 @@ class MainActivity : Activity() {
         pausePanel = buildPause()
         settingsPanel = buildSettings()
         howPanel = buildHow()
-        for (p in listOf(pausePanel, settingsPanel, howPanel)) root.addView(p, FrameLayout.LayoutParams(-1, -1))
+        shipsPanel = buildShips()
+        for (p in listOf(pausePanel, settingsPanel, howPanel, shipsPanel)) root.addView(p, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         hideBars()
         LaunchFade.attach(this, "WANDERSTAR") { loop.ready }
@@ -97,6 +101,7 @@ class MainActivity : Activity() {
             "takeoff" -> inp.takeOff = true
             "exit" -> inp.exit = true
             "board" -> inp.board = true
+            "swap" -> inp.swap = true
             "map" -> openMap()
             "pause" -> pauseGame()
         }
@@ -140,7 +145,8 @@ class MainActivity : Activity() {
     }
 
     private fun show(p: View?) {
-        for (v in listOf(pausePanel, settingsPanel, howPanel)) v.visibility = if (v === p) View.VISIBLE else View.GONE
+        if (p === shipsPanel) markShips(loop.game?.design ?: 0)
+        for (v in listOf(pausePanel, settingsPanel, howPanel, shipsPanel)) v.visibility = if (v === p) View.VISIBLE else View.GONE
         shown = p
         hud.hidden = p != null
     }
@@ -149,6 +155,7 @@ class MainActivity : Activity() {
         col.addView(heading("Paused"))
         col.addView(button("Carry on", true) { resume() })
         col.addView(button("Galaxy map") { show(null); openMap() })
+        col.addView(button("Ships") { show(shipsPanel) })
         col.addView(button("How to play") { show(howPanel) })
         col.addView(button("Settings") { show(settingsPanel) })
         col.addView(button("Start a new game") {
@@ -182,6 +189,37 @@ class MainActivity : Activity() {
         col.addView(soundRow)
         col.addView(button("Back") { show(pausePanel) })
         refreshChips()
+    }
+
+    private fun buildShips() = panel { col ->
+        col.addView(heading("Ships"))
+        col.addView(note("Pick the ship you fly. You can change whenever you like."))
+        val pics = intArrayOf(R.drawable.ship_0, R.drawable.ship_1, R.drawable.ship_2, R.drawable.ship_3, R.drawable.ship_4)
+        for ((k, dz) in ShipModel.DESIGNS.withIndex()) {
+            col.addView(ImageView(this).apply {
+                setImageResource(pics[k]); scaleType = ImageView.ScaleType.CENTER_CROP
+                background = GradientDrawable().apply { cornerRadius = 14 * d; setColor(Color.BLACK) }
+                clipToOutline = true
+                layoutParams = LinearLayout.LayoutParams(-1, dp(170f)).apply { setMargins(0, dp(12f), 0, 0) }
+            })
+            fun bar(v: Float) = "■".repeat((v * 5f).toInt().coerceIn(1, 7))
+            col.addView(card("${dz.name}  ·  ${dz.role}\n${dz.about}\nSpeed ${bar(dz.speed)}   Turning ${bar(dz.agility)}   Pulse ${bar(dz.pulse)}"))
+            val b = button("Fly the ${dz.name}") {
+                loop.input.ship = k
+                markShips(k)
+                resume()
+            }
+            shipButtons.add(b)
+            col.addView(b)
+        }
+        col.addView(button("Back") { show(pausePanel) })
+    }
+
+    private fun markShips(on: Int) {
+        for ((k, b) in shipButtons.withIndex()) {
+            b.text = if (k == on) "Flying now" else "Fly the ${ShipModel.DESIGNS[k].name}"
+            (b.background as? GradientDrawable)?.setColor(if (k == on) Color.rgb(54, 116, 206) else Color.argb(170, 26, 36, 58))
+        }
     }
 
     private fun buildHow() = panel { col ->
@@ -427,6 +465,7 @@ class MainActivity : Activity() {
                 "land" -> { sound.land(); buzz(35) }
                 "scrape" -> buzz(25)
                 "jump" -> { sound.jump(); buzz(90) }
+                "dig", "build" -> buzz(8)
             }
             // What you hear
             val walking = g.mode == Game.Mode.WALK
@@ -435,6 +474,7 @@ class MainActivity : Activity() {
             sound.wind = if (paused) 0f else if (walking) (if (g.inAir) 0.12f else 0f) else if (g.inAir) (g.speed / 320.0).toFloat().coerceIn(0f, 1f) else 0f
             sound.jet = if (walking && !paused && g.input.jet && g.fuel > 0) 1f else 0f
             sound.pulse = if (paused) 0f else g.scene.pulse
+            sound.beam = if (walking && !paused && g.scene.beam > 0.5f) (if (g.toolBuild) 2 else 1) else 0
             // Keep up: fewer pixels when the phone struggles, more again when it's coping easily
             frames++
             avg = avg * 0.95 + dt * 0.05
@@ -467,6 +507,7 @@ class MainActivity : Activity() {
                 s.canPulse = g.canPulse()
                 s.pulsing = g.pulsing
                 s.nearShip = g.nearShip()
+                s.toolBuild = g.toolBuild
                 s.fuel = g.fuel
                 s.found = g.discovered.size
                 s.heat = g.scene.heat
@@ -497,6 +538,8 @@ class MainActivity : Activity() {
             "Flying: drag the left side of the screen to steer (a stick appears under your thumb). Hold BOOST to go faster and BRAKE to slow down. Drag the right side to look round the ship.",
             "Landing: fly low (under about 300 m) and not too fast, and LAND appears. The ship sets itself down. GET OUT to walk; TAKE OFF to lift off again.",
             "On foot: the left side walks, the right side looks. Hold JETPACK to fly up for a moment (it refills on the ground) and RUN to go faster. Walk back to the ship and tap BOARD.",
+            "Terrain tool: on foot, hold DIG to blast a hole where you're looking, or tap SWAP and hold BUILD to heap ground up. It never runs out. It won't work right next to your ship.",
+            "Ships: open the menu (II) and choose Ships. Each flies differently: some are faster, some turn quicker, and the explorer has the fastest pulse drive.",
             "Between planets: once you're out of a planet's air, tap PULSE to cross the system fast. Steer toward the planet markers; the pulse drive stops by itself before you reach one.",
             "Between stars: open the MAP, tap a star inside the circle (your hyperdrive's reach) and tap Jump here. You need to be out in space, not on the pulse drive.",
             "Coming down into a planet's air too fast makes the ship burn up the air round it: slow down and the flames die away. Your place is saved as you go."

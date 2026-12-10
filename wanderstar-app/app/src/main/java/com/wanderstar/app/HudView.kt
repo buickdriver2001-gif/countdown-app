@@ -27,6 +27,7 @@ class HudState {
     var canPulse = false
     var pulsing = false
     var nearShip = false
+    var toolBuild = false
     var fuel = 1.0
     var found = 0
     var heat = 0f
@@ -42,7 +43,7 @@ class HudState {
     fun copyFrom(o: HudState) {
         mode = o.mode; systemName = o.systemName; planetName = o.planetName; planetKind = o.planetKind; weather = o.weather
         speed = o.speed; altitude = o.altitude; inAir = o.inAir; canLand = o.canLand; canPulse = o.canPulse
-        pulsing = o.pulsing; nearShip = o.nearShip; fuel = o.fuel; found = o.found; heat = o.heat; count = o.count
+        pulsing = o.pulsing; nearShip = o.nearShip; toolBuild = o.toolBuild; fuel = o.fuel; found = o.found; heat = o.heat; count = o.count
         system = o.system; warpBlocked = o.warpBlocked; visited = o.visited
         for (i in 0 until count) { names[i] = o.names[i]; mx[i] = o.mx[i]; my[i] = o.my[i]; dist[i] = o.dist[i]; kind[i] = o.kind[i]; ax[i] = o.ax[i]; ay[i] = o.ay[i] }
     }
@@ -70,7 +71,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.6f * d; color = Color.WHITE }
 
-    private class Btn(val id: String, val label: String, val hold: Boolean, var x: Float = 0f, var y: Float = 0f, var r: Float = 0f, var on: Boolean = true)
+    private class Btn(val id: String, var label: String, val hold: Boolean, var x: Float = 0f, var y: Float = 0f, var r: Float = 0f, var on: Boolean = true)
     private val buttons = ArrayList<Btn>()
     private var layoutSig = ""
     private val held = HashMap<Int, Btn>()           // pointer -> button it's holding
@@ -99,7 +100,9 @@ class HudView(context: Context, private val input: Input, private val actions: (
             }
             Game.Mode.LANDED -> { want.add(Btn("takeoff", "TAKE OFF", false)); want.add(Btn("exit", "GET OUT", false)) }
             Game.Mode.WALK -> {
+                want.add(Btn("fire", if (s.toolBuild) "BUILD" else "DIG", true))
                 want.add(Btn("jet", "JETPACK", true)); want.add(Btn("run", "RUN", true))
+                want.add(Btn("swap", "SWAP", false))
                 if (s.nearShip) want.add(Btn("board", "BOARD", false))
             }
             else -> {}
@@ -111,8 +114,8 @@ class HudView(context: Context, private val input: Input, private val actions: (
         layoutSig = sig
         // A button still wanted keeps its place (and stays held if it is); one no longer wanted lets go
         for ((k, b) in want.withIndex()) {
-            val old = buttons.firstOrNull { it.id == b.id && it.label == b.label }
-            if (old != null) want[k] = old
+            val old = buttons.firstOrNull { it.id == b.id }
+            if (old != null) { old.label = b.label; want[k] = old }
         }
         val gone = held.entries.filter { it.value !in want }
         for (g in gone) { if (g.value.hold) setHeld(g.value.id, false); held.remove(g.key) }
@@ -126,7 +129,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
         val r = 33 * d
         // The main action bottom right, the rest in an arc above and to its left
         val main = buttons.filter { it.id != "map" && it.id != "pause" }
-        val spots = arrayOf(floatArrayOf(w - 62 * d, h - 70 * d), floatArrayOf(w - 148 * d, h - 52 * d), floatArrayOf(w - 70 * d, h - 158 * d), floatArrayOf(w - 160 * d, h - 138 * d))
+        val spots = arrayOf(floatArrayOf(w - 62 * d, h - 70 * d), floatArrayOf(w - 148 * d, h - 52 * d), floatArrayOf(w - 70 * d, h - 158 * d), floatArrayOf(w - 160 * d, h - 138 * d), floatArrayOf(w - 236 * d, h - 60 * d))
         for ((i, b) in main.withIndex()) {
             val sp = spots[min(i, spots.size - 1)]
             b.x = sp[0]; b.y = sp[1]; b.r = if (i == 0) r * 1.12f else r * 0.92f
@@ -219,7 +222,8 @@ class HudView(context: Context, private val input: Input, private val actions: (
         }
         // Jetpack fuel
         if (s.mode == Game.Mode.WALK) {
-            val jx = w - 62 * d; val jy = h - 70 * d - 46 * d
+            val jb = buttons.firstOrNull { it.id == "jet" }
+            val jx = jb?.x ?: (w - 62 * d); val jy = (jb?.y ?: (h - 70 * d)) - (jb?.r ?: 33 * d) - 12 * d
             val bw = 46 * d
             fill.color = Color.argb(80, 0, 0, 0); c.drawRoundRect(RectF(jx - bw / 2, jy, jx + bw / 2, jy + 5 * d), 3 * d, 3 * d, fill)
             fill.color = Color.argb(200, 120, 200, 255); c.drawRoundRect(RectF(jx - bw / 2, jy, jx - bw / 2 + bw * s.fuel.toFloat(), jy + 5 * d), 3 * d, 3 * d, fill)
@@ -304,6 +308,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
             "boost", "run" -> input.boost = on
             "brake" -> input.brake = on
             "jet" -> input.jet = on
+            "fire" -> input.fire = on
         }
     }
 

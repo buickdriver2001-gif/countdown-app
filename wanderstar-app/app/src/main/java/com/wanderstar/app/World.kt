@@ -19,6 +19,8 @@ class World(val spec: PlanetSpec) {
     val sea = spec.seaLevel
     val hasSea = spec.liquid != Liquid.NONE
     private val top = max(1f, spec.maxHeight * 0.75f)
+    /** Ground dug out or built up with the terrain tool (shared with the save, so it outlasts this object). */
+    @Volatile var edits: Edits? = null
 
     /** How many octaves of noise starting at [freq] (cycles round a unit sphere) are worth adding when detail below [minWave] metres can't be seen. */
     private fun octaves(freq: Float, minWave: Float, cap: Float): Float {
@@ -98,6 +100,9 @@ class World(val spec: PlanetSpec) {
         val dfreq = Rf / 60f
         val dO = octaves(dfreq, minWave, 7f)
         if (dO > 0f) h += s.detailAmp * n.fbm(px * dfreq, py * dfreq, pz * dfreq, dO) * (0.5f + land)
+        // What's been dug out or built up (too small to matter in coarse ground)
+        val ed = edits
+        if (ed != null && minWave < Edits.DETAIL && ed.count > 0) h = ed.apply(x, y, z, h)
         return h
     }
 
@@ -105,7 +110,7 @@ class World(val spec: PlanetSpec) {
      * Colour of the ground (linear RGB into [out] 0..2) and how rocky it is (out[3], 0..1) at unit direction
      * (x, y, z), [h] metres up, on ground [slope] steep (0 flat .. 1 a cliff).
      */
-    fun surface(x: Double, y: Double, z: Double, h: Float, slope: Float, out: FloatArray) {
+    fun surface(x: Double, y: Double, z: Double, h: Float, slope: Float, out: FloatArray, minWave: Float = 0f) {
         val s = spec
         val px = x.toFloat(); val py = y.toFloat(); val pz = z.toFloat()
         val above = h - sea
@@ -139,6 +144,13 @@ class World(val spec: PlanetSpec) {
         if (snowAmt > 0f) {
             r = lerp(r, s.snow[0], snowAmt); g = lerp(g, s.snow[1], snowAmt); b = lerp(b, s.snow[2], snowAmt)
             rocky *= (1f - snowAmt)
+        }
+        // Freshly dug ground is darker earth; built-up ground is packed rock
+        val ed = edits
+        if (ed != null && minWave < Edits.DETAIL && ed.count > 0) {
+            val mk = ed.mark(x, y, z)
+            if (mk < 0f) { r = lerp(r, s.rock[0] * 0.5f + s.low[0] * 0.08f, 0.75f); g = lerp(g, s.rock[1] * 0.46f + s.low[1] * 0.08f, 0.75f); b = lerp(b, s.rock[2] * 0.42f + s.low[2] * 0.08f, 0.75f) }
+            else if (mk > 0f) { r = lerp(r, s.rock[0], 0.65f); g = lerp(g, s.rock[1], 0.65f); b = lerp(b, s.rock[2], 0.65f); rocky = max(rocky, 0.6f) }
         }
         out[0] = r; out[1] = g; out[2] = b; out[3] = rocky
     }

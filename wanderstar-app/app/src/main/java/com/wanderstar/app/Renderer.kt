@@ -236,6 +236,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     // ---- The frame ----
 
     fun draw(s: Scene) {
+        ship.design = s.shipDesign
         val sys = s.system ?: return
         if (!ready || sceneFb == 0) return
         if (skyFor != sys.index) makeSky(sys)
@@ -298,6 +299,12 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                 // Dust, streaks and flames, in the same depth range so the hull and hills hide them properly
                 fx.draw(gl, pFx, vp, s, enc, ship)
                 shipDone = true
+                // The terrain tool in hand, over everything (so it never pokes into the ground)
+                if (s.onFoot && s.gun) {
+                    gl.depthMask(true)
+                    gl.clear(Gl.DEPTH_BUFFER_BIT)
+                    drawShip(s, b, gun = true)
+                }
             }
         }
         if (!shipDone) {
@@ -622,26 +629,28 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         b.air.sky(px, py, pz, ex / el, ey / el, ez / el, b.sunDir, sc, hor)
     }
 
-    private fun drawShip(s: Scene, b: Body?) {
-        val sunCol = sunAt(s, s.shipPos, b?.takeIf { it.spec.hasAir && it.altitude(s.shipPos) < it.spec.airHeight })
+    private fun drawShip(s: Scene, b: Body?, gun: Boolean = false) {
+        val at = if (gun) s.cam else s.shipPos
+        val sunCol = sunAt(s, at, b?.takeIf { it.spec.hasAir && it.altitude(at) < it.spec.airHeight })
         // Light from the sky round the ship (or from nearly nothing, out in space)
         val amb = FloatArray(3); val gnd = FloatArray(3)
         val sunDir: V3
         if (b != null) {
             sunDir = b.sunDir
-            val air = b.altitude(s.shipPos) < b.spec.airHeight * 1.5
+            val air = b.altitude(at) < b.spec.airHeight * 1.5
             if (air && b.spec.hasAir) {
                 val sl = skyLight(s, b)
-                val up = V3(s.shipPos.x - b.pos.x, s.shipPos.y - b.pos.y, s.shipPos.z - b.pos.z).norm()
+                val up = V3(at.x - b.pos.x, at.y - b.pos.y, at.z - b.pos.z).norm()
                 val day = smoothF(-0.2f, 0.25f, up.dot(sunDir).toFloat())
                 for (k in 0..2) { amb[k] = sl[k] * day * 0.6f + 0.015f; gnd[k] = (b.spec.low[k] * 0.6f + 0.1f) * sl[k] * day * 0.5f + 0.01f }
             } else for (k in 0..2) { amb[k] = 0.02f; gnd[k] = 0.01f }
         } else {
-            sunDir = V3(-s.shipPos.x, -s.shipPos.y, -s.shipPos.z).norm()
+            sunDir = V3(-at.x, -at.y, -at.z).norm()
             for (k in 0..2) { amb[k] = 0.02f; gnd[k] = 0.01f }
         }
-        val inAirAmt = if (b != null && b.spec.hasAir) (1.0 - clampD(b.altitude(s.shipPos) / b.spec.airHeight, 0.0, 1.0)).toFloat() else 0f
-        ship.draw(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
+        val inAirAmt = if (b != null && b.spec.hasAir) (1.0 - clampD(b.altitude(at) / b.spec.airHeight, 0.0, 1.0)).toFloat() else 0f
+        if (gun) ship.drawGun(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
+        else ship.draw(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
     }
 
     private fun post(s: Scene) {

@@ -18,6 +18,8 @@ class Sound {
     @Volatile var wind = 0f
     @Volatile var jet = 0f
     @Volatile var pulse = 0f
+    /** The terrain tool's beam: 0 off, 1 digging, 2 building (a lower, softer note). */
+    @Volatile var beam = 0
     @Volatile var on = true
     @Volatile private var thump = 0f
     @Volatile private var boom = 0f
@@ -63,8 +65,10 @@ class Sound {
         var brown = 0f; var windLp = 0f; var windLp2 = 0f; var jetHp = 0f; var jetLast = 0f
         // Smoothed levels
         var eng = 0f; var wnd = 0f; var jt = 0f; var pls = 0f; var vol = 0f; var hm = 0f
+        var bm = 0f; var phB = 0.0; var phW = 0.0; var bmF = 300.0
         while (running) {
             val tEng = engine; val tWnd = wind; val tJet = jet; val tPls = pulse; val tVol = if (on) 1f else 0f; val tHum = hum
+            val tBm = if (beam > 0) 1f else 0f; val tBmF = if (beam == 2) 210.0 else 330.0
             for (i in 0 until BLOCK) {
                 eng += (tEng - eng) * 0.0008f; wnd += (tWnd - wnd) * 0.0008f
                 jt += (tJet - jt) * 0.002f; pls += (tPls - pls) * 0.0006f; vol += (tVol - vol) * 0.001f; hm += (tHum - hm) * 0.0005f
@@ -84,6 +88,15 @@ class Sound {
                 // Pulse drive: a whine that climbs as it spools up
                 ph3 += 2 * PI * (180.0 + 520.0 * pls) / RATE
                 s += sin(ph3).toFloat() * 0.07f * pls + windLp * 0.25f * pls
+                // The terrain tool: a buzzing tone that wavers, with a crackle
+                bm += (tBm - bm) * 0.004f; bmF += (tBmF - bmF) * 0.002
+                if (bm > 0.0005f) {
+                    phW += 2 * PI * 7.0 / RATE
+                    phB += 2 * PI * bmF * (1.0 + 0.03 * sin(phW)) / RATE
+                    val saw = (phB / PI - 1.0).toFloat()
+                    s += (saw * 0.05f + sin(phB * 2).toFloat() * 0.04f + jetHp * 0.05f) * bm
+                    if (phB > 2 * PI) phB -= 2 * PI; if (phW > 2 * PI) phW -= 2 * PI
+                }
                 // A landing thump, a jump's boom
                 if (thump > 0.0005f) { phT += 2 * PI * 52.0 / RATE; s += sin(phT).toFloat() * thump * 0.7f; thump *= 0.99975f }
                 if (boom > 0.0005f) { s += (brown * 6f + n * 0.3f) * boom; boom *= 0.99985f }

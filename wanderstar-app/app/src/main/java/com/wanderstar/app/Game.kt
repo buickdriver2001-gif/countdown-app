@@ -31,6 +31,12 @@ class Input {
     @Volatile var exit = false
     @Volatile var board = false
     @Volatile var warpTo = -1
+    /** Held: the terrain tool fires. */
+    @Volatile var fire = false
+    /** The terrain tool switches between digging and building. */
+    @Volatile var swap = false
+    /** A ship chosen in the hangar (-1: none). */
+    @Volatile var ship = -1
 }
 
 /**
@@ -103,6 +109,19 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
 
     private val look = FloatArray(2)
 
+    /** The ship being flown (one of [ShipModel.DESIGNS]). */
+    @Volatile var design = 0; private set
+    private val ship get() = ShipModel.DESIGNS[design]
+
+    /** Ground changed with the terrain tool, per planet ("system:planet"), most recently changed last. */
+    val terraform = LinkedHashMap<String, Edits>()
+    /** The terrain tool builds (true) or digs (false). */
+    @Volatile var toolBuild = false; private set
+    private var toolT = 0.0
+    private var toolSaidT = -10.0
+    private var editsText = ""
+    private var editsSig = -1L
+
     // ---- Setting up ----
 
     /** Goes to system [index] (leaving the one before), building its planets. */
@@ -115,11 +134,15 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val s = Galaxy.system(index)
         scene.system = s
         for (p in s.planets) scene.bodies.add(Body(p, gpu))
+        for (b in scene.bodies) b.world.edits = terraform[editKey(b)]
         near = null
     }
 
+    private fun editKey(b: Body) = "$system:${b.spec.index}"
+
     /** A new game: on the home system's lush world, landed near the sea in the late afternoon. */
     fun start() {
+        terraform.clear()
         enter(Galaxy.home)
         val b = scene.bodies.firstOrNull { it.spec.kind == Kind.LUSH && !it.spec.moon } ?: scene.bodies.first()
         val spot = findSpot(b, 72.0)
@@ -196,6 +219,14 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val dt = min(dtIn, 0.05)
         scene.time += dt
         input.takeLook(look)
+        val pick = input.ship
+        if (pick >= 0) {
+            input.ship = -1
+            if (pick < ShipModel.DESIGNS.size && pick != design) {
+                if (mode == Mode.WARP) say("Wait until the jump's over")
+                else { design = pick; say("Now flying the ${ship.name}") }
+            }
+        }
         val b = nearest(if (mode == Mode.WALK) walkPos else pos)
         near = b
         val p = if (mode == Mode.WALK) walkPos else pos
@@ -221,8 +252,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             (b.aboveGround(pos) < 900 && b.altitude(pos) < b.spec.airHeight * 1.5)
         scene.heat = heat.toFloat()
         scene.pulse = pulseAmt.toFloat()
+        scene.shipDesign = design
+        scene.gun = mode == Mode.WALK
+        if (mode != Mode.WALK) scene.beam = 0f
+        scene.gunBuild = toolBuild
         // Clear one-off buttons that didn't apply
-        input.pulse = false; input.land = false; input.takeOff = false; input.exit = false; input.board = false
+        input.pulse = false; input.land = false; input.takeOff = false; input.exit = false; input.board = false; input.swap = false
     }
 
     private fun nearest(p: V3): Body {
@@ -260,7 +295,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val lowish = b.altitude(pos) < b.spec.airHeight * 2.5 + 1500
         // Steering: the stick pitches and turns; near a planet the ship banks into turns and levels itself
         val mx = input.mx.toDouble(); val my = input.my.toDouble()
-        val agility = if (pulsing) 0.35 else 1.0
+        val sh = ship
+        val agility = (if (pulsing) 0.35 else 1.0) * sh.agility
         frame.pitch(my * 1.15 * agility * dt)
         frame.yaw(-mx * 0.95 * agility * dt)
         if (lowish) {
@@ -296,17 +332,20 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         // Speed
         val target: Double; val accel: Double
         when {
-            pulsing -> { target = PULSE_SPEED; accel = 9000.0 }
+            pulsing -> { target = PULSE_SPEED * sh.pulse; accel = 9000.0 * sh.pulse }
             inAir -> {
-                target = when { input.boost -> 330.0; input.brake -> if (altitude < 500) 0.0 else 30.0; else -> 95.0 }
-                accel = if (speed > 360) 220.0 else 90.0
+                target = when { input.boost -> 330.0 * sh.speed; input.brake -> if (altitude < 500) 0.0 else 30.0; else -> 95.0 * sh.speed }
+                accel = (if (speed > 360 * sh.speed) 220.0 else 90.0) * sh.speed
             }
-            else -> { target = when { input.boost -> 900.0; input.brake -> 20.0; else -> 160.0 }; accel = if (speed > 1000) 6000.0 else 220.0 }
+            else -> {
+                target = when { input.boost -> 900.0 * sh.speed; input.brake -> 20.0; else -> 160.0 * sh.speed }
+                accel = (if (speed > 1000 * sh.speed) 6000.0 else 220.0) * sh.speed
+            }
         }
         speed = if (speed < target) min(target, speed + accel * dt) else max(target, speed - accel * 1.4 * dt)
         pulseAmt += ((if (pulsing) 1.0 else 0.0) - pulseAmt) * min(1.0, dt * 2.5)
         // Coming into air too fast: it burns
-        heat += ((if (inAir) clampD((speed - 340) / 300, 0.0, 1.0) else 0.0) - heat) * min(1.0, dt * 3)
+        heat += ((if (inAir) clampD((speed - 340 * max(1.0, sh.speed.toDouble())) / 300, 0.0, 1.0) else 0.0) - heat) * min(1.0, dt * 3)
         if (heat > 0.05) shake = max(shake, heat * 0.4)
 
         val k = 1 - exp(-3.5 * dt)
@@ -388,7 +427,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             walkPos.set(b.pos).add(d, b.world.groundRadius(d.x, d.y, d.z, 0.8f) + 0.02)
             walkFwd.set(frame.fwd).add(up, -frame.fwd.dot(up)).norm()
             walkPitch = -0.05; walkVv = 0.0; fuel = 1.0
-            tip("walk", "Hold JETPACK to fly up. Walk back to the ship and tap BOARD")
+            tip("walk", "Hold DIG to dig with the terrain tool, SWAP to build. Tap BOARD by the ship to fly")
         }
     }
 
@@ -434,12 +473,82 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val gr = b.world.groundRadius(d.x, d.y, d.z, 0.8f)
         onGround = r <= gr + 0.02
         if (r < gr) { walkPos.set(b.pos).add(d, gr); if (walkVv < 0) walkVv = 0.0 }
+        // The terrain tool
+        if (input.swap) {
+            toolBuild = !toolBuild
+            say(if (toolBuild) "Terrain tool: build up ground" else "Terrain tool: dig")
+        }
+        scene.gunKick = max(0f, scene.gunKick - dt.toFloat() * 6f)
+        if (input.fire) tool(b, up, right, dt) else { scene.beam = max(0f, scene.beam - dt.toFloat() * 8f); toolT = 0.0 }
         // Back aboard
         if (input.board) {
             if (walkPos.dist(pos) < 10) { mode = Mode.LANDED; orbitYaw = 3.0; orbitPitch = 0.3 }
             else say("Walk back to the ship to board")
         }
         scene.vel.set(0.0, 0.0, 0.0)
+    }
+
+    /** Fires the terrain tool along the line of sight: digs out or builds up ground where it hits, a few times a second. */
+    private fun tool(b: Body, up: V3, right: V3, dt: Double) {
+        val eye = V3(walkPos.x, walkPos.y, walkPos.z).add(up, 1.7)
+        val dir = rotateAbout(walkFwd, right, walkPitch).norm()
+        scene.beam = min(1f, scene.beam + dt.toFloat() * 10f)
+        val hit = groundHit(b, eye, dir, RANGE)
+        scene.beamHits = hit != null
+        scene.beamEnd.set(hit ?: V3(eye.x, eye.y, eye.z).add(dir, RANGE))
+        if (hit == null) return
+        toolT -= dt
+        if (toolT > 0) return
+        toolT = 0.22
+        val build = toolBuild
+        val r = if (build) 2.0 else 2.2
+        // Digging: a sphere a little in front of the ground (so the hole's rim meets the ground smoothly);
+        // building: one a little into it (so the mound rises out of the ground)
+        val c = V3(hit.x, hit.y, hit.z).add(dir, if (build) 0.8 else -1.3)
+        val sayOnce = { m: String -> if (scene.time - toolSaidT > 2.5) { toolSaidT = scene.time; say(m) } }
+        if (c.dist(pos) < r + Edits.TALUS + 5.0) { sayOnce("Too close to your ship"); return }
+        if (build) {
+            // Not on top of yourself
+            val feet = V3(walkPos.x, walkPos.y, walkPos.z)
+            val along = clampD((c.x - feet.x) * up.x + (c.y - feet.y) * up.y + (c.z - feet.z) * up.z, 0.0, 1.8)
+            if (c.dist(V3(feet.x, feet.y, feet.z).add(up, along)) < r + 0.45) { sayOnce("Too close to build there"); return }
+        }
+        val key = editKey(b)
+        val ed = b.world.edits ?: Edits(b.R).also { b.world.edits = it }
+        if (ed.full) { sayOnce("This world can't take any more changes"); return }
+        val lx = c.x - b.pos.x; val ly = c.y - b.pos.y; val lz = c.z - b.pos.z
+        if (!ed.add(lx, ly, lz, r, build)) return
+        // (kept in order of last use; the oldest worlds' changes are let go of past a limit)
+        terraform.remove(key); terraform[key] = ed
+        while (terraform.size > MAX_WORLDS) {
+            val old = terraform.keys.first()
+            terraform.remove(old)
+            scene.bodies.firstOrNull { editKey(it) == old }?.world?.edits = null
+        }
+        b.terrain.touch(lx, ly, lz, r + Edits.TALUS)
+        scene.gunKick = 1f
+        event(if (build) "build" else "dig")
+    }
+
+    /** Where the line from [o] along [d] first meets the ground of [b] within [maxD] metres (null: it doesn't). */
+    private fun groundHit(b: Body, o: V3, d: V3, maxD: Double): V3? {
+        fun below(t: Double): Boolean {
+            val x = o.x + d.x * t - b.pos.x; val y = o.y + d.y * t - b.pos.y; val z = o.z + d.z * t - b.pos.z
+            val r = sqrt(x * x + y * y + z * z)
+            return r <= b.world.groundRadius(x / r, y / r, z / r, 0.8f)
+        }
+        var prev = 0.0
+        var t = 0.3
+        while (t <= maxD) {
+            if (below(t)) {
+                var lo = prev; var hi = t
+                repeat(7) { val m = (lo + hi) * 0.5; if (below(m)) hi = m else lo = m }
+                return V3(o.x, o.y, o.z).add(d, hi)
+            }
+            prev = t
+            t += 0.45 + t * 0.035
+        }
+        return null
     }
 
     /** Can the walker get back in? */
@@ -560,6 +669,23 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         d("up", if (mode == Mode.LANDING) toFrame.up else frame.up)
         sb.append("found ").append(discovered.joinToString(",")).append('\n')
         sb.append("visited ").append(visited.joinToString(",")).append('\n')
+        sb.append("ship ").append(design).append('\n')
+        sb.append("tool ").append(if (toolBuild) 1 else 0).append('\n')
+        // The ground changed on each world (written again only when it's changed)
+        var sig = terraform.size.toLong()
+        for ((k, e) in terraform) sig = sig * 31 + e.version + k.hashCode()
+        if (sig != editsSig) {
+            editsSig = sig
+            val t = StringBuilder()
+            for ((k, e) in terraform) {
+                val ks = k.split(':')
+                t.append("edits ").append(ks[0]).append(' ').append(ks[1])
+                e.write(t)
+                t.append('\n')
+            }
+            editsText = t.toString()
+        }
+        sb.append(editsText)
         return sb.toString()
     }
 
@@ -571,6 +697,21 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             if (!text.startsWith("ws1")) return false
             val s = kv["sys"]!![0].toInt()
             if (s !in 0 until Galaxy.COUNT) return false
+            // Changed ground first, so the worlds are built with it
+            terraform.clear()
+            for (line in text.lines()) {
+                if (!line.startsWith("edits ")) continue
+                val p = line.trim().split(' ')
+                val si = p.getOrNull(1)?.toIntOrNull() ?: continue
+                val bi = p.getOrNull(2)?.toIntOrNull() ?: continue
+                if (si !in 0 until Galaxy.COUNT) continue
+                val spec = Galaxy.system(si).planets.firstOrNull { it.index == bi } ?: continue
+                val e = Edits(spec.radius)
+                e.read(p.drop(3))
+                if (e.count > 0) terraform["$si:$bi"] = e
+            }
+            kv["ship"]?.getOrNull(0)?.toIntOrNull()?.let { if (it in ShipModel.DESIGNS.indices) design = it }
+            toolBuild = kv["tool"]?.getOrNull(0) == "1"
             enter(s)
             val bi = kv["body"]!![0].toInt()
             val b = scene.bodies.firstOrNull { it.spec.index == bi } ?: return false
@@ -610,5 +751,9 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         /** The ship's centre above its feet. */
         const val LEG = 1.55
         const val PULSE_SPEED = 16000.0
+        /** How far the terrain tool reaches (metres). */
+        const val RANGE = 40.0
+        /** Worlds whose changed ground is remembered. */
+        const val MAX_WORLDS = 12
     }
 }

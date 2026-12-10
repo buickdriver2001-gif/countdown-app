@@ -69,4 +69,27 @@ class Scene {
 
     /** The body whose air (or near space) the camera is in, if any. */
     var near: Body? = null
+
+    /** Which ship design is being flown. */
+    var shipDesign = 0
+    /** The terrain tool, held on foot: shown, its beam (0..1) to [beamHit] (or [beamEnd] when it hits nothing), building or digging, kick. */
+    var gun = false
+    var beam = 0f
+    var beamHits = false
+    val beamEnd = V3()
+    var gunBuild = false
+    var gunKick = 0f
+
+    /** Where the terrain tool is (relative to the camera) and which way it's turned, held low on the right. */
+    fun gunPose(f: Frame): V3 {
+        val cf = camFrame
+        val k = gunKick * 0.03
+        val ox = cf.right.x * 0.2 - cf.up.x * 0.175 + cf.fwd.x * (0.52 - k)
+        val oy = cf.right.y * 0.2 - cf.up.y * 0.175 + cf.fwd.y * (0.52 - k)
+        val oz = cf.right.z * 0.2 - cf.up.z * 0.175 + cf.fwd.z * (0.52 - k)
+        // Turned in toward the sight and tipped up a little, so its side and top show
+        val a = V3(cf.fwd.x * 4 + cf.up.x * 0.25 - ox, cf.fwd.y * 4 + cf.up.y * 0.25 - oy, cf.fwd.z * 4 + cf.up.z * 0.25 - oz).norm()
+        f.look(a, cf.up)
+        return V3(ox, oy, oz)
+    }
 }

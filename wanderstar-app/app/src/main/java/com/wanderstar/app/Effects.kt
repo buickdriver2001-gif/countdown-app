@@ -36,6 +36,7 @@ class Effects {
         streaks(s)
         if (s.heat > 0.01f && s.shipShown) flames(s)
         if (s.warp > 0.01f) tunnel(s)
+        if (s.gun && s.beam > 0.01f) beam(s)
         if (quads == 0) return
         buf.flip()
         gl.useProgram(p.id)
@@ -79,15 +80,45 @@ class Effects {
         val bx = s.shipPos.x - s.cam.x; val by = s.shipPos.y - s.cam.y; val bz = s.shipPos.z - s.cam.z
         val len = 1.0 + 3.2 * s.engine + 5.0 * s.boost
         val flick = 0.9f + 0.1f * kotlin.math.sin(s.time * 40.0).toFloat()
-        for (n in ship.nozzles) {
+        val design = ShipModel.DESIGNS[ship.design.coerceIn(0, ShipModel.DESIGNS.size - 1)]
+        val gc = design.glow
+        for ((e, n) in ship.nozzles.withIndex()) {
+            val wide = design.engines[e][2] / 0.6
             // model +x is the ship's left (-right)
             val px = bx - f.right.x * n[0] + f.up.x * n[1] + f.fwd.x * n[2]
             val py = by - f.right.y * n[0] + f.up.y * n[1] + f.fwd.y * n[2]
             val pz = bz - f.right.z * n[0] + f.up.z * n[1] + f.fwd.z * n[2]
             val ex = px - f.fwd.x * len; val ey = py - f.fwd.y * len; val ez = pz - f.fwd.z * len
             val k = (0.4f + 1.6f * s.engine + 2f * s.boost) * flick
-            strip(px, py, pz, ex, ey, ez, 0.42, 0.35f, 0.65f, 1f, k * 1.4f)
-            strip(px, py, pz, px - f.fwd.x * len * 0.55, py - f.fwd.y * len * 0.55, pz - f.fwd.z * len * 0.55, 0.2, 0.8f, 0.92f, 1f, k * 3f)
+            strip(px, py, pz, ex, ey, ez, 0.42 * wide, gc[0], gc[1], gc[2], k * 1.4f)
+            strip(px, py, pz, px - f.fwd.x * len * 0.55, py - f.fwd.y * len * 0.55, pz - f.fwd.z * len * 0.55, 0.2 * wide,
+                0.6f + 0.4f * gc[0], 0.6f + 0.4f * gc[1], 0.6f + 0.4f * gc[2], k * 3f)
+        }
+    }
+
+    private val gunF = Frame()
+
+    /** The terrain tool's beam: a wavering line from the emitter to where it hits, and sparks there. */
+    private fun beam(s: Scene) {
+        val o = s.gunPose(gunF)
+        val f = gunF.fwd
+        val ax = o.x + f.x * 0.235; val ay = o.y + f.y * 0.235; val az = o.z + f.z * 0.235
+        val bx = s.beamEnd.x - s.cam.x; val by = s.beamEnd.y - s.cam.y; val bz = s.beamEnd.z - s.cam.z
+        val r: Float; val g: Float; val b: Float
+        if (s.gunBuild) { r = 0.3f; g = 0.85f; b = 1f } else { r = 1f; g = 0.5f; b = 0.18f }
+        val k = s.beam * (0.85f + 0.15f * kotlin.math.sin(s.time * 53.0).toFloat())
+        strip(ax, ay, az, bx, by, bz, 0.045, r, g, b, k * 2.2f)
+        strip(ax, ay, az, bx, by, bz, 0.014, 0.6f + 0.4f * r, 0.6f + 0.4f * g, 0.6f + 0.4f * b, k * 5f)
+        if (!s.beamHits) return
+        // A glow where it hits, and sparks flying off it
+        val l = sqrt(bx * bx + by * by + bz * bz)
+        val tx = bx / l; val ty = by / l; val tz = bz / l
+        strip(bx - tx * 0.5, by - ty * 0.5, bz - tz * 0.5, bx + tx * 0.2, by + ty * 0.2, bz + tz * 0.2, 0.45, r, g, b, k * 1.5f)
+        for (i in 0 until 7) {
+            val sx = rng.range(-1f, 1f); val sy = rng.range(-1f, 1f); val sz = rng.range(-1f, 1f)
+            val sl = rng.range(0.25f, 0.9f)
+            strip(bx, by, bz, bx + sx * sl - tx * 0.3, by + sy * sl - ty * 0.3, bz + sz * sl - tz * 0.3, 0.02,
+                0.7f + 0.3f * r, 0.7f + 0.3f * g, 0.6f + 0.4f * b, k * 3f)
         }
     }
 

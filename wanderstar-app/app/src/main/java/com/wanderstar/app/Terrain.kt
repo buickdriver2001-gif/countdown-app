@@ -54,7 +54,8 @@ class Terrain(val world: World, private val gpu: Gpu, private val sun: V3) {
         for (root in roots) budget = visit(root, cx, cy, cz, camR, horizonR, planes, budget)
         // Start building the nearest wanted patches first
         if (wanted.isNotEmpty() && !disposed) {
-            wanted.sortBy { it.level * 1e9 + it.dist }
+            // (changed ground first, so what you dig shows at once)
+            wanted.sortBy { (if (it.ready) -1e12 else 0.0) + it.level * 1e9 + it.dist }
             for (c in wanted) {
                 if (inFlight.get() >= MAX_IN_FLIGHT) break
                 if (c.building) continue
@@ -77,18 +78,25 @@ class Terrain(val world: World, private val gpu: Gpu, private val sun: V3) {
     private fun visit(c: Chunk, cx: Double, cy: Double, cz: Double, camR: Double, horizonR: Double, planes: DoubleArray?, budget0: Int): Int {
         var budget = budget0
         c.lastUsed = frame
+        // A patch built again (the ground changed): swap the new one in
+        val f = c.fresh
+        if (f != null) {
+            if (!c.uploaded) settle(c)
+            else if (budget > 0) { gpu.free(c); settle(c); if (gpu.upload(c)) budget-- }
+        }
         val dx = c.ex - cx; val dy = c.ey - cy; val dz = c.ez - cz
         val d = max(0.0, sqrt(dx * dx + dy * dy + dz * dz) - c.radiusGuess)
         c.dist = d
         // Off screen or round the far side of the planet: nothing to draw here or below
         if (c.ready && planes != null && !inFrustum(c, planes)) return budget
         if (c.ready && hiddenByHorizon(c, cx, cy, cz, camR, horizonR)) return budget
-        val split = c.level < maxLevel && c.size / N * pxPerRad > maxError * max(d, 1.0)
+        val split = (c.level < maxLevel || (c.level < maxLevel + EXTRA && changedNear(c))) && c.size / N * pxPerRad > maxError * max(d, 1.0)
         if (split) {
             if (c.kids == null) c.kids = Array(4) { k -> Chunk(this, c.face, c.level + 1, c.i * 2 + (k and 1), c.j * 2 + (k shr 1), c) }
             val kids = c.kids!!
             var allReady = true
             for (k in kids) {
+                if (!k.uploaded) settle(k)
                 if (!k.ready) { allReady = false; k.lastUsed = frame; k.dist = d; if (!k.building) wanted.add(k) }
                 else if (!k.uploaded) {
                     if (budget > 0 && gpu.upload(k)) budget-- else allReady = false
@@ -102,8 +110,42 @@ class Terrain(val world: World, private val gpu: Gpu, private val sun: V3) {
         // Draw this patch itself (building and uploading it first if need be)
         if (!c.ready) { if (!c.building) wanted.add(c); return budget }
         if (!c.uploaded) { if (budget > 0 && gpu.upload(c)) budget-- else return budget }
+        if (c.builtGen != c.gen && !c.building) wanted.add(c)
         drawList.add(c)
         return budget
+    }
+
+    /** Ground's been dug or built near this patch (so it's worth finer patches, to show the changes smoothly). */
+    private fun changedNear(c: Chunk): Boolean {
+        val ed = world.edits ?: return false
+        if (ed.count == 0) return false
+        val l = sqrt(c.cx * c.cx + c.cy * c.cy + c.cz * c.cz)
+        return ed.near(c.cx / l, c.cy / l, c.cz / l, c.size * 0.8 / R)
+    }
+
+    /** Takes a freshly built patch's vertices and reach (drawing thread, with nothing of it on the graphics card). */
+    private fun settle(c: Chunk) {
+        val f = c.fresh ?: return
+        c.fresh = null
+        c.cx = f.cx; c.cy = f.cy; c.cz = f.cz
+        c.bound = f.bound; c.minR = f.minR; c.maxR = f.maxR
+        c.data = f.data
+    }
+
+    /**
+     * The ground changed within [r] metres of (x, y, z) (planet-relative): every patch fine enough to show it
+     * and close enough to be touched by it is built again (the old one stays drawn until the new one's ready).
+     */
+    fun touch(x: Double, y: Double, z: Double, r: Double) {
+        for (root in roots) touchIn(root, x, y, z, r)
+    }
+
+    private fun touchIn(c: Chunk, x: Double, y: Double, z: Double, r: Double) {
+        val dx = c.cx - x; val dy = c.cy - y; val dz = c.cz - z
+        val spacing = c.size / N
+        if (sqrt(dx * dx + dy * dy + dz * dz) > c.bound + r + spacing * 2) return
+        if (spacing * 2.2 < Edits.DETAIL) c.gen++
+        c.kids?.forEach { touchIn(it, x, y, z, r) }
     }
 
     private fun inFrustum(c: Chunk, p: DoubleArray): Boolean {
@@ -139,6 +181,7 @@ class Terrain(val world: World, private val gpu: Gpu, private val sun: V3) {
         c.kids = null
         if (c.uploaded) gpu.free(c)
         c.data = null
+        c.fresh = null
         c.dead = true
     }
 
@@ -157,6 +200,7 @@ class Terrain(val world: World, private val gpu: Gpu, private val sun: V3) {
     /** Builds a patch's vertices: positions, normals, colours and water depth. Runs on a worker thread. */
     private fun build(c: Chunk) {
         if (c.dead) return
+        val gen = c.gen
         val n = N
         val g = n + 3                       // the grid plus a ring outside it, for normals that match the neighbours
         val px = DoubleArray(g * g); val py = DoubleArray(g * g); val pz = DoubleArray(g * g)
@@ -213,7 +257,7 @@ class Terrain(val world: World, private val gpu: Gpu, private val sun: V3) {
                 val ex = px[k] - ox; val ey = py[k] - oy; val ez = pz[k] - oz
                 bound = max(bound, sqrt(ex * ex + ey * ey + ez * ez))
             }
-            world.surface(dx, dy, dz, h, if (water) 0f else slope, col)
+            world.surface(dx, dy, dz, h, if (water) 0f else slope, col, minWave)
             var sx = px[k]; var sy = py[k]; var sz = pz[k]
             if (pass == 1) { sx -= dx * skirt; sy -= dy * skirt; sz -= dz * skirt }
             buf.putFloat((sx - ox).toFloat()); buf.putFloat((sy - oy).toFloat()); buf.putFloat((sz - oz).toFloat())
@@ -233,10 +277,9 @@ class Terrain(val world: World, private val gpu: Gpu, private val sun: V3) {
             buf.putFloat(h - sea)
         }
         buf.flip()
-        c.cx = ox; c.cy = oy; c.cz = oz
-        c.bound = bound + skirt
-        c.minR = minR - skirt; c.maxR = maxR
-        c.data = buf
+        // (handed over whole, for the drawing thread to take when it's ready)
+        c.fresh = Fresh(buf, ox, oy, oz, bound + skirt, minR - skirt, maxR)
+        c.builtGen = gen
         built++
     }
 
@@ -279,6 +322,8 @@ class Terrain(val world: World, private val gpu: Gpu, private val sun: V3) {
         /** Bytes per vertex: position (3 floats), normal + sunlight past the hills (4 bytes), colour + rockiness (4 bytes), water depth, height above sea. */
         const val STRIDE = 12 + 4 + 4 + 8
         private const val MAX_IN_FLIGHT = 6
+        /** Levels of finer patches allowed where the ground's been changed. */
+        private const val EXTRA = 2
 
         /** Vertex count of a patch: the grid, then a skirt vertex under each edge vertex (in the order the builder writes them). */
         const val VERTS = (N + 1) * (N + 1) + 4 * N
@@ -338,6 +383,9 @@ class Terrain(val world: World, private val gpu: Gpu, private val sun: V3) {
         }
     }
 
+    /** A patch's newly built vertices and reach, waiting to be taken on the drawing thread. */
+    class Fresh(val data: ByteBuffer, val cx: Double, val cy: Double, val cz: Double, val bound: Double, val minR: Double, val maxR: Double)
+
     /** One square patch of ground (a node of a face's tree). */
     class Chunk(t: Terrain, val face: Int, val level: Int, val i: Int, val j: Int, val parent: Chunk?) {
         /** Size along a side in metres (roughly). */
@@ -351,13 +399,17 @@ class Terrain(val world: World, private val gpu: Gpu, private val sun: V3) {
         @Volatile var data: ByteBuffer? = null
         @Volatile var building = false
         @Volatile var dead = false
+        @Volatile var fresh: Fresh? = null
+        /** Goes up each time the ground under the patch changes; [builtGen] is the one it was last built for. */
+        @Volatile var gen = 0
+        @Volatile var builtGen = 0
         var kids: Array<Chunk>? = null
         var lastUsed = 0L
         var dist = 0.0
         /** The graphics card's handles for this patch (set by the renderer). */
         var vbo = 0; var vao = 0
         /** Built (and maybe already on the graphics card, its vertices let go of here). */
-        val ready get() = data != null || vbo != 0
+        val ready get() = data != null || vbo != 0 || fresh != null
         val uploaded get() = vbo != 0
 
         init {

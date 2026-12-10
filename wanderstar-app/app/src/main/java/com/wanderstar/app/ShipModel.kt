@@ -12,30 +12,65 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * The player's ship: a smooth fighter built from curved surfaces (a lofted hull, swept wings, two engines, a
- * glass canopy, fins and landing legs), painted and shaded like real metal and glass.
- * Built nose along +z, top along +y, left side along +x; about 12 metres long.
+ * The ships you can fly: each built from curved surfaces (a lofted hull, wings, engines, a glass canopy, fins,
+ * landing legs) to its own design, painted and shaded like real metal and glass, and each handling its own way.
+ * Built nose along +z, top along +y, left side along +x.
  */
 class ShipModel {
-    private var vao = 0; private var count = 0
+    /** One ship: its name and handling, and the shape it's built to. */
+    class Design(
+        val name: String, val role: String, val about: String,
+        /** Top speeds, turning, and the pulse drive's speed, against the standard fighter's (1). */
+        val speed: Float, val agility: Float, val pulse: Float,
+        val paint: FloatArray, val accent: FloatArray, val glow: FloatArray,
+        /** Hull half-width, half-height and middle height along its length (pairs of z, value), and how square its sections are. */
+        val halfW: FloatArray, val halfH: FloatArray, val midY: FloatArray, val square: Float,
+        /** Canopy: middle y, z, then radii x, y, z. */
+        val canopy: FloatArray,
+        /** Wings: root x, span, root chord, tip chord, leading edge z at the root, sweep back, thickness, tip lift; empty for none. */
+        val wing: FloatArray,
+        /** Engines: x, y, radius, length each (all end at the tail). */
+        val engines: Array<FloatArray>,
+        /** Tail fins: root x, lean outward, height, chord, leading edge z; empty for none. */
+        val fin: FloatArray,
+        /** A glowing halo round the hull instead of fins. */
+        val ring: Boolean = false,
+    ) {
+        val tail get() = halfW[0]
+        val nose get() = halfW[halfW.size - 2]
+        /** Where the exhausts are (model space). */
+        val nozzles get() = engines.map { floatArrayOf(it[0], it[1], tail - 0.55f) }.toTypedArray()
+    }
+
+    private val vao = IntArray(DESIGNS.size); private val count = IntArray(DESIGNS.size)
     private var gearVao = 0; private var gearCount = 0
+    private var gunVao = 0; private var gunCount = 0
+    private val gunFrame = Frame()
     private val model = FloatArray(16)
     private val gearM = FloatArray(16)
+    /** Which design is being flown. */
+    @Volatile var design = 0
 
-    /** Where the engines' exhausts are (model space) and which way they point (always -z). */
-    val nozzles = arrayOf(floatArrayOf(1.35f, 0.02f, -6.15f), floatArrayOf(-1.35f, 0.02f, -6.15f))
+    /** Where the current ship's exhausts are (model space); they point along -z. */
+    val nozzles get() = NOZZLES[design.coerceIn(0, DESIGNS.size - 1)]
     /** Height of the hull's belly above the feet of the legs, fully down. */
     val legHeight = 1.55f
 
     fun init(gl: Gl) {
-        val hull = Builder()
-        buildHull(hull)
-        val (v, i) = hull.finish()
-        vao = upload(gl, v, i); count = i.size
+        for ((k, d) in DESIGNS.withIndex()) {
+            val b = Builder()
+            build(b, d)
+            val (v, i) = b.finish()
+            vao[k] = upload(gl, v, i); count[k] = i.size
+        }
         val gear = Builder()
         buildGear(gear)
         val (gv, gi) = gear.finish()
         gearVao = upload(gl, gv, gi); gearCount = gi.size
+        val gun = Builder()
+        buildGun(gun)
+        val (uv, ui) = gun.finish()
+        gunVao = upload(gl, uv, ui); gunCount = ui.size
     }
 
     private fun upload(gl: Gl, v: ByteBuffer, idx: ShortArray): Int {
@@ -61,30 +96,11 @@ class ShipModel {
              inAir: Float, env: Int, enc: Float) {
         val x = (s.shipPos.x - s.cam.x).toFloat(); val y = (s.shipPos.y - s.cam.y).toFloat(); val z = (s.shipPos.z - s.cam.z).toFloat()
         M4.model(model, x, y, z, s.shipFrame, 1f)
-        gl.enable(Gl.DEPTH_TEST); gl.depthFunc(Gl.LEQUAL); gl.depthMask(true)
-        gl.enable(Gl.CULL_FACE); gl.cullFace(Gl.BACK)
-        gl.disable(Gl.BLEND)
-        gl.useProgram(p.id)
-        gl.uniformMatrix4fv(p.u("uVP"), vp)
+        begin(gl, p, vp, s, s.shipPos, sunDir, sunCol, amb, gnd, inAir, env, enc, s.engine)
         gl.uniformMatrix4fv(p.u("uModel"), model)
-        gl.uniform3f(p.u("uSunDir"), sunDir.x.toFloat(), sunDir.y.toFloat(), sunDir.z.toFloat())
-        gl.uniform3f(p.u("uSunCol"), sunCol[0], sunCol[1], sunCol[2])
-        gl.uniform3f(p.u("uAmb"), amb[0], amb[1], amb[2])
-        gl.uniform3f(p.u("uGnd"), gnd[0], gnd[1], gnd[2])
-        // "Up" for the sky's light: away from the nearest planet
-        val near = s.near
-        if (near != null) {
-            val u = V3(s.shipPos.x - near.pos.x, s.shipPos.y - near.pos.y, s.shipPos.z - near.pos.z).norm()
-            gl.uniform3f(p.u("uUp"), u.x.toFloat(), u.y.toFloat(), u.z.toFloat())
-        } else gl.uniform3f(p.u("uUp"), 0f, 1f, 0f)
-        gl.uniform1f(p.u("uInAir"), inAir)
-        gl.uniform1f(p.u("uEngine"), s.engine)
-        gl.uniform1f(p.u("uTime"), (s.time % 1000.0).toFloat())
-        gl.uniform1f(p.u("uEnc"), enc)
-        gl.activeTexture(Gl.TEXTURE0 + 3); gl.bindTexture(Gl.TEXTURE_CUBE_MAP, env)
-        gl.uniform1i(p.u("uEnv"), 3)
-        gl.bindVertexArray(vao)
-        gl.drawElements(Gl.TRIANGLES, count, Gl.UNSIGNED_SHORT, 0)
+        val k = design.coerceIn(0, DESIGNS.size - 1)
+        gl.bindVertexArray(vao[k])
+        gl.drawElements(Gl.TRIANGLES, count[k], Gl.UNSIGNED_SHORT, 0)
         // Legs: slide out of the belly as they come down
         if (s.gear > 0.02f) {
             val g = s.gear
@@ -98,6 +114,43 @@ class ShipModel {
             gl.drawElements(Gl.TRIANGLES, gearCount, Gl.UNSIGNED_SHORT, 0)
         }
         gl.bindVertexArray(0)
+    }
+
+    /** The terrain tool, held in front of the camera (drawn last, over everything). */
+    fun drawGun(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray,
+                inAir: Float, env: Int, enc: Float) {
+        val o = s.gunPose(gunFrame)
+        M4.model(model, o.x.toFloat(), o.y.toFloat(), o.z.toFloat(), gunFrame, 0.85f)
+        begin(gl, p, vp, s, s.cam, sunDir, sunCol, amb, gnd, inAir, env, enc, 0.35f + 0.65f * s.beam)
+        gl.uniformMatrix4fv(p.u("uModel"), model)
+        gl.bindVertexArray(gunVao)
+        gl.drawElements(Gl.TRIANGLES, gunCount, Gl.UNSIGNED_SHORT, 0)
+        gl.bindVertexArray(0)
+    }
+
+    private fun begin(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, at: V3, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray,
+                      inAir: Float, env: Int, enc: Float, glow: Float) {
+        gl.enable(Gl.DEPTH_TEST); gl.depthFunc(Gl.LEQUAL); gl.depthMask(true)
+        gl.enable(Gl.CULL_FACE); gl.cullFace(Gl.BACK)
+        gl.disable(Gl.BLEND)
+        gl.useProgram(p.id)
+        gl.uniformMatrix4fv(p.u("uVP"), vp)
+        gl.uniform3f(p.u("uSunDir"), sunDir.x.toFloat(), sunDir.y.toFloat(), sunDir.z.toFloat())
+        gl.uniform3f(p.u("uSunCol"), sunCol[0], sunCol[1], sunCol[2])
+        gl.uniform3f(p.u("uAmb"), amb[0], amb[1], amb[2])
+        gl.uniform3f(p.u("uGnd"), gnd[0], gnd[1], gnd[2])
+        // "Up" for the sky's light: away from the nearest planet
+        val near = s.near
+        if (near != null) {
+            val u = V3(at.x - near.pos.x, at.y - near.pos.y, at.z - near.pos.z).norm()
+            gl.uniform3f(p.u("uUp"), u.x.toFloat(), u.y.toFloat(), u.z.toFloat())
+        } else gl.uniform3f(p.u("uUp"), 0f, 1f, 0f)
+        gl.uniform1f(p.u("uInAir"), inAir)
+        gl.uniform1f(p.u("uEngine"), glow)
+        gl.uniform1f(p.u("uTime"), (s.time % 1000.0).toFloat())
+        gl.uniform1f(p.u("uEnc"), enc)
+        gl.activeTexture(Gl.TEXTURE0 + 3); gl.bindTexture(Gl.TEXTURE_CUBE_MAP, env)
+        gl.uniform1i(p.u("uEnv"), 3)
     }
 
     // ---- Building the shape ----
@@ -158,14 +211,10 @@ class ShipModel {
 
     class Mat(val color: FloatArray, val metal: Float, val rough: Float, val glow: Float = 0f)
 
-    private fun lin(r: Float, g: Float, b: Float) = floatArrayOf(r.pow(2.2f), g.pow(2.2f), b.pow(2.2f))
-    private val paint = Mat(lin(0.86f, 0.85f, 0.82f), 0.15f, 0.38f)
-    private val paintDark = Mat(lin(0.3f, 0.32f, 0.35f), 0.35f, 0.45f)
-    private val accent = Mat(lin(0.95f, 0.45f, 0.12f), 0.1f, 0.35f)
-    private val metal = Mat(lin(0.55f, 0.56f, 0.58f), 0.95f, 0.3f)
-    private val darkMetal = Mat(lin(0.22f, 0.22f, 0.24f), 0.9f, 0.4f)
-    private val glass = Mat(lin(0.04f, 0.09f, 0.12f), 0.0f, 0.05f)
-    private val nozzleGlow = Mat(floatArrayOf(0.35f, 0.75f, 1f), 0f, 0.6f, 1f)
+    private fun lin(c: FloatArray) = floatArrayOf(c[0].pow(2.2f), c[1].pow(2.2f), c[2].pow(2.2f))
+    private val metal = Mat(floatArrayOf(0.27f, 0.28f, 0.3f), 0.95f, 0.3f)
+    private val darkMetal = Mat(floatArrayOf(0.04f, 0.04f, 0.045f), 0.9f, 0.4f)
+    private val glass = Mat(floatArrayOf(0.002f, 0.008f, 0.013f), 0.0f, 0.05f)
 
     /** Smoothly through the given (z, value) points. */
     private fun curve(z: Float, pts: FloatArray): Float {
@@ -181,58 +230,62 @@ class ShipModel {
         return 0.5f * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t)
     }
 
-    private val halfW = floatArrayOf(-5.6f, 0.75f, -4.2f, 1.05f, -1.5f, 1.3f, 1.0f, 1.22f, 3.0f, 0.95f, 4.8f, 0.5f, 6.2f, 0.06f)
-    private val halfH = floatArrayOf(-5.6f, 0.5f, -4.2f, 0.66f, -1.5f, 0.86f, 1.0f, 0.88f, 3.0f, 0.7f, 4.8f, 0.36f, 6.2f, 0.05f)
-    private val midY = floatArrayOf(-5.6f, 0.12f, -3.0f, 0.05f, 1.0f, 0.02f, 4.0f, -0.08f, 6.2f, -0.18f)
-
-    private fun buildHull(b: Builder) {
-        // The hull: a rounded-square section, wide at the middle and drawn to a point at the nose
-        val nu = 44; val nv = 40
-        // (rows run nose-ward and columns anticlockwise seen from the front, so the grid's normals face in: flip)
-        b.grid(nu, nv, true, true, { i, j, out ->
-            val z = -5.6f + 11.8f * i / (nu - 1)
-            val a = 2 * PI.toFloat() * j / nv
-            val w = curve(z, halfW); val h = curve(z, halfH); val cy = curve(z, midY)
-            val ca = cos(a); val sa = sin(a)
-            val e = 2f / 2.8f
-            out[0] = sign(ca) * abs(ca).pow(e) * w
-            out[1] = cy + sign(sa) * abs(sa).pow(e) * h
-            out[2] = z
-        }) { p, _ ->
+    private fun build(b: Builder, d: Design) {
+        val paint = Mat(lin(d.paint), 0.15f, 0.38f)
+        val paintDark = Mat(lin(floatArrayOf(d.paint[0] * 0.35f, d.paint[1] * 0.37f, d.paint[2] * 0.4f)), 0.35f, 0.45f)
+        val accent = Mat(lin(d.accent), 0.1f, 0.35f)
+        val glow = Mat(d.glow, 0f, 0.6f, 1f)
+        val z0 = d.tail; val z1 = d.nose
+        // The hull: rounded-square sections, drawn to a point at the nose
+        loft(b, d.halfW, d.halfH, d.midY, d.square, 44, 40, darkMetal) { p ->
             val z = p[2]
-            val w = curve(z, halfW); val cy = curve(z, midY); val h = curve(z, halfH)
+            val w = curve(z, d.halfW); val cy = curve(z, d.midY); val h = curve(z, d.halfH)
             val side = abs(p[0]) / max(w, 0.01f)
             val low = (p[1] - cy) / max(h, 0.01f)
+            val len = z1 - z0
             when {
-                z < -5.3f -> darkMetal
+                z < z0 + 0.3f -> darkMetal
                 low < -0.55f -> paintDark
-                side > 0.8f && abs(low) < 0.28f && z > -4f && z < 4.2f -> accent
-                z > 5.4f -> darkMetal
+                side > 0.8f && abs(low) < 0.28f && z > z0 + len * 0.15f && z < z1 - len * 0.17f -> accent
+                z > z1 - 0.8f -> darkMetal
                 else -> paint
             }
         }
-        // Tail plate
-        val c = b.vert(0f, curve(-5.6f, midY), -5.62f, 0f, 0f, -1f, darkMetal.color, darkMetal.metal, darkMetal.rough)
-        val ring = IntArray(40)
-        for (j in 0 until 40) {
-            val a = 2 * PI.toFloat() * j / 40
-            val ca = cos(a); val sa = sin(a); val e = 2f / 2.8f
-            ring[j] = b.vert(sign(ca) * abs(ca).pow(e) * curve(-5.6f, halfW), curve(-5.6f, midY) + sign(sa) * abs(sa).pow(e) * curve(-5.6f, halfH), -5.6f,
-                0f, 0f, -1f, darkMetal.color, darkMetal.metal, darkMetal.rough)
+        // Canopy and its frame
+        val cp = d.canopy
+        ellipsoid(b, 0f, cp[0], cp[1], cp[2], cp[3], cp[4], 24, 32, glass, upperOnly = true)
+        ellipsoid(b, 0f, cp[0] - 0.02f, cp[1], cp[2] * 1.06f, cp[3] * 0.36f, cp[4] * 1.03f, 8, 32, metal, upperOnly = true)
+        if (d.wing.isNotEmpty()) for (sd in intArrayOf(1, -1)) wing(b, sd.toFloat(), d.wing, paint, paintDark, accent)
+        for (en in d.engines) engine(b, en, z0, paint, paintDark, accent, glow)
+        if (d.fin.isNotEmpty()) for (sd in intArrayOf(1, -1)) fin(b, sd.toFloat(), d.fin, paint, accent)
+        if (d.ring) tailRing(b, accent, glow)
+    }
+
+    /**
+     * A smooth body swept along z: at each z a rounded square [halfW] wide and [halfH] high about [midY] (pairs of
+     * z and value), rounder the lower [square] is; flat plates close both ends.
+     */
+    private fun loft(b: Builder, halfW: FloatArray, halfH: FloatArray, midY: FloatArray, square: Float, nu: Int, nv: Int, ends: Mat, paint: (FloatArray) -> Mat) {
+        val z0 = halfW[0]; val z1 = halfW[halfW.size - 2]
+        val e = 2f / square
+        fun sx(a: Float, w: Float) = sign(cos(a)) * abs(cos(a)).pow(e) * w
+        fun sy(a: Float, h: Float) = sign(sin(a)) * abs(sin(a)).pow(e) * h
+        b.grid(nu, nv, true, true, { i, j, out ->
+            val z = z0 + (z1 - z0) * i / (nu - 1)
+            val a = 2 * PI.toFloat() * j / nv
+            out[0] = sx(a, curve(z, halfW)); out[1] = curve(z, midY) + sy(a, curve(z, halfH)); out[2] = z
+        }) { p, _ -> paint(p) }
+        for (end in 0..1) {
+            val z = if (end == 0) z0 else z1
+            val nz = if (end == 0) -1f else 1f
+            val c = b.vert(0f, curve(z, midY), z + nz * 0.002f, 0f, 0f, nz, ends.color, ends.metal, ends.rough, ends.glow)
+            val ring = IntArray(nv)
+            for (j in 0 until nv) {
+                val a = 2 * PI.toFloat() * j / nv
+                ring[j] = b.vert(sx(a, curve(z, halfW)), curve(z, midY) + sy(a, curve(z, halfH)), z, 0f, 0f, nz, ends.color, ends.metal, ends.rough, ends.glow)
+            }
+            for (j in 0 until nv) if (end == 0) b.tri(c, ring[(j + 1) % nv], ring[j]) else b.tri(c, ring[j], ring[(j + 1) % nv])
         }
-        for (j in 0 until 40) b.tri(c, ring[(j + 1) % 40], ring[j])
-
-        // The canopy: a glass bubble set into the top of the hull
-        ellipsoid(b, 0f, 0.62f, 2.1f, 0.62f, 0.5f, 1.9f, 24, 32, glass, upperOnly = true)
-        // A frame round the canopy
-        ellipsoid(b, 0f, 0.6f, 2.1f, 0.66f, 0.18f, 1.95f, 8, 32, metal, upperOnly = true)
-
-        // Wings, swept back and tipped up a little
-        for (sd in intArrayOf(1, -1)) wing(b, sd.toFloat())
-        // Engines
-        for (sd in intArrayOf(1, -1)) engine(b, sd * 1.35f)
-        // Tail fins, leaning outward
-        for (sd in intArrayOf(1, -1)) fin(b, sd.toFloat())
     }
 
     private fun ellipsoid(b: Builder, cx: Float, cy: Float, cz: Float, rx: Float, ry: Float, rz: Float, nu: Int, nv: Int, m: Mat, upperOnly: Boolean) {
@@ -246,74 +299,89 @@ class ShipModel {
         }) { _, _ -> m }
     }
 
-    private fun wing(b: Builder, side: Float) {
+    private fun wing(b: Builder, side: Float, w: FloatArray, paint: Mat, paintDark: Mat, accent: Mat) {
+        val rootX = w[0]; val span = w[1]; val rootC = w[2]; val tipC = w[3]; val lead0 = w[4]; val sweep = w[5]; val thick0 = w[6]; val lift = w[7]
         val nu = 14; val nv = 24
         b.grid(nu, nv, true, side < 0, { i, j, out ->
             val t = i / (nu - 1f)
-            val x = side * (0.9f + 4.6f * t)
-            val chord = 3.9f - 2.6f * t
-            val lead = 1.6f - 3.1f * t                     // leading edge z
-            val thick = 0.26f - 0.18f * t
-            val dihedral = 0.08f + 0.42f * t * t
+            val chord = rootC + (tipC - rootC) * t
+            val lead = lead0 - sweep * t
+            val thick = thick0 * (1f - 0.7f * t)
             val a = 2 * PI.toFloat() * j / nv
             // An airfoil: round at the front, thin at the back
-            val u = 0.5f - 0.5f * cos(a)                  // 0 front .. 1 back
+            val u = 0.5f - 0.5f * cos(a)
             val thk = thick * (1f - u).pow(0.35f) * u.pow(0.25f) * 1.6f
-            out[0] = x
-            out[1] = dihedral - 0.05f + (if (sin(a) >= 0f) thk else -thk * 0.55f)
+            out[0] = side * (rootX + span * t)
+            out[1] = 0.03f + lift * t * t + (if (sin(a) >= 0f) thk else -thk * 0.55f)
             out[2] = lead - chord * u
         }) { p, _ ->
-            val t = (abs(p[0]) - 0.9f) / 4.6f
-            when {
-                t > 0.86f -> accent
-                p[1] < 0.0f -> paintDark
-                else -> paint
-            }
+            val t = (abs(p[0]) - rootX) / span
+            when { t > 0.86f -> accent; p[1] < 0.0f -> paintDark; else -> paint }
         }
-        // Little winglets at the tips, with a light on each (red on the left, green on the right)
-        val tipX = side * 5.5f; val tipZ = 1.6f - 3.1f
+        // Lights at the tips: red on the left, green on the right
+        val tipX = side * (rootX + span); val tipZ = lead0 - sweep
         val lightCol = if (side > 0) floatArrayOf(1f, 0.08f, 0.05f) else floatArrayOf(0.1f, 1f, 0.25f)
-        box(b, tipX, 0.62f, tipZ - 0.65f, 0.05f, 0.32f, 0.55f, paintDark)
-        sphere(b, tipX, 0.48f, tipZ + 0.2f, 0.07f, Mat(lightCol, 0f, 0.4f, 0.9f))
+        box(b, tipX, 0.15f + lift, tipZ - tipC * 0.45f, 0.05f, 0.3f, tipC * 0.4f, paintDark)
+        ellipsoid(b, tipX, 0.03f + lift, tipZ - 0.05f, 0.07f, 0.07f, 0.07f, 8, 12, Mat(lightCol, 0f, 0.4f, 0.9f), false)
     }
 
-    private fun engine(b: Builder, x: Float) {
+    private fun engine(b: Builder, en: FloatArray, tail: Float, paint: Mat, paintDark: Mat, accent: Mat, glow: Mat) {
+        val x = en[0]; val y = en[1]; val r = en[2]; val len = en[3]
+        val zb = tail - 0.55f
         val nu = 22; val nv = 28
         // A nacelle: rounded at the intake, a cylinder, then a nozzle that narrows and flares
-        val prof = floatArrayOf(-6.15f, 0.48f, -5.7f, 0.56f, -4.6f, 0.6f, -2.2f, 0.58f, -1.2f, 0.5f, -0.7f, 0.36f, -0.55f, 0.05f)
+        val prof = floatArrayOf(0f, 0.8f, 0.08f, 0.93f, 0.28f, 1f, 0.7f, 0.97f, 0.88f, 0.83f, 0.97f, 0.6f, 1f, 0.08f)
         b.grid(nu, nv, true, true, { i, j, out ->
-            val z = -6.15f + 5.6f * i / (nu - 1)
-            val r = curve(z, prof)
+            val t = i / (nu - 1f)
+            val rr = curve(t, prof) * r
             val a = 2 * PI.toFloat() * j / nv
-            out[0] = x + cos(a) * r; out[1] = 0.02f + sin(a) * r; out[2] = z
-        }) { p, _ -> if (p[2] < -5.6f) darkMetal else if (p[2] < -4.9f) metal else if (abs(p[1] - 0.02f) < 0.15f && p[2] > -4.5f) accent else paint }
+            out[0] = x + cos(a) * rr; out[1] = y + sin(a) * rr; out[2] = zb + len * t
+        }) { p, _ -> val t = (p[2] - zb) / len; if (t < 0.08f) darkMetal else if (t < 0.2f) metal else if (abs(p[1] - y) < r * 0.25f && t > 0.25f) accent else paint }
         // Inside the nozzle: the glow
-        val c = b.vert(x, 0.02f, -5.95f, 0f, 0f, -1f, nozzleGlow.color, 0f, 0.6f, 1f)
+        val c = b.vert(x, y, zb + 0.2f, 0f, 0f, -1f, glow.color, 0f, 0.6f, 1f)
         val ring = IntArray(nv)
         for (j in 0 until nv) {
             val a = 2 * PI.toFloat() * j / nv
-            ring[j] = b.vert(x + cos(a) * 0.44f, 0.02f + sin(a) * 0.44f, -6.12f, 0f, 0f, -1f, nozzleGlow.color, 0f, 0.6f, 0.6f)
+            ring[j] = b.vert(x + cos(a) * r * 0.74f, y + sin(a) * r * 0.74f, zb + 0.03f, 0f, 0f, -1f, glow.color, 0f, 0.6f, 0.6f)
         }
         for (j in 0 until nv) b.tri(c, ring[(j + 1) % nv], ring[j])
-        // Struts joining it to the hull
-        box(b, x * 0.68f, 0.05f, -3.6f, abs(x) * 0.35f, 0.12f, 1.4f, paintDark)
+        // A strut to the hull
+        if (abs(x) > 0.5f) box(b, x * 0.6f, y, zb + len * 0.45f, abs(x) * 0.42f, 0.11f, len * 0.25f, paintDark)
     }
 
-    private fun fin(b: Builder, side: Float) {
+    private fun fin(b: Builder, side: Float, f: FloatArray, paint: Mat, accent: Mat) {
+        val rootX = f[0]; val lean = f[1]; val height = f[2]; val chord0 = f[3]; val lead0 = f[4]
         val nu = 10; val nv = 16
         b.grid(nu, nv, true, true, { i, j, out ->
-            val t = i / (nu - 1f)                         // root to tip
-            val lean = 0.38f
-            val chord = 2.3f - 1.3f * t
-            val lead = -2.6f - 1.4f * t
+            val t = i / (nu - 1f)
+            val chord = chord0 * (1f - 0.55f * t)
+            val lead = lead0 - chord0 * 0.6f * t
             val a = 2 * PI.toFloat() * j / nv
             val u = 0.5f - 0.5f * cos(a)
             val thk = (0.14f - 0.08f * t) * (1f - u).pow(0.35f) * u.pow(0.25f) * 1.6f
-            val h = 0.55f + 1.25f * t
-            out[0] = side * (0.55f + h * lean) + (if (sin(a) >= 0f) thk else -thk)
+            val h = 0.5f + height * t
+            out[0] = side * (rootX + h * lean) + (if (sin(a) >= 0f) thk else -thk)
             out[1] = h
             out[2] = lead - chord * u
-        }) { p, _ -> if (p[1] > 1.55f) accent else paint }
+        }) { p, _ -> if (p[1] > 0.5f + height * 0.8f) accent else paint }
+    }
+
+    /** A flat halo round the hull, glowing along its inside edge, held out on three spokes a side. */
+    private fun tailRing(b: Builder, accent: Mat, glow: Mat) {
+        val rx = 2.7f; val rz = 3.5f; val zc = -0.6f; val r = 0.2f
+        b.grid(64, 14, true, false, { i, j, out ->
+            val a = 2 * PI.toFloat() * i / 63
+            val t = 2 * PI.toFloat() * j / 14
+            val k = 1f + r * cos(t) / rx
+            out[0] = cos(a) * rx * k; out[1] = 0.05f + r * 0.7f * sin(t); out[2] = zc + sin(a) * rz * k
+        }) { p, _ ->
+            val q = (p[0] / rx) * (p[0] / rx) + ((p[2] - zc) / rz) * ((p[2] - zc) / rz)
+            if (q < 0.93f) glow else accent
+        }
+        for (k in 0 until 3) for (sd in intArrayOf(1, -1)) {
+            val a = (0.35f + 0.65f * k) * sd
+            cylinder(b, sd * 0.7f, 0.05f, zc + sin(a) * 1.6f, cos(a) * (rx - r), 0.05f, zc + sin(a) * (rz - r), 0.07f, metal)
+        }
     }
 
     private fun box(b: Builder, cx: Float, cy: Float, cz: Float, hx: Float, hy: Float, hz: Float, m: Mat) {
@@ -361,8 +429,8 @@ class ShipModel {
     }
 
     private fun buildGear(b: Builder) {
-        // Three legs: one under the nose, two under the wings' roots, each with a foot
-        val legs = arrayOf(floatArrayOf(0f, 3.4f), floatArrayOf(1.5f, -2.6f), floatArrayOf(-1.5f, -2.6f))
+        // Three legs: one under the nose, two further back, each with a foot
+        val legs = arrayOf(floatArrayOf(0f, 3.0f), floatArrayOf(1.4f, -2.4f), floatArrayOf(-1.4f, -2.4f))
         val foot = -legHeight
         for (l in legs) {
             val x = l[0]; val z = l[1]
@@ -370,5 +438,82 @@ class ShipModel {
             cylinder(b, x, -0.6f, z - 0.25f, x, foot + 0.3f, z + 0.02f, 0.05f, darkMetal)
             ellipsoid(b, x, foot + 0.07f, z + 0.05f, 0.34f, 0.08f, 0.42f, 6, 16, darkMetal, false)
         }
+    }
+
+    /** The terrain tool: a smooth handheld emitter with a glowing cell along its top and a grip, about 40 cm long, pointing along +z. */
+    private fun buildGun(b: Builder) {
+        val body = Mat(lin(floatArrayOf(0.84f, 0.85f, 0.87f)), 0.25f, 0.3f)
+        val trim = Mat(lin(floatArrayOf(0.95f, 0.55f, 0.15f)), 0.15f, 0.35f)
+        val cell = Mat(floatArrayOf(0.45f, 0.85f, 1f), 0f, 0.25f, 0.85f)
+        loft(b, floatArrayOf(-0.175f, 0.008f, -0.155f, 0.03f, -0.1f, 0.043f, 0.04f, 0.04f, 0.12f, 0.028f, 0.16f, 0.022f),
+            floatArrayOf(-0.175f, 0.01f, -0.155f, 0.036f, -0.1f, 0.05f, 0.04f, 0.046f, 0.12f, 0.03f, 0.16f, 0.024f),
+            floatArrayOf(-0.175f, 0f, 0.16f, 0.004f), 2.6f, 26, 28, body) { p ->
+            if (p[1] < -0.022f && p[2] > -0.12f) trim else body
+        }
+        // Barrel, its collar and the emitter's glowing tip
+        cylinder(b, 0f, 0.004f, 0.15f, 0f, 0.004f, 0.27f, 0.017f, metal)
+        cylinder(b, 0f, 0.004f, 0.2f, 0f, 0.004f, 0.235f, 0.026f, darkMetal)
+        ellipsoid(b, 0f, 0.004f, 0.272f, 0.016f, 0.016f, 0.01f, 6, 12, Mat(floatArrayOf(1f, 0.85f, 0.6f), 0f, 0.3f, 1f), false)
+        // The power cell along the top, in a dark cradle
+        ellipsoid(b, 0f, 0.05f, -0.03f, 0.018f, 0.018f, 0.075f, 8, 16, cell, false)
+        ellipsoid(b, 0f, 0.042f, -0.03f, 0.024f, 0.012f, 0.085f, 6, 16, darkMetal, false)
+        // Grip, leaning back
+        cylinder(b, 0f, -0.03f, -0.08f, 0f, -0.13f, -0.115f, 0.024f, darkMetal)
+        ellipsoid(b, 0f, -0.13f, -0.115f, 0.025f, 0.012f, 0.025f, 6, 12, darkMetal, false)
+        // Orange flashes down the sides
+        for (sd in intArrayOf(1, -1)) ellipsoid(b, sd * 0.039f, 0.008f, 0.02f, 0.006f, 0.014f, 0.07f, 6, 12, trim, false)
+    }
+
+    companion object {
+        private fun c(r: Float, g: Float, b: Float) = floatArrayOf(r, g, b)
+        val DESIGNS = arrayOf(
+            Design("Kestrel", "Fighter", "Quick and nimble: the ship you start with.", 1f, 1.15f, 1f,
+                c(0.86f, 0.85f, 0.82f), c(0.95f, 0.45f, 0.12f), c(0.35f, 0.75f, 1f),
+                floatArrayOf(-5.6f, 0.75f, -4.2f, 1.05f, -1.5f, 1.3f, 1.0f, 1.22f, 3.0f, 0.95f, 4.8f, 0.5f, 6.2f, 0.06f),
+                floatArrayOf(-5.6f, 0.5f, -4.2f, 0.66f, -1.5f, 0.86f, 1.0f, 0.88f, 3.0f, 0.7f, 4.8f, 0.36f, 6.2f, 0.05f),
+                floatArrayOf(-5.6f, 0.12f, -3.0f, 0.05f, 1.0f, 0.02f, 4.0f, -0.08f, 6.2f, -0.18f), 2.8f,
+                floatArrayOf(0.62f, 2.1f, 0.62f, 0.5f, 1.9f),
+                floatArrayOf(0.9f, 4.6f, 3.9f, 1.3f, 1.6f, 3.1f, 0.26f, 0.42f),
+                arrayOf(floatArrayOf(1.35f, 0.02f, 0.6f, 5.6f), floatArrayOf(-1.35f, 0.02f, 0.6f, 5.6f)),
+                floatArrayOf(0.55f, 0.38f, 1.25f, 2.3f, -2.6f)),
+            Design("Longreach", "Explorer", "A long-range ship: the fastest pulse drive, wide wings, gentle in the turns.", 1.2f, 0.85f, 1.35f,
+                c(0.9f, 0.92f, 0.93f), c(0.1f, 0.62f, 0.66f), c(0.4f, 1f, 0.9f),
+                floatArrayOf(-6.4f, 0.7f, -4.5f, 0.9f, -1.0f, 1.0f, 2.5f, 0.85f, 5.0f, 0.5f, 7.6f, 0.05f),
+                floatArrayOf(-6.4f, 0.45f, -4.5f, 0.6f, -1.0f, 0.75f, 2.5f, 0.66f, 5.0f, 0.4f, 7.6f, 0.05f),
+                floatArrayOf(-6.4f, 0.1f, -2.0f, 0.05f, 3.0f, 0.0f, 7.6f, -0.12f), 2.4f,
+                floatArrayOf(0.5f, 3.0f, 0.52f, 0.45f, 2.0f),
+                floatArrayOf(0.8f, 6.2f, 4.4f, 1.0f, 0.8f, 4.2f, 0.22f, 0.8f),
+                arrayOf(floatArrayOf(0f, 0.15f, 0.75f, 5.2f), floatArrayOf(1.3f, -0.15f, 0.42f, 4.2f), floatArrayOf(-1.3f, -0.15f, 0.42f, 4.2f)),
+                floatArrayOf(0.3f, 0.1f, 1.6f, 2.6f, -3.3f)),
+            Design("Bulwark", "Hauler", "Big, heavy and steady: slower to turn, but it shrugs off scrapes.", 0.82f, 0.7f, 0.95f,
+                c(0.36f, 0.38f, 0.4f), c(0.98f, 0.76f, 0.12f), c(1f, 0.62f, 0.3f),
+                floatArrayOf(-6.2f, 1.5f, -4.0f, 1.8f, 0.0f, 1.85f, 3.0f, 1.7f, 5.0f, 1.25f, 6.4f, 0.4f),
+                floatArrayOf(-6.2f, 0.95f, -4.0f, 1.2f, 0.0f, 1.3f, 3.0f, 1.2f, 5.0f, 0.9f, 6.4f, 0.3f),
+                floatArrayOf(-6.2f, 0.35f, 0.0f, 0.3f, 4.0f, 0.15f, 6.4f, -0.1f), 4.2f,
+                floatArrayOf(1.3f, 3.6f, 0.9f, 0.5f, 1.4f),
+                floatArrayOf(1.7f, 2.2f, 3.4f, 2.0f, 1.0f, 1.0f, 0.34f, 0.1f),
+                arrayOf(floatArrayOf(1.1f, 0.85f, 0.55f, 4.0f), floatArrayOf(-1.1f, 0.85f, 0.55f, 4.0f),
+                    floatArrayOf(1.1f, -0.35f, 0.55f, 4.0f), floatArrayOf(-1.1f, -0.35f, 0.55f, 4.0f)),
+                floatArrayOf()),
+            Design("Wren", "Shuttle", "Small, round and easy to fly: a good all-rounder.", 0.92f, 1f, 1f,
+                c(0.8f, 0.2f, 0.16f), c(0.95f, 0.9f, 0.8f), c(1f, 0.8f, 0.45f),
+                floatArrayOf(-4.2f, 0.9f, -2.5f, 1.3f, 0.5f, 1.4f, 2.6f, 1.1f, 4.4f, 0.3f),
+                floatArrayOf(-4.2f, 0.75f, -2.5f, 1.0f, 0.5f, 1.1f, 2.6f, 0.95f, 4.4f, 0.25f),
+                floatArrayOf(-4.2f, 0.2f, 0.5f, 0.15f, 4.4f, 0.0f), 2.1f,
+                floatArrayOf(0.75f, 2.1f, 0.85f, 0.6f, 1.4f),
+                floatArrayOf(1.1f, 2.6f, 2.6f, 1.6f, 0.6f, 0.6f, 0.28f, 0.25f),
+                arrayOf(floatArrayOf(0.8f, 0.0f, 0.5f, 3.4f), floatArrayOf(-0.8f, 0.0f, 0.5f, 3.4f)),
+                floatArrayOf(0.4f, 0.0f, 1.0f, 1.8f, -2.4f)),
+            Design("Seraph", "Exotic", "A strange, gleaming ship ringed by a glowing halo: the quickest of all in a turn.", 1.18f, 1.35f, 1.2f,
+                c(0.92f, 0.76f, 0.42f), c(0.55f, 0.2f, 0.85f), c(0.85f, 0.4f, 1f),
+                floatArrayOf(-5.0f, 0.6f, -3.0f, 1.0f, 0.0f, 1.15f, 3.0f, 0.85f, 5.2f, 0.35f, 6.4f, 0.04f),
+                floatArrayOf(-5.0f, 0.55f, -3.0f, 0.85f, 0.0f, 0.95f, 3.0f, 0.75f, 5.2f, 0.32f, 6.4f, 0.04f),
+                floatArrayOf(-5.0f, 0.1f, 0.0f, 0.1f, 6.4f, 0.0f), 2.0f,
+                floatArrayOf(0.55f, 2.4f, 0.55f, 0.45f, 1.7f),
+                floatArrayOf(),
+                arrayOf(floatArrayOf(0f, 0.1f, 0.65f, 4.6f)),
+                floatArrayOf(), ring = true),
+        )
+        val NOZZLES: Array<Array<FloatArray>> = Array(DESIGNS.size) { DESIGNS[it].nozzles }
     }
 }
