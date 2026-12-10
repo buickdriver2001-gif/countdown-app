@@ -87,7 +87,7 @@ class ShipModel {
         }
     }
 
-    private fun upload(gl: Gl, v: ByteBuffer, idx: ShortArray): Int {
+    fun upload(gl: Gl, v: ByteBuffer, idx: ShortArray): Int {
         val vao = gl.genVertexArray()
         gl.bindVertexArray(vao)
         val vb = gl.genBuffer(); gl.bindBuffer(Gl.ARRAY_BUFFER, vb)
@@ -248,6 +248,7 @@ class ShipModel {
         }
 
         fun finish(): Pair<ByteBuffer, ShortArray> {
+            check(f.size / 12 < 32768) { "too many vertices for one mesh" }
             val b = ByteBuffer.allocateDirect(f.size * 4).order(ByteOrder.nativeOrder())
             for (x in f) b.putFloat(x)
             b.flip()
@@ -307,6 +308,51 @@ class ShipModel {
         for (en in d.engines) engine(b, en, z0, paint, paintDark, accent, glow)
         if (d.fin.isNotEmpty()) for (sd in intArrayOf(1, -1)) fin(b, sd.toFloat(), d.fin, paint, accent)
         if (d.ring) tailRing(b, accent, glow)
+        greebles(b, d, paint, paintDark, accent)
+    }
+
+    /** The small things that make a hull look built: intakes, vents, an antenna, thrusters, lights, wing pods. */
+    private fun greebles(b: Builder, d: Design, paint: Mat, paintDark: Mat, accent: Mat) {
+        val z0 = d.tail; val z1 = d.nose; val len = z1 - z0
+        fun top(z: Float) = curve(z, d.midY) + curve(z, d.halfH)
+        fun bottom(z: Float) = curve(z, d.midY) - curve(z, d.halfH)
+        // Air intakes low on each side, ahead of the wings
+        val zi = z0 + len * 0.58f
+        for (sd in intArrayOf(1, -1)) {
+            val w = curve(zi, d.halfW)
+            ellipsoid(b, sd * w * 0.93f, curve(zi, d.midY) - curve(zi, d.halfH) * 0.2f, zi, 0.16f, curve(zi, d.halfH) * 0.38f, len * 0.09f, 6, 14, darkMetal, false)
+            // Manoeuvring thrusters near the nose
+            val zr = z1 - len * 0.2f
+            box(b, sd * curve(zr, d.halfW) * 0.92f, curve(zr, d.midY), zr, 0.07f, 0.1f, 0.16f, darkMetal)
+        }
+        // Vents along the spine behind the canopy
+        val zc = d.canopy[1] - d.canopy[4] - 0.35f
+        for (k in 0 until 3) {
+            val z = zc - k * 0.42f
+            box(b, 0f, top(z) - 0.02f, z, 0.32f, 0.045f, 0.13f, darkMetal)
+        }
+        // An antenna near the tail, with a light on top
+        val za = z0 + len * 0.16f
+        cylinder(b, 0.25f, top(za) - 0.05f, za, 0.25f, top(za) + 0.55f, za - 0.15f, 0.025f, metal)
+        ellipsoid(b, 0.25f, top(za) + 0.57f, za - 0.16f, 0.045f, 0.045f, 0.045f, 4, 8, Mat(floatArrayOf(1f, 0.2f, 0.15f), 0f, 0.4f, 1f), false)
+        // Landing lights under the nose
+        val zl = z1 - len * 0.18f
+        for (sd in intArrayOf(1, -1)) ellipsoid(b, sd * 0.28f, bottom(zl) + 0.03f, zl, 0.07f, 0.04f, 0.07f, 4, 8, Mat(floatArrayOf(1f, 0.95f, 0.85f), 0f, 0.3f, 1f), false)
+        // Pods under the wings
+        if (d.wing.isNotEmpty()) {
+            val w = d.wing
+            for (sd in intArrayOf(1, -1)) {
+                val t = 0.45f
+                val x = sd * (w[0] + w[1] * t)
+                val lead = w[4] - w[5] * t
+                val chord = w[2] + (w[3] - w[2]) * t
+                val r = w[6] * 0.55f
+                val y = 0.03f + w[7] * t * t - w[6] * 0.55f - r
+                cylinder(b, x, y, lead - chord * 0.1f, x, y, lead - chord * 0.85f, r, paintDark)
+                ellipsoid(b, x, y, lead - chord * 0.1f, r, r, r * 2.2f, 6, 12, accent, false)
+                box(b, x, y + r * 0.9f, lead - chord * 0.45f, 0.03f, r * 0.6f, chord * 0.2f, darkMetal)
+            }
+        }
     }
 
     /**
@@ -556,6 +602,76 @@ class ShipModel {
             val col = if (k % 2 == 0) floatArrayOf(0.15f, 1f, 0.3f) else floatArrayOf(1f, 0.9f, 0.6f)
             ellipsoid(b, cos(a) * 14f, sin(a) * 14f, 44f, 0.9f, 0.9f, 0.9f, 6, 10, Mat(col, 0f, 0.4f, 1f), false)
         }
+        stationDetail(b, hull, hullDark, stripe, window, bayGlow)
+    }
+
+    /** Everything that makes the station look lived in: containers, trusses, a dish, docking arms, radiators, lights. */
+    private fun stationDetail(b: Builder, hull: Mat, hullDark: Mat, stripe: Mat, window: Mat, bayGlow: Mat) {
+        val rng = Rng(4242)
+        val cargoCols = arrayOf(floatArrayOf(0.85f, 0.42f, 0.12f), floatArrayOf(0.2f, 0.38f, 0.7f), floatArrayOf(0.82f, 0.82f, 0.8f),
+            floatArrayOf(0.6f, 0.14f, 0.12f), floatArrayOf(0.3f, 0.5f, 0.32f))
+        // Cargo containers stacked round the hub, two rings of them
+        for (ringZ in floatArrayOf(-28f, -16f)) for (k in 0 until 10) {
+            val a = (k + if (ringZ > -20f) 0.5f else 0f) * 2 * PI.toFloat() / 10
+            if (rng.f() < 0.15f) continue
+            val c = cargoCols[rng.int(cargoCols.size)]
+            val m = Mat(lin(c), 0.4f, 0.5f)
+            val r = 20.5f
+            // (a box turned to sit flat against the hull: built along z, so placed by its centre and size only)
+            box(b, cos(a) * r, sin(a) * r, ringZ, 3.2f, 3.2f, 5.2f, m)
+        }
+        // Long trusses out to the solar wings: two rails and zigzag struts
+        for (sd in intArrayOf(1, -1)) {
+            for (rail in floatArrayOf(-1.8f, 1.8f)) cylinder(b, sd * 14f, rail, -46f, sd * 108f, rail, -46f, 0.45f, hullDark)
+            var x = 14f
+            var up = true
+            while (x < 106f) {
+                val x2 = x + 6f
+                cylinder(b, sd * x, if (up) -1.8f else 1.8f, -46f, sd * x2, if (up) 1.8f else -1.8f, -46f, 0.3f, hull)
+                x = x2; up = !up
+            }
+            // A warning light at each tip
+            ellipsoid(b, sd * 109f, 0f, -50f, 1.1f, 1.1f, 1.1f, 6, 10, Mat(floatArrayOf(1f, 0.2f, 0.15f), 0f, 0.4f, 1f), false)
+        }
+        // Radiator fins above and below the back of the hub
+        for (sd in intArrayOf(1, -1)) box(b, 0f, sd * 22f, -41f, 0.4f, 6.5f, 6f, Mat(lin(floatArrayOf(0.9f, 0.9f, 0.88f)), 0.1f, 0.6f))
+        // A comms dish on a mast
+        cylinder(b, 0f, 15f, -22f, 0f, 30f, -22f, 0.8f, hullDark)
+        ellipsoid(b, 0f, 33f, -22f, 7f, 2.2f, 7f, 8, 20, Mat(lin(floatArrayOf(0.85f, 0.86f, 0.88f)), 0.3f, 0.35f), true)
+        cylinder(b, 0f, 33f, -22f, 0f, 37f, -22f, 0.3f, hull)
+        // A second, smaller habitat ring further back
+        torus(b, 0f, 0f, -36f, 34f, 3.2f, 72, 12) { p -> if (abs(p[2] + 36f) < 1.2f && sqrt(p[0] * p[0] + p[1] * p[1]) > 36.4f) window else hull }
+        for (k in 0 until 6) {
+            val a = k * PI.toFloat() / 3
+            cylinder(b, cos(a) * 16f, sin(a) * 16f, -36f, cos(a) * 31f, sin(a) * 31f, -36f, 1.3f, hullDark)
+        }
+        // Pods on the big ring
+        for (k in 0 until 8) {
+            val a = (k + 0.25f) * PI.toFloat() / 4
+            ellipsoid(b, cos(a) * 70f, sin(a) * 70f, -4f, 9f, 9f, 10f, 10, 18, hull, false)
+            ellipsoid(b, cos(a) * 77.5f, sin(a) * 77.5f, -4f, 2.2f, 2.2f, 7f, 6, 12, window, false)
+        }
+        // Docking arms reaching forward round the bay, lit along their length
+        for (k in 0 until 4) {
+            val a = k * PI.toFloat() / 2
+            val x0 = cos(a) * 12f; val y0 = sin(a) * 12f
+            val x1 = cos(a) * 22f; val y1 = sin(a) * 22f
+            cylinder(b, x0, y0, 38f, x1, y1, 62f, 1.2f, hullDark)
+            box(b, x1, y1, 66f, 1.4f, 1.4f, 4.5f, hull)
+            for (j in 0 until 4) {
+                val t = (j + 0.5f) / 4
+                ellipsoid(b, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 38f + 24f * t, 0.5f, 0.5f, 0.5f, 4, 8, Mat(floatArrayOf(0.3f, 0.9f, 1f), 0f, 0.4f, 1f), false)
+            }
+        }
+        // The bay's dark mouth and the lit runway into it
+        ellipsoid(b, 0f, 0f, 45.5f, 8.4f, 8.4f, 2.5f, 6, 24, Mat(floatArrayOf(0.004f, 0.005f, 0.008f), 0f, 0.9f), false)
+        // Little lit windows down the hub
+        for (k in 0 until 16) {
+            val a = k * 2 * PI.toFloat() / 16
+            for (z in floatArrayOf(-6f, 2f, 22f)) ellipsoid(b, cos(a) * 18.1f, sin(a) * 18.1f, z, 0.7f, 0.7f, 1.6f, 4, 8, window, false)
+        }
+        // Stripes round the docking ring
+        torus(b, 0f, 0f, 40f, 14.6f, 0.6f, 40, 8) { _ -> stripe }
     }
 
     /** A ring of tube [r] round the z axis, [R] out, centred at z [cz]. */

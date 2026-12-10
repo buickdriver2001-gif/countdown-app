@@ -33,6 +33,13 @@ void main() {
     }
     if (dens < 0.01) discard;
     vec3 p = dir * uCloudR;
+    // Self-shadow: how much cloud lies a little way toward the sun (the far side of each cloud is in its own shade)
+    vec3 tsun = uSunDir - dir * dot(uSunDir, dir);
+    float tl = length(tsun);
+    float toward = tl > 1e-4 ? cloudDensity(normalize(dir + tsun / tl * (650.0 / uCloudR))) : dens;
+    float selfLit = mix(1.0, exp(-toward * 1.7) * 0.75 + 0.25, 0.85);
+    // Thick cores read as solid and bright from above ("powder"), thin edges as glowing wisps
+    float powder = 1.0 - exp(-dens * 3.5);
     vec3 ts = sunTrans(p);
     vec3 V = vCam / dist;
     float cosT = dot(V, uSunDir);
@@ -43,8 +50,9 @@ void main() {
     // From underneath: the base is dark with the sun high, lit with the sun low and sideways
     float base = mix(1.0, mix(0.5, 1.0, (1.0 - smoothstep(0.0, 0.45, mu))) - 0.4 * dens * dens, uBelow);
     float day = smoothstep(-0.2, 0.15, mu);
-    vec3 c = uCloudCol * (uSunCol * ts * (0.42 + 0.4 * fwd * (0.35 + 0.65 * thin)) * base * 0.7 + uAmb * day * mix(0.6, 0.4, uBelow * dens) + uNight);
+    vec3 c = uCloudCol * (uSunCol * ts * (0.42 * selfLit * mix(0.75, 1.15, powder) + 0.4 * fwd * (0.35 + 0.65 * thin)) * base * 0.7
+        + uAmb * day * mix(0.6, 0.4, uBelow * dens) * (0.8 + 0.2 * selfLit) + uNight);
     c = aerial(c, vCam, dist, 4);
-    float a = dens * 0.95;
+    float a = pow(dens, 0.85) * 0.95;
     frag = outColor(c * a, a);
 }

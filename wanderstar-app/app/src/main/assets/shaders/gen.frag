@@ -102,6 +102,27 @@ void main() {
     vec3 nebCol = mix(uColA, uColB, smoothstep(-0.15, 0.2, m2)) * dens;
     nebCol += uColC * pow(wisp * where, 3.0) * uNeb * 0.5;
     nebCol *= 1.0 - 0.7 * dark;
-    vec3 c = milky * 0.12 * (1.0 - 0.5 * dark) + nebCol * 0.3 + vec3(0.002, 0.0025, 0.005);
+    // The galaxy's bright heart: a warm bulge round the core
+    float cd = max(dot(d, uCore), 0.0);
+    vec3 bulge = vec3(1.0, 0.82, 0.6) * (pow(cd, 40.0) * 2.2 + pow(cd, 9.0) * 0.45) * exp(-abs(lat) * 4.0) * (0.75 + 0.5 * n1);
+    // Other galaxies, far off: small tilted smudges with bright middles, here and there
+    vec3 gal = vec3(0.0);
+    for (int k = 0; k < 2; k++) {
+        float sc = k == 0 ? 9.0 : 17.0;
+        vec3 g = d * sc + uSeed * (3.1 + float(k));
+        vec3 id = floor(g);
+        float h = hash13(id + 7.3 * float(k));
+        if (h > 0.86) {
+            vec3 f = fract(g) - 0.5;
+            vec3 ax = normalize(vec3(hash13(id + 1.1), hash13(id + 2.2), hash13(id + 3.3)) - 0.5);
+            float along = dot(f, ax);
+            vec3 perp = f - ax * along;
+            float r = length(vec2(along * 1.0, length(perp) * (2.5 + 3.0 * hash13(id + 4.4))));
+            float size = 0.05 + 0.08 * hash13(id + 5.5);
+            float glow = exp(-r / size * 3.0) * 0.6 + exp(-r / size * 14.0) * 1.6;
+            gal += mix(vec3(0.75, 0.8, 1.0), vec3(1.0, 0.85, 0.7), hash13(id + 6.6)) * glow * (1.0 - smoothstep(0.38, 0.5, length(f)));
+        }
+    }
+    vec3 c = milky * 0.19 * (1.0 - 0.5 * dark) + nebCol * 0.3 + bulge * 0.2 * (1.0 - 0.6 * dust) + gal * 0.06 + vec3(0.002, 0.0025, 0.005);
     frag = vec4(sqrt(clamp(c, 0.0, 1.0)), 1.0);
 }

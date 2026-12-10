@@ -16,7 +16,7 @@ object Galaxy {
     const val SEED = 0x57A12F00DL
     const val COUNT = 12000
     /** How far a hyperdrive jump reaches, in light years. */
-    const val JUMP_RANGE = 140f
+    const val JUMP_RANGE = 60f
 
     val x = FloatArray(COUNT); val y = FloatArray(COUNT); val z = FloatArray(COUNT)
     private val starKind = IntArray(COUNT)

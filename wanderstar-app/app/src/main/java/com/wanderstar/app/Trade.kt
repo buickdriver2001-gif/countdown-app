@@ -65,8 +65,8 @@ object Trade {
     val CARGO = intArrayOf(60, 90, 260, 110, 70)
 
     /** Hyperdrive reach (light years) at each level, and the price of each. */
-    val RANGE = floatArrayOf(140f, 200f, 280f, 400f)
-    val RANGE_PRICE = intArrayOf(0, 6000, 18000, 45000)
+    val RANGE = floatArrayOf(60f, 90f, 130f, 180f)
+    val RANGE_PRICE = intArrayOf(0, 5000, 15000, 40000)
 
     const val MAX_MISSIONS = 3
 

@@ -77,6 +77,7 @@ class AndroidGl : Gl {
     override fun cullFace(mode: Int) = GLES30.glCullFace(mode)
     override fun drawArrays(mode: Int, first: Int, count: Int) = GLES30.glDrawArrays(mode, first, count)
     override fun drawElements(mode: Int, count: Int, type: Int, offset: Int) = GLES30.glDrawElements(mode, count, type, offset)
+    override fun drawElementsInstanced(mode: Int, count: Int, type: Int, offset: Int, instances: Int) = GLES30.glDrawElementsInstanced(mode, count, type, offset, instances)
     override fun extensions(): String = GLES30.glGetString(GLES30.GL_EXTENSIONS) ?: ""
     private val depthOnly = intArrayOf(GLES30.GL_DEPTH_ATTACHMENT)
     override fun invalidateDepth() = GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 1, depthOnly, 0)

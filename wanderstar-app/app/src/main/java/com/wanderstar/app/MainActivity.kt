@@ -91,7 +91,7 @@ class MainActivity : Activity() {
         // (no buttons until the main menu's up and you've chosen to play)
         hud.hidden = true
         root.addView(hud, FrameLayout.LayoutParams(-1, -1))
-        map = MapView(this, { jumpTo(it) }, { closeMap() }).apply { visibility = View.GONE }
+        map = MapView(this, { jumpTo(it) }, { closeMap() }, { setCourse(it) }).apply { visibility = View.GONE }
         root.addView(map, FrameLayout.LayoutParams(-1, -1))
         pausePanel = buildPause()
         settingsPanel = buildSettings()
@@ -134,6 +134,7 @@ class MainActivity : Activity() {
         val (sys, reason, seen) = synchronized(s) { Triple(s.system, s.warpBlocked, s.visited) }
         map.range = loop.game?.jumpRange ?: Galaxy.JUMP_RANGE
         map.goals = loop.game?.goalSystems() ?: emptySet()
+        map.course = loop.game?.course ?: -1
         map.open(sys, seen, reason.isEmpty(), reason)
         map.visibility = View.VISIBLE
         hud.hidden = true
@@ -143,6 +144,12 @@ class MainActivity : Activity() {
         map.visibility = View.GONE
         hud.hidden = false
         paused = false
+    }
+
+    /** A course chosen on the map (-2 clears it): the game takes it from here. */
+    private fun setCourse(target: Int) {
+        loop.input.course = target
+        if (target >= 0) closeMap()
     }
 
     private fun jumpTo(target: Int) {
@@ -247,7 +254,7 @@ class MainActivity : Activity() {
                 have -> "Fly the ${ShipModel.DESIGNS[k].name}"
                 else -> "Buy for %,d cr  ·  holds %d".format(Trade.SHIP_PRICE[k], Trade.CARGO[k])
             }
-            (b.background as? GradientDrawable)?.setColor(if (k == on) Color.rgb(54, 116, 206) else Color.argb(170, 26, 36, 58))
+            (b.background as? CutDrawable)?.setColor(if (k == on) Color.argb(220, 30, 120, 170) else Color.argb(170, 8, 20, 38))
         }
     }
 
@@ -271,7 +278,7 @@ class MainActivity : Activity() {
         }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(40f), dp(22f), dp(12f), dp(18f)) }
         col.addView(TextView(this).apply {
-            text = "WANDERSTAR"; textSize = 38f; setTextColor(Color.WHITE); letterSpacing = 0.32f
+            text = "WANDERSTAR"; textSize = 31f; setTextColor(Color.WHITE); letterSpacing = 0.2f; isSingleLine = true
             typeface = Typeface.create("sans-serif-thin", Typeface.NORMAL)
             setShadowLayer(18f, 0f, 0f, Color.argb(160, 90, 160, 255))
         })
@@ -302,7 +309,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply {
             isFillViewport = true; isVerticalScrollBarEnabled = false
             addView(FrameLayout(this@MainActivity).apply {
-                addView(col, FrameLayout.LayoutParams(dp(330f), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.START))
+                addView(col, FrameLayout.LayoutParams(dp(360f), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.START))
             })
         }
         frame.addView(scroll, FrameLayout.LayoutParams(-1, -1))
@@ -498,7 +505,7 @@ class MainActivity : Activity() {
         val frame = FrameLayout(this).apply {
             visibility = View.GONE
             isClickable = true
-            setBackgroundColor(Color.argb(205, 3, 6, 14))
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.argb(215, 2, 8, 18), Color.argb(225, 3, 6, 14)))
         }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4f), dp(18f), dp(4f), dp(14f)) }
         build(col)
@@ -513,8 +520,9 @@ class MainActivity : Activity() {
     }
 
     private fun heading(t: String) = TextView(this).apply {
-        text = t; textSize = 26f; setTextColor(Color.WHITE); typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
-        letterSpacing = 0.12f; gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(12f))
+        text = t; textSize = 24f; setTextColor(Color.WHITE); typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+        letterSpacing = 0.22f; gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(12f))
+        setShadowLayer(14f, 0f, 0f, Color.argb(150, 80, 200, 255))
     }
 
     private fun section(t: String) = TextView(this).apply {
@@ -528,19 +536,16 @@ class MainActivity : Activity() {
 
     private fun card(t: String) = TextView(this).apply {
         text = t; textSize = 14f; setTextColor(Color.rgb(222, 230, 242)); setLineSpacing(0f, 1.15f)
-        background = GradientDrawable().apply { cornerRadius = 14 * d; setColor(Color.argb(150, 20, 30, 50)) }
+        background = CutDrawable(Color.argb(150, 10, 22, 40), Color.argb(70, 110, 228, 255), 10 * d, 1 * d)
         setPadding(dp(16f), dp(12f), dp(16f), dp(12f))
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(5f), 0, dp(5f)) }
     }
 
     private fun button(t: String, primary: Boolean = false, onClick: () -> Unit) = TextView(this).apply {
         text = t; textSize = 16f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        background = GradientDrawable().apply {
-            cornerRadius = 14 * d
-            setColor(if (primary) Color.rgb(54, 116, 206) else Color.argb(170, 26, 36, 58))
-            setStroke(dp(1f), Color.argb(110, 160, 200, 255))
-        }
+        typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); letterSpacing = 0.08f
+        background = CutDrawable(if (primary) Color.argb(220, 30, 120, 170) else Color.argb(170, 8, 20, 38),
+            if (primary) Color.rgb(140, 235, 255) else Color.argb(150, 110, 228, 255), 9 * d, 1.3f * d)
         setPadding(0, dp(13f), 0, dp(13f))
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(5f), 0, dp(5f)) }
         isClickable = true
@@ -559,7 +564,7 @@ class MainActivity : Activity() {
 
     private fun mark(row: LinearLayout, on: Int) {
         for (i in 0 until row.childCount) {
-            (row.getChildAt(i).background as? GradientDrawable)?.setColor(if (i == on) Color.rgb(54, 116, 206) else Color.argb(170, 26, 36, 58))
+            (row.getChildAt(i).background as? CutDrawable)?.setColor(if (i == on) Color.argb(220, 30, 120, 170) else Color.argb(170, 8, 20, 38))
         }
     }
 
@@ -590,7 +595,7 @@ class MainActivity : Activity() {
             val r = renderer ?: Renderer(gl) { name -> assets.open("shaders/$name").bufferedReader().use { it.readText() } }.also { renderer = it }
             // A new graphics context: whatever the game had on the card is gone (setting up again happens a
             // little each frame, so the app keeps answering while it starts)
-            game?.let { g -> for (b in g.scene.bodies) { b.terrain.lostGpu(); b.lutTex = 0 } }
+            game?.let { g -> for (b in g.scene.bodies) { b.terrain.lostGpu(); b.lutTex = 0; b.foliage?.lost() } }
             r.init()
             last = System.nanoTime()
         }
@@ -694,6 +699,16 @@ class MainActivity : Activity() {
                 s.canDock = g.canDock()
                 s.credits = g.credits; s.cargoUsed = g.cargoUsed; s.cargoCap = g.capacity
                 s.goal = g.goalText()
+                val crs = g.course
+                s.courseOn = crs >= 0
+                if (crs >= 0) {
+                    s.courseName = Galaxy.name(crs)
+                    s.courseLy = g.courseLeft()
+                    s.courseEta = g.cruiseTime(crs) * (1 - g.cruise)
+                    s.courseProgress = g.cruise.toFloat()
+                    System.arraycopy(r.courseMark, 0, s.cMark, 0, 5)
+                }
+                s.cruise = g.scene.cruise
                 s.canPulse = g.canPulse()
                 s.pulsing = g.pulsing
                 s.nearShip = g.nearShip()
@@ -737,6 +752,7 @@ class MainActivity : Activity() {
             "On foot: the left side walks, the right side looks. Hold JETPACK to fly up for a moment (it refills on the ground) and RUN to go faster. Walk back to the ship and tap BOARD.",
             "Terrain tool: on foot, hold DIG to blast a hole where you're looking, or tap SWAP and hold BUILD to heap ground up. It never runs out. It won't work right next to your ship.",
             "Collecting: on foot, digging with the terrain tool turns up the world's ground (carbon, silica, iron…) and the glowing crystal deposits are worth far more: hold DIG on one to mine it.",
+            "Flying to another star: on the map, tap a star and SET COURSE (up to 200 light years). Out in space, aim at the gold course marker and engage PULSE: after a moment the interstellar cruise takes over and carries you there. Turn away or stop and you'll wait between the stars until you carry on. JUMP is quicker but only reaches as far as your hyperdrive.",
             "Trade stations: every system has one, near where you arrive. Fly up to it and tap DOCK to sell your cargo, buy goods, take on missions, buy ships and upgrade your hyperdrive. Prices differ from system to system.",
             "Missions: bring a station what it asks for, land on a world it wants surveyed, or carry a parcel to another system's station. Your current goal shows top left; mission systems are ringed in gold on the map.",
             "Ships: switch between the ships you own from the menu (II). Each flies differently and carries a different amount; the hauler carries the most.",

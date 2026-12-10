@@ -70,6 +70,7 @@ interface Gl {
     fun cullFace(mode: Int)
     fun drawArrays(mode: Int, first: Int, count: Int)
     fun drawElements(mode: Int, count: Int, type: Int, offset: Int)
+    fun drawElementsInstanced(mode: Int, count: Int, type: Int, offset: Int, instances: Int)
     fun extensions(): String
     /** Tells a tiled graphics card it needn't save the depth buffer (or colour) once a pass is done. */
     fun invalidateDepth()

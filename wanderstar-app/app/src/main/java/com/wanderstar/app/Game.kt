@@ -37,6 +37,8 @@ class Input {
     @Volatile var swap = false
     /** A ship chosen in the hangar (-1: none). */
     @Volatile var ship = -1
+    /** A star system to fly to (set from the map; -2 clears the course). */
+    @Volatile var course = -1
     /** Dock at the station / leave it. */
     @Volatile var dock = false
     @Volatile var undock = false
@@ -209,6 +211,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** A new game: on the home system's lush world, landed near the sea in the late afternoon. */
     fun start() {
         terraform.clear()
+        course = -1; cruise = 0.0; cruising = false
         synchronized(lock) {
             creditsN = 250; cargo.fill(0); owned.fill(false); owned[0] = true; rangeLevel = 0; round = 0
             missions.clear(); mined.clear()
@@ -290,6 +293,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val dt = min(dtIn, 0.05)
         scene.time += dt
         input.takeLook(look)
+        val crs = input.course
+        if (crs != -1) { input.course = -1; setCourse(if (crs == -2) -1 else crs) }
         val pick = input.ship
         if (pick >= 0) {
             input.ship = -1
@@ -323,7 +328,13 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.shipNearGround = mode == Mode.WALK || mode == Mode.LANDED || mode == Mode.LANDING || mode == Mode.TAKEOFF ||
             (b.aboveGround(pos) < 900 && b.altitude(pos) < b.spec.airHeight * 1.5)
         scene.heat = heat.toFloat()
-        scene.pulse = pulseAmt.toFloat()
+        scene.pulse = (pulseAmt * (1.0 + 0.7 * cruiseAmt)).toFloat()
+        scene.cruise = cruiseAmt.toFloat()
+        scene.cruiseProgress = cruise.toFloat()
+        scene.courseOn = course >= 0
+        scene.courseTo = course
+        if (course >= 0) scene.courseDir.set(courseDir())
+        if (flashT > 0) { flashT = max(0.0, flashT - dt); if (mode != Mode.WARP) scene.flash = (flashT / 0.6).toFloat() }
         scene.shipDesign = design
         scene.gun = mode == Mode.WALK
         if (mode != Mode.WALK) scene.beam = 0f
@@ -402,6 +413,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 if ((onPath && gap < ahead) || gap < 1500) { pulsing = false; say("Pulse drive disengaged: ${o.spec.name} ahead"); break }
             }
         }
+        cruiseStep(dt, inAir)
         if (input.land) {
             if (canLand()) startLanding(b) else if (altitude >= 300) say("Fly lower to land") else say("Slow down to land")
         }
@@ -825,6 +837,76 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
 
     private var menuAng = 0.0
 
+    // ---- Flying between the stars ----
+    /** The system you've set course for (-1: none), how far along the way you are (0..1), and whether cruising now. */
+    @Volatile var course = -1; private set
+    @Volatile var cruise = 0.0; private set
+    @Volatile var cruising = false; private set
+    private var cruiseCharge = 0.0
+    private var cruiseAmt = 0.0
+    private var flashT = 0.0
+
+    /** Which way the course's star lies (the sky's stars are where they really are). */
+    fun courseDir(to: Int = course): V3 {
+        val dx = (Galaxy.x[to] - Galaxy.x[system]).toDouble(); val dy = (Galaxy.y[to] - Galaxy.y[system]).toDouble(); val dz = (Galaxy.z[to] - Galaxy.z[system]).toDouble()
+        return V3(dx, dy, dz).norm()
+    }
+
+    /** Seconds of cruising from here to [to]. */
+    fun cruiseTime(to: Int = course) = 8.0 + Galaxy.distance(system, to) * 0.45
+
+    /** Light years still to go on the course. */
+    fun courseLeft() = if (course < 0) 0.0 else Galaxy.distance(system, course) * (1 - cruise)
+
+    /** Out of any air, pulsing toward the course's star: the cruise starts, carries you there, then drops you at its edge. */
+    private fun cruiseStep(dt: Double, inAir: Boolean) {
+        val c = course
+        if (c >= 0 && pulsing && !inAir) {
+            val al = frame.fwd.dot(courseDir())
+            if (!cruising) {
+                if (al > cos(0.17)) {
+                    cruiseCharge += dt
+                    if (cruiseCharge > 2.5) { cruising = true; say("Interstellar cruise: heading for ${Galaxy.name(c)}"); event("cruise") }
+                } else cruiseCharge = 0.0
+            } else if (al < cos(0.5)) {
+                cruising = false; cruiseCharge = 0.0
+                say("Course lost: turn back toward ${Galaxy.name(c)}")
+            } else {
+                cruise += dt / cruiseTime()
+                if (cruise >= 1.0) arriveByCruise()
+            }
+        } else if (cruising) {
+            cruising = false; cruiseCharge = 0.0
+            say("Stopped between the stars: ${"%.1f".format(courseLeft())} light years to go")
+        }
+        cruiseAmt += ((if (cruising) 1.0 else 0.0) - cruiseAmt) * min(1.0, dt * 1.5)
+    }
+
+    /** At the edge of the new system, still pulsing, facing in toward its star. */
+    private fun arriveByCruise() {
+        val to = course
+        val dir = courseDir(to)
+        enter(to)
+        val edge = scene.bodies.maxOf { it.pos.len() + it.reach } + 60_000
+        pos.set(dir).scale(-edge)
+        frame.look(dir, if (abs(dir.y) < 0.9) V3(0.0, 1.0, 0.0) else V3(1.0, 0.0, 0.0))
+        camOff.set(0.0, 4.5, -17.0)
+        orbitYaw = 0.0; orbitPitch = 0.0
+        speed = PULSE_SPEED * 0.5; vel.set(frame.fwd).scale(speed)
+        pulsing = true
+        course = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0
+        flashT = 0.6
+        event("jump")
+        say("Arrived: ${sys.name} (${sys.planets.size} worlds)")
+    }
+
+    /** Sets (or clears, with -1) the course to fly to another system. */
+    private fun setCourse(to: Int) {
+        if (to < 0 || to == system) { if (course >= 0) say("Course cleared"); course = -1; cruise = 0.0; cruising = false; return }
+        if (to != course) { course = to; cruise = 0.0; cruising = false; cruiseCharge = 0.0 }
+        say("Course set for ${Galaxy.name(to)}: get out of the air, aim at the marker and engage PULSE")
+    }
+
     /**
      * Behind the main menu: the game stands still while the camera drifts slowly round the ship, keeping above
      * the ground. (Only time moves on, for the clouds and the ship's lights.)
@@ -902,6 +984,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
 
     fun startWarp(target: Int) {
         if (!canWarp() || target == system || Galaxy.distance(system, target) > jumpRange) return
+        if (target == course) { course = -1; cruise = 0.0 }
+        cruising = false; cruiseCharge = 0.0
         mode = Mode.WARP; t = 0.0; warpTarget = target; warpLoaded = false; warpBoom = false
         pulsing = false
         say("Hyperdrive: jumping to ${Galaxy.name(target)}")
@@ -1008,6 +1092,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         sb.append("found ").append(discovered.joinToString(",")).append('\n')
         sb.append("visited ").append(visited.joinToString(",")).append('\n')
         sb.append("ship ").append(design).append('\n')
+        if (course >= 0) sb.append("course ").append(course).append(' ').append(cruise).append('\n')
         synchronized(lock) {
             sb.append("credits ").append(creditsN).append('\n')
             sb.append("cargo ").append(cargo.joinToString(",")).append('\n')
@@ -1078,6 +1163,9 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 }
             }
             toolBuild = kv["tool"]?.getOrNull(0) == "1"
+            course = kv["course"]?.getOrNull(0)?.toIntOrNull()?.takeIf { it in 0 until Galaxy.COUNT && it != s } ?: -1
+            cruise = if (course >= 0) (kv["course"]?.getOrNull(1)?.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 0.99) else 0.0
+            cruising = false
             enter(s)
             val bi = kv["body"]!![0].toInt()
             val b = scene.bodies.firstOrNull { it.spec.index == bi } ?: return false

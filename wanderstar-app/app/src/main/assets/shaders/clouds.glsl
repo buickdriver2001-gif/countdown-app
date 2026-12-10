@@ -14,5 +14,5 @@ float cloudDensity(vec3 dir) {
     float v = base * 0.78 + detail * 0.36 - 0.07;
     // (v sits mostly between 0.3 and 0.7: half the sky is cloud at about 0.5)
     float th = 0.5 + (0.5 - uCover) * 0.42;
-    return smoothstep(th - 0.03, th + 0.13, v);
+    return smoothstep(th - 0.05, th + 0.19, v);
 }

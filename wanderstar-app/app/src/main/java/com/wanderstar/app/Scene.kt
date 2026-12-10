@@ -14,6 +14,8 @@ class Body(val spec: PlanetSpec, gpu: Terrain.Gpu) {
     /** Unit vector from the planet toward its star. */
     val sunDir = V3(-pos.x, -pos.y, -pos.z).norm()
     val terrain = Terrain(world, gpu, sunDir)
+    /** Plants and rocks round the camera (made and drawn by the renderer). */
+    var foliage: Foliage? = null
     /** The graphics card's sunlight table for this planet (set by the renderer). */
     var lutTex = 0
     /** Daylight from the whole sky on its ground (worked out once). */
@@ -76,6 +78,13 @@ class Scene {
     val stationUp = V3(0.0, 1.0, 0.0)
     var stationName = ""
     var deposits: List<Deposit> = emptyList()
+
+    /** Flying between the stars: how strongly (0..1), how far along, and which way the course's star is. */
+    var cruise = 0f
+    var cruiseProgress = 0f
+    var courseOn = false
+    var courseTo = -1
+    val courseDir = V3(0.0, 0.0, 1.0)
 
     /** Which ship design is being flown. */
     var shipDesign = 0

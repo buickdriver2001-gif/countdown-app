@@ -31,6 +31,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     private lateinit var pPost: Prog
     private lateinit var pFinal: Prog
     private lateinit var pShip: Prog
+    private lateinit var pFoliage: Prog
+    private val floraVao = IntArray(FloraModel.COUNT); private val floraCount = IntArray(FloraModel.COUNT)
     private lateinit var pFx: Prog
 
     private var terrainIbo = 0
@@ -112,6 +114,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                 pFinal = program("quad.vert", "final.frag")
                 pShip = program("ship.vert", "ship.frag")
                 pFx = program("fx.vert", "fx.frag")
+                pFoliage = program("foliage.vert", "foliage.frag")
             }
             3 -> {
                 // Every terrain patch shares one set of triangles
@@ -134,6 +137,10 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                 gl.bindVertexArray(0)
                 ship.init(gl)
                 fx.init(gl)
+                for (k in 0 until FloraModel.COUNT) {
+                    val (fv, fi) = FloraModel.build(k).finish()
+                    floraVao[k] = ship.upload(gl, fv, fi); floraCount[k] = fi.size
+                }
             }
             4 -> {
                 // The ground's detail picture is painted on another thread: wait for it
@@ -229,6 +236,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     /** Lets go of a body's graphics (when leaving its system). */
     fun release(b: Body) {
         b.terrain.dispose()
+        b.foliage?.dispose(gl); b.foliage = null
         if (b.lutTex != 0) { gl.deleteTexture(b.lutTex); b.lutTex = 0 }
         marks.remove(b)
     }
@@ -273,6 +281,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         val srx = s.stationPos.x - s.cam.x; val sry = s.stationPos.y - s.cam.y; val srz = s.stationPos.z - s.cam.z
         val sDist = sqrt(srx * srx + sry * sry + srz * srz)
         markInto(stationMark, s, srx, sry, srz)
+        if (s.courseOn) markInto(courseMark, s, s.courseDir.x * 1e12, s.courseDir.y * 1e12, s.courseDir.z * 1e12)
         val stationWithShip = sDist < 2500 && !s.onFoot && !s.shipNearGround
         var stationDone = stationWithShip || sDist > 250_000 || !sphereVisible(srx, sry, srz, 160.0)
         for (b in order) {
@@ -331,8 +340,9 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
 
     private fun mark(s: Scene, b: Body, rx: Double, ry: Double, rz: Double) = markInto(marks.getOrPut(b) { FloatArray(5) }, s, rx, ry, rz)
 
-    /** Where the station is on screen (as [marks]). */
+    /** Where the station, and the star you've set course for, are on screen (as [marks]). */
     val stationMark = FloatArray(5)
+    val courseMark = FloatArray(5)
 
     private fun markInto(m: FloatArray, s: Scene, rx: Double, ry: Double, rz: Double) {
         val cf = s.camFrame
@@ -402,6 +412,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.drawArrays(Gl.POINTS, 0, starCount)
         // The sun, when there's no air between (inside air it's drawn with the planet, behind the hills)
         if (inAir == null) drawSun(s, 5000f, sunCam, false)
+        if (inAir == null && s.courseOn && s.cruise > 0.01f) drawCourseStar(s)
         gl.disable(Gl.BLEND)
         gl.bindVertexArray(0)
     }
@@ -415,6 +426,33 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         val vt = FloatArray(16)
         for (r in 0 until 4) for (c in 0 until 4) vt[c * 4 + r] = view[r * 4 + c]
         M4.mul(out, vt, ip)
+    }
+
+    /** The star you're cruising toward: a point that swells into a blazing sun as you near it. */
+    private fun drawCourseStar(s: Scene) {
+        val dist = 5000f
+        val p = s.cruiseProgress
+        val ang = 0.0025f + 0.03f * p * p * p
+        val size = dist * tan(ang * 12f)
+        val cf = s.camFrame
+        val d = s.courseDir
+        val k = s.cruise * (0.25f + 2.5f * p * p)
+        val col = Galaxy.starColor(s.courseTo.coerceIn(0, Galaxy.COUNT - 1))
+        gl.useProgram(pSun.id)
+        gl.uniformMatrix4fv(pSun.u("uVP"), vp)
+        gl.uniform3f(pSun.u("uPos"), (d.x * dist).toFloat(), (d.y * dist).toFloat(), (d.z * dist).toFloat())
+        gl.uniform3f(pSun.u("uRight"), cf.right.x.toFloat(), cf.right.y.toFloat(), cf.right.z.toFloat())
+        gl.uniform3f(pSun.u("uUp"), cf.up.x.toFloat(), cf.up.y.toFloat(), cf.up.z.toFloat())
+        gl.uniform1f(pSun.u("uSize"), size)
+        gl.uniform1f(pSun.u("uDisk"), 1f / 12f)
+        gl.uniform1f(pSun.u("uGlow"), 1f)
+        gl.uniform1f(pSun.u("uTime"), s.time.toFloat())
+        gl.uniform3f(pSun.u("uColor"), col[0] * k, col[1] * k, col[2] * k)
+        gl.uniform1f(pSun.u("uEnc"), enc)
+        gl.disable(Gl.DEPTH_TEST)
+        gl.enable(Gl.BLEND); gl.blendFunc(Gl.ONE, Gl.ONE)
+        gl.bindVertexArray(sunVao)
+        gl.drawArrays(Gl.TRIANGLE_STRIP, 0, 4)
     }
 
     private fun drawSun(s: Scene, dist: Float, col: FloatArray, depthTest: Boolean) {
@@ -549,6 +587,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         }
         chunksDrawn += t.drawList.size
         gl.bindVertexArray(0)
+        drawFoliage(s, b, rx, ry, rz, amb)
 
         // The air: its far side seen through (the glow at the edge from space, the sky from below)
         gl.depthMask(false)
@@ -641,6 +680,51 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         val ex = hx * 0.97 + ux * 0.24; val ey = hy * 0.97 + uy * 0.24; val ez = hz * 0.97 + uz * 0.24
         val el = sqrt(ex * ex + ey * ey + ez * ez)
         b.air.sky(px, py, pz, ex / el, ey / el, ez / el, b.sunDir, sc, hor)
+    }
+
+    /** Plants and rocks round the camera, on the world it's on or over. */
+    private fun drawFoliage(s: Scene, b: Body, rx: Double, ry: Double, rz: Double, amb: FloatArray) {
+        if (s.near !== b) return
+        val cx = -rx; val cy = -ry; val cz = -rz
+        val alt = b.altitude(s.cam)
+        if (alt > Foliage.MAX_ALT * 1.3 && b.foliage == null) return
+        val f = b.foliage ?: Foliage(b).also { b.foliage = it }
+        val ship = if (s.shipNearGround || s.onFoot) V3(s.shipPos.x - b.pos.x, s.shipPos.y - b.pos.y, s.shipPos.z - b.pos.z) else null
+        f.update(gl, cx, cy, cz, alt, ship, b.world.edits?.version ?: 0)
+        if (!f.shown || alt > Foliage.MAX_ALT) return
+        val p = pFoliage
+        gl.useProgram(p.id)
+        gl.enable(Gl.DEPTH_TEST); gl.depthFunc(Gl.LEQUAL); gl.depthMask(true)
+        gl.disable(Gl.CULL_FACE); gl.disable(Gl.BLEND)
+        gl.uniformMatrix4fv(p.u("uVP"), vp)
+        air(p, s, b, rx, ry, rz)
+        clouds(p, s, b)
+        gl.uniform3f(p.u("uOrigin"), (rx + f.ox).toFloat(), (ry + f.oy).toFloat(), (rz + f.oz).toFloat())
+        gl.uniform3f(p.u("uOriginLocal"), f.ox.toFloat(), f.oy.toFloat(), f.oz.toFloat())
+        gl.uniform1f(p.u("uTime"), (s.time % 10000.0).toFloat())
+        gl.uniform3f(p.u("uAmb"), amb[0], amb[1], amb[2])
+        gl.uniform3f(p.u("uNight"), 0.012f, 0.014f, 0.022f)
+        val farLoc = p.u("uFar")
+        for (k in 0 until FloraModel.COUNT) {
+            val n = f.counts[k]
+            if (n == 0 || f.buffer(k) == 0) continue
+            gl.uniform1f(farLoc, when (k) {
+                FloraModel.TREE, FloraModel.PINE -> 1e6f
+                FloraModel.GRASS -> 42f
+                FloraModel.BUSH -> 150f
+                FloraModel.ROCK -> 220f
+                else -> Foliage.TREE_REACH.toFloat()
+            })
+            gl.bindVertexArray(floraVao[k])
+            gl.bindBuffer(Gl.ARRAY_BUFFER, f.buffer(k))
+            val st = Foliage.INST * 4
+            gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, Gl.FLOAT, false, st, 0); gl.vertexAttribDivisor(4, 1)
+            gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, Gl.FLOAT, false, st, 16); gl.vertexAttribDivisor(5, 1)
+            gl.enableVertexAttribArray(6); gl.vertexAttribPointer(6, 3, Gl.FLOAT, false, st, 32); gl.vertexAttribDivisor(6, 1)
+            gl.drawElementsInstanced(Gl.TRIANGLES, floraCount[k], Gl.UNSIGNED_SHORT, 0, n)
+        }
+        gl.bindVertexArray(0)
+        gl.enable(Gl.CULL_FACE)
     }
 
     /** The station in a depth range of its own. */

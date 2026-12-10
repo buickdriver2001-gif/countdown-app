@@ -33,6 +33,14 @@ class HudState {
     var pulsing = false
     var nearShip = false
     var toolBuild = false
+    /** The course to another star: on, its name, light years left, seconds left cruising, how strongly cruising, where on screen. */
+    var courseOn = false
+    var courseName = ""
+    var courseLy = 0.0
+    var courseEta = 0.0
+    var cruise = 0f
+    var courseProgress = 0f
+    var cMark = FloatArray(5)
     var fuel = 1.0
     var found = 0
     var heat = 0f
@@ -48,7 +56,8 @@ class HudState {
     fun copyFrom(o: HudState) {
         mode = o.mode; systemName = o.systemName; planetName = o.planetName; planetKind = o.planetKind; weather = o.weather
         speed = o.speed; altitude = o.altitude; inAir = o.inAir; canLand = o.canLand; canPulse = o.canPulse
-        canDock = o.canDock; credits = o.credits; cargoUsed = o.cargoUsed; cargoCap = o.cargoCap; goal = o.goal
+        canDock = o.canDock; courseOn = o.courseOn; courseName = o.courseName; courseLy = o.courseLy; courseEta = o.courseEta; cruise = o.cruise; courseProgress = o.courseProgress
+        System.arraycopy(o.cMark, 0, cMark, 0, 5); credits = o.credits; cargoUsed = o.cargoUsed; cargoCap = o.cargoCap; goal = o.goal
         pulsing = o.pulsing; nearShip = o.nearShip; toolBuild = o.toolBuild; fuel = o.fuel; found = o.found; heat = o.heat; count = o.count
         system = o.system; warpBlocked = o.warpBlocked; visited = o.visited
         for (i in 0 until count) { names[i] = o.names[i]; mx[i] = o.mx[i]; my[i] = o.my[i]; dist[i] = o.dist[i]; kind[i] = o.kind[i]; ax[i] = o.ax[i]; ay[i] = o.ay[i] }
@@ -72,10 +81,15 @@ class HudView(context: Context, private val input: Input, private val actions: (
 
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 13 * d; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); setShadowLayer(3 * d, 0f, 0f, Color.argb(160, 0, 0, 0)) }
     private val small = Paint(text).apply { textSize = 11 * d; alpha = 210 }
-    private val big = Paint(text).apply { textSize = 17 * d; typeface = Typeface.create("sans-serif", Typeface.BOLD); letterSpacing = 0.08f }
-    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 10.5f * d; textAlign = Paint.Align.CENTER; typeface = Typeface.create("sans-serif-medium", Typeface.BOLD); letterSpacing = 0.06f }
+    private val big = Paint(text).apply { textSize = 17 * d; typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); letterSpacing = 0.16f }
+    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 10.5f * d; textAlign = Paint.Align.CENTER; typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); letterSpacing = 0.12f }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.6f * d; color = Color.WHITE }
+    /** The interface's accent: a cool cyan, with a soft glow. */
+    private val CYAN = Color.rgb(110, 228, 255)
+    private val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * d; color = CYAN; setShadowLayer(4 * d, 0f, 0f, Color.argb(150, 80, 200, 255)) }
+    private val mono = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(200, 240, 255); textSize = 10.5f * d; typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); letterSpacing = 0.14f; setShadowLayer(3 * d, 0f, 0f, Color.argb(160, 0, 0, 0)) }
+    private val path = android.graphics.Path()
 
     private class Btn(val id: String, var label: String, val hold: Boolean, var x: Float = 0f, var y: Float = 0f, var r: Float = 0f, var on: Boolean = true)
     private val buttons = ArrayList<Btn>()
@@ -155,50 +169,96 @@ class HudView(context: Context, private val input: Input, private val actions: (
         if (hidden) { postInvalidateOnAnimation(); return }
         val s = shown
         val w = width.toFloat(); val h = height.toFloat()
-        // Planet markers (and, out in space, arrows at the edge toward those off screen)
+        // Planet markers (and, out in space, arrows at the edge toward those off screen): targeting brackets
         for (i in 0 until s.count) {
             val x = s.mx[i] * w; val y = s.my[i] * h
             if (x.isNaN() || x < 0 || x > w || y < 0 || y > h) {
                 if (s.mode == Game.Mode.FLY && !s.inAir) edgeArrow(c, w, h, s.ax[i], s.ay[i], s.names[i] ?: "")
                 continue
             }
-            line.alpha = 170
-            c.drawCircle(x, y, 9 * d, line)
+            val station = s.names[i] == "Station"
+            accent.alpha = 200
+            if (station) diamond(c, x, y, 8 * d) else brackets(c, x, y, 9 * d)
             val km = s.dist[i] / 1000f
-            val dist = if (km >= 10) "${km.toInt()} km" else "%.1f km".format(km)
-            small.alpha = 220
-            c.drawText(s.names[i] ?: "", x + 14 * d, y - 2 * d, small)
-            small.alpha = 160
-            c.drawText("${s.kind[i]} · $dist", x + 14 * d, y + 11 * d, small)
+            val dist = if (km >= 10) "${km.toInt()} KM" else "%.1f KM".format(km)
+            mono.alpha = 235; mono.textSize = 11 * d
+            c.drawText((s.names[i] ?: "").uppercase(), x + 15 * d, y - 2 * d, mono)
+            mono.alpha = 170; mono.textSize = 9.5f * d
+            c.drawText("${(s.kind[i] ?: "").uppercase()} · $dist", x + 15 * d, y + 10 * d, mono)
         }
-        // Where you are
-        var ty = 24 * d
-        text.alpha = 235
-        c.drawText(if (s.planetName.isNotEmpty()) s.planetName else s.systemName, 16 * d, ty, big); ty += 17 * d
-        small.alpha = 200
-        c.drawText(if (s.planetName.isNotEmpty()) "${s.planetKind} · ${s.systemName}" else "Star system", 16 * d, ty, small); ty += 15 * d
-        val sp = if (s.speed >= 1000) "%.1f km/s".format(s.speed / 1000) else "${s.speed.toInt()} m/s"
-        val alt = when {
-            s.altitude > 100_000 -> ""
-            s.altitude > 10_000 -> " · ${(s.altitude / 1000).toInt()} km up"
-            s.mode == Game.Mode.WALK -> ""
-            else -> " · ${s.altitude.toInt()} m up"
+        // The course to another star
+        if (s.courseOn && (s.mode == Game.Mode.FLY) && !s.inAir) {
+            val x = s.cMark[0] * w; val y = s.cMark[1] * h
+            val label = "${s.courseName.uppercase()} · %.1f LY".format(s.courseLy)
+            if (x.isNaN() || x < 0 || x > w || y < 0 || y > h) edgeArrow(c, w, h, s.cMark[3], s.cMark[4], "★ " + s.courseName)
+            else {
+                accent.color = Color.rgb(255, 205, 110); accent.alpha = 230
+                c.drawCircle(x, y, 11 * d, accent)
+                for (k in 0 until 4) {
+                    val a = k * Math.PI.toFloat() / 2 + Math.PI.toFloat() / 4
+                    c.drawLine(x + kotlin.math.cos(a) * 14 * d, y + kotlin.math.sin(a) * 14 * d, x + kotlin.math.cos(a) * 20 * d, y + kotlin.math.sin(a) * 20 * d, accent)
+                }
+                accent.color = CYAN
+                mono.alpha = 240; mono.textSize = 11 * d
+                c.drawText("COURSE  $label", x + 24 * d, y + 4 * d, mono)
+            }
         }
-        if (s.mode == Game.Mode.FLY || s.mode == Game.Mode.WARP) c.drawText("$sp$alt", 16 * d, ty, small)
-        else if (s.mode == Game.Mode.WALK && s.weather.isNotEmpty()) c.drawText(s.weather, 16 * d, ty, small)
-        // Money, cargo and the current goal
-        ty += 15 * d
-        small.alpha = 185
-        c.drawText("%,d cr · cargo %d/%d".format(s.credits, s.cargoUsed, s.cargoCap), 16 * d, ty, small)
-        if (s.goal.isNotEmpty()) { ty += 15 * d; c.drawText("◆ ${s.goal}", 16 * d, ty, small) }
-        // Middle: a fine sight
-        line.alpha = 120
+        // Where you are: a panel top left with a lit edge
+        fill.color = Color.argb(70, 4, 12, 24)
+        val panelH = if (s.goal.isNotEmpty()) 100 * d else 84 * d
+        path.reset(); path.moveTo(8 * d, 8 * d); path.lineTo(250 * d, 8 * d); path.lineTo(236 * d, 8 * d + panelH); path.lineTo(8 * d, 8 * d + panelH); path.close()
+        c.drawPath(path, fill)
+        accent.alpha = 220
+        c.drawLine(8 * d, 10 * d, 8 * d, 6 * d + panelH, accent)
+        c.drawLine(8 * d, 8 * d, 60 * d, 8 * d, accent)
+        var ty = 27 * d
+        c.drawText((if (s.planetName.isNotEmpty()) s.planetName else s.systemName).uppercase(), 16 * d, ty, big); ty += 16 * d
+        mono.alpha = 200; mono.textSize = 10 * d
+        c.drawText((if (s.planetName.isNotEmpty()) "${s.planetKind} · ${s.systemName}" else "Star system").uppercase(), 16 * d, ty, mono); ty += 14 * d
+        if (s.mode == Game.Mode.WALK && s.weather.isNotEmpty()) c.drawText(s.weather.uppercase(), 16 * d, ty, mono)
+        else c.drawText("FOUND ${s.found} WORLDS", 16 * d, ty, mono)
+        ty += 14 * d
+        mono.alpha = 220
+        c.drawText("%,d CR   ·   CARGO %d/%d".format(s.credits, s.cargoUsed, s.cargoCap), 16 * d, ty, mono)
+        if (s.goal.isNotEmpty()) { ty += 15 * d; mono.color = Color.rgb(255, 210, 120); c.drawText("◆ ${s.goal.uppercase()}", 16 * d, ty, mono); mono.color = Color.rgb(200, 240, 255) }
+        // Flight readout, bottom middle: speed and height in brackets; the cruise's progress when crossing to a star
+        if (s.mode == Game.Mode.FLY || s.mode == Game.Mode.WARP) {
+            val cx = w / 2; val by = h - 26 * d
+            val sp = if (s.speed >= 1000) "%.1f KM/S".format(s.speed / 1000) else "${s.speed.toInt()} M/S"
+            val alt = when {
+                s.altitude > 100_000 -> "SPACE"
+                s.altitude > 10_000 -> "${(s.altitude / 1000).toInt()} KM"
+                else -> "${s.altitude.toInt()} M"
+            }
+            val txt = if (s.cruise > 0.05f) "CRUISE  ·  %.1f LY TO ${s.courseName.uppercase()}  ·  %d:%02d".format(s.courseLy, (s.courseEta / 60).toInt(), (s.courseEta % 60).toInt())
+                else "SPD $sp      ALT $alt${if (s.pulsing) "      PULSE" else ""}"
+            mono.textSize = 11 * d; mono.alpha = 235
+            mono.textAlign = Paint.Align.CENTER
+            val tw = mono.measureText(txt) / 2 + 16 * d
+            fill.color = Color.argb(70, 4, 12, 24)
+            c.drawRect(cx - tw, by - 15 * d, cx + tw, by + 7 * d, fill)
+            accent.alpha = 200
+            c.drawLine(cx - tw, by - 15 * d, cx - tw, by + 7 * d, accent); c.drawLine(cx - tw, by - 15 * d, cx - tw + 8 * d, by - 15 * d, accent)
+            c.drawLine(cx + tw, by - 15 * d, cx + tw, by + 7 * d, accent); c.drawLine(cx + tw, by + 7 * d, cx + tw - 8 * d, by + 7 * d, accent)
+            c.drawText(txt, cx, by, mono)
+            mono.textAlign = Paint.Align.LEFT
+            if (s.cruise > 0.05f) {
+                val pw = tw * 2 - 16 * d
+                fill.color = Color.argb(90, 80, 200, 255)
+                c.drawRect(cx - pw / 2, by + 11 * d, cx - pw / 2 + pw * s.courseProgress.coerceIn(0f, 1f), by + 13 * d, fill)
+            }
+        }
+        // Middle: a segmented sight with a dot (flying), a small dot (on foot)
         if (s.mode == Game.Mode.FLY) {
             val cx = w / 2; val cy = h / 2
-            c.drawLine(cx - 12 * d, cy, cx - 5 * d, cy, line); c.drawLine(cx + 5 * d, cy, cx + 12 * d, cy, line)
-            c.drawLine(cx, cy - 12 * d, cx, cy - 5 * d, line); c.drawLine(cx, cy + 5 * d, cx, cy + 12 * d, line)
+            accent.alpha = 150
+            val rr = 14 * d
+            for (k in 0 until 4) c.drawArc(RectF(cx - rr, cy - rr, cx + rr, cy + rr), k * 90f + 15f, 60f, false, accent)
+            fill.color = Color.argb(200, 150, 235, 255); c.drawCircle(cx, cy, 1.6f * d, fill)
+            c.drawLine(cx - rr - 9 * d, cy, cx - rr - 3 * d, cy, accent); c.drawLine(cx + rr + 3 * d, cy, cx + rr + 9 * d, cy, accent)
         } else if (s.mode == Game.Mode.WALK) {
-            fill.color = Color.argb(150, 255, 255, 255); c.drawCircle(w / 2, h / 2, 2.2f * d, fill)
+            fill.color = Color.argb(170, 170, 240, 255); c.drawCircle(w / 2, h / 2, 2.2f * d, fill)
+            accent.alpha = 110; c.drawCircle(w / 2, h / 2, 8 * d, accent)
         }
         // Messages
         val now = SystemClock.uptimeMillis()
@@ -226,14 +286,19 @@ class HudView(context: Context, private val input: Input, private val actions: (
             small.alpha = 90
             c.drawText(if (s.mode == Game.Mode.WALK) "move" else if (s.mode == Game.Mode.FLY) "steer" else "", 34 * d, h - 30 * d, small)
         }
-        // Buttons
+        // Buttons: hexagons with a lit edge (filled when held)
         for (b in buttons) {
             val down = held.values.contains(b)
-            fill.color = if (down) Color.argb(150, 120, 190, 255) else Color.argb(70, 10, 16, 30)
-            c.drawCircle(b.x, b.y, b.r, fill)
-            line.alpha = if (down) 230 else 150
-            c.drawCircle(b.x, b.y, b.r, line)
-            label.textSize = (if (b.r < 22 * d) 10f else 10.5f) * d
+            hexagon(b.x, b.y, b.r)
+            fill.color = if (down) Color.argb(160, 60, 170, 230) else Color.argb(80, 4, 14, 28)
+            c.drawPath(path, fill)
+            accent.alpha = if (down) 255 else 170
+            c.drawPath(path, accent)
+            hexagon(b.x, b.y, b.r * 0.82f)
+            line.alpha = 40; line.strokeWidth = 1f * d
+            c.drawPath(path, line)
+            line.strokeWidth = 1.6f * d
+            label.textSize = (if (b.r < 22 * d) 9.5f else 10.5f) * d
             c.drawText(b.label, b.x, b.y + label.textSize * 0.36f, label)
         }
         // Jetpack fuel
@@ -247,23 +312,52 @@ class HudView(context: Context, private val input: Input, private val actions: (
         postInvalidateOnAnimation()
     }
 
-    private val arrow = android.graphics.Path()
-
     private fun edgeArrow(c: Canvas, w: Float, h: Float, dx: Float, dy: Float, name: String) {
-        // On an oval just inside the screen's edge, pointing outward
+        // On an oval just inside the screen's edge: a double chevron pointing outward
         val x = w / 2 + dx * (w / 2 - 70 * d); val y = h / 2 + dy * (h / 2 - 46 * d)
-        arrow.reset()
-        val s = 9 * d
-        arrow.moveTo(x + dx * s, y + dy * s)
-        arrow.lineTo(x - dx * s * 0.6f - dy * s * 0.7f, y - dy * s * 0.6f + dx * s * 0.7f)
-        arrow.lineTo(x - dx * s * 0.6f + dy * s * 0.7f, y - dy * s * 0.6f - dx * s * 0.7f)
-        arrow.close()
-        fill.color = Color.argb(170, 255, 255, 255)
-        c.drawPath(arrow, fill)
-        small.alpha = 170
-        small.textAlign = Paint.Align.CENTER
-        c.drawText(name, x - dx * 22 * d, y - dy * 22 * d + 4 * d, small)
-        small.textAlign = Paint.Align.LEFT
+        val sz = 8 * d
+        accent.alpha = 210
+        for (k in 0..1) {
+            val o = k * 6 * d
+            val px = x + dx * o; val py = y + dy * o
+            path.reset()
+            path.moveTo(px - dx * sz * 0.6f - dy * sz * 0.8f, py - dy * sz * 0.6f + dx * sz * 0.8f)
+            path.lineTo(px + dx * sz * 0.5f, py + dy * sz * 0.5f)
+            path.lineTo(px - dx * sz * 0.6f + dy * sz * 0.8f, py - dy * sz * 0.6f - dx * sz * 0.8f)
+            c.drawPath(path, accent)
+        }
+        mono.alpha = 200; mono.textSize = 9.5f * d
+        mono.textAlign = Paint.Align.CENTER
+        c.drawText(name.uppercase(), x - dx * 24 * d, y - dy * 24 * d + 4 * d, mono)
+        mono.textAlign = Paint.Align.LEFT
+    }
+
+    /** Four corner brackets round a point. */
+    private fun brackets(c: Canvas, x: Float, y: Float, r: Float) {
+        val k = r * 0.5f
+        for (sx in intArrayOf(-1, 1)) for (sy in intArrayOf(-1, 1)) {
+            c.drawLine(x + sx * r, y + sy * r, x + sx * (r - k), y + sy * r, accent)
+            c.drawLine(x + sx * r, y + sy * r, x + sx * r, y + sy * (r - k), accent)
+        }
+        fill.color = Color.argb(200, 150, 235, 255); c.drawCircle(x, y, 1.5f * d, fill)
+    }
+
+    private fun diamond(c: Canvas, x: Float, y: Float, r: Float) {
+        path.reset(); path.moveTo(x, y - r); path.lineTo(x + r, y); path.lineTo(x, y + r); path.lineTo(x - r, y); path.close()
+        c.drawPath(path, accent)
+        path.reset(); path.moveTo(x, y - r * 0.4f); path.lineTo(x + r * 0.4f, y); path.lineTo(x, y + r * 0.4f); path.lineTo(x - r * 0.4f, y); path.close()
+        fill.color = Color.argb(200, 150, 235, 255); c.drawPath(path, fill)
+    }
+
+    /** Puts a hexagon (flat top and bottom) round (x, y) into [path]. */
+    private fun hexagon(x: Float, y: Float, r: Float) {
+        path.reset()
+        for (k in 0 until 6) {
+            val a = (k * 60.0) * Math.PI / 180.0
+            val px = x + (r * kotlin.math.cos(a)).toFloat(); val py = y + (r * kotlin.math.sin(a)).toFloat()
+            if (k == 0) path.moveTo(px, py) else path.lineTo(px, py)
+        }
+        path.close()
     }
 
     @SuppressLint("ClickableViewAccessibility")
