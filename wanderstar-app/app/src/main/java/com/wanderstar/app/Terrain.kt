@@ -182,6 +182,14 @@ class Terrain(val world: World, private val gpu: Gpu, private val sun: V3) {
         val buf = ByteBuffer.allocateDirect(VERTS * STRIDE).order(ByteOrder.nativeOrder())
         var bound = 0.0; var minR = Double.MAX_VALUE; var maxR = 0.0
         val col = FloatArray(4)
+        // The hills' shadows, worked out at every other vertex and blended between (they're soft anyway)
+        val hn = n / 2 + 1
+        val shade = FloatArray(hn * hn)
+        for (jj in 0 until hn) for (ii in 0 until hn) {
+            val k = (ii * 2 + 1) + (jj * 2 + 1) * g
+            shade[ii + jj * hn] = if (hasSea && hs[k] < sea) 1f
+                else sunlight(px[k], py[k], pz[k], dirs[k * 3], dirs[k * 3 + 1], dirs[k * 3 + 2], c.size / n).toFloat()
+        }
         val skirt = c.size * 0.04 + 3.0
         for (pass in 0..1) for (j in 0..n) for (i in 0..n) {
             val onEdge = i == 0 || j == 0 || i == n || j == n
@@ -210,7 +218,15 @@ class Terrain(val world: World, private val gpu: Gpu, private val sun: V3) {
             if (pass == 1) { sx -= dx * skirt; sy -= dy * skirt; sz -= dz * skirt }
             buf.putFloat((sx - ox).toFloat()); buf.putFloat((sy - oy).toFloat()); buf.putFloat((sz - oz).toFloat())
             buf.put(snorm(nx)); buf.put(snorm(ny)); buf.put(snorm(nz))
-            buf.put(if (water || pass == 1) 127 else snorm(sunlight(px[k], py[k], pz[k], nx, ny, nz, c.size / n)))
+            val sh = if (water || pass == 1) 1f else {
+                val fi = i * 0.5f; val fj = j * 0.5f
+                val i0 = minOf(fi.toInt(), hn - 2); val j0 = minOf(fj.toInt(), hn - 2)
+                val ti = fi - i0; val tj = fj - j0
+                val a0 = shade[i0 + j0 * hn] + (shade[i0 + 1 + j0 * hn] - shade[i0 + j0 * hn]) * ti
+                val a1 = shade[i0 + (j0 + 1) * hn] + (shade[i0 + 1 + (j0 + 1) * hn] - shade[i0 + (j0 + 1) * hn]) * ti
+                a0 + (a1 - a0) * tj
+            }
+            buf.put(snorm(sh.toDouble()))
             buf.put(unorm(sqrt(col[0].coerceIn(0f, 1f)))); buf.put(unorm(sqrt(col[1].coerceIn(0f, 1f))))
             buf.put(unorm(sqrt(col[2].coerceIn(0f, 1f)))); buf.put(unorm(col[3]))
             buf.putFloat(sea - h)                 // (below zero on land, so the shore can be found between vertices)

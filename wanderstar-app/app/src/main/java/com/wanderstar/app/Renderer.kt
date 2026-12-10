@@ -351,10 +351,9 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     private fun invertVP(out: FloatArray, s: Scene, aspect: Float) {
         // inverse(P * V) = V^T * inverse(P), with P a plain perspective
         val t = tan(s.fov / 2f)
+        // (a screen point (x, y, 1, 1) maps to the view direction (x * t * aspect, y * t, -1), with w = 1)
         val ip = FloatArray(16)
-        ip[0] = t * aspect; ip[5] = t; ip[11] = -1f; ip[14] = 1f
-        // (the far-plane point (x, y, 1, 1) maps to a direction; depth terms don't matter for a direction)
-        ip[10] = 0f; ip[15] = 1f
+        ip[0] = t * aspect; ip[5] = t; ip[14] = -1f; ip[15] = 1f
         val vt = FloatArray(16)
         for (r in 0 until 4) for (c in 0 until 4) vt[c * 4 + r] = view[r * 4 + c]
         M4.mul(out, vt, ip)

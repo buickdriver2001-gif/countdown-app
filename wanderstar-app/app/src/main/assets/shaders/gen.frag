@@ -83,19 +83,25 @@ void main() {
     }
     // The galaxy's disc as a band of faint stars, brighter toward the core, crossed by dark dust lanes
     float lat = dot(d, uPlane);
-    float band = exp(-abs(lat) * 9.0) + 0.35 * exp(-abs(lat) * 3.0);
+    float band = exp(-abs(lat) * 10.0) + 0.1 * exp(-abs(lat) * 3.0);
     float core = pow(max(dot(d, uCore), 0.0), 3.0);
     float n1 = fbm(d * 5.0 + uSeed, 6);
     float n2 = fbm(d * 13.0 + uSeed * 1.7, 5);
     float dust = smoothstep(0.0, 0.35, fbm(d * 7.0 - uSeed, 5) + 0.05 - abs(lat) * 1.5);
     vec3 milky = mix(vec3(0.75, 0.78, 0.95), vec3(1.0, 0.85, 0.65), core) * band * (0.55 + 0.9 * core) * (0.6 + 0.6 * n1 + 0.3 * n2);
     milky *= 1.0 - 0.75 * dust;
-    // Clouds of glowing gas in this system's colours
-    float m1 = fbm(d * 1.6 + uSeed * 0.3, 6);
-    float m2 = fbm(d * 3.1 - uSeed * 0.2, 6);
-    float neb = smoothstep(-0.05, 0.45, m1 + 0.25 * m2) * uNeb;
-    vec3 nebCol = mix(uColA, uColB, smoothstep(-0.3, 0.4, m2)) * neb * (0.45 + 0.9 * max(fbm(d * 8.0 + uSeed, 5), 0.0));
-    nebCol += uColC * pow(smoothstep(0.25, 0.7, m1 + 0.3 * m2), 2.0) * uNeb * 0.6;
-    vec3 c = milky * 0.12 + nebCol * 0.22 + vec3(0.004, 0.005, 0.009);
+    // Clouds of glowing gas in this system's colours, drawn out into filaments, with darker dust through them
+    float m1 = fbm(d * 2.0 + uSeed * 0.3, 6);
+    float m2 = fbm(d * 4.5 - uSeed * 0.2, 6);
+    float where = smoothstep(0.0, 0.26, m1 + 0.35 * m2);
+    float wisp = clamp(1.0 - abs(fbm(d * 6.0 + uSeed, 5)) * 3.8, 0.0, 1.0);
+    wisp *= wisp;
+    float fine = 0.4 + 2.2 * max(fbm(d * 15.0 + uSeed * 1.3, 4), 0.0);
+    float dens = where * (0.3 + 0.7 * wisp) * fine * uNeb;
+    float dark = smoothstep(0.05, 0.2, fbm(d * 9.0 - uSeed * 0.7, 4)) * where;
+    vec3 nebCol = mix(uColA, uColB, smoothstep(-0.15, 0.2, m2)) * dens;
+    nebCol += uColC * pow(wisp * where, 3.0) * uNeb * 0.5;
+    nebCol *= 1.0 - 0.7 * dark;
+    vec3 c = milky * 0.12 * (1.0 - 0.5 * dark) + nebCol * 0.3 + vec3(0.002, 0.0025, 0.005);
     frag = vec4(sqrt(clamp(c, 0.0, 1.0)), 1.0);
 }

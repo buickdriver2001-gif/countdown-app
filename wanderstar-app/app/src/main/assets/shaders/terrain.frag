@@ -24,6 +24,18 @@ vec4 tri(vec3 p, vec3 w) {
     return texture(uDetail, p.yz) * w.x + texture(uDetail, p.zx) * w.y + texture(uDetail, p.xy) * w.z;
 }
 
+// The detail seen from three sides (blended by which way the ground faces): its value in d, its bumps returned
+vec3 detail(vec3 p, vec3 w, float k, out vec4 d) {
+    vec4 a = texture(uDetail, p.yz);
+    vec4 b = texture(uDetail, p.zx);
+    vec4 c = texture(uDetail, p.xy);
+    d = a * w.x + b * w.y + c * w.z;
+    vec2 gx = a.rg * 2.0 - 1.0;
+    vec2 gy = b.rg * 2.0 - 1.0;
+    vec2 gz = c.rg * 2.0 - 1.0;
+    return k * (w.x * vec3(0.0, gx.x, gx.y) + w.y * vec3(gy.y, 0.0, gy.x) + w.z * vec3(gz.x, gz.y, 0.0));
+}
+
 // Bumps from the detail texture, seen from three sides and blended by which way the ground faces
 vec3 bump(vec3 p, vec3 w, float k) {
     vec2 gx = texture(uDetail, p.yz).rg * 2.0 - 1.0;
@@ -56,15 +68,13 @@ void main() {
     float near1 = 1.0 - smoothstep(25.0, 110.0, dist);
     float near2 = 1.0 - smoothstep(200.0, 1400.0, dist);
     if (!liquid && near2 > 0.0) {
-        vec3 p2 = vLocal * (1.0 / 47.0);
-        vec4 d2 = tri(p2, w);
+        vec4 d2;
+        vec3 b = detail(vLocal * (1.0 / 47.0), w, 0.55 + 0.6 * rocky, d2) * near2;
         albedo *= mix(1.0, 0.8 + 0.4 * d2.b, near2);
-        vec3 b = bump(p2, w, 0.55 + 0.6 * rocky) * near2;
         if (near1 > 0.0) {
-            vec3 p1 = vLocal * (1.0 / 6.5);
-            vec4 d1 = tri(p1, w);
+            vec4 d1;
+            b += detail(vLocal * (1.0 / 6.5), w, 0.35 + 0.5 * rocky, d1) * near1;
             albedo *= mix(1.0, (0.82 + 0.36 * d1.b) * mix(1.0, 0.62 + 0.38 * d1.a, rocky), near1);
-            b += bump(p1, w, 0.35 + 0.5 * rocky) * near1;
         }
         n = normalize(n - b);
     }

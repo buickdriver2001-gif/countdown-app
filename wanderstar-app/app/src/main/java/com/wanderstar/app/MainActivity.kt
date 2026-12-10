@@ -449,7 +449,7 @@ class MainActivity : Activity() {
 
     companion object {
         private val MAX_SCALE = floatArrayOf(0.62f, 0.8f, 1f)
-        private val DETAIL = doubleArrayOf(5.0, 3.5, 2.6)
+        private val DETAIL = doubleArrayOf(6.5, 4.5, 3.2)
 
         private val HOW = listOf(
             "Wanderstar is a galaxy of ${"%,d".format(Galaxy.COUNT)} star systems, every planet and moon a whole world you can fly down to, land on and walk around. Each is made fresh from the galaxy's seed: oceans, deserts, frozen wastes, lava worlds, toxic swamps and stranger places.",
