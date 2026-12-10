@@ -607,7 +607,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             walkPos.set(b.pos).add(d, b.world.groundRadius(d.x, d.y, d.z, 0.8f) + 0.02)
             walkFwd.set(frame.fwd).add(up, -frame.fwd.dot(up)).norm()
             walkPitch = -0.05; walkVv = 0.0; fuel = 1.0
-            tip("walk", "Hold DIG to dig with the terrain tool, SWAP to build. Tap BOARD by the ship to fly")
+            tip("walk", "Hold DIG to dig with the terrain tool, or SWITCH TO BUILD to heap ground up. Tap BOARD by the ship to fly")
         }
     }
 
