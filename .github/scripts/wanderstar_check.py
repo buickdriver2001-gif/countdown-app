@@ -126,7 +126,8 @@ def main():
         p.tap("Smooth", 2)
         p.shot("settings-smooth")
         p.tap("Balanced", 2)
-        if p.tap("Arrange buttons", 3, scroll=True):
+        p.tap("Stick on left", 2, scroll=True)                   # (scrolls the button into view; already chosen)
+        if p.tap("Arrange buttons", 3):
             p.shot("arrange-buttons")
             p.tap_xy(int(p.W / 2 + 68 * p.D), int(83 * p.D), 3)     # DONE
             p.shot("arranged")
