@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- A ringed world lit from one side, with a bright star beyond it -->
+    <path android:fillColor="#2A6FB0" android:pathData="M54,54m-20,0a20,20 0,1 1,40 0a20,20 0,1 1,-40 0" />
+    <path android:fillColor="#5BC27A" android:pathData="M40,46 Q46,40 52,44 Q56,48 50,52 Q44,54 40,46 Z" />
+    <path android:fillColor="#5BC27A" android:pathData="M56,58 Q64,54 68,60 Q66,68 58,66 Z" />
+    <path android:fillColor="#000000" android:fillAlpha="0.35" android:pathData="M54,34 A20,20 0,0 1,54 74 A14,20 0,0 0,54 34 Z" />
+    <path android:fillColor="#00000000" android:strokeColor="#E9D7B0" android:strokeWidth="3" android:pathData="M24,62 Q54,46 84,46" />
+    <path android:fillColor="#FFF3C4" android:pathData="M80,26m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0" />
+</vector>

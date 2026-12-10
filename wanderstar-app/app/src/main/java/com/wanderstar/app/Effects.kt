@@ -1,0 +1,162 @@
+package com.wanderstar.app
+
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+/**
+ * Light effects drawn as glowing strips each frame: the engines' exhaust, dust streaking past at speed, the
+ * pulse drive's speed lines, flames when coming down into air too fast, and the hyperspace tunnel.
+ */
+class Effects {
+    private var vao = 0; private var vbo = 0
+    private val buf: ByteBuffer = ByteBuffer.allocateDirect(MAX * 6 * 9 * 4).order(ByteOrder.nativeOrder())
+    private var quads = 0
+    private val dust = Array(DUST) { FloatArray(3) }
+    private val rng = Rng(77)
+
+    fun init(gl: Gl) {
+        vao = gl.genVertexArray(); vbo = gl.genBuffer()
+        gl.bindVertexArray(vao)
+        gl.bindBuffer(Gl.ARRAY_BUFFER, vbo)
+        gl.bufferData(Gl.ARRAY_BUFFER, buf.capacity(), null, Gl.STREAM_DRAW)
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, Gl.FLOAT, false, 36, 0)
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, Gl.FLOAT, false, 36, 12)
+        gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, Gl.FLOAT, false, 36, 28)
+        gl.bindVertexArray(0)
+        for (d in dust) { d[0] = rng.range(0f, BOX); d[1] = rng.range(0f, BOX); d[2] = rng.range(0f, BOX) }
+    }
+
+    /** Builds this frame's strips (camera-relative) and draws them, glowing, with the depth test of the pass it's in. */
+    fun draw(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, enc: Float, ship: ShipModel) {
+        buf.clear(); quads = 0
+        if (s.shipShown) exhaust(s, ship)
+        streaks(s)
+        if (s.heat > 0.01f && s.shipShown) flames(s)
+        if (s.warp > 0.01f) tunnel(s)
+        if (quads == 0) return
+        buf.flip()
+        gl.useProgram(p.id)
+        gl.uniformMatrix4fv(p.u("uVP"), vp)
+        gl.uniform1f(p.u("uEnc"), enc)
+        gl.enable(Gl.BLEND); gl.blendFunc(Gl.ONE, Gl.ONE)
+        gl.depthMask(false)
+        gl.disable(Gl.CULL_FACE)
+        gl.bindVertexArray(vao)
+        gl.bindBuffer(Gl.ARRAY_BUFFER, vbo)
+        gl.bufferData(Gl.ARRAY_BUFFER, buf.capacity(), null, Gl.STREAM_DRAW)
+        gl.bufferSubData(Gl.ARRAY_BUFFER, 0, buf.limit(), buf)
+        gl.drawArrays(Gl.TRIANGLES, 0, quads * 6)
+        gl.bindVertexArray(0)
+        gl.depthMask(true)
+        gl.disable(Gl.BLEND)
+        gl.enable(Gl.CULL_FACE)
+    }
+
+    /** A glowing strip from camera-relative a to b, [w] wide, facing the camera. */
+    private fun strip(ax: Double, ay: Double, az: Double, bx: Double, by: Double, bz: Double, w: Double, r: Float, g: Float, bl: Float, k: Float) {
+        if (quads >= MAX) return
+        val dx = bx - ax; val dy = by - ay; val dz = bz - az
+        // Side = along x toward-camera
+        var sx = dy * az - dz * ay; var sy = dz * ax - dx * az; var sz = dx * ay - dy * ax
+        val sl = sqrt(sx * sx + sy * sy + sz * sz)
+        if (sl < 1e-9) return
+        sx = sx / sl * w; sy = sy / sl * w; sz = sz / sl * w
+        fun v(x: Double, y: Double, z: Double, u: Float, t: Float) {
+            buf.putFloat(x.toFloat()); buf.putFloat(y.toFloat()); buf.putFloat(z.toFloat())
+            buf.putFloat(r); buf.putFloat(g); buf.putFloat(bl); buf.putFloat(k)
+            buf.putFloat(u); buf.putFloat(t)
+        }
+        v(ax - sx, ay - sy, az - sz, -1f, 0f); v(ax + sx, ay + sy, az + sz, 1f, 0f); v(bx + sx, by + sy, bz + sz, 1f, 1f)
+        v(ax - sx, ay - sy, az - sz, -1f, 0f); v(bx + sx, by + sy, bz + sz, 1f, 1f); v(bx - sx, by - sy, bz - sz, -1f, 1f)
+        quads++
+    }
+
+    private fun exhaust(s: Scene, ship: ShipModel) {
+        val f = s.shipFrame
+        val bx = s.shipPos.x - s.cam.x; val by = s.shipPos.y - s.cam.y; val bz = s.shipPos.z - s.cam.z
+        val len = 1.0 + 3.2 * s.engine + 5.0 * s.boost
+        val flick = 0.9f + 0.1f * kotlin.math.sin(s.time * 40.0).toFloat()
+        for (n in ship.nozzles) {
+            // model +x is the ship's left (-right)
+            val px = bx - f.right.x * n[0] + f.up.x * n[1] + f.fwd.x * n[2]
+            val py = by - f.right.y * n[0] + f.up.y * n[1] + f.fwd.y * n[2]
+            val pz = bz - f.right.z * n[0] + f.up.z * n[1] + f.fwd.z * n[2]
+            val ex = px - f.fwd.x * len; val ey = py - f.fwd.y * len; val ez = pz - f.fwd.z * len
+            val k = (0.4f + 1.6f * s.engine + 2f * s.boost) * flick
+            strip(px, py, pz, ex, ey, ez, 0.42, 0.35f, 0.65f, 1f, k * 1.4f)
+            strip(px, py, pz, px - f.fwd.x * len * 0.55, py - f.fwd.y * len * 0.55, pz - f.fwd.z * len * 0.55, 0.2, 0.8f, 0.92f, 1f, k * 3f)
+        }
+    }
+
+    private fun streaks(s: Scene) {
+        val v = s.vel
+        val speed = v.len()
+        if (speed < 20.0) return
+        val k = (min(1.0, (speed - 20.0) / 200.0)).toFloat() * (if (s.onFoot) 0f else 1f)
+        if (k <= 0f) return
+        val len = min(40.0, 0.02 * speed + s.pulse * 30.0)
+        val dx = v.x / speed; val dy = v.y / speed; val dz = v.z / speed
+        val half = BOX / 2.0
+        for (d in dust) {
+            // Each mote sits at a fixed place in a box that follows the camera round, wrapping
+            val x = wrap(d[0] - s.cam.x) - half; val y = wrap(d[1] - s.cam.y) - half; val z = wrap(d[2] - s.cam.z) - half
+            val dist = sqrt(x * x + y * y + z * z)
+            val fade = (1.0 - dist / half).coerceIn(0.0, 1.0).toFloat()
+            if (fade <= 0f) continue
+            val br = k * fade * (0.25f + 0.8f * s.pulse)
+            strip(x, y, z, x - dx * len, y - dy * len, z - dz * len, 0.025 + 0.03 * s.pulse, 0.7f + 0.2f * s.pulse, 0.8f + 0.1f * s.pulse, 1f, br)
+        }
+    }
+
+    private fun wrap(v: Double): Double { val m = v % BOX; return if (m < 0) m + BOX else m }
+
+    private fun flames(s: Scene) {
+        val f = s.shipFrame
+        val v = s.vel
+        val sp = max(1.0, v.len())
+        val dx = v.x / sp; val dy = v.y / sp; val dz = v.z / sp
+        val bx = s.shipPos.x - s.cam.x; val by = s.shipPos.y - s.cam.y; val bz = s.shipPos.z - s.cam.z
+        // A cone of fire round the front, trailing back along the way the ship is falling
+        val r = Rng((s.time * 30).toLong())
+        for (i in 0 until 28) {
+            val ang = r.f() * 6.283f
+            val rad = 0.6 + 2.2 * r.f()
+            val ox = (f.right.x * kotlin.math.cos(ang) + f.up.x * kotlin.math.sin(ang)) * rad
+            val oy = (f.right.y * kotlin.math.cos(ang) + f.up.y * kotlin.math.sin(ang)) * rad
+            val oz = (f.right.z * kotlin.math.cos(ang) + f.up.z * kotlin.math.sin(ang)) * rad
+            val px = bx + dx * 5.5 + ox; val py = by + dy * 5.5 + oy; val pz = bz + dz * 5.5 + oz
+            val len = (4.0 + 12.0 * r.f()) * s.heat
+            val hot = r.f()
+            strip(px, py, pz, px - dx * len, py - dy * len, pz - dz * len, 0.35 + 0.5 * r.f(), 1f, 0.45f + 0.35f * hot, 0.15f + 0.2f * hot, s.heat * (1.5f + 2f * hot))
+        }
+    }
+
+    private fun tunnel(s: Scene) {
+        val f = s.camFrame
+        val r = Rng(1234)
+        val t = s.time
+        for (i in 0 until 90) {
+            val ang = r.f() * 6.283f
+            val rad = 6.0 + 30.0 * r.f()
+            val speed = 200.0 + 300.0 * r.f()
+            val z = ((r.f() * 400.0 - t * speed) % 400.0 + 400.0) % 400.0 + 10.0
+            val ox = (f.right.x * kotlin.math.cos(ang) + f.up.x * kotlin.math.sin(ang)) * rad
+            val oy = (f.right.y * kotlin.math.cos(ang) + f.up.y * kotlin.math.sin(ang)) * rad
+            val oz = (f.right.z * kotlin.math.cos(ang) + f.up.z * kotlin.math.sin(ang)) * rad
+            val px = ox + f.fwd.x * z; val py = oy + f.fwd.y * z; val pz = oz + f.fwd.z * z
+            val len = 30.0 + 60.0 * s.warp
+            val c = r.f()
+            strip(px, py, pz, px + f.fwd.x * len, py + f.fwd.y * len, pz + f.fwd.z * len, 0.2,
+                0.5f + 0.5f * c, 0.6f + 0.3f * c, 1f, s.warp * 2.5f)
+        }
+    }
+
+    companion object {
+        const val MAX = 700
+        const val DUST = 220
+        const val BOX = 110f
+    }
+}

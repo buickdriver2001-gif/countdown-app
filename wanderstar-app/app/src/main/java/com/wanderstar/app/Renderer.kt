@@ -1,0 +1,835 @@
+package com.wanderstar.app
+
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.atan
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+import kotlin.math.tan
+
+/**
+ * Draws a frame: space and its stars, the sun, every planet (ground, sea, air, clouds and rings) from the
+ * farthest to the nearest each with its own depth range (so a planet a thousand kilometres off and a pebble
+ * by your feet are both drawn sharply), the ship, then the glow and film-like finish.
+ */
+class Renderer(private val gl: Gl, private val read: (String) -> String) : Terrain.Gpu {
+
+    class Prog(private val gl: Gl, val id: Int) {
+        private val locs = HashMap<String, Int>()
+        fun u(n: String): Int = locs.getOrPut(n) { gl.uniformLocation(id, n) }
+    }
+
+    private lateinit var pTerrain: Prog
+    private lateinit var pSky: Prog
+    private lateinit var pClouds: Prog
+    private lateinit var pRing: Prog
+    private lateinit var pSun: Prog
+    private lateinit var pStars: Prog
+    private lateinit var pSpace: Prog
+    private lateinit var pGen: Prog
+    private lateinit var pPost: Prog
+    private lateinit var pFinal: Prog
+    private lateinit var pShip: Prog
+    private lateinit var pFx: Prog
+
+    private var terrainIbo = 0
+    private var sphereVao = 0; private var sphereCount = 0
+    private var ringVao = 0; private var ringCount = 0
+    private var quadVao = 0
+    private var starsVao = 0; private var starsVbo = 0; private var starCount = 0
+    private var detailTex = 0
+    private var noiseCube = 0
+    private var skyCube = 0
+    private var skyFor = -1
+
+    // Scene buffer and the glow's chain of ever-smaller copies
+    private var hdr = true
+    private var enc = 1f
+    private var colorFormat = Gl.RGBA16F
+    private var sceneFb = 0; private var sceneTex = 0; private var depthRb = 0
+    private val bloomFb = IntArray(BLOOM); private val bloomTex = IntArray(BLOOM)
+    private val bloomW = IntArray(BLOOM); private val bloomH = IntArray(BLOOM)
+    var width = 1; private set
+    var height = 1; private set
+    var fbW = 1; private set
+    var fbH = 1; private set
+    /** Fraction of the screen's pixels the scene is drawn at (lowered on slow phones). */
+    var scale = 1f; private set
+
+    val ship = ShipModel()
+    private val fx = Effects()
+
+    private val view = FloatArray(16)
+    private val proj = FloatArray(16)
+    private val vp = FloatArray(16)
+    private val planes = DoubleArray(24)
+    private val planesRel = DoubleArray(24)
+    private val tmp3 = FloatArray(3)
+
+    var exposure = 1f
+    /** Patches put on the graphics card this frame, and drawn (for the checks). */
+    var uploadsLeft = 0
+    var chunksDrawn = 0; private set
+
+    /** Where each planet showed on screen last frame (x, y in 0..1 from top left, or NaN if behind), for the HUD. */
+    val marks = HashMap<Body, FloatArray>()
+
+    fun init() {
+        // (all handles start again from nothing: after the app is put away the old ones may be gone)
+        sceneFb = 0; sceneTex = 0; depthRb = 0
+        bloomFb.fill(0); bloomTex.fill(0)
+        skyCube = 0; skyFor = -1; starsVao = 0; starsVbo = 0; noiseCube = 0
+        val ext = gl.extensions()
+        hdr = ext.contains("GL_EXT_color_buffer_half_float") || ext.contains("GL_EXT_color_buffer_float")
+        pTerrain = program("terrain.vert", "terrain.frag")
+        pSky = program("sphere.vert", "sky.frag")
+        pClouds = program("sphere.vert", "clouds.frag")
+        pRing = program("ring.vert", "ring.frag")
+        pSun = program("sun.vert", "sun.frag")
+        pStars = program("stars.vert", "stars.frag")
+        pSpace = program("quad.vert", "space.frag")
+        pGen = program("quad.vert", "gen.frag")
+        pPost = program("quad.vert", "post.frag")
+        pFinal = program("quad.vert", "final.frag")
+        pShip = program("ship.vert", "ship.frag")
+        pFx = program("fx.vert", "fx.frag")
+
+        // Every terrain patch shares one set of triangles
+        val idx = Terrain.INDICES
+        terrainIbo = gl.genBuffer()
+        gl.bindBuffer(Gl.ELEMENT_ARRAY_BUFFER, terrainIbo)
+        gl.bufferData(Gl.ELEMENT_ARRAY_BUFFER, idx.size * 2, shorts(idx), Gl.STATIC_DRAW)
+
+        val (sv, si) = Textures.sphere(64, 128)
+        sphereVao = meshVao(sv, si, 12); sphereCount = si.size
+        val (rv, ri) = Textures.ring(0.3f, 256)
+        ringVao = meshVao(rv, ri, 12); ringCount = ri.size
+        quadVao = gl.genVertexArray()
+        // The sun's square: four corners
+        val q = ByteBuffer.allocateDirect(4 * 8).order(ByteOrder.nativeOrder())
+        for (c in floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)) q.putFloat(c)
+        q.flip()
+        sunVao = gl.genVertexArray(); gl.bindVertexArray(sunVao)
+        val sb = gl.genBuffer(); gl.bindBuffer(Gl.ARRAY_BUFFER, sb); gl.bufferData(Gl.ARRAY_BUFFER, 32, q, Gl.STATIC_DRAW)
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, Gl.FLOAT, false, 8, 0)
+        gl.bindVertexArray(0)
+
+        detailTex = texture2D(DETAIL, DETAIL, Textures.detail(DETAIL), true, Gl.REPEAT)
+        ship.init(gl)
+        fx.init(gl)
+        makeNoiseCube()
+    }
+
+    private var sunVao = 0
+
+    /** Called when the screen's size changes (or the detail level does). */
+    fun resize(w: Int, h: Int, renderScale: Float) {
+        width = w; height = h; scale = renderScale
+        fbW = max(1, (w * renderScale).toInt()); fbH = max(1, (h * renderScale).toInt())
+        if (sceneFb != 0) { gl.deleteFramebuffer(sceneFb); gl.deleteTexture(sceneTex); gl.deleteRenderbuffer(depthRb) }
+        for (i in 0 until BLOOM) if (bloomFb[i] != 0) { gl.deleteFramebuffer(bloomFb[i]); gl.deleteTexture(bloomTex[i]) }
+        // The scene in half-float colour where the phone can, else in 10-bit colour scaled down to fit
+        colorFormat = if (hdr) Gl.RGBA16F else Gl.RGB10_A2
+        if (!makeScene()) { hdr = false; colorFormat = Gl.RGB10_A2; makeScene() }
+        enc = if (hdr) 1f else 0.25f
+        var bw = fbW; var bh = fbH
+        for (i in 0 until BLOOM) {
+            bw = max(1, bw / 2); bh = max(1, bh / 2)
+            bloomW[i] = bw; bloomH[i] = bh
+            bloomTex[i] = colorTexture(bw, bh)
+            bloomFb[i] = gl.genFramebuffer()
+            gl.bindFramebuffer(bloomFb[i])
+            gl.framebufferTexture2D(Gl.COLOR_ATTACHMENT0, Gl.TEXTURE_2D, bloomTex[i], 0)
+            gl.checkFramebufferStatus()
+        }
+        gl.bindFramebuffer(0)
+    }
+
+    private fun makeScene(): Boolean {
+        if (sceneFb != 0) { gl.deleteFramebuffer(sceneFb); gl.deleteTexture(sceneTex); gl.deleteRenderbuffer(depthRb) }
+        sceneTex = colorTexture(fbW, fbH)
+        depthRb = gl.genRenderbuffer()
+        gl.renderbufferStorage(depthRb, Gl.DEPTH_COMPONENT24, fbW, fbH)
+        sceneFb = gl.genFramebuffer()
+        gl.bindFramebuffer(sceneFb)
+        gl.framebufferTexture2D(Gl.COLOR_ATTACHMENT0, Gl.TEXTURE_2D, sceneTex, 0)
+        gl.framebufferRenderbuffer(Gl.DEPTH_ATTACHMENT, depthRb)
+        return gl.checkFramebufferStatus() == Gl.FRAMEBUFFER_COMPLETE
+    }
+
+    private fun colorTexture(w: Int, h: Int): Int {
+        val t = gl.genTexture()
+        gl.bindTexture(Gl.TEXTURE_2D, t)
+        if (colorFormat == Gl.RGBA16F) gl.texImage2D(Gl.TEXTURE_2D, 0, Gl.RGBA16F, w, h, Gl.RGBA, Gl.HALF_FLOAT, null)
+        else gl.texImage2D(Gl.TEXTURE_2D, 0, Gl.RGB10_A2, w, h, Gl.RGBA, Gl.UNSIGNED_INT_2_10_10_10_REV, null)
+        gl.texParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_MIN_FILTER, Gl.LINEAR)
+        gl.texParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_MAG_FILTER, Gl.LINEAR)
+        gl.texParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_WRAP_S, Gl.CLAMP_TO_EDGE)
+        gl.texParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_WRAP_T, Gl.CLAMP_TO_EDGE)
+        return t
+    }
+
+    // ---- Terrain patches on and off the graphics card ----
+
+    override fun upload(c: Terrain.Chunk): Boolean {
+        val data = c.data ?: return false
+        val vbo = gl.genBuffer()
+        val vao = gl.genVertexArray()
+        gl.bindVertexArray(vao)
+        gl.bindBuffer(Gl.ARRAY_BUFFER, vbo)
+        gl.bufferData(Gl.ARRAY_BUFFER, data.limit(), data, Gl.STATIC_DRAW)
+        val s = Terrain.STRIDE
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, Gl.FLOAT, false, s, 0)
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, Gl.BYTE, true, s, 12)
+        gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, Gl.UNSIGNED_BYTE, true, s, 16)
+        gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 2, Gl.FLOAT, false, s, 20)
+        gl.bindBuffer(Gl.ELEMENT_ARRAY_BUFFER, terrainIbo)
+        gl.bindVertexArray(0)
+        c.vbo = vbo; c.vao = vao
+        c.data = null
+        return true
+    }
+
+    override fun free(c: Terrain.Chunk) {
+        if (c.vao != 0) gl.deleteVertexArray(c.vao)
+        if (c.vbo != 0) gl.deleteBuffer(c.vbo)
+        c.vao = 0; c.vbo = 0
+    }
+
+    /** Lets go of a body's graphics (when leaving its system). */
+    fun release(b: Body) {
+        b.terrain.dispose()
+        if (b.lutTex != 0) { gl.deleteTexture(b.lutTex); b.lutTex = 0 }
+        marks.remove(b)
+    }
+
+    // ---- The frame ----
+
+    fun draw(s: Scene) {
+        val sys = s.system ?: return
+        if (skyFor != sys.index) makeSky(sys)
+        for (b in s.bodies) if (b.lutTex == 0) b.lutTex = texture2D(Air.LUT_W, Air.LUT_H, b.air.lut, false, Gl.CLAMP_TO_EDGE)
+        val cf = s.camFrame
+        M4.view(view, cf.right, cf.up, cf.fwd)
+        val aspect = fbW.toFloat() / fbH
+
+        // Which side of the screen each planet's patches must be on (for skipping the rest)
+        M4.perspective(proj, s.fov, aspect, 1f, 1000f)
+        M4.mul(vp, proj, view)
+        framePlanes(vp, planes)
+
+        gl.bindFramebuffer(sceneFb)
+        gl.viewport(0, 0, fbW, fbH)
+        gl.clearColor(0f, 0f, 0f, 1f)
+        gl.clear(Gl.COLOR_BUFFER_BIT or Gl.DEPTH_BUFFER_BIT)
+
+        // The air the camera is in decides how bright things look
+        val inAir = s.near?.takeIf { it.spec.hasAir && it.altitude(s.cam) < it.spec.airHeight * 1.05 }
+        val sunCam = sunAt(s, s.cam, inAir)
+        exposure = lerpF(exposure, targetExposure(s, inAir), 0.08f)
+
+        drawBackground(s, aspect, inAir, sunCam)
+
+        // Planets, farthest first
+        val order = s.bodies.sortedByDescending { it.pos.dist(s.cam) }
+        uploadsLeft = UPLOADS_PER_FRAME
+        chunksDrawn = 0
+        var shipDone = false
+        for (b in order) {
+            val rx = b.pos.x - s.cam.x; val ry = b.pos.y - s.cam.y; val rz = b.pos.z - s.cam.z
+            val dist = sqrt(rx * rx + ry * ry + rz * rz)
+            mark(s, b, rx, ry, rz)
+            // Keep the patches up to date (the camera, planet-relative), seen or not
+            for (k in 0 until 6) {
+                val o = k * 4
+                planesRel[o] = planes[o]; planesRel[o + 1] = planes[o + 1]; planesRel[o + 2] = planes[o + 2]
+                planesRel[o + 3] = planes[o + 3] + planes[o] * rx + planes[o + 1] * ry + planes[o + 2] * rz
+            }
+            uploadsLeft = b.terrain.update(-rx, -ry, -rz, planesRel, uploadsLeft, fbH / s.fov.toDouble())
+            if (!sphereVisible(rx, ry, rz, b.reach)) continue
+            val alt = dist - b.R
+            val shipHere = s.shipShown && s.near === b && s.shipNearGround
+            val near = when {
+                s.onFoot -> 0.15f
+                shipHere -> 0.25f
+                else -> max(0.25, (alt - b.spec.maxHeight) * 0.35).toFloat()
+            }
+            val far = (dist + b.reach * 1.02).toFloat()
+            M4.perspective(proj, s.fov, aspect, near, max(far, near * 10f))
+            M4.mul(vp, proj, view)
+            gl.clear(Gl.DEPTH_BUFFER_BIT)
+            drawPlanet(s, b, rx, ry, rz, inAir === b, far)
+            if (shipHere || (s.onFoot && s.near === b)) {
+                if (s.shipShown) drawShip(s, b)
+                // Dust, streaks and flames, in the same depth range so the hull and hills hide them properly
+                fx.draw(gl, pFx, vp, s, enc, ship)
+                shipDone = true
+            }
+        }
+        if (!shipDone) {
+            M4.perspective(proj, s.fov, aspect, 0.25f, 3000f)
+            M4.mul(vp, proj, view)
+            gl.clear(Gl.DEPTH_BUFFER_BIT)
+            if (s.shipShown) drawShip(s, s.near)
+            fx.draw(gl, pFx, vp, s, enc, ship)
+        }
+        gl.invalidateDepth()
+        post(s)
+    }
+
+    private fun mark(s: Scene, b: Body, rx: Double, ry: Double, rz: Double) {
+        val m = marks.getOrPut(b) { FloatArray(3) }
+        val cf = s.camFrame
+        val z = rx * cf.fwd.x + ry * cf.fwd.y + rz * cf.fwd.z
+        if (z <= 0) { m[0] = Float.NaN; return }
+        val x = rx * cf.right.x + ry * cf.right.y + rz * cf.right.z
+        val y = rx * cf.up.x + ry * cf.up.y + rz * cf.up.z
+        val t = tan(s.fov / 2.0)
+        m[0] = (0.5 + x / z / t / (width.toDouble() / height) * 0.5).toFloat()
+        m[1] = (0.5 - y / z / t * 0.5).toFloat()
+        m[2] = (sqrt(rx * rx + ry * ry + rz * rz)).toFloat()
+    }
+
+    /** Sunlight as it reaches point [p] (through [air] if it's in one). */
+    private fun sunAt(s: Scene, p: V3, air: Body?): FloatArray {
+        val c = s.system!!.starColor
+        val out = FloatArray(3)
+        for (k in 0..2) out[k] = c[k] * SUN
+        if (air != null) {
+            val dx = p.x - air.pos.x; val dy = p.y - air.pos.y; val dz = p.z - air.pos.z
+            val r = sqrt(dx * dx + dy * dy + dz * dz)
+            val mu = (dx * air.sunDir.x + dy * air.sunDir.y + dz * air.sunDir.z) / r
+            air.air.sunTrans(r - air.R, mu, tmp3)
+            for (k in 0..2) out[k] *= tmp3[k]
+        }
+        return out
+    }
+
+    private fun targetExposure(s: Scene, air: Body?): Float {
+        if (air == null) return 0.45f
+        // Darker skies (dusk, night) open the lens up, like an eye adjusting
+        val dx = s.cam.x - air.pos.x; val dy = s.cam.y - air.pos.y; val dz = s.cam.z - air.pos.z
+        val r = sqrt(dx * dx + dy * dy + dz * dz)
+        val mu = ((dx * air.sunDir.x + dy * air.sunDir.y + dz * air.sunDir.z) / r).toFloat()
+        val day = smoothF(-0.25f, 0.3f, mu)
+        return lerpF(1.6f, 0.6f, day)
+    }
+
+    private fun drawBackground(s: Scene, aspect: Float, inAir: Body?, sunCam: FloatArray) {
+        M4.perspective(proj, s.fov, aspect, 0.5f, 20000f)
+        M4.mul(vp, proj, view)
+        gl.disable(Gl.DEPTH_TEST); gl.depthMask(false)
+        gl.disable(Gl.CULL_FACE)
+        gl.disable(Gl.BLEND)
+        // Inverse of the turn-and-project matrix: the turn's inverse is its transpose
+        val inv = FloatArray(16)
+        invertVP(inv, s, aspect)
+        gl.useProgram(pSpace.id)
+        gl.uniformMatrix4fv(pSpace.u("uInvVP"), inv)
+        gl.activeTexture(Gl.TEXTURE0); gl.bindTexture(Gl.TEXTURE_CUBE_MAP, skyCube)
+        gl.uniform1i(pSpace.u("uSky"), 0)
+        gl.uniform1f(pSpace.u("uDim"), s.warp)
+        gl.uniform1f(pSpace.u("uEnc"), enc)
+        gl.bindVertexArray(quadVao)
+        gl.drawArrays(Gl.TRIANGLES, 0, 3)
+        // Stars
+        gl.enable(Gl.BLEND); gl.blendFunc(Gl.ONE, Gl.ONE)
+        gl.useProgram(pStars.id)
+        gl.uniformMatrix4fv(pStars.u("uVP"), vp)
+        gl.uniform1f(pStars.u("uPx"), fbH / 720f * 1.6f)
+        gl.uniform1f(pStars.u("uDim"), max(s.warp, s.pulse * 0.3f))
+        gl.uniform1f(pStars.u("uEnc"), enc)
+        gl.bindVertexArray(starsVao)
+        gl.drawArrays(Gl.POINTS, 0, starCount)
+        // The sun, when there's no air between (inside air it's drawn with the planet, behind the hills)
+        if (inAir == null) drawSun(s, 5000f, sunCam, false)
+        gl.disable(Gl.BLEND)
+        gl.bindVertexArray(0)
+    }
+
+    private fun invertVP(out: FloatArray, s: Scene, aspect: Float) {
+        // inverse(P * V) = V^T * inverse(P), with P a plain perspective
+        val t = tan(s.fov / 2f)
+        val ip = FloatArray(16)
+        ip[0] = t * aspect; ip[5] = t; ip[11] = -1f; ip[14] = 1f
+        // (the far-plane point (x, y, 1, 1) maps to a direction; depth terms don't matter for a direction)
+        ip[10] = 0f; ip[15] = 1f
+        val vt = FloatArray(16)
+        for (r in 0 until 4) for (c in 0 until 4) vt[c * 4 + r] = view[r * 4 + c]
+        M4.mul(out, vt, ip)
+    }
+
+    private fun drawSun(s: Scene, dist: Float, col: FloatArray, depthTest: Boolean) {
+        val sys = s.system!!
+        // Toward the star (at the system's centre)
+        val dx = -s.cam.x; val dy = -s.cam.y; val dz = -s.cam.z
+        val d = sqrt(dx * dx + dy * dy + dz * dz)
+        val fx = (dx / d).toFloat(); val fy = (dy / d).toFloat(); val fz = (dz / d).toFloat()
+        // (drawn smaller than true: a real star this close would fill a fifth of the sky)
+        val ang = (atan(sys.starRadius / d).toFloat() * 0.3f).coerceIn(0.009f, 0.03f)
+        val size = dist * tan(ang * 12f)
+        val cf = s.camFrame
+        gl.useProgram(pSun.id)
+        gl.uniformMatrix4fv(pSun.u("uVP"), vp)
+        gl.uniform3f(pSun.u("uPos"), fx * dist, fy * dist, fz * dist)
+        gl.uniform3f(pSun.u("uRight"), cf.right.x.toFloat(), cf.right.y.toFloat(), cf.right.z.toFloat())
+        gl.uniform3f(pSun.u("uUp"), cf.up.x.toFloat(), cf.up.y.toFloat(), cf.up.z.toFloat())
+        gl.uniform1f(pSun.u("uSize"), size)
+        gl.uniform1f(pSun.u("uDisk"), 1f / 12f)
+        gl.uniform1f(pSun.u("uGlow"), 1f)
+        gl.uniform1f(pSun.u("uTime"), s.time.toFloat())
+        gl.uniform3f(pSun.u("uColor"), col[0] / SUN, col[1] / SUN, col[2] / SUN)
+        gl.uniform1f(pSun.u("uEnc"), enc)
+        if (depthTest) { gl.enable(Gl.DEPTH_TEST); gl.depthFunc(Gl.LEQUAL) } else gl.disable(Gl.DEPTH_TEST)
+        gl.enable(Gl.BLEND); gl.blendFunc(Gl.ONE, Gl.ONE)
+        gl.bindVertexArray(sunVao)
+        gl.drawArrays(Gl.TRIANGLE_STRIP, 0, 4)
+    }
+
+    private fun air(p: Prog, s: Scene, b: Body, rx: Double, ry: Double, rz: Double) {
+        val sp = b.spec
+        gl.uniform3f(p.u("uPlanetC"), rx.toFloat(), ry.toFloat(), rz.toFloat())
+        gl.uniform1f(p.u("uR"), b.R.toFloat())
+        gl.uniform1f(p.u("uRa"), b.airTop.toFloat())
+        gl.uniform3f(p.u("uBetaR"), sp.betaR[0], sp.betaR[1], sp.betaR[2])
+        gl.uniform1f(p.u("uBetaM"), sp.betaM)
+        gl.uniform1f(p.u("uHR"), sp.hR)
+        gl.uniform1f(p.u("uHM"), sp.hM)
+        gl.uniform1f(p.u("uMieG"), sp.mieG)
+        gl.uniform3f(p.u("uSunDir"), b.sunDir.x.toFloat(), b.sunDir.y.toFloat(), b.sunDir.z.toFloat())
+        val c = s.system!!.starColor
+        gl.uniform3f(p.u("uSunCol"), c[0] * SUN, c[1] * SUN, c[2] * SUN)
+        gl.uniform1f(p.u("uAir"), if (sp.hasAir) 1f else 0f)
+        gl.activeTexture(Gl.TEXTURE0 + 1); gl.bindTexture(Gl.TEXTURE_2D, b.lutTex)
+        gl.uniform1i(p.u("uTrans"), 1)
+        gl.uniform1f(p.u("uEnc"), enc)
+    }
+
+    private fun clouds(p: Prog, s: Scene, b: Body) {
+        val sp = b.spec
+        gl.activeTexture(Gl.TEXTURE0 + 2); gl.bindTexture(Gl.TEXTURE_CUBE_MAP, noiseCube)
+        gl.uniform1i(p.u("uNoiseCube"), 2)
+        // The weather drifts slowly round the planet
+        val turn = b.cloudTurn
+        val a = s.time * 0.0016
+        val ca = kotlin.math.cos(a); val sa = kotlin.math.sin(a)
+        val m = FloatArray(9)
+        // rows: the cloud frame's axes, turned about the planet's up axis by the drift
+        val rx = turn.right; val ux = turn.up; val fx = turn.fwd
+        m[0] = (rx.x * ca + fx.x * sa).toFloat(); m[3] = (rx.y * ca + fx.y * sa).toFloat(); m[6] = (rx.z * ca + fx.z * sa).toFloat()
+        m[1] = ux.x.toFloat(); m[4] = ux.y.toFloat(); m[7] = ux.z.toFloat()
+        m[2] = (fx.x * ca - rx.x * sa).toFloat(); m[5] = (fx.y * ca - rx.y * sa).toFloat(); m[8] = (fx.z * ca - rx.z * sa).toFloat()
+        gl.uniformMatrix3fv(p.u("uCloudRot"), m)
+        gl.uniform1f(p.u("uCover"), sp.cloudCover)
+        gl.uniform1f(p.u("uCloudR"), (b.R + sp.cloudHeight).toFloat())
+    }
+
+    private fun skyLight(s: Scene, b: Body): FloatArray {
+        if (!b.skyLightReady) {
+            // Light from the whole sky on flat ground with the sun well up: the zenith's colour times pi,
+            // with a little of the horizon's
+            val sun = b.sunDir
+            val up = V3(sun.x, sun.y, sun.z)
+            // Stand where the sun is 50 degrees up
+            val side = V3().cross(up, if (kotlin.math.abs(up.y) < 0.9) V3(0.0, 1.0, 0.0) else V3(1.0, 0.0, 0.0)).norm()
+            val gnd = V3(up.x * 0.766 + side.x * 0.643, up.y * 0.766 + side.y * 0.643, up.z * 0.766 + side.z * 0.643).norm()
+            val r = b.R + 2.0
+            val c = s.system!!.starColor
+            val sc = floatArrayOf(c[0] * SUN, c[1] * SUN, c[2] * SUN)
+            b.air.sky(gnd.x * r, gnd.y * r, gnd.z * r, gnd.x, gnd.y, gnd.z, sun, sc, tmp3)
+            for (k in 0..2) b.skyLight[k] = tmp3[k] * 2.6f + c[k] * 0.02f
+            b.skyLightReady = true
+        }
+        return b.skyLight
+    }
+
+    private fun drawPlanet(s: Scene, b: Body, rx: Double, ry: Double, rz: Double, camInAir: Boolean, far: Float) {
+        val sp = b.spec
+        val t = b.terrain
+        val amb = skyLight(s, b)
+        // Sky colours where the camera is (for water's reflections)
+        val zen = FloatArray(3); val hor = FloatArray(3)
+        skyColours(s, b, rx, ry, rz, zen, hor)
+
+        // Ground and sea
+        gl.enable(Gl.DEPTH_TEST); gl.depthFunc(Gl.LEQUAL); gl.depthMask(true)
+        gl.enable(Gl.CULL_FACE); gl.cullFace(Gl.BACK)
+        gl.disable(Gl.BLEND)
+        val p = pTerrain
+        gl.useProgram(p.id)
+        gl.uniformMatrix4fv(p.u("uVP"), vp)
+        air(p, s, b, rx, ry, rz)
+        clouds(p, s, b)
+        gl.activeTexture(Gl.TEXTURE0); gl.bindTexture(Gl.TEXTURE_2D, detailTex)
+        gl.uniform1i(p.u("uDetail"), 0)
+        gl.uniform1f(p.u("uTime"), (s.time % 10000.0).toFloat())
+        gl.uniform1i(p.u("uLiquid"), when (sp.liquid) { Liquid.NONE -> 0; Liquid.WATER -> 1; Liquid.ICE -> 2; Liquid.LAVA -> 3; Liquid.ACID -> 4 })
+        gl.uniform3f(p.u("uDeep"), sp.deep[0], sp.deep[1], sp.deep[2])
+        gl.uniform3f(p.u("uShallow"), sp.shallow[0], sp.shallow[1], sp.shallow[2])
+        gl.uniform3f(p.u("uSkyZen"), zen[0], zen[1], zen[2])
+        gl.uniform3f(p.u("uSkyHor"), hor[0], hor[1], hor[2])
+        gl.uniform3f(p.u("uAmb"), amb[0], amb[1], amb[2])
+        gl.uniform3f(p.u("uNight"), 0.012f, 0.014f, 0.022f)
+        gl.uniform1f(p.u("uSeaR"), (b.R + sp.seaLevel).toFloat())
+        // The ship's shadow on the ground under it
+        if (s.shipShown && s.near === b && s.shipNearGround) {
+            val sx = s.shipPos.x - s.cam.x; val sy = s.shipPos.y - s.cam.y; val sz = s.shipPos.z - s.cam.z
+            // Cast away from the sun onto the ground: go down along -sun until we reach the ground height
+            val h = max(0.0, b.aboveGround(s.shipPos))
+            val sd = b.sunDir
+            val up = V3(s.shipPos.x - b.pos.x, s.shipPos.y - b.pos.y, s.shipPos.z - b.pos.z).norm()
+            val cosA = max(0.25, sd.dot(up))
+            val k = h / cosA
+            gl.uniform4f(p.u("uShipSh"), (sx - sd.x * k).toFloat(), (sy - sd.y * k).toFloat(), (sz - sd.z * k).toFloat(), if (h < 60) 9f else 0f)
+        } else gl.uniform4f(p.u("uShipSh"), 0f, 0f, 0f, 0f)
+        val loc = p.u("uChunkCam"); val locL = p.u("uChunkLocal")
+        for (c in t.drawList) {
+            gl.uniform3f(loc, (c.cx + rx).toFloat(), (c.cy + ry).toFloat(), (c.cz + rz).toFloat())
+            gl.uniform3f(locL, c.cx.toFloat(), c.cy.toFloat(), c.cz.toFloat())
+            gl.bindVertexArray(c.vao)
+            gl.drawElements(Gl.TRIANGLES, Terrain.INDICES.size, Gl.UNSIGNED_SHORT, 0)
+        }
+        chunksDrawn += t.drawList.size
+        gl.bindVertexArray(0)
+
+        // The air: its far side seen through (the glow at the edge from space, the sky from below)
+        gl.depthMask(false)
+        gl.enable(Gl.BLEND); gl.blendFunc(Gl.ONE, Gl.ONE_MINUS_SRC_ALPHA)
+        if (sp.hasAir) {
+            gl.cullFace(Gl.FRONT)
+            gl.useProgram(pSky.id)
+            gl.uniformMatrix4fv(pSky.u("uVP"), vp)
+            gl.uniform1f(pSky.u("uScale"), (b.airTop * 1.002).toFloat())
+            gl.uniform3f(pSky.u("uCenter"), rx.toFloat(), ry.toFloat(), rz.toFloat())
+            air(pSky, s, b, rx, ry, rz)
+            gl.bindVertexArray(sphereVao)
+            gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
+        }
+        // The sun, from under this planet's air: behind hills and through the air
+        if (camInAir) {
+            gl.disable(Gl.CULL_FACE)
+            drawSun(s, far * 0.97f, sunAt(s, s.cam, b), true)
+            gl.enable(Gl.BLEND); gl.blendFunc(Gl.ONE, Gl.ONE_MINUS_SRC_ALPHA)
+            gl.enable(Gl.CULL_FACE)
+        }
+        // Clouds: the far layer, then the near
+        if (sp.cloudCover > 0.01f) {
+            gl.useProgram(pClouds.id)
+            gl.uniformMatrix4fv(pClouds.u("uVP"), vp)
+            val cr = b.R + sp.cloudHeight
+            gl.uniform1f(pClouds.u("uScale"), cr.toFloat())
+            gl.uniform3f(pClouds.u("uCenter"), rx.toFloat(), ry.toFloat(), rz.toFloat())
+            air(pClouds, s, b, rx, ry, rz)
+            clouds(pClouds, s, b)
+            gl.uniform3f(pClouds.u("uCloudCol"), sp.cloudColor[0], sp.cloudColor[1], sp.cloudColor[2])
+            gl.uniform3f(pClouds.u("uAmb"), amb[0], amb[1], amb[2])
+            gl.uniform3f(pClouds.u("uNight"), 0.01f, 0.012f, 0.02f)
+            val camR = sqrt(rx * rx + ry * ry + rz * rz)
+            gl.uniform1f(pClouds.u("uBelow"), if (camR < cr) 1f else 0f)
+            gl.activeTexture(Gl.TEXTURE0); gl.bindTexture(Gl.TEXTURE_2D, detailTex)
+            gl.uniform1i(pClouds.u("uDetail"), 0)
+            gl.bindVertexArray(sphereVao)
+            gl.cullFace(Gl.FRONT)
+            gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
+            gl.cullFace(Gl.BACK)
+            gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
+        }
+        // Rings
+        if (sp.rings) {
+            gl.disable(Gl.CULL_FACE)
+            gl.useProgram(pRing.id)
+            gl.uniformMatrix4fv(pRing.u("uVP"), vp)
+            gl.uniform3f(pRing.u("uCenter"), rx.toFloat(), ry.toFloat(), rz.toFloat())
+            val n = sp.ringNormal
+            // Two directions across the ring's plane, then its normal (columns)
+            val ax = V3(n[0], n[1], n[2])
+            val u = V3().cross(ax, V3(0.0, 0.0, 1.0)).norm()
+            val v = V3().cross(u, ax).norm()
+            gl.uniformMatrix3fv(pRing.u("uBasis"), floatArrayOf(u.x.toFloat(), u.y.toFloat(), u.z.toFloat(), ax.x.toFloat(), ax.y.toFloat(), ax.z.toFloat(), v.x.toFloat(), v.y.toFloat(), v.z.toFloat()))
+            gl.uniform1f(pRing.u("uOut"), sp.ringOuter.toFloat())
+            gl.uniform1f(pRing.u("uIn"), sp.ringInner.toFloat())
+            gl.uniform1f(pRing.u("uPR"), b.R.toFloat())
+            gl.uniform3f(pRing.u("uSunDir"), b.sunDir.x.toFloat(), b.sunDir.y.toFloat(), b.sunDir.z.toFloat())
+            val c = s.system!!.starColor
+            gl.uniform3f(pRing.u("uSunCol"), c[0] * SUN, c[1] * SUN, c[2] * SUN)
+            gl.uniform3f(pRing.u("uRingCol"), sp.ringColor[0], sp.ringColor[1], sp.ringColor[2])
+            gl.uniform1f(pRing.u("uSeed"), (sp.seed % 1000).toFloat() * 0.37f)
+            gl.uniform1f(pRing.u("uEnc"), enc)
+            gl.bindVertexArray(ringVao)
+            gl.drawElements(Gl.TRIANGLES, ringCount, Gl.UNSIGNED_SHORT, 0)
+        }
+        gl.bindVertexArray(0)
+        gl.depthMask(true)
+        gl.disable(Gl.BLEND)
+        gl.enable(Gl.CULL_FACE)
+    }
+
+    private fun skyColours(s: Scene, b: Body, rx: Double, ry: Double, rz: Double, zen: FloatArray, hor: FloatArray) {
+        // From the camera (planet-relative), straight up and toward the horizon on the sun's side
+        val ox = -rx; val oy = -ry; val oz = -rz
+        val r = sqrt(ox * ox + oy * oy + oz * oz)
+        val ux = ox / r; val uy = oy / r; val uz = oz / r
+        val inside = r < b.airTop
+        val px = if (inside) ox else ux * (b.R + 50); val py = if (inside) oy else uy * (b.R + 50); val pz = if (inside) oz else uz * (b.R + 50)
+        val c = s.system!!.starColor
+        val sc = floatArrayOf(c[0] * SUN, c[1] * SUN, c[2] * SUN)
+        b.air.sky(px, py, pz, ux, uy, uz, b.sunDir, sc, zen)
+        val sd = b.sunDir
+        val d = sd.x * ux + sd.y * uy + sd.z * uz
+        var hx = sd.x - ux * d; var hy = sd.y - uy * d; var hz = sd.z - uz * d
+        val hl = sqrt(hx * hx + hy * hy + hz * hz)
+        if (hl < 1e-6) { hx = uy; hy = -ux; hz = 0.0 } else { hx /= hl; hy /= hl; hz /= hl }
+        // A little above the horizon
+        val ex = hx * 0.97 + ux * 0.24; val ey = hy * 0.97 + uy * 0.24; val ez = hz * 0.97 + uz * 0.24
+        val el = sqrt(ex * ex + ey * ey + ez * ez)
+        b.air.sky(px, py, pz, ex / el, ey / el, ez / el, b.sunDir, sc, hor)
+    }
+
+    private fun drawShip(s: Scene, b: Body?) {
+        val sunCol = sunAt(s, s.shipPos, b?.takeIf { it.spec.hasAir && it.altitude(s.shipPos) < it.spec.airHeight })
+        // Light from the sky round the ship (or from nearly nothing, out in space)
+        val amb = FloatArray(3); val gnd = FloatArray(3)
+        val sunDir: V3
+        if (b != null) {
+            sunDir = b.sunDir
+            val air = b.altitude(s.shipPos) < b.spec.airHeight * 1.5
+            if (air && b.spec.hasAir) {
+                val sl = skyLight(s, b)
+                val up = V3(s.shipPos.x - b.pos.x, s.shipPos.y - b.pos.y, s.shipPos.z - b.pos.z).norm()
+                val day = smoothF(-0.2f, 0.25f, up.dot(sunDir).toFloat())
+                for (k in 0..2) { amb[k] = sl[k] * day * 0.6f + 0.015f; gnd[k] = (b.spec.low[k] * 0.6f + 0.1f) * sl[k] * day * 0.5f + 0.01f }
+            } else for (k in 0..2) { amb[k] = 0.02f; gnd[k] = 0.01f }
+        } else {
+            sunDir = V3(-s.shipPos.x, -s.shipPos.y, -s.shipPos.z).norm()
+            for (k in 0..2) { amb[k] = 0.02f; gnd[k] = 0.01f }
+        }
+        val inAirAmt = if (b != null && b.spec.hasAir) (1.0 - clampD(b.altitude(s.shipPos) / b.spec.airHeight, 0.0, 1.0)).toFloat() else 0f
+        ship.draw(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
+    }
+
+    private fun post(s: Scene) {
+        gl.disable(Gl.DEPTH_TEST); gl.disable(Gl.CULL_FACE); gl.disable(Gl.BLEND); gl.depthMask(false)
+        gl.useProgram(pPost.id)
+        gl.uniform1i(pPost.u("uTex"), 0)
+        gl.uniform1f(pPost.u("uEnc"), enc)
+        gl.uniform1f(pPost.u("uDec"), 1f / enc)
+        gl.uniform1f(pPost.u("uThreshold"), 1.5f / max(0.3f, exposure))
+        gl.bindVertexArray(quadVao)
+        gl.activeTexture(Gl.TEXTURE0)
+        var src = sceneTex; var sw = fbW; var sh = fbH
+        for (i in 0 until BLOOM) {
+            gl.bindFramebuffer(bloomFb[i])
+            gl.viewport(0, 0, bloomW[i], bloomH[i])
+            gl.bindTexture(Gl.TEXTURE_2D, src)
+            gl.uniform1i(pPost.u("uStep"), if (i == 0) 0 else 1)
+            gl.uniform2f(pPost.u("uTexel"), 1f / sw, 1f / sh)
+            gl.drawArrays(Gl.TRIANGLES, 0, 3)
+            src = bloomTex[i]; sw = bloomW[i]; sh = bloomH[i]
+        }
+        // Back up the chain, each level added onto the next larger
+        gl.enable(Gl.BLEND); gl.blendFunc(Gl.ONE, Gl.ONE)
+        gl.uniform1i(pPost.u("uStep"), 2)
+        for (i in BLOOM - 1 downTo 1) {
+            gl.bindFramebuffer(bloomFb[i - 1])
+            gl.viewport(0, 0, bloomW[i - 1], bloomH[i - 1])
+            gl.bindTexture(Gl.TEXTURE_2D, bloomTex[i])
+            gl.uniform2f(pPost.u("uTexel"), 1f / bloomW[i], 1f / bloomH[i])
+            gl.drawArrays(Gl.TRIANGLES, 0, 3)
+        }
+        gl.disable(Gl.BLEND)
+        // To the screen
+        gl.bindFramebuffer(0)
+        gl.viewport(0, 0, width, height)
+        gl.useProgram(pFinal.id)
+        gl.activeTexture(Gl.TEXTURE0); gl.bindTexture(Gl.TEXTURE_2D, sceneTex)
+        gl.uniform1i(pFinal.u("uScene"), 0)
+        gl.activeTexture(Gl.TEXTURE0 + 1); gl.bindTexture(Gl.TEXTURE_2D, bloomTex[0])
+        gl.uniform1i(pFinal.u("uBloom"), 1)
+        gl.uniform1f(pFinal.u("uDec"), 1f / enc)
+        gl.uniform1f(pFinal.u("uEnc"), enc)
+        gl.uniform1f(pFinal.u("uExposure"), exposure)
+        gl.uniform1f(pFinal.u("uBloomAmt"), 0.12f)
+        gl.uniform1f(pFinal.u("uPulse"), s.pulse)
+        gl.uniform1f(pFinal.u("uFlash"), s.flash)
+        gl.uniform1f(pFinal.u("uTime"), (s.time % 1000.0).toFloat())
+        gl.uniform2f(pFinal.u("uRes"), width.toFloat(), height.toFloat())
+        gl.drawArrays(Gl.TRIANGLES, 0, 3)
+        gl.bindVertexArray(0)
+        gl.activeTexture(Gl.TEXTURE0)
+    }
+
+    // ---- Things made once ----
+
+    private fun makeNoiseCube() {
+        noiseCube = cubeTexture(NOISE_CUBE, false)
+        paintCube(noiseCube, NOISE_CUBE, 0) {}
+    }
+
+    /** Paints this system's sky (dust lanes and nebulae) and loads its stars. */
+    private fun makeSky(sys: StarSystem) {
+        if (skyCube == 0) skyCube = cubeTexture(SKY_CUBE, true)
+        val r = Rng(Rng.mix(sys.seed, 404))
+        val ca = FloatArray(3); val cb = FloatArray(3); val cc = FloatArray(3)
+        val h = r.f()
+        PlanetSpec.hsv(h, 0.65f + r.f() * 0.3f, 0.9f, ca)
+        PlanetSpec.hsv(h + 0.12f + r.f() * 0.25f, 0.6f, 0.85f, cb)
+        PlanetSpec.hsv(h + 0.5f, 0.5f, 0.9f, cc)
+        val gx = -Galaxy.x[sys.index]; val gy = -Galaxy.y[sys.index]; val gz = -Galaxy.z[sys.index]
+        val gl0 = sqrt(gx * gx + gy * gy + gz * gz).coerceAtLeast(1f)
+        val neb = 0.35f + r.f() * 0.9f
+        paintCube(skyCube, SKY_CUBE, 1) { p ->
+            gl.uniform3f(p.u("uSeed"), r.f() * 50f, r.f() * 50f, r.f() * 50f)
+            gl.uniform3f(p.u("uColA"), ca[0], ca[1], ca[2])
+            gl.uniform3f(p.u("uColB"), cb[0], cb[1], cb[2])
+            gl.uniform3f(p.u("uColC"), cc[0], cc[1], cc[2])
+            gl.uniform3f(p.u("uCore"), gx / gl0, gy / gl0, gz / gl0)
+            gl.uniform3f(p.u("uPlane"), 0f, 1f, 0f)
+            gl.uniform1f(p.u("uNeb"), neb)
+        }
+        gl.bindTexture(Gl.TEXTURE_CUBE_MAP, skyCube)
+        gl.generateMipmap(Gl.TEXTURE_CUBE_MAP)
+        // The stars
+        if (starsVao == 0) { starsVao = gl.genVertexArray(); starsVbo = gl.genBuffer() }
+        val data = Textures.stars(sys.index, STARS)
+        gl.bindVertexArray(starsVao)
+        gl.bindBuffer(Gl.ARRAY_BUFFER, starsVbo)
+        gl.bufferData(Gl.ARRAY_BUFFER, data.limit(), data, Gl.STATIC_DRAW)
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, Gl.FLOAT, false, 28, 0)
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, Gl.FLOAT, false, 28, 12)
+        gl.bindVertexArray(0)
+        starCount = STARS
+        skyFor = sys.index
+    }
+
+    private fun cubeTexture(size: Int, mips: Boolean): Int {
+        val t = gl.genTexture()
+        gl.bindTexture(Gl.TEXTURE_CUBE_MAP, t)
+        for (f in 0 until 6) gl.texImage2D(Gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, Gl.RGBA8, size, size, Gl.RGBA, Gl.UNSIGNED_BYTE, null)
+        gl.texParameteri(Gl.TEXTURE_CUBE_MAP, Gl.TEXTURE_MIN_FILTER, if (mips) Gl.LINEAR_MIPMAP_LINEAR else Gl.LINEAR)
+        gl.texParameteri(Gl.TEXTURE_CUBE_MAP, Gl.TEXTURE_MAG_FILTER, Gl.LINEAR)
+        gl.texParameteri(Gl.TEXTURE_CUBE_MAP, Gl.TEXTURE_WRAP_S, Gl.CLAMP_TO_EDGE)
+        gl.texParameteri(Gl.TEXTURE_CUBE_MAP, Gl.TEXTURE_WRAP_T, Gl.CLAMP_TO_EDGE)
+        gl.texParameteri(Gl.TEXTURE_CUBE_MAP, Gl.TEXTURE_WRAP_R, Gl.CLAMP_TO_EDGE)
+        return t
+    }
+
+    private fun paintCube(tex: Int, size: Int, mode: Int, setup: (Prog) -> Unit) {
+        val fb = gl.genFramebuffer()
+        gl.bindFramebuffer(fb)
+        gl.viewport(0, 0, size, size)
+        gl.disable(Gl.DEPTH_TEST); gl.disable(Gl.BLEND); gl.disable(Gl.CULL_FACE)
+        gl.useProgram(pGen.id)
+        gl.uniform1i(pGen.u("uMode"), mode)
+        gl.uniform1f(pGen.u("uEnc"), 1f)
+        setup(pGen)
+        gl.bindVertexArray(quadVao)
+        for (f in 0 until 6) {
+            gl.framebufferTexture2D(Gl.COLOR_ATTACHMENT0, Gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, tex, 0)
+            gl.uniform1i(pGen.u("uFace"), f)
+            gl.drawArrays(Gl.TRIANGLES, 0, 3)
+        }
+        gl.bindVertexArray(0)
+        gl.bindFramebuffer(0)
+        gl.deleteFramebuffer(fb)
+    }
+
+    private fun texture2D(w: Int, h: Int, data: ByteBuffer, mips: Boolean, wrap: Int): Int {
+        val t = gl.genTexture()
+        gl.bindTexture(Gl.TEXTURE_2D, t)
+        gl.texImage2D(Gl.TEXTURE_2D, 0, Gl.RGBA8, w, h, Gl.RGBA, Gl.UNSIGNED_BYTE, data)
+        if (mips) gl.generateMipmap(Gl.TEXTURE_2D)
+        gl.texParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_MIN_FILTER, if (mips) Gl.LINEAR_MIPMAP_LINEAR else Gl.LINEAR)
+        gl.texParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_MAG_FILTER, Gl.LINEAR)
+        gl.texParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_WRAP_S, wrap)
+        gl.texParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_WRAP_T, wrap)
+        return t
+    }
+
+    private fun meshVao(v: ByteBuffer, idx: ShortArray, stride: Int): Int {
+        val vao = gl.genVertexArray()
+        gl.bindVertexArray(vao)
+        val vb = gl.genBuffer(); gl.bindBuffer(Gl.ARRAY_BUFFER, vb)
+        gl.bufferData(Gl.ARRAY_BUFFER, v.limit(), v, Gl.STATIC_DRAW)
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, Gl.FLOAT, false, stride, 0)
+        val ib = gl.genBuffer(); gl.bindBuffer(Gl.ELEMENT_ARRAY_BUFFER, ib)
+        gl.bufferData(Gl.ELEMENT_ARRAY_BUFFER, idx.size * 2, shorts(idx), Gl.STATIC_DRAW)
+        gl.bindVertexArray(0)
+        return vao
+    }
+
+    private fun shorts(a: ShortArray): ByteBuffer {
+        val b = ByteBuffer.allocateDirect(a.size * 2).order(ByteOrder.nativeOrder())
+        for (v in a) b.putShort(v)
+        b.flip()
+        return b
+    }
+
+    // ---- Shaders ----
+
+    private fun source(name: String): String {
+        val sb = StringBuilder()
+        for (line in read(name).lines()) {
+            val t = line.trim()
+            if (t.startsWith("#include ")) sb.append(read(t.removePrefix("#include ").trim() + ".glsl")).append('\n')
+            else sb.append(line).append('\n')
+        }
+        return sb.toString()
+    }
+
+    private fun program(vs: String, fs: String): Prog {
+        val head = "#version 300 es\nprecision highp float;\nprecision highp int;\n"
+        val v = shader(Gl.VERTEX_SHADER, head + source(vs), vs)
+        val f = shader(Gl.FRAGMENT_SHADER, head + source(fs), fs)
+        val p = gl.createProgram()
+        gl.attachShader(p, v); gl.attachShader(p, f)
+        gl.linkProgram(p)
+        if (!gl.programOk(p)) throw IllegalStateException("Couldn't link $vs + $fs: ${gl.programLog(p)}")
+        gl.deleteShader(v); gl.deleteShader(f)
+        return Prog(gl, p)
+    }
+
+    private fun shader(type: Int, src: String, name: String): Int {
+        val s = gl.createShader(type)
+        gl.shaderSource(s, src)
+        gl.compileShader(s)
+        if (!gl.shaderOk(s)) throw IllegalStateException("Couldn't compile $name: ${gl.shaderLog(s)}")
+        return s
+    }
+
+    // ---- Seeing what's on screen ----
+
+    /** The four side planes and the near plane of [m] (a projection x view), each (a, b, c, d) with a*x + b*y + c*z + d >= 0 inside. */
+    private fun framePlanes(m: FloatArray, out: DoubleArray) {
+        fun row(i: Int, k: Int) = m[k * 4 + i].toDouble()
+        val sets = arrayOf(intArrayOf(0, 1), intArrayOf(0, -1), intArrayOf(1, 1), intArrayOf(1, -1), intArrayOf(2, 1))
+        for ((n, st) in sets.withIndex()) {
+            val r = st[0]; val sg = st[1].toDouble()
+            var a = row(3, 0) + sg * row(r, 0); var b = row(3, 1) + sg * row(r, 1)
+            var c = row(3, 2) + sg * row(r, 2); var d = row(3, 3) + sg * row(r, 3)
+            val l = sqrt(a * a + b * b + c * c)
+            a /= l; b /= l; c /= l; d /= l
+            out[n * 4] = a; out[n * 4 + 1] = b; out[n * 4 + 2] = c; out[n * 4 + 3] = if (n == 4) 0.0 else d
+        }
+        // (a sixth that lets everything through)
+        out[20] = 0.0; out[21] = 0.0; out[22] = 0.0; out[23] = 1.0
+    }
+
+    private fun sphereVisible(x: Double, y: Double, z: Double, r: Double): Boolean {
+        for (k in 0 until 5) {
+            val o = k * 4
+            if (planes[o] * x + planes[o + 1] * y + planes[o + 2] * z + planes[o + 3] < -r) return false
+        }
+        return true
+    }
+
+    companion object {
+        const val SUN = 9f
+        const val DETAIL = 512
+        const val NOISE_CUBE = 384
+        const val SKY_CUBE = 512
+        const val STARS = 5000
+        const val BLOOM = 5
+        const val UPLOADS_PER_FRAME = 10
+    }
+}

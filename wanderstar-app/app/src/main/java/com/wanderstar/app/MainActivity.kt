@@ -1,0 +1,494 @@
+package com.wanderstar.app
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
+import android.content.SharedPreferences
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.opengl.GLSurfaceView
+import android.os.Build
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import javax.microedition.khronos.egl.EGL10
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.egl.EGLDisplay
+import javax.microedition.khronos.opengles.GL10
+
+/**
+ * Wanderstar: the screen (the game drawn by OpenGL ES 3, the controls over it), the menus, the galaxy map, and
+ * keeping your place between visits.
+ */
+class MainActivity : Activity() {
+    private lateinit var prefs: SharedPreferences
+    private lateinit var glView: GLSurfaceView
+    private lateinit var hud: HudView
+    private lateinit var map: MapView
+    private lateinit var root: FrameLayout
+    private val loop = Loop()
+    private var d = 1f
+
+    // Menus (one shown at a time over the game)
+    private var shown: View? = null
+    private lateinit var pausePanel: FrameLayout
+    private lateinit var settingsPanel: FrameLayout
+    private lateinit var howPanel: FrameLayout
+    @Volatile private var paused = false
+
+    // Settings
+    private var quality = 1          // 0 smooth .. 2 sharp
+    private var invert = false
+    private var lookSpeed = 1
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        d = resources.displayMetrics.density
+        prefs = getSharedPreferences("wanderstar", Context.MODE_PRIVATE)
+        quality = prefs.getInt("quality", 1).coerceIn(0, 2)
+        invert = prefs.getBoolean("invert", false)
+        lookSpeed = prefs.getInt("look", 1).coerceIn(0, 2)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        root = FrameLayout(this)
+        glView = GLSurfaceView(this).apply {
+            setEGLContextClientVersion(3)
+            setEGLConfigChooser(Es3ConfigChooser())
+            preserveEGLContextOnPause = true
+            setRenderer(loop)
+            renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+        }
+        root.addView(glView, FrameLayout.LayoutParams(-1, -1))
+        hud = HudView(this, loop.input) { action(it) }
+        applySettings()
+        root.addView(hud, FrameLayout.LayoutParams(-1, -1))
+        map = MapView(this, { jumpTo(it) }, { closeMap() }).apply { visibility = View.GONE }
+        root.addView(map, FrameLayout.LayoutParams(-1, -1))
+        pausePanel = buildPause()
+        settingsPanel = buildSettings()
+        howPanel = buildHow()
+        for (p in listOf(pausePanel, settingsPanel, howPanel)) root.addView(p, FrameLayout.LayoutParams(-1, -1))
+        setContentView(root)
+        hideBars()
+        LaunchFade.attach(this, "WANDERSTAR") { loop.ready }
+    }
+
+    // ---- Buttons on the HUD ----
+
+    private fun action(id: String) {
+        val inp = loop.input
+        when (id) {
+            "pulse" -> inp.pulse = true
+            "land" -> inp.land = true
+            "takeoff" -> inp.takeOff = true
+            "exit" -> inp.exit = true
+            "board" -> inp.board = true
+            "map" -> openMap()
+            "pause" -> pauseGame()
+        }
+    }
+
+    // ---- The galaxy map ----
+
+    private fun openMap() {
+        if (loop.game == null) return
+        hud.releaseAll()
+        paused = true
+        val s = hud.state
+        val (sys, reason, seen) = synchronized(s) { Triple(s.system, s.warpBlocked, s.visited) }
+        map.open(sys, seen, reason.isEmpty(), reason)
+        map.visibility = View.VISIBLE
+        hud.hidden = true
+    }
+
+    private fun closeMap() {
+        map.visibility = View.GONE
+        hud.hidden = false
+        paused = false
+    }
+
+    private fun jumpTo(target: Int) {
+        closeMap()
+        loop.input.warpTo = target
+    }
+
+    // ---- Pause and the other menus ----
+
+    private fun pauseGame() {
+        hud.releaseAll()
+        paused = true
+        show(pausePanel)
+    }
+
+    private fun resume() {
+        show(null)
+        paused = false
+    }
+
+    private fun show(p: View?) {
+        for (v in listOf(pausePanel, settingsPanel, howPanel)) v.visibility = if (v === p) View.VISIBLE else View.GONE
+        shown = p
+        hud.hidden = p != null
+    }
+
+    private fun buildPause() = panel { col ->
+        col.addView(heading("Paused"))
+        col.addView(button("Carry on", true) { resume() })
+        col.addView(button("Galaxy map") { show(null); openMap() })
+        col.addView(button("How to play") { show(howPanel) })
+        col.addView(button("Settings") { show(settingsPanel) })
+        col.addView(button("Start a new game") {
+            confirm("Start a new game?", "You'll begin again on your first planet, and your discoveries will be forgotten.", "Start again") {
+                loop.newGame = true
+                resume()
+            }
+        })
+        if (HubLink.installed(this)) col.addView(button("Return to NEXUS") { saveNow(); HubLink.open(this) })
+    }
+
+    private lateinit var qualityRow: LinearLayout
+    private lateinit var invertRow: LinearLayout
+    private lateinit var lookRow: LinearLayout
+
+    private fun buildSettings() = panel { col ->
+        col.addView(heading("Settings"))
+        col.addView(section("GRAPHICS"))
+        qualityRow = chips(listOf("Smooth", "Balanced", "Sharp")) { quality = it; saveSettings() }
+        col.addView(qualityRow)
+        col.addView(note("Smooth runs best on older phones; Sharp draws finer ground and more pixels. The game also eases off on its own if your phone can't keep up."))
+        col.addView(section("FLYING"))
+        invertRow = chips(listOf("Push up to climb", "Pull down to climb")) { invert = it == 1; saveSettings() }
+        col.addView(invertRow)
+        col.addView(section("LOOKING ROUND"))
+        lookRow = chips(listOf("Slow", "Normal", "Fast")) { lookSpeed = it; saveSettings() }
+        col.addView(lookRow)
+        col.addView(button("Back") { show(pausePanel) })
+        refreshChips()
+    }
+
+    private fun buildHow() = panel { col ->
+        col.addView(heading("How to play"))
+        for (t in HOW) col.addView(card(t))
+        col.addView(button("Back") { show(pausePanel) })
+    }
+
+    private fun saveSettings() {
+        prefs.edit().putInt("quality", quality).putBoolean("invert", invert).putInt("look", lookSpeed).apply()
+        applySettings()
+        refreshChips()
+    }
+
+    private fun applySettings() {
+        hud.invertPitch = invert
+        hud.lookSpeed = when (lookSpeed) { 0 -> 0.6f; 2 -> 1.6f; else -> 1f }
+        loop.quality = quality
+    }
+
+    private fun refreshChips() {
+        if (!::qualityRow.isInitialized) return
+        mark(qualityRow, quality); mark(invertRow, if (invert) 1 else 0); mark(lookRow, lookSpeed)
+    }
+
+    // ---- Keeping your place ----
+
+    private fun saveNow() {
+        loop.lastSave?.let { prefs.edit().putString("game", it).commit() }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        saveNow()
+        hud.releaseAll()
+        glView.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        glView.onResume()
+        hideBars()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        when {
+            map.visibility == View.VISIBLE -> closeMap()
+            shown === pausePanel -> resume()
+            shown != null -> show(pausePanel)
+            else -> pauseGame()
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideBars()
+    }
+
+    private fun hideBars() {
+        if (Build.VERSION.SDK_INT < 30) {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            return
+        }
+        try {
+            window.insetsController?.let {
+                it.hide(WindowInsets.Type.systemBars())
+                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun confirm(title: String, message: String, yes: String, action: () -> Unit) {
+        if (isFinishing) return
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(title).setMessage(message)
+            .setPositiveButton(yes) { _, _ -> action() }
+            .setNegativeButton("Cancel", null)
+            .create().apply { setCanceledOnTouchOutside(false); show() }
+    }
+
+    // ---- Building the menus ----
+
+    private fun dp(v: Float) = (v * d).toInt()
+
+    private fun panel(build: (LinearLayout) -> Unit): FrameLayout {
+        val frame = FrameLayout(this).apply {
+            visibility = View.GONE
+            isClickable = true
+            setBackgroundColor(Color.argb(205, 3, 6, 14))
+        }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4f), dp(18f), dp(4f), dp(14f)) }
+        build(col)
+        val width = minOf(resources.displayMetrics.widthPixels - dp(32f), dp(430f))
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            addView(FrameLayout(this@MainActivity).apply { addView(col, FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)) })
+        }
+        frame.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        return frame
+    }
+
+    private fun heading(t: String) = TextView(this).apply {
+        text = t; textSize = 26f; setTextColor(Color.WHITE); typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+        letterSpacing = 0.12f; gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(12f))
+    }
+
+    private fun section(t: String) = TextView(this).apply {
+        text = t; textSize = 12f; setTextColor(Color.rgb(140, 190, 255)); letterSpacing = 0.18f; typeface = Typeface.DEFAULT_BOLD
+        setPadding(dp(6f), dp(14f), 0, dp(6f))
+    }
+
+    private fun note(t: String) = TextView(this).apply {
+        text = t; textSize = 12.5f; setTextColor(Color.argb(190, 220, 230, 245)); setPadding(dp(6f), dp(6f), dp(6f), dp(4f))
+    }
+
+    private fun card(t: String) = TextView(this).apply {
+        text = t; textSize = 14f; setTextColor(Color.rgb(222, 230, 242)); setLineSpacing(0f, 1.15f)
+        background = GradientDrawable().apply { cornerRadius = 14 * d; setColor(Color.argb(150, 20, 30, 50)) }
+        setPadding(dp(16f), dp(12f), dp(16f), dp(12f))
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(5f), 0, dp(5f)) }
+    }
+
+    private fun button(t: String, primary: Boolean = false, onClick: () -> Unit) = TextView(this).apply {
+        text = t; textSize = 16f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        background = GradientDrawable().apply {
+            cornerRadius = 14 * d
+            setColor(if (primary) Color.rgb(54, 116, 206) else Color.argb(170, 26, 36, 58))
+            setStroke(dp(1f), Color.argb(110, 160, 200, 255))
+        }
+        setPadding(0, dp(13f), 0, dp(13f))
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(5f), 0, dp(5f)) }
+        isClickable = true
+        setOnClickListener { onClick() }
+    }
+
+    private fun chips(labels: List<String>, pick: (Int) -> Unit) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        for ((i, l) in labels.withIndex()) {
+            addView(button(l) { pick(i) }.apply {
+                textSize = 14f
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3f), dp(3f), dp(3f), dp(3f)) }
+            })
+        }
+    }
+
+    private fun mark(row: LinearLayout, on: Int) {
+        for (i in 0 until row.childCount) {
+            (row.getChildAt(i).background as? GradientDrawable)?.setColor(if (i == on) Color.rgb(54, 116, 206) else Color.argb(170, 26, 36, 58))
+        }
+    }
+
+    // ---- The game loop, on the drawing thread ----
+
+    inner class Loop : GLSurfaceView.Renderer {
+        /** The controls write here; the game reads it. */
+        val input = Input()
+        @Volatile var game: Game? = null
+        private var renderer: Renderer? = null
+        private val gl = AndroidGl()
+        private var last = 0L
+        private var width = 1; private var height = 1
+        @Volatile var ready = false
+        @Volatile var lastSave: String? = null
+        @Volatile var newGame = false
+        @Volatile var quality = 1
+        private var scale = 0.8f
+        private var appliedQuality = -1
+        private var avg = 0.033
+        private var sinceChange = 0.0
+        private var sinceSave = 0.0
+        private var frames = 0
+
+        override fun onSurfaceCreated(unused: GL10?, config: EGLConfig?) {
+            val r = renderer ?: Renderer(gl) { name -> assets.open("shaders/$name").bufferedReader().use { it.readText() } }.also { renderer = it }
+            // A new graphics context: whatever the game had on the card is gone
+            game?.let { g -> for (b in g.scene.bodies) { b.terrain.lostGpu(); b.lutTex = 0 } }
+            r.init()
+            if (game == null) {
+                val g = Game(r, { r.release(it) }, input)
+                val saved = prefs.getString("game", null)
+                if (saved == null || !g.load(saved)) g.start()
+                game = g
+            }
+            last = System.nanoTime()
+        }
+
+        override fun onSurfaceChanged(unused: GL10?, w: Int, h: Int) {
+            width = w; height = h
+            renderer?.resize(w, h, scale)
+        }
+
+        override fun onDrawFrame(unused: GL10?) {
+            val g = game ?: return
+            val r = renderer ?: return
+            val now = System.nanoTime()
+            val dt = ((now - last) / 1e9).coerceIn(0.0, 0.1)
+            last = now
+            if (quality != appliedQuality) {
+                // A new graphics setting: start a little under its most pixels, and adjust from there
+                appliedQuality = quality
+                scale = MAX_SCALE[quality] * 0.9f
+                Terrain.maxError = DETAIL[quality]
+                r.resize(width, height, scale)
+                sinceChange = 0.0
+            }
+            if (newGame) {
+                newGame = false
+                g.discovered.clear(); g.visited.clear()
+                g.start()
+            }
+            val warp = g.input.warpTo
+            if (warp >= 0) { g.input.warpTo = -1; g.startWarp(warp) }
+            if (!paused) g.step(dt)
+            r.draw(g.scene)
+            report(g, r)
+            for (m in g.takeMessages()) hud.message(m)
+            // Keep up: fewer pixels when the phone struggles, more again when it's coping easily
+            frames++
+            avg = avg * 0.95 + dt * 0.05
+            sinceChange += dt
+            if (frames > 30 && sinceChange > 2.5 && avg > 0.045 && scale > 0.5f) {
+                scale = maxOf(0.5f, scale - 0.1f); r.resize(width, height, scale); sinceChange = 0.0
+            } else if (sinceChange > 8 && avg < 0.024 && scale < MAX_SCALE[quality] - 0.01f) {
+                scale = minOf(MAX_SCALE[quality], scale + 0.05f); r.resize(width, height, scale); sinceChange = 0.0
+            }
+            sinceSave += dt
+            if (sinceSave > 5 || lastSave == null) { sinceSave = 0.0; lastSave = g.save() }
+            // Ready to show once the ground near the camera has been built (or after a while regardless)
+            if (!ready && (frames > 240 || (frames > 20 && (g.near?.terrain?.pending ?: 0) < 4))) ready = true
+        }
+
+        private fun report(g: Game, r: Renderer) {
+            val s = hud.state
+            synchronized(s) {
+                s.mode = g.mode
+                s.systemName = g.sys.name
+                val b = g.near
+                val close = b != null && b.altitude(if (g.mode == Game.Mode.WALK) g.walkPos else g.pos) < b.R * 1.5
+                s.planetName = if (close) b!!.spec.name else ""
+                s.planetKind = if (close) b!!.spec.kind.label + (if (b.spec.moon) " moon" else "") else ""
+                s.weather = if (close) b!!.spec.weather else ""
+                s.speed = g.speed
+                s.altitude = g.altitude
+                s.inAir = g.inAir
+                s.canLand = g.canLand()
+                s.canPulse = g.canPulse()
+                s.pulsing = g.pulsing
+                s.nearShip = g.nearShip()
+                s.fuel = g.fuel
+                s.found = g.discovered.size
+                s.heat = g.scene.heat
+                s.system = g.system
+                s.warpBlocked = g.warpBlocked()
+                s.visited = g.visitedCopy
+                var n = 0
+                for (o in g.scene.bodies) {
+                    if (n >= 16) break
+                    val m = r.marks[o] ?: continue
+                    // Only planets you're not standing on or about to land on
+                    if (o === b && close) continue
+                    s.names[n] = o.spec.name; s.kind[n] = o.spec.kind.label
+                    s.mx[n] = m[0]; s.my[n] = m[1]; s.dist[n] = m[2]
+                    n++
+                }
+                s.count = n
+            }
+        }
+    }
+
+    companion object {
+        private val MAX_SCALE = floatArrayOf(0.62f, 0.8f, 1f)
+        private val DETAIL = doubleArrayOf(5.0, 3.5, 2.6)
+
+        private val HOW = listOf(
+            "Wanderstar is a galaxy of ${"%,d".format(Galaxy.COUNT)} star systems, every planet and moon a whole world you can fly down to, land on and walk around. Each is made fresh from the galaxy's seed: oceans, deserts, frozen wastes, lava worlds, toxic swamps and stranger places.",
+            "Flying: drag the left side of the screen to steer (a stick appears under your thumb). Hold BOOST to go faster and BRAKE to slow down. Drag the right side to look round the ship.",
+            "Landing: fly low (under about 300 m) and not too fast, and LAND appears. The ship sets itself down. GET OUT to walk; TAKE OFF to lift off again.",
+            "On foot: the left side walks, the right side looks. Hold JETPACK to fly up for a moment (it refills on the ground) and RUN to go faster. Walk back to the ship and tap BOARD.",
+            "Between planets: once you're out of a planet's air, tap PULSE to cross the system fast. Steer toward the planet markers; the pulse drive stops by itself before you reach one.",
+            "Between stars: open the MAP, tap a star inside the circle (your hyperdrive's reach) and tap Jump here. You need to be out in space, not on the pulse drive.",
+            "Coming down into a planet's air too fast makes the ship burn up the air round it: slow down and the flames die away. Your place is saved as you go."
+        )
+    }
+}
+
+/** Picks a plain screen setup that can run OpenGL ES 3 (the game draws into its own buffers, so no depth here). */
+private class Es3ConfigChooser : GLSurfaceView.EGLConfigChooser {
+    private val es3 = 0x40
+
+    override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig {
+        for (depth in intArrayOf(0, 16, 24)) {
+            pick(egl, display, intArrayOf(EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8,
+                EGL10.EGL_DEPTH_SIZE, depth, EGL10.EGL_RENDERABLE_TYPE, es3, EGL10.EGL_NONE)) { c ->
+                attr(egl, display, c, EGL10.EGL_RED_SIZE) == 8 && attr(egl, display, c, EGL10.EGL_GREEN_SIZE) == 8 &&
+                    attr(egl, display, c, EGL10.EGL_BLUE_SIZE) == 8
+            }?.let { return it }
+        }
+        return pick(egl, display, intArrayOf(EGL10.EGL_RENDERABLE_TYPE, es3, EGL10.EGL_NONE)) { true }
+            ?: throw IllegalArgumentException("This phone can't run OpenGL ES 3")
+    }
+
+    private fun pick(egl: EGL10, display: EGLDisplay, attrs: IntArray, ok: (EGLConfig) -> Boolean): EGLConfig? {
+        val num = IntArray(1)
+        if (!egl.eglChooseConfig(display, attrs, null, 0, num) || num[0] <= 0) return null
+        val cfgs = arrayOfNulls<EGLConfig>(num[0])
+        if (!egl.eglChooseConfig(display, attrs, cfgs, num[0], num)) return null
+        return cfgs.firstOrNull { it != null && ok(it) }
+    }
+
+    private fun attr(egl: EGL10, d: EGLDisplay, c: EGLConfig, a: Int): Int {
+        val v = IntArray(1)
+        return if (egl.eglGetConfigAttrib(d, c, a, v)) v[0] else 0
+    }
+}

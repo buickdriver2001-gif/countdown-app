@@ -1,0 +1,591 @@
+package com.wanderstar.app
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/** What the player's thumbs are doing, written by the screen (UI thread) and read by the game (drawing thread). */
+class Input {
+    @Volatile var mx = 0f            // left stick, -1..1 (right +)
+    @Volatile var my = 0f            // left stick, -1..1 (up +)
+    @Volatile var boost = false
+    @Volatile var brake = false
+    @Volatile var jet = false
+    private var lookX = 0f
+    private var lookY = 0f
+    @Volatile var looking = false    // a finger is dragging the view
+
+    @Synchronized fun addLook(dx: Float, dy: Float) { lookX += dx; lookY += dy }
+    @Synchronized fun takeLook(out: FloatArray) { out[0] = lookX; out[1] = lookY; lookX = 0f; lookY = 0f }
+
+    // One-off actions: set by a button, done (and cleared) by the game
+    @Volatile var pulse = false
+    @Volatile var land = false
+    @Volatile var takeOff = false
+    @Volatile var exit = false
+    @Volatile var board = false
+    @Volatile var warpTo = -1
+}
+
+/**
+ * The game: flying the ship through a system and down onto its planets, landing, walking, taking off, the
+ * pulse drive between planets and the hyperdrive between stars. Runs on the drawing thread, one step a frame.
+ */
+class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, val input: Input = Input()) {
+    enum class Mode { FLY, LANDING, LANDED, TAKEOFF, WALK, WARP }
+
+    val scene = Scene()
+    @Volatile var mode = Mode.LANDED; private set
+    var system = -1; private set
+    val sys get() = scene.system!!
+
+    // The ship
+    val pos = V3()
+    val vel = V3()
+    val frame = Frame()
+    var speed = 0.0; private set
+    var pulsing = false; private set
+    private var pulseAmt = 0.0
+    private var heat = 0.0
+    private var gear = 1.0
+
+    // The walker
+    val walkPos = V3()
+    private val walkFwd = V3(0.0, 0.0, 1.0)
+    private var walkPitch = 0.0
+    private var walkVv = 0.0
+    var fuel = 1.0; private set
+    private var onGround = true
+
+    // Camera
+    private val camOff = V3()        // chase camera's offset from the ship, in the ship's own axes (right, up, fwd)
+    private var orbitYaw = 0.0
+    private var orbitPitch = 0.0
+    private var shake = 0.0
+
+    // Moves between modes
+    private var t = 0.0
+    private val from = V3(); private val to = V3()
+    private val fromFrame = Frame(); private val toFrame = Frame()
+    private var warpTarget = -1
+    private var warpLoaded = false
+
+    /** Planets entered so far ("system:planet"), and star systems been to. */
+    val discovered = HashSet<String>()
+    val visited = HashSet<Int>()
+    /** A copy of [visited] that other threads may read. */
+    @Volatile var visitedCopy: Set<Int> = emptySet(); private set
+    /** Short messages for the screen (taken by the HUD). */
+    private val messages = ArrayList<String>()
+    @Synchronized fun say(m: String) { messages.add(m) }
+    @Synchronized fun takeMessages(): List<String> { val l = ArrayList(messages); messages.clear(); return l }
+
+    /** The body nearest (by its own size), and how high above its ground the ship (or walker) is. */
+    var near: Body? = null; private set
+    var altitude = 1e9; private set
+    var inAir = false; private set
+
+    private val look = FloatArray(2)
+
+    // ---- Setting up ----
+
+    /** Goes to system [index] (leaving the one before), building its planets. */
+    fun enter(index: Int) {
+        for (b in scene.bodies) release(b)
+        scene.bodies.clear()
+        system = index
+        visited.add(index)
+        visitedCopy = HashSet(visited)
+        val s = Galaxy.system(index)
+        scene.system = s
+        for (p in s.planets) scene.bodies.add(Body(p, gpu))
+        near = null
+    }
+
+    /** A new game: on the home system's lush world, landed near the sea in the late afternoon. */
+    fun start() {
+        enter(Galaxy.home)
+        val b = scene.bodies.firstOrNull { it.spec.kind == Kind.LUSH && !it.spec.moon } ?: scene.bodies.first()
+        val spot = findSpot(b, 72.0)
+        landAt(b, spot)
+        mode = Mode.LANDED
+        orbitYaw = 2.4; orbitPitch = 0.25
+        discover(b)
+    }
+
+    /** A place on dry, fairly level ground with the sun about [sunAngle] degrees from overhead (golden light). */
+    fun findSpot(b: Body, sunAngle: Double): V3 {
+        val sun = b.sunDir
+        val ax = V3().cross(sun, V3(0.3, 1.0, 0.2).norm()).norm()
+        var best = V3(sun.x, sun.y, sun.z); var bestScore = -1e18
+        val r = Rng(b.spec.seed + 99)
+        for (k in 0 until 600) {
+            val a = Math.toRadians(sunAngle + (r.f() - 0.5) * 16.0)
+            // Turn the sun's direction by about [sunAngle] round a random axis square to it
+            val spin = r.d() * 2 * PI
+            val axis = rotateAbout(ax, sun, spin)
+            val d = rotateAbout(sun, axis, a).norm()
+            val h = b.world.height(d.x, d.y, d.z, 2f)
+            if (b.world.hasSea && h < b.world.sea + 3f) continue
+            // Level ground a little above the sea is best
+            val e = 6.0
+            val side1 = V3().cross(d, axis).norm()
+            val h1 = b.world.height(d.x + side1.x * e / b.R, d.y + side1.y * e / b.R, d.z + side1.z * e / b.R, 2f)
+            val h2 = b.world.height(d.x + axis.x * e / b.R, d.y + axis.y * e / b.R, d.z + axis.z * e / b.R, 2f)
+            val slope = (abs(h1 - h) + abs(h2 - h)) / e
+            val score = -slope * 200.0 - abs(h - b.world.sea - 30.0) * (if (b.world.hasSea) 1.0 else 0.0)
+            if (score > bestScore) { bestScore = score; best = d }
+        }
+        return best
+    }
+
+    private fun rotateAbout(v: V3, ax: V3, a: Double): V3 {
+        val c = cos(a); val s = sin(a); val d = v.dot(ax)
+        val cx = V3().cross(ax, v)
+        return V3(v.x * c + cx.x * s + ax.x * d * (1 - c), v.y * c + cx.y * s + ax.y * d * (1 - c), v.z * c + cx.z * s + ax.z * d * (1 - c))
+    }
+
+    /** Puts the ship down on its legs at direction [d] from [b]'s centre, facing along the ground. */
+    private fun landAt(b: Body, d: V3) {
+        val up = groundNormal(b, d)
+        val g = b.world.groundRadius(d.x, d.y, d.z, 1.2f)
+        pos.set(b.pos).add(d, g + LEG + 0.05)
+        // Face across the slope with the sun to one side
+        val f = V3().cross(up, b.sunDir).norm()
+        if (f.len() < 0.5) f.set(V3().cross(up, V3(0.0, 1.0, 0.0)).norm())
+        frame.look(f, up)
+        vel.set(0.0, 0.0, 0.0); speed = 0.0; gear = 1.0
+        near = b
+    }
+
+    /** The ground's slope round point [d] on [b]: a normal blended toward straight up. */
+    private fun groundNormal(b: Body, d: V3): V3 {
+        val ax = V3().cross(d, if (abs(d.y) < 0.9) V3(0.0, 1.0, 0.0) else V3(1.0, 0.0, 0.0)).norm()
+        val ay = V3().cross(ax, d).norm()
+        val e = 3.0 / b.R
+        fun p(u: Double, v: Double): V3 {
+            val q = V3(d.x + ax.x * u + ay.x * v, d.y + ax.y * u + ay.y * v, d.z + ax.z * u + ay.z * v).norm()
+            return q.scale(b.world.groundRadius(q.x, q.y, q.z, 1.5f))
+        }
+        val a = p(-e, 0.0); val bb = p(e, 0.0); val c = p(0.0, -e); val dd = p(0.0, e)
+        val n = V3().cross(bb - a, dd - c).norm()
+        if (n.dot(d) < 0) n.scale(-1.0)
+        return V3(n.x * 0.65 + d.x * 0.35, n.y * 0.65 + d.y * 0.35, n.z * 0.65 + d.z * 0.35).norm()
+    }
+
+    // ---- Each frame ----
+
+    fun step(dtIn: Double) {
+        val dt = min(dtIn, 0.05)
+        scene.time += dt
+        input.takeLook(look)
+        val b = nearest(if (mode == Mode.WALK) walkPos else pos)
+        near = b
+        val p = if (mode == Mode.WALK) walkPos else pos
+        altitude = b.aboveGround(p)
+        inAir = b.spec.hasAir && b.altitude(p) < b.spec.airHeight
+        when (mode) {
+            Mode.FLY -> fly(b, dt)
+            Mode.LANDING -> landing(b, dt)
+            Mode.LANDED -> landed(b, dt)
+            Mode.TAKEOFF -> takingOff(b, dt)
+            Mode.WALK -> walk(b, dt)
+            Mode.WARP -> warp(dt)
+        }
+        // First time in a planet's air (or low over an airless one): it's discovered
+        if (mode != Mode.WARP && (inAir || b.altitude(p) < 2500)) discover(b)
+        camera(b, dt)
+        scene.near = near
+        scene.shipPos.set(pos); scene.shipFrame.set(frame)
+        scene.shipShown = mode != Mode.WARP || t < 1.2
+        scene.gear = gear.toFloat()
+        scene.onFoot = mode == Mode.WALK
+        scene.shipNearGround = mode == Mode.WALK || mode == Mode.LANDED || mode == Mode.LANDING || mode == Mode.TAKEOFF ||
+            (b.aboveGround(pos) < 900 && b.altitude(pos) < b.spec.airHeight * 1.5)
+        scene.heat = heat.toFloat()
+        scene.pulse = pulseAmt.toFloat()
+        // Clear one-off buttons that didn't apply
+        input.pulse = false; input.land = false; input.takeOff = false; input.exit = false; input.board = false
+    }
+
+    private fun nearest(p: V3): Body {
+        var best = scene.bodies[0]; var bs = Double.MAX_VALUE
+        for (b in scene.bodies) {
+            val s = b.altitude(p) / b.R
+            if (s < bs) { bs = s; best = b }
+        }
+        return best
+    }
+
+    private fun discover(b: Body) {
+        val key = "$system:${b.spec.index}"
+        if (discovered.add(key)) say("Discovered ${b.spec.name} (${b.spec.kind.label}${if (b.spec.moon) " moon" else ""})")
+    }
+
+    // ---- Flying ----
+
+    /** Can the pulse drive start? (out in space, clear of every planet's air) */
+    fun canPulse(): Boolean = mode == Mode.FLY && scene.bodies.all { it.altitude(pos) > it.spec.airHeight + 3000 }
+    /** Can the ship set down here? (low over ground, not too fast) */
+    fun canLand(): Boolean = mode == Mode.FLY && !pulsing && altitude < 300 && speed < 160
+    fun canWarp(): Boolean = mode == Mode.FLY && !pulsing && scene.bodies.all { it.altitude(pos) > it.spec.airHeight + 1500 }
+    /** Why a hyperdrive jump can't start right now ("" if it can). */
+    fun warpBlocked(): String = when {
+        mode == Mode.WARP -> "Jumping…"
+        mode != Mode.FLY -> "Take off first"
+        pulsing -> "Stop the pulse drive first"
+        !canWarp() -> "Fly out of the planet's air first"
+        else -> ""
+    }
+
+    private fun fly(b: Body, dt: Double) {
+        val up = V3(pos.x - b.pos.x, pos.y - b.pos.y, pos.z - b.pos.z).norm()
+        val lowish = b.altitude(pos) < b.spec.airHeight * 2.5 + 1500
+        // Steering: the stick pitches and turns; near a planet the ship banks into turns and levels itself
+        val mx = input.mx.toDouble(); val my = input.my.toDouble()
+        val agility = if (pulsing) 0.35 else 1.0
+        frame.pitch(my * 1.15 * agility * dt)
+        frame.yaw(-mx * 0.95 * agility * dt)
+        if (lowish) {
+            // Bank: above 0 with the right wing up. Turning right should drop the right wing (bank below 0),
+            // and a positive roll lowers the right wing.
+            val bank = asin(clampD(frame.right.dot(up), -1.0, 1.0))
+            val wantBank = -mx * 0.75
+            frame.roll((bank - wantBank) * 2.2 * dt)
+        } else frame.roll(mx * 0.6 * dt)
+
+        // Pulse drive
+        if (input.pulse) {
+            if (pulsing) { pulsing = false; say("Pulse drive off") }
+            else if (canPulse()) { pulsing = true; say("Pulse drive engaged") }
+            else say(if (mode == Mode.FLY) "Get clear of the planet to pulse" else "")
+        }
+        if (pulsing) {
+            // Drop out of the pulse before running into a planet's air (one on the way ahead, or any very close)
+            val ahead = speed * 1.6 + 4000
+            for (o in scene.bodies) {
+                val gap = o.altitude(pos) - o.spec.airHeight
+                val rx = o.pos.x - pos.x; val ry = o.pos.y - pos.y; val rz = o.pos.z - pos.z
+                val along = rx * frame.fwd.x + ry * frame.fwd.y + rz * frame.fwd.z
+                val side2 = rx * rx + ry * ry + rz * rz - along * along
+                val onPath = along > 0 && side2 < (o.airTop + ahead * 0.5) * (o.airTop + ahead * 0.5)
+                if ((onPath && gap < ahead) || gap < 1500) { pulsing = false; say("Pulse drive disengaged: ${o.spec.name} ahead"); break }
+            }
+        }
+        if (input.land) {
+            if (canLand()) startLanding(b) else if (altitude >= 300) say("Fly lower to land") else say("Slow down to land")
+        }
+
+        // Speed
+        val target: Double; val accel: Double
+        when {
+            pulsing -> { target = PULSE_SPEED; accel = 9000.0 }
+            inAir -> {
+                target = when { input.boost -> 330.0; input.brake -> if (altitude < 500) 0.0 else 30.0; else -> 95.0 }
+                accel = if (speed > 360) 220.0 else 90.0
+            }
+            else -> { target = when { input.boost -> 900.0; input.brake -> 20.0; else -> 160.0 }; accel = if (speed > 1000) 6000.0 else 220.0 }
+        }
+        speed = if (speed < target) min(target, speed + accel * dt) else max(target, speed - accel * 1.4 * dt)
+        pulseAmt += ((if (pulsing) 1.0 else 0.0) - pulseAmt) * min(1.0, dt * 2.5)
+        // Coming into air too fast: it burns
+        heat += ((if (inAir) clampD((speed - 340) / 300, 0.0, 1.0) else 0.0) - heat) * min(1.0, dt * 3)
+        if (heat > 0.05) shake = max(shake, heat * 0.4)
+
+        val k = 1 - exp(-3.5 * dt)
+        vel.x += (frame.fwd.x * speed - vel.x) * k
+        vel.y += (frame.fwd.y * speed - vel.y) * k
+        vel.z += (frame.fwd.z * speed - vel.z) * k
+        pos.add(vel, dt)
+
+        // Never through the ground: skim it instead
+        val clear = b.aboveGround(pos) - 2.2
+        if (clear < 0) {
+            pos.add(up, -clear)
+            val down = vel.dot(up)
+            if (down < 0) vel.add(up, -down * 1.3)
+            if (speed > 60) { shake = max(shake, 0.6); speed *= 0.8 }
+            // pull the nose up off the ground
+            if (frame.fwd.dot(up) < 0.05) frame.pitch(0.8 * dt)
+        }
+        gear += ((if (altitude < 60 && speed < 40) 1.0 else 0.0) - gear) * min(1.0, dt * 2)
+        scene.engine = (0.25 + 0.75 * min(1.0, speed / 330.0)).toFloat()
+        scene.boost = (if (input.boost) 1f else 0f)
+        scene.vel.set(vel)
+    }
+
+    private fun startLanding(b: Body) {
+        mode = Mode.LANDING; t = 0.0
+        from.set(pos); fromFrame.set(frame)
+        val d = V3(pos.x - b.pos.x, pos.y - b.pos.y, pos.z - b.pos.z).norm()
+        val up = groundNormal(b, d)
+        val g = b.world.groundRadius(d.x, d.y, d.z, 1.2f)
+        // A liquid surface lands like ground (the ship floats on its legs' pads)
+        to.set(b.pos).add(d, g + LEG + 0.05)
+        // Keep heading, level out along the ground
+        val f = V3(frame.fwd.x, frame.fwd.y, frame.fwd.z).add(up, -frame.fwd.dot(up)).norm()
+        toFrame.look(f, up)
+        pulsing = false
+        say("Landing")
+    }
+
+    private fun landing(b: Body, dt: Double) {
+        t += dt / 3.0
+        val e = smooth(t)
+        pos.set(from.x + (to.x - from.x) * e, from.y + (to.y - from.y) * e, from.z + (to.z - from.z) * e)
+        blendFrames(fromFrame, toFrame, smooth(min(1.0, t * 1.4)), frame)
+        gear = min(1.0, gear + dt * 1.2)
+        speed = 0.0; vel.set(0.0, 0.0, 0.0)
+        scene.engine = (0.5 * (1 - e)).toFloat(); scene.boost = 0f; scene.vel.set(0.0, 0.0, 0.0)
+        if (t >= 1) { mode = Mode.LANDED; scene.engine = 0f; shake = 0.15 }
+    }
+
+    private fun landed(b: Body, dt: Double) {
+        scene.engine = 0f; scene.boost = 0f; scene.vel.set(0.0, 0.0, 0.0)
+        vel.set(0.0, 0.0, 0.0); speed = 0.0
+        if (input.takeOff) {
+            mode = Mode.TAKEOFF; t = 0.0
+            from.set(pos)
+            val up = V3(pos.x - b.pos.x, pos.y - b.pos.y, pos.z - b.pos.z).norm()
+            to.set(pos).add(up, 28.0)
+            fromFrame.set(frame)
+            val f = V3(frame.fwd.x, frame.fwd.y, frame.fwd.z).add(up, -frame.fwd.dot(up)).norm()
+            toFrame.look(f, up)
+        } else if (input.exit) {
+            mode = Mode.WALK
+            // Step out on the left side
+            val up = V3(pos.x - b.pos.x, pos.y - b.pos.y, pos.z - b.pos.z).norm()
+            val side = V3(-frame.right.x, -frame.right.y, -frame.right.z)
+            walkPos.set(pos).add(side, 4.0)
+            val d = V3(walkPos.x - b.pos.x, walkPos.y - b.pos.y, walkPos.z - b.pos.z).norm()
+            walkPos.set(b.pos).add(d, b.world.groundRadius(d.x, d.y, d.z, 0.8f) + 0.02)
+            walkFwd.set(frame.fwd).add(up, -frame.fwd.dot(up)).norm()
+            walkPitch = -0.05; walkVv = 0.0; fuel = 1.0
+        }
+    }
+
+    private fun takingOff(b: Body, dt: Double) {
+        t += dt / 2.2
+        val e = smooth(t)
+        pos.set(from.x + (to.x - from.x) * e, from.y + (to.y - from.y) * e, from.z + (to.z - from.z) * e)
+        blendFrames(fromFrame, toFrame, e, frame)
+        gear = max(0.0, 1 - t * 1.5)
+        scene.engine = (0.5 + 0.5 * e).toFloat(); scene.vel.set(0.0, 0.0, 0.0)
+        if (t >= 1) { mode = Mode.FLY; speed = 35.0; vel.set(frame.fwd).scale(10.0) }
+    }
+
+    // ---- Walking ----
+
+    private fun walk(b: Body, dt: Double) {
+        scene.engine = 0f; scene.boost = 0f
+        val up = V3(walkPos.x - b.pos.x, walkPos.y - b.pos.y, walkPos.z - b.pos.z).norm()
+        // Look round with the drag
+        val yaw = -look[0] * 0.0045
+        walkFwd.set(rotateAbout(walkFwd, up, yaw))
+        walkFwd.add(up, -walkFwd.dot(up)).norm()
+        walkPitch = clampD(walkPitch - look[1] * 0.0045, -1.35, 1.35)
+        val right = V3().cross(walkFwd, up).norm()
+        // Move
+        val run = if (input.boost) 1.8 else 1.0
+        val wade = b.world.hasSea && b.world.height(up.x, up.y, up.z, 1f) < b.world.sea - 0.5
+        val sp = 5.5 * run * (if (wade) 0.45 else 1.0)
+        val mvx = walkFwd.x * input.my + right.x * input.mx
+        val mvy = walkFwd.y * input.my + right.y * input.mx
+        val mvz = walkFwd.z * input.my + right.z * input.mx
+        walkPos.add(V3(mvx, mvy, mvz), sp * dt)
+        // Jetpack and gravity
+        val g = b.spec.gravity
+        if (input.jet && fuel > 0) { walkVv += 17.0 * dt; fuel = max(0.0, fuel - dt / 4.5) } else if (onGround) fuel = min(1.0, fuel + dt / 2.5)
+        walkVv -= g * dt
+        walkVv = max(walkVv, -35.0)
+        walkPos.add(up, walkVv * dt)
+        // Stand on the ground where we are now
+        val d = V3(walkPos.x - b.pos.x, walkPos.y - b.pos.y, walkPos.z - b.pos.z)
+        val r = d.len()
+        d.scale(1.0 / r)
+        val gr = b.world.groundRadius(d.x, d.y, d.z, 0.8f)
+        onGround = r <= gr + 0.02
+        if (r < gr) { walkPos.set(b.pos).add(d, gr); if (walkVv < 0) walkVv = 0.0 }
+        // Back aboard
+        if (input.board) {
+            if (walkPos.dist(pos) < 10) { mode = Mode.LANDED; orbitYaw = 3.0; orbitPitch = 0.3 }
+            else say("Walk back to the ship to board")
+        }
+        scene.vel.set(0.0, 0.0, 0.0)
+    }
+
+    /** Can the walker get back in? */
+    fun nearShip(): Boolean = mode == Mode.WALK && walkPos.dist(pos) < 10
+
+    // ---- Hyperdrive ----
+
+    fun startWarp(target: Int) {
+        if (!canWarp() || target == system) return
+        mode = Mode.WARP; t = 0.0; warpTarget = target; warpLoaded = false
+        pulsing = false
+        say("Hyperdrive: jumping to ${Galaxy.name(target)}")
+    }
+
+    private fun warp(dt: Double) {
+        t += dt
+        // Charge (the stars stretch), the tunnel, then arrival in a white flash
+        scene.pulse = 0f
+        pulseAmt = min(1.0, t / 1.2)
+        scene.warp = clampD((t - 1.0) / 0.6, 0.0, 1.0).toFloat() * (1f - clampD((t - 4.0) / 0.5, 0.0, 1.0).toFloat())
+        scene.flash = (clampD(1 - abs(t - 4.1) / 0.45, 0.0, 1.0)).toFloat()
+        pos.add(frame.fwd, dt * 4000.0 * min(1.0, t))
+        scene.vel.set(frame.fwd).scale(4000.0)
+        if (!warpLoaded && t > 2.4) {
+            warpLoaded = true
+            enter(warpTarget)
+            arrive()
+        }
+        if (t > 4.6) {
+            mode = Mode.FLY; speed = 400.0; vel.set(frame.fwd).scale(400.0); pulseAmt = 0.0
+            scene.warp = 0f; scene.flash = 0f
+            say("Arrived: ${sys.name} (${sys.planets.size} worlds)")
+        }
+    }
+
+    /** Puts the ship in space near the system's most inviting planet, facing it. */
+    private fun arrive() {
+        val pick = scene.bodies.filter { !it.spec.moon }.maxByOrNull {
+            when (it.spec.kind) { Kind.LUSH -> 5; Kind.OCEAN -> 4; Kind.EXOTIC -> 4; Kind.FROZEN -> 3; Kind.DESERT -> 3; Kind.TOXIC -> 2; Kind.VOLCANIC -> 2; else -> 1 } +
+                (if (it.spec.rings) 2 else 0)
+        } ?: scene.bodies.first()
+        // Off to the day side, a good way out
+        val sideways = V3().cross(pick.sunDir, V3(0.2, 1.0, 0.1).norm()).norm()
+        val d = V3(pick.sunDir.x * 0.75 + sideways.x * 0.66, pick.sunDir.y * 0.75 + sideways.y * 0.66, pick.sunDir.z * 0.75 + sideways.z * 0.66).norm()
+        pos.set(pick.pos).add(d, pick.R * 4.5 + 9000)
+        val toP = V3(pick.pos.x - pos.x, pick.pos.y - pos.y, pick.pos.z - pos.z).norm()
+        frame.look(toP, V3(0.0, 1.0, 0.0))
+        camOff.set(0.0, 4.5, -17.0)
+        orbitYaw = 0.0; orbitPitch = 0.0
+        gear = 0.0
+    }
+
+    // ---- Camera ----
+
+    private fun camera(b: Body, dt: Double) {
+        val cam = scene.cam
+        val cf = scene.camFrame
+        shake = max(0.0, shake - dt * 1.5)
+        if (mode == Mode.WALK) {
+            val up = V3(walkPos.x - b.pos.x, walkPos.y - b.pos.y, walkPos.z - b.pos.z).norm()
+            cam.set(walkPos).add(up, 1.7)
+            val right = V3().cross(walkFwd, up).norm()
+            val f = rotateAbout(walkFwd, right, walkPitch)
+            cf.look(f, up)
+            scene.fov = 1.15f
+            return
+        }
+        // Orbit with a drag: round the ship while landed, a free look while flying (it springs back)
+        orbitYaw -= look[0] * 0.006
+        orbitPitch = clampD(orbitPitch + look[1] * 0.006, -0.7, 1.2)
+        if (mode == Mode.FLY && !input.looking) { orbitYaw *= exp(-2.5 * dt); orbitPitch *= exp(-2.5 * dt) }
+        val planetUp = V3(pos.x - b.pos.x, pos.y - b.pos.y, pos.z - b.pos.z).norm()
+        val dist = when (mode) { Mode.LANDED, Mode.LANDING -> 19.0; else -> 17.0 + 5.0 * pulseAmt + min(6.0, speed / 120.0) }
+        val height = when (mode) { Mode.LANDED, Mode.LANDING -> 3.5; else -> 4.2 }
+        // Behind and above, turned by the orbit
+        val cy = cos(orbitYaw); val sy = sin(orbitYaw); val cp = cos(orbitPitch); val sp = sin(orbitPitch)
+        val back = V3(-frame.fwd.x, -frame.fwd.y, -frame.fwd.z)
+        val dir = V3(back.x * cy * cp + frame.right.x * sy * cp + frame.up.x * sp,
+            back.y * cy * cp + frame.right.y * sy * cp + frame.up.y * sp,
+            back.z * cy * cp + frame.right.z * sy * cp + frame.up.z * sp)
+        val want = V3(dir.x * dist + frame.up.x * height, dir.y * dist + frame.up.y * height, dir.z * dist + frame.up.z * height)
+        // Ease toward it in the ship's own frame (so it never lags behind at speed)
+        val k = 1 - exp(-6.0 * dt)
+        camOff.x += (want.dot(frame.right) - camOff.x) * k
+        camOff.y += (want.dot(frame.up) - camOff.y) * k
+        camOff.z += (want.dot(frame.fwd) - camOff.z) * k
+        cam.set(pos).add(frame.right, camOff.x).add(frame.up, camOff.y).add(frame.fwd, camOff.z)
+        // Keep it above the ground
+        val ca = b.aboveGround(cam)
+        if (ca < 1.5) cam.add(V3(cam.x - b.pos.x, cam.y - b.pos.y, cam.z - b.pos.z).norm(), 1.5 - ca)
+        // Look a little ahead of the ship
+        val aim = V3(pos.x - cam.x, pos.y - cam.y, pos.z - cam.z).add(frame.fwd, 6.0).add(frame.up, 1.0)
+        val camUp = if (inAir || mode != Mode.FLY) V3(planetUp.x * 0.6 + frame.up.x * 0.4, planetUp.y * 0.6 + frame.up.y * 0.4, planetUp.z * 0.6 + frame.up.z * 0.4) else frame.up
+        cf.look(aim.norm(), camUp)
+        if (shake > 0.01) {
+            val r = Rng((scene.time * 60).toLong())
+            cf.pitch((r.d() - 0.5) * shake * 0.02); cf.yaw((r.d() - 0.5) * shake * 0.02)
+        }
+        scene.fov = (1.05 + 0.25 * pulseAmt + 0.05 * min(1.0, speed / 330.0)).toFloat()
+    }
+
+    // ---- Saving ----
+
+    /** Everything needed to carry on later, as plain text. */
+    fun save(): String {
+        val sb = StringBuilder("ws1\n")
+        sb.append("sys ").append(system).append('\n')
+        val b = near ?: scene.bodies.first()
+        sb.append("body ").append(b.spec.index).append('\n')
+        // Saved relative to the nearest planet (in case orbits are ever added) and as landed or flying
+        val m = when (mode) { Mode.WALK, Mode.LANDED, Mode.LANDING -> "landed"; else -> "fly" }
+        sb.append("mode ").append(m).append('\n')
+        fun v(n: String, x: V3) = sb.append(n).append(' ').append(x.x - b.pos.x).append(' ').append(x.y - b.pos.y).append(' ').append(x.z - b.pos.z).append('\n')
+        fun d(n: String, x: V3) = sb.append(n).append(' ').append(x.x).append(' ').append(x.y).append(' ').append(x.z).append('\n')
+        v("pos", if (mode == Mode.LANDING) to else pos)
+        d("fwd", if (mode == Mode.LANDING) toFrame.fwd else frame.fwd)
+        d("up", if (mode == Mode.LANDING) toFrame.up else frame.up)
+        sb.append("found ").append(discovered.joinToString(",")).append('\n')
+        sb.append("visited ").append(visited.joinToString(",")).append('\n')
+        return sb.toString()
+    }
+
+    /** Carries on from [text] (from [save]); false if it can't be read (then start a new game). */
+    fun load(text: String): Boolean {
+        try {
+            val kv = HashMap<String, List<String>>()
+            for (line in text.lines()) { val p = line.trim().split(' '); if (p.size >= 2) kv[p[0]] = p.drop(1) }
+            if (!text.startsWith("ws1")) return false
+            val s = kv["sys"]!![0].toInt()
+            if (s !in 0 until Galaxy.COUNT) return false
+            enter(s)
+            val bi = kv["body"]!![0].toInt()
+            val b = scene.bodies.firstOrNull { it.spec.index == bi } ?: return false
+            fun v(n: String) = kv[n]!!.let { V3(it[0].toDouble(), it[1].toDouble(), it[2].toDouble()) }
+            val p = v("pos")
+            pos.set(b.pos).add(p)
+            frame.look(v("fwd"), v("up"))
+            kv["found"]?.getOrNull(0)?.split(',')?.filter { it.isNotBlank() }?.let { discovered.addAll(it) }
+            kv["visited"]?.getOrNull(0)?.split(',')?.mapNotNull { it.toIntOrNull() }?.filter { it in 0 until Galaxy.COUNT }?.let { visited.addAll(it) }
+            visitedCopy = HashSet(visited)
+            if (kv["mode"]?.get(0) == "landed") {
+                // Back down on the ground exactly
+                landAt(b, p.norm())
+                frame.look(v("fwd"), frame.up)
+                mode = Mode.LANDED
+                orbitYaw = 2.4; orbitPitch = 0.25
+            } else {
+                mode = Mode.FLY; speed = 60.0; gear = 0.0
+                vel.set(frame.fwd).scale(60.0)
+            }
+            near = b
+            return true
+        } catch (_: Exception) {
+            return false
+        }
+    }
+
+    private fun smooth(x: Double): Double { val c = clampD(x, 0.0, 1.0); return c * c * (3 - 2 * c) }
+
+    private fun blendFrames(a: Frame, b: Frame, t: Double, out: Frame) {
+        val f = V3(a.fwd.x + (b.fwd.x - a.fwd.x) * t, a.fwd.y + (b.fwd.y - a.fwd.y) * t, a.fwd.z + (b.fwd.z - a.fwd.z) * t)
+        val u = V3(a.up.x + (b.up.x - a.up.x) * t, a.up.y + (b.up.y - a.up.y) * t, a.up.z + (b.up.z - a.up.z) * t)
+        out.look(f, u)
+    }
+
+    companion object {
+        /** The ship's centre above its feet. */
+        const val LEG = 1.55
+        const val PULSE_SPEED = 16000.0
+    }
+}
