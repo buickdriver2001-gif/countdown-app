@@ -823,6 +823,36 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         null
     }
 
+    private var menuAng = 0.0
+
+    /**
+     * Behind the main menu: the game stands still while the camera drifts slowly round the ship, keeping above
+     * the ground. (Only time moves on, for the clouds and the ship's lights.)
+     */
+    fun menuView(dt: Double) {
+        scene.time += dt
+        menuAng += dt * 0.07
+        scene.gun = false; scene.beam = 0f
+        val sp = scene.shipPos
+        val b = scene.bodies.minByOrNull { it.altitude(sp) } ?: return
+        val low = b.altitude(sp) < 40_000
+        val up = if (low) V3(sp.x - b.pos.x, sp.y - b.pos.y, sp.z - b.pos.z).norm() else V3(scene.shipFrame.up.x, scene.shipFrame.up.y, scene.shipFrame.up.z)
+        val f0 = V3(scene.shipFrame.fwd.x, scene.shipFrame.fwd.y, scene.shipFrame.fwd.z).add(up, -scene.shipFrame.fwd.dot(up))
+        val fwd = if (f0.len() > 0.1) f0.norm() else V3().cross(up, if (abs(up.y) < 0.9) V3(0.0, 1.0, 0.0) else V3(1.0, 0.0, 0.0)).norm()
+        val right = V3().cross(fwd, up).norm()
+        val a = menuAng + 2.2
+        val cam = V3(sp.x, sp.y, sp.z).add(fwd, cos(a) * 24.0).add(right, sin(a) * 24.0).add(up, 5.5)
+        if (low) {
+            val rel = V3(cam.x - b.pos.x, cam.y - b.pos.y, cam.z - b.pos.z)
+            val r = rel.len()
+            val g = b.world.groundRadius(rel.x / r, rel.y / r, rel.z / r, 1.2f) + 2.5
+            if (r < g) cam.set(b.pos).add(rel.norm(), g)
+        }
+        scene.cam.set(cam)
+        val at = V3(sp.x, sp.y, sp.z).add(up, 1.0)
+        scene.camFrame.look(V3(at.x - cam.x, at.y - cam.y, at.z - cam.z).norm(), up)
+    }
+
     /** The first mission, as a short line for the screen ("" for none). */
     fun goalText(): String = synchronized(lock) {
         val m = missions.firstOrNull() ?: return ""

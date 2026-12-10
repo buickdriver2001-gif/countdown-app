@@ -49,6 +49,12 @@ class MainActivity : Activity() {
     private lateinit var shipsPanel: FrameLayout
     private lateinit var stationPanel: FrameLayout
     private lateinit var stationCol: LinearLayout
+    private lateinit var menuPanel: FrameLayout
+    private lateinit var menuContinue: TextView
+    private lateinit var menuWhere: TextView
+    /** The main menu's up (the game waits behind it). */
+    @Volatile private var atMenu = true
+    private var hadSave = false
     private val shipButtons = ArrayList<TextView>()
     @Volatile private var paused = false
 
@@ -62,6 +68,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         d = resources.displayMetrics.density
         prefs = getSharedPreferences("wanderstar", Context.MODE_PRIVATE)
+        hadSave = prefs.contains("game")
         // Start painting what can be painted ahead (off the drawing thread)
         Textures.prepare()
         quality = prefs.getInt("quality", 1).coerceIn(0, 2)
@@ -89,7 +96,8 @@ class MainActivity : Activity() {
         howPanel = buildHow()
         shipsPanel = buildShips()
         stationPanel = panel { col -> stationCol = col }
-        for (p in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel)) root.addView(p, FrameLayout.LayoutParams(-1, -1))
+        menuPanel = buildMenu()
+        for (p in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel, menuPanel)) root.addView(p, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         hideBars()
         LaunchFade.attach(this, "WANDERSTAR") { loop.ready }
@@ -156,7 +164,8 @@ class MainActivity : Activity() {
     private fun show(p: View?) {
         if (p === shipsPanel) markShips(loop.game?.design ?: 0)
         if (p === stationPanel) fillStation()
-        for (v in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel)) v.visibility = if (v === p) View.VISIBLE else View.GONE
+        if (p === menuPanel) fillMenu()
+        for (v in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel, menuPanel)) v.visibility = if (v === p) View.VISIBLE else View.GONE
         shown = p
         hud.hidden = p != null
     }
@@ -169,12 +178,7 @@ class MainActivity : Activity() {
         col.addView(button("Ships") { show(shipsPanel) })
         col.addView(button("How to play") { show(howPanel) })
         col.addView(button("Settings") { show(settingsPanel) })
-        col.addView(button("Start a new game") {
-            confirm("Start a new game?", "You'll begin again on your first planet, and your discoveries will be forgotten.", "Start again") {
-                loop.newGame = true
-                resume()
-            }
-        })
+        col.addView(button("Main menu") { saveNow(); openMenu() })
         if (HubLink.installed(this)) col.addView(button("Return to NEXUS") { saveNow(); HubLink.open(this) })
     }
 
@@ -198,7 +202,7 @@ class MainActivity : Activity() {
         col.addView(section("SOUND"))
         soundRow = chips(listOf("On", "Off")) { soundOn = it == 0; saveSettings() }
         col.addView(soundRow)
-        col.addView(button("Back") { show(pausePanel) })
+        col.addView(button("Back") { show(home()) })
         refreshChips()
     }
 
@@ -242,6 +246,74 @@ class MainActivity : Activity() {
                 else -> "Buy for %,d cr  ·  holds %d".format(Trade.SHIP_PRICE[k], Trade.CARGO[k])
             }
             (b.background as? GradientDrawable)?.setColor(if (k == on) Color.rgb(54, 116, 206) else Color.argb(170, 26, 36, 58))
+        }
+    }
+
+    /** Where Back goes from Settings and How to play. */
+    private fun home(): View = if (atMenu) menuPanel else pausePanel
+
+    private fun openMenu() {
+        hud.releaseAll()
+        paused = true
+        atMenu = true
+        show(menuPanel)
+    }
+
+    /** The main menu: the title down the left over the game's own scene, slowly turning. */
+    private fun buildMenu(): FrameLayout {
+        val frame = FrameLayout(this).apply {
+            visibility = View.GONE
+            isClickable = true
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.argb(225, 2, 4, 12), Color.argb(150, 2, 4, 12), Color.argb(0, 2, 4, 12)))
+        }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(40f), dp(22f), dp(12f), dp(18f)) }
+        col.addView(TextView(this).apply {
+            text = "WANDERSTAR"; textSize = 38f; setTextColor(Color.WHITE); letterSpacing = 0.32f
+            typeface = Typeface.create("sans-serif-thin", Typeface.NORMAL)
+            setShadowLayer(18f, 0f, 0f, Color.argb(160, 90, 160, 255))
+        })
+        col.addView(TextView(this).apply {
+            text = "Twelve thousand stars. Every world yours to land on."
+            textSize = 13f; setTextColor(Color.argb(200, 200, 220, 245)); letterSpacing = 0.04f
+            setPadding(dp(3f), 0, 0, dp(16f))
+        })
+        menuContinue = button("Continue", true) { atMenu = false; hadSave = true; resume() }
+        col.addView(menuContinue)
+        menuWhere = note("")
+        col.addView(menuWhere)
+        col.addView(button("New game") {
+            confirm("Start a new game?", "You'll begin again on your first planet with 250 credits. Your discoveries, cargo, ships and missions will be forgotten.", "Start again") {
+                loop.newGame = true
+                atMenu = false
+                hadSave = true
+                resume()
+            }
+        })
+        col.addView(button("How to play") { show(howPanel) })
+        col.addView(button("Settings") { show(settingsPanel) })
+        col.addView(button("Quit") { saveNow(); finishAndRemoveTask() })
+        col.addView(TextView(this).apply {
+            text = "v" + packageManager.getPackageInfo(packageName, 0).versionName
+            textSize = 11f; setTextColor(Color.argb(120, 200, 215, 235)); setPadding(dp(4f), dp(10f), 0, 0)
+        })
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true; isVerticalScrollBarEnabled = false
+            addView(FrameLayout(this@MainActivity).apply {
+                addView(col, FrameLayout.LayoutParams(dp(330f), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.START))
+            })
+        }
+        frame.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        return frame
+    }
+
+    /** Where your game's up to, under Continue. */
+    private fun fillMenu() {
+        menuContinue.text = if (hadSave) "Continue" else "Start"
+        val g = loop.game
+        menuWhere.text = if (g == null) "" else {
+            val place = g.near?.takeIf { it.altitude(g.pos) < 60_000 }?.spec?.name
+            listOfNotNull(place, g.sys.name, "%,d cr".format(g.credits)).joinToString("  ·  ")
         }
     }
 
@@ -321,7 +393,7 @@ class MainActivity : Activity() {
     private fun buildHow() = panel { col ->
         col.addView(heading("How to play"))
         for (t in HOW) col.addView(card(t))
-        col.addView(button("Back") { show(pausePanel) })
+        col.addView(button("Back") { show(home()) })
     }
 
     private fun saveSettings() {
@@ -378,7 +450,8 @@ class MainActivity : Activity() {
             shown === pausePanel -> resume()
             shown === stationPanel && loop.game?.mode == Game.Mode.DOCKED -> resume()
             shown === shipsPanel && loop.game?.mode == Game.Mode.DOCKED -> show(stationPanel)
-            shown != null -> show(pausePanel)
+            shown === menuPanel -> { saveNow(); finish() }
+            shown != null -> show(home())
             else -> pauseGame()
         }
     }
@@ -498,6 +571,8 @@ class MainActivity : Activity() {
         @Volatile var ready = false
         @Volatile var lastSave: String? = null
         @Volatile var newGame = false
+        /** The main menu's been put up over the game (once it's loaded). */
+        var menuShown = false
         @Volatile var quality = 1
         private var scale = 0.8f
         private var appliedQuality = -1
@@ -532,6 +607,8 @@ class MainActivity : Activity() {
                 val g = Game(r, { r.release(it) }, input)
                 val saved = prefs.getString("game", null)
                 if (saved == null || !g.load(saved)) g.start()
+                // One small step so everything the picture needs is set up, before the menu takes the camera
+                g.step(0.001)
                 game = g
                 last = System.nanoTime()
                 return
@@ -555,7 +632,10 @@ class MainActivity : Activity() {
             }
             val warp = g.input.warpTo
             if (warp >= 0) { g.input.warpTo = -1; g.startWarp(warp) }
-            if (!paused) g.step(dt)
+            if (atMenu) {
+                g.menuView(dt)
+                if (!menuShown) { menuShown = true; runOnUiThread { if (atMenu) openMenu() } }
+            } else if (!paused) g.step(dt)
             r.draw(g.scene)
             report(g, r)
             for (m in g.takeMessages()) hud.message(m)

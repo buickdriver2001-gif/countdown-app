@@ -61,9 +61,13 @@ def main():
     time.sleep(30)
     p.screen_size()
     p.log(f"  screen as the app shows it: {p.W}x{p.H}")
+    p.shot("main-menu")
+    time.sleep(8)
+    p.shot("main-menu-later")
+    if not p.tap("Start", 3):
+        p.tap("Continue", 3)
+    time.sleep(6)
     p.shot("landed")
-    time.sleep(15)
-    p.shot("landed-later")
     p.alive("first start")
 
     p.step("Looking round the ship")
