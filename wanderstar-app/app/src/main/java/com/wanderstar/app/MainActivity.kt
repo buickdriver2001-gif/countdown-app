@@ -67,6 +67,7 @@ class MainActivity : Activity() {
     private var stick = 1            // 0 small .. 2 large
     private var autoChase = true
     private var autoPilot = true
+    private var msgs = 0             // 0 all, 1 important only, 2 off
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,6 +84,7 @@ class MainActivity : Activity() {
         stick = prefs.getInt("stick", 1).coerceIn(0, 2)
         autoChase = prefs.getBoolean("chase", true)
         autoPilot = prefs.getBoolean("autopilot", true)
+        msgs = prefs.getInt("msgs", 0).coerceIn(0, 2)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         root = FrameLayout(this)
@@ -211,6 +213,7 @@ class MainActivity : Activity() {
     private lateinit var stickRow: LinearLayout
     private lateinit var pilotRow: LinearLayout
     private lateinit var chaseRow: LinearLayout
+    private lateinit var msgRow: LinearLayout
     private lateinit var soundRow: LinearLayout
 
     private fun buildSettings() = panel { col ->
@@ -236,6 +239,10 @@ class MainActivity : Activity() {
         col.addView(note("Chase locked pirates: when you're locked on (tap a pirate to pick one), the ship turns and keeps pace after it while you leave the stick alone."))
         chaseRow = chips(listOf("On", "Off")) { autoChase = it == 0; saveSettings() }
         col.addView(chaseRow)
+        col.addView(section("ON-SCREEN MESSAGES"))
+        col.addView(note("Short notes down the left of the screen. Important only keeps warnings, rewards and missions and drops tips and routine notes."))
+        msgRow = chips(listOf("All", "Important only", "Off")) { msgs = it; saveSettings() }
+        col.addView(msgRow)
         col.addView(section("LOOKING ROUND"))
         col.addView(note("How fast the view turns when you drag on the right side of the screen."))
         lookRow = chips(listOf("Slow", "Normal", "Fast")) { lookSpeed = it; saveSettings() }
@@ -489,13 +496,14 @@ class MainActivity : Activity() {
 
     private fun saveSettings() {
         prefs.edit().putInt("quality", quality).putBoolean("invert", invert).putInt("look", lookSpeed).putBoolean("sound", soundOn)
-            .putInt("steer", steer).putInt("stick", stick).putBoolean("chase", autoChase).putBoolean("autopilot", autoPilot).apply()
+            .putInt("steer", steer).putInt("stick", stick).putBoolean("chase", autoChase).putBoolean("autopilot", autoPilot).putInt("msgs", msgs).apply()
         applySettings()
         refreshChips()
     }
 
     private fun applySettings() {
         hud.invertPitch = invert
+        hud.messageMode = msgs
         hud.stickR = when (stick) { 0 -> 44f; 2 -> 76f; else -> 58f }
         loop.input.steer = when (steer) { 0 -> 0.7f; 2 -> 1.35f; else -> 1f }
         loop.input.autoChase = autoChase
@@ -508,7 +516,7 @@ class MainActivity : Activity() {
     private fun refreshChips() {
         if (!::qualityRow.isInitialized) return
         mark(qualityRow, quality); mark(invertRow, if (invert) 1 else 0); mark(lookRow, lookSpeed); mark(soundRow, if (soundOn) 0 else 1)
-        mark(steerRow, steer); mark(stickRow, stick); mark(pilotRow, if (autoPilot) 0 else 1); mark(chaseRow, if (autoChase) 0 else 1)
+        mark(steerRow, steer); mark(stickRow, stick); mark(pilotRow, if (autoPilot) 0 else 1); mark(chaseRow, if (autoChase) 0 else 1); mark(msgRow, msgs)
     }
 
     /** A short buzz (when the phone allows it). */

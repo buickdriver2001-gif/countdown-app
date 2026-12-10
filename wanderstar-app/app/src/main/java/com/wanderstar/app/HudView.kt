@@ -91,7 +91,7 @@ class HudState {
 /**
  * The controls and readouts over the game: a thumbstick that appears wherever the left thumb lands, dragging
  * anywhere else on the right to look round, and a few round buttons on the right that change with what you're
- * doing (flying, landed, on foot). Planet markers, where you are and how fast, and short messages up top.
+ * doing (flying, landed, on foot). Planet markers, where you are and how fast, and a small feed of messages down the left.
  */
 @SuppressLint("ViewConstructor")
 class HudView(context: Context, private val input: Input, private val actions: (String) -> Unit) : View(context) {
@@ -126,14 +126,49 @@ class HudView(context: Context, private val input: Input, private val actions: (
     private var stickId = -1; private var stickX = 0f; private var stickY = 0f; private var stickDx = 0f; private var stickDy = 0f
     private var lookId = -1; private var lookLastX = 0f; private var lookLastY = 0f
 
-    private val messages = ArrayList<Pair<String, Long>>()
+    /** A short message in the feed: its text, what sort it is, when it came. */
+    private class Msg(val text: String, val kind: Int, val t0: Long)
+    private val messages = ArrayList<Msg>()
+    /** Which messages to show (settings): 0 all, 1 only important ones (danger, rewards, missions), 2 none. */
+    @Volatile var messageMode = 0
 
     fun message(m: String) {
         if (m.isBlank()) return
+        val tip = m.startsWith(Game.TIP)
+        val text = if (tip) m.substring(1) else m
+        val kind = when {
+            tip -> M_TIP
+            text.startsWith("Mission") || text.contains(" cr") || text.startsWith("Arrived") || text.startsWith("Now flying") -> M_GOOD
+            text.contains("pirate", true) || text.contains("shot down") || text.contains("Too close") || text.contains("jammed") || text.contains("star is ahead") -> M_DANGER
+            else -> M_INFO
+        }
+        if (messageMode == 2 || (messageMode == 1 && (kind == M_TIP || kind == M_INFO))) return
         synchronized(messages) {
-            messages.add(m to SystemClock.uptimeMillis())
+            // (the same message again just refreshes it)
+            messages.removeAll { it.text == text }
+            messages.add(Msg(text, kind, SystemClock.uptimeMillis()))
             while (messages.size > 3) messages.removeAt(0)
         }
+    }
+
+    /** Splits [t] into at most two lines no wider than [w] (the second cut short with "…" if need be). */
+    private fun wrap(t: String, w: Float, p: Paint): List<String> {
+        if (p.measureText(t) <= w) return listOf(t)
+        val words = t.split(' ')
+        var first = ""
+        var i = 0
+        while (i < words.size) {
+            val next = if (first.isEmpty()) words[i] else first + " " + words[i]
+            if (p.measureText(next) > w && first.isNotEmpty()) break
+            first = next; i++
+        }
+        var second = words.drop(i).joinToString(" ")
+        if (second.isEmpty()) return listOf(first)
+        if (p.measureText(second) > w) {
+            while (second.isNotEmpty() && p.measureText("$second…") > w) second = second.dropLast(1)
+            second = second.trimEnd() + "…"
+        }
+        return listOf(first, second)
     }
 
 
@@ -302,23 +337,30 @@ class HudView(context: Context, private val input: Input, private val actions: (
             fill.color = Color.argb(170, 170, 240, 255); c.drawCircle(w / 2, h / 2, 2.2f * d, fill)
             accent.alpha = 110; c.drawCircle(w / 2, h / 2, 8 * d, accent)
         }
-        // Messages
+        // Messages: a small feed down the left, under the panel, each fading after a few seconds
         val now = SystemClock.uptimeMillis()
         synchronized(messages) {
-            messages.removeAll { now - it.second > 4200 }
-            big.textAlign = Paint.Align.CENTER
-            big.textSize = 14 * d
-            // Long ones go below the corner text (where you are, money, goal) rather than across it
-            val wide = messages.any { big.measureText(it.first) / 2 > w / 2 - 200 * d }
-            var my = (if (wide) 128 else 58) * d
-            for ((m, t0) in messages) {
-                val age = (now - t0) / 1000f
-                big.alpha = (255 * min(1f, min(age * 4f, (4.2f - age) * 2f))).toInt().coerceIn(0, 255)
-                big.textSize = 14 * d
-                c.drawText(m, w / 2, my, big)
-                my += 20 * d
+            messages.removeAll { now - it.t0 > (if (it.kind == M_TIP) 6500 else 4000) }
+            var my = 8 * d + (if (s.goal.isNotEmpty()) 100 * d else 84 * d) + 12 * d
+            mono.textSize = 10 * d
+            val maxW = min(250 * d, w * 0.34f)
+            for (m in messages) {
+                val life = if (m.kind == M_TIP) 6.5f else 4f
+                val age = (now - m.t0) / 1000f
+                val a = min(1f, min(age * 5f, (life - age) * 2f)).coerceIn(0f, 1f)
+                val lines = wrap(m.text, maxW, mono)
+                val bw = lines.maxOf { mono.measureText(it) } + 18 * d
+                val bh = lines.size * 13 * d + 8 * d
+                fill.color = Color.argb((120 * a).toInt(), 4, 12, 24)
+                c.drawRect(8 * d, my, 8 * d + bw, my + bh, fill)
+                fill.color = when (m.kind) { M_DANGER -> RED; M_GOOD -> Color.rgb(255, 205, 110); M_TIP -> Color.rgb(150, 160, 175); else -> CYAN }
+                fill.alpha = (230 * a).toInt()
+                c.drawRect(8 * d, my, 10.5f * d, my + bh, fill)
+                mono.alpha = (235 * a).toInt()
+                for ((li, ln) in lines.withIndex()) c.drawText(ln, 16 * d, my + 13 * d + li * 13 * d, mono)
+                my += bh + 4 * d
             }
-            big.textAlign = Paint.Align.LEFT; big.textSize = 17 * d; big.alpha = 255
+            mono.alpha = 255
         }
         // Thumbstick
         if (stickId >= 0) {
@@ -385,6 +427,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
     }
 
     private val RED = Color.rgb(255, 90, 70)
+    private val M_INFO = 0; private val M_TIP = 1; private val M_DANGER = 2; private val M_GOOD = 3
 
     /** Shield and hull bars, pirates' markers and health, the lock and its lead ring, the nose sight, and hit flashes. */
     private fun combatHud(c: Canvas, s: HudState, w: Float, h: Float) {

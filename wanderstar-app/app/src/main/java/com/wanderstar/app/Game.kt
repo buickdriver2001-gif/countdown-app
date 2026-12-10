@@ -128,7 +128,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private var scrapeT = 0.0
     private var spaceT = 0.0
     /** A hint, the first time it applies. */
-    private fun tip(id: String, text: String) { if (tipsShown.add(id)) say(text) }
+    private fun tip(id: String, text: String) { if (tipsShown.add(id)) say(TIP + text) }
 
     /** The body nearest (by its own size), and how high above its ground the ship (or walker) is. */
     var near: Body? = null; private set
@@ -1376,6 +1376,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         /** The ship's centre above its feet. */
         const val LEG = 1.55
         const val PULSE_SPEED = 16000.0
+        /** Marks a message as a tip (help for newcomers, which can be turned off). */
+        const val TIP = "\u0001"
         /** The station as a target. */
         const val NAV_STATION = 1000
         /** How far the terrain tool reaches (metres). */
