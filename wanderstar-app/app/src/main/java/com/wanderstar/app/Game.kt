@@ -75,6 +75,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private val fromFrame = Frame(); private val toFrame = Frame()
     private var warpTarget = -1
     private var warpLoaded = false
+    private var warpBoom = false
 
     /** Planets entered so far ("system:planet"), and star systems been to. */
     val discovered = HashSet<String>()
@@ -85,6 +86,15 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private val messages = ArrayList<String>()
     @Synchronized fun say(m: String) { messages.add(m) }
     @Synchronized fun takeMessages(): List<String> { val l = ArrayList(messages); messages.clear(); return l }
+    /** Things that happened this frame, for sounds and a buzz ("land", "scrape", "jump"). */
+    private val events = ArrayList<String>()
+    @Synchronized private fun event(e: String) { events.add(e) }
+    @Synchronized fun takeEvents(): List<String> { val l = ArrayList(events); events.clear(); return l }
+    private val tipsShown = HashSet<String>()
+    private var scrapeT = 0.0
+    private var spaceT = 0.0
+    /** A hint, the first time it applies. */
+    private fun tip(id: String, text: String) { if (tipsShown.add(id)) say(text) }
 
     /** The body nearest (by its own size), and how high above its ground the ship (or walker) is. */
     var near: Body? = null; private set
@@ -117,6 +127,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         mode = Mode.LANDED
         orbitYaw = 2.4; orbitPitch = 0.25
         discover(b)
+        tip("start", "GET OUT to explore on foot, or TAKE OFF to fly")
     }
 
     /** A place on dry, fairly level ground with the sun about [sunAngle] degrees from overhead (golden light). */
@@ -310,11 +321,21 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             pos.add(up, -clear)
             val down = vel.dot(up)
             if (down < 0) vel.add(up, -down * 1.3)
-            if (speed > 60) { shake = max(shake, 0.6); speed *= 0.8 }
+            if (speed > 60) {
+                shake = max(shake, 0.6); speed *= 0.8
+                if (scene.time - scrapeT > 0.6) { scrapeT = scene.time; event("scrape") }
+            }
             // pull the nose up off the ground
             if (frame.fwd.dot(up) < 0.05) frame.pitch(0.8 * dt)
         }
         gear += ((if (altitude < 60 && speed < 40) 1.0 else 0.0) - gear) * min(1.0, dt * 2)
+        // Hints, the first time each applies
+        if (inAir && altitude < 1200) tip("land", "To land: fly low and slow, then tap LAND")
+        if (canPulse()) {
+            tip("pulse", "Out of the air: tap PULSE to cross the system fast")
+            spaceT += dt
+            if (spaceT > 12) tip("map", "Open the MAP to jump to another star")
+        }
         scene.engine = (0.25 + 0.75 * min(1.0, speed / 330.0)).toFloat()
         scene.boost = (if (input.boost) 1f else 0f)
         scene.vel.set(vel)
@@ -343,7 +364,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         gear = min(1.0, gear + dt * 1.2)
         speed = 0.0; vel.set(0.0, 0.0, 0.0)
         scene.engine = (0.5 * (1 - e)).toFloat(); scene.boost = 0f; scene.vel.set(0.0, 0.0, 0.0)
-        if (t >= 1) { mode = Mode.LANDED; scene.engine = 0f; shake = 0.15 }
+        if (t >= 1) { mode = Mode.LANDED; scene.engine = 0f; shake = 0.15; event("land") }
     }
 
     private fun landed(b: Body, dt: Double) {
@@ -367,6 +388,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             walkPos.set(b.pos).add(d, b.world.groundRadius(d.x, d.y, d.z, 0.8f) + 0.02)
             walkFwd.set(frame.fwd).add(up, -frame.fwd.dot(up)).norm()
             walkPitch = -0.05; walkVv = 0.0; fuel = 1.0
+            tip("walk", "Hold JETPACK to fly up. Walk back to the ship and tap BOARD")
         }
     }
 
@@ -427,7 +449,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
 
     fun startWarp(target: Int) {
         if (!canWarp() || target == system) return
-        mode = Mode.WARP; t = 0.0; warpTarget = target; warpLoaded = false
+        mode = Mode.WARP; t = 0.0; warpTarget = target; warpLoaded = false; warpBoom = false
         pulsing = false
         say("Hyperdrive: jumping to ${Galaxy.name(target)}")
     }
@@ -441,6 +463,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.flash = (clampD(1 - abs(t - 4.1) / 0.45, 0.0, 1.0)).toFloat()
         pos.add(frame.fwd, dt * 4000.0 * min(1.0, t))
         scene.vel.set(frame.fwd).scale(4000.0)
+        if (t > 4.0 && scene.flash > 0.3f && !warpBoom) { warpBoom = true; event("jump") }
         if (!warpLoaded && t > 2.4) {
             warpLoaded = true
             enter(warpTarget)

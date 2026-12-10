@@ -279,16 +279,19 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     }
 
     private fun mark(s: Scene, b: Body, rx: Double, ry: Double, rz: Double) {
-        val m = marks.getOrPut(b) { FloatArray(3) }
+        val m = marks.getOrPut(b) { FloatArray(5) }
         val cf = s.camFrame
         val z = rx * cf.fwd.x + ry * cf.fwd.y + rz * cf.fwd.z
-        if (z <= 0) { m[0] = Float.NaN; return }
         val x = rx * cf.right.x + ry * cf.right.y + rz * cf.right.z
         val y = rx * cf.up.x + ry * cf.up.y + rz * cf.up.z
+        m[2] = (sqrt(rx * rx + ry * ry + rz * rz)).toFloat()
+        // Which way it is across the screen (x right, y down), even when it's behind
+        val l = sqrt(x * x + y * y).coerceAtLeast(1e-9)
+        m[3] = (x / l).toFloat(); m[4] = (-y / l).toFloat()
+        if (z <= 0) { m[0] = Float.NaN; return }
         val t = tan(s.fov / 2.0)
         m[0] = (0.5 + x / z / t / (width.toDouble() / height) * 0.5).toFloat()
         m[1] = (0.5 - y / z / t * 0.5).toFloat()
-        m[2] = (sqrt(rx * rx + ry * ry + rz * rz)).toFloat()
     }
 
     /** Sunlight as it reaches point [p] (through [air] if it's in one). */

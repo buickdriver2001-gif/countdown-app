@@ -36,6 +36,7 @@ class HudState {
     var count = 0
     val names = arrayOfNulls<String>(16)
     val mx = FloatArray(16); val my = FloatArray(16); val dist = FloatArray(16)
+    val ax = FloatArray(16); val ay = FloatArray(16)      // which way each planet is across the screen
     val kind = arrayOfNulls<String>(16)
 
     fun copyFrom(o: HudState) {
@@ -43,7 +44,7 @@ class HudState {
         speed = o.speed; altitude = o.altitude; inAir = o.inAir; canLand = o.canLand; canPulse = o.canPulse
         pulsing = o.pulsing; nearShip = o.nearShip; fuel = o.fuel; found = o.found; heat = o.heat; count = o.count
         system = o.system; warpBlocked = o.warpBlocked; visited = o.visited
-        for (i in 0 until count) { names[i] = o.names[i]; mx[i] = o.mx[i]; my[i] = o.my[i]; dist[i] = o.dist[i]; kind[i] = o.kind[i] }
+        for (i in 0 until count) { names[i] = o.names[i]; mx[i] = o.mx[i]; my[i] = o.my[i]; dist[i] = o.dist[i]; kind[i] = o.kind[i]; ax[i] = o.ax[i]; ay[i] = o.ay[i] }
     }
 }
 
@@ -143,10 +144,13 @@ class HudView(context: Context, private val input: Input, private val actions: (
         if (hidden) { postInvalidateOnAnimation(); return }
         val s = shown
         val w = width.toFloat(); val h = height.toFloat()
-        // Planet markers
+        // Planet markers (and, out in space, arrows at the edge toward those off screen)
         for (i in 0 until s.count) {
             val x = s.mx[i] * w; val y = s.my[i] * h
-            if (x.isNaN() || x < 0 || x > w || y < 0 || y > h) continue
+            if (x.isNaN() || x < 0 || x > w || y < 0 || y > h) {
+                if (s.mode == Game.Mode.FLY && !s.inAir) edgeArrow(c, w, h, s.ax[i], s.ay[i], s.names[i] ?: "")
+                continue
+            }
             line.alpha = 170
             c.drawCircle(x, y, 9 * d, line)
             val km = s.dist[i] / 1000f
@@ -221,6 +225,25 @@ class HudView(context: Context, private val input: Input, private val actions: (
             fill.color = Color.argb(200, 120, 200, 255); c.drawRoundRect(RectF(jx - bw / 2, jy, jx - bw / 2 + bw * s.fuel.toFloat(), jy + 5 * d), 3 * d, 3 * d, fill)
         }
         postInvalidateOnAnimation()
+    }
+
+    private val arrow = android.graphics.Path()
+
+    private fun edgeArrow(c: Canvas, w: Float, h: Float, dx: Float, dy: Float, name: String) {
+        // On an oval just inside the screen's edge, pointing outward
+        val x = w / 2 + dx * (w / 2 - 70 * d); val y = h / 2 + dy * (h / 2 - 46 * d)
+        arrow.reset()
+        val s = 9 * d
+        arrow.moveTo(x + dx * s, y + dy * s)
+        arrow.lineTo(x - dx * s * 0.6f - dy * s * 0.7f, y - dy * s * 0.6f + dx * s * 0.7f)
+        arrow.lineTo(x - dx * s * 0.6f + dy * s * 0.7f, y - dy * s * 0.6f - dx * s * 0.7f)
+        arrow.close()
+        fill.color = Color.argb(170, 255, 255, 255)
+        c.drawPath(arrow, fill)
+        small.alpha = 170
+        small.textAlign = Paint.Align.CENTER
+        c.drawText(name, x - dx * 22 * d, y - dy * 22 * d + 4 * d, small)
+        small.textAlign = Paint.Align.LEFT
     }
 
     @SuppressLint("ClickableViewAccessibility")

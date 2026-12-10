@@ -36,6 +36,7 @@ class MainActivity : Activity() {
     private lateinit var map: MapView
     private lateinit var root: FrameLayout
     private val loop = Loop()
+    private val sound = Sound()
     private var d = 1f
 
     // Menus (one shown at a time over the game)
@@ -49,6 +50,7 @@ class MainActivity : Activity() {
     private var quality = 1          // 0 smooth .. 2 sharp
     private var invert = false
     private var lookSpeed = 1
+    private var soundOn = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -57,6 +59,7 @@ class MainActivity : Activity() {
         quality = prefs.getInt("quality", 1).coerceIn(0, 2)
         invert = prefs.getBoolean("invert", false)
         lookSpeed = prefs.getInt("look", 1).coerceIn(0, 2)
+        soundOn = prefs.getBoolean("sound", true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         root = FrameLayout(this)
@@ -158,6 +161,7 @@ class MainActivity : Activity() {
     private lateinit var qualityRow: LinearLayout
     private lateinit var invertRow: LinearLayout
     private lateinit var lookRow: LinearLayout
+    private lateinit var soundRow: LinearLayout
 
     private fun buildSettings() = panel { col ->
         col.addView(heading("Settings"))
@@ -171,6 +175,9 @@ class MainActivity : Activity() {
         col.addView(section("LOOKING ROUND"))
         lookRow = chips(listOf("Slow", "Normal", "Fast")) { lookSpeed = it; saveSettings() }
         col.addView(lookRow)
+        col.addView(section("SOUND"))
+        soundRow = chips(listOf("On", "Off")) { soundOn = it == 0; saveSettings() }
+        col.addView(soundRow)
         col.addView(button("Back") { show(pausePanel) })
         refreshChips()
     }
@@ -182,7 +189,7 @@ class MainActivity : Activity() {
     }
 
     private fun saveSettings() {
-        prefs.edit().putInt("quality", quality).putBoolean("invert", invert).putInt("look", lookSpeed).apply()
+        prefs.edit().putInt("quality", quality).putBoolean("invert", invert).putInt("look", lookSpeed).putBoolean("sound", soundOn).apply()
         applySettings()
         refreshChips()
     }
@@ -191,11 +198,20 @@ class MainActivity : Activity() {
         hud.invertPitch = invert
         hud.lookSpeed = when (lookSpeed) { 0 -> 0.6f; 2 -> 1.6f; else -> 1f }
         loop.quality = quality
+        sound.on = soundOn
     }
 
     private fun refreshChips() {
         if (!::qualityRow.isInitialized) return
-        mark(qualityRow, quality); mark(invertRow, if (invert) 1 else 0); mark(lookRow, lookSpeed)
+        mark(qualityRow, quality); mark(invertRow, if (invert) 1 else 0); mark(lookRow, lookSpeed); mark(soundRow, if (soundOn) 0 else 1)
+    }
+
+    /** A short buzz (when the phone allows it). */
+    private fun buzz(ms: Long) {
+        try {
+            getSystemService(android.os.Vibrator::class.java)?.takeIf { it.hasVibrator() }
+                ?.vibrate(android.os.VibrationEffect.createOneShot(ms, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+        } catch (_: Exception) {}
     }
 
     // ---- Keeping your place ----
@@ -208,12 +224,14 @@ class MainActivity : Activity() {
         super.onPause()
         saveNow()
         hud.releaseAll()
+        sound.stop()
         glView.onPause()
     }
 
     override fun onResume() {
         super.onResume()
         glView.onResume()
+        sound.start()
         hideBars()
     }
 
@@ -394,6 +412,18 @@ class MainActivity : Activity() {
             r.draw(g.scene)
             report(g, r)
             for (m in g.takeMessages()) hud.message(m)
+            for (e in g.takeEvents()) when (e) {
+                "land" -> { sound.land(); buzz(35) }
+                "scrape" -> buzz(25)
+                "jump" -> { sound.jump(); buzz(90) }
+            }
+            // What you hear
+            val walking = g.mode == Game.Mode.WALK
+            sound.hum = if (walking || paused) 0f else 1f
+            sound.engine = if (paused) 0f else g.scene.engine + g.scene.boost * 0.3f
+            sound.wind = if (paused) 0f else if (walking) (if (g.inAir) 0.12f else 0f) else if (g.inAir) (g.speed / 320.0).toFloat().coerceIn(0f, 1f) else 0f
+            sound.jet = if (walking && !paused && g.input.jet && g.fuel > 0) 1f else 0f
+            sound.pulse = if (paused) 0f else g.scene.pulse
             // Keep up: fewer pixels when the phone struggles, more again when it's coping easily
             frames++
             avg = avg * 0.95 + dt * 0.05
@@ -439,7 +469,7 @@ class MainActivity : Activity() {
                     // Only planets you're not standing on or about to land on
                     if (o === b && close) continue
                     s.names[n] = o.spec.name; s.kind[n] = o.spec.kind.label
-                    s.mx[n] = m[0]; s.my[n] = m[1]; s.dist[n] = m[2]
+                    s.mx[n] = m[0]; s.my[n] = m[1]; s.dist[n] = m[2]; s.ax[n] = m[3]; s.ay[n] = m[4]
                     n++
                 }
                 s.count = n
