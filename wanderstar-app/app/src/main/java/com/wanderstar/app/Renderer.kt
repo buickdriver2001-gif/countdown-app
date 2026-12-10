@@ -75,56 +75,85 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     /** Where each planet showed on screen last frame (x, y in 0..1 from top left, or NaN if behind), for the HUD. */
     val marks = HashMap<Body, FloatArray>()
 
-    fun init() {
-        // (all handles start again from nothing: after the app is put away the old ones may be gone)
-        sceneFb = 0; sceneTex = 0; depthRb = 0
-        bloomFb.fill(0); bloomTex.fill(0)
-        skyCube = 0; skyFor = -1; starsVao = 0; starsVbo = 0; noiseCube = 0
-        val ext = gl.extensions()
-        hdr = ext.contains("GL_EXT_color_buffer_half_float") || ext.contains("GL_EXT_color_buffer_float")
-        pTerrain = program("terrain.vert", "terrain.frag")
-        pSky = program("sphere.vert", "sky.frag")
-        pClouds = program("sphere.vert", "clouds.frag")
-        pRing = program("ring.vert", "ring.frag")
-        pSun = program("sun.vert", "sun.frag")
-        pStars = program("stars.vert", "stars.frag")
-        pSpace = program("quad.vert", "space.frag")
-        pGen = program("quad.vert", "gen.frag")
-        pPost = program("quad.vert", "post.frag")
-        pFinal = program("quad.vert", "final.frag")
-        pShip = program("ship.vert", "ship.frag")
-        pFx = program("fx.vert", "fx.frag")
+    /** Done setting up (programs, meshes, textures): drawing can begin. */
+    val ready get() = initStage > LAST_STAGE
+    private var initStage = 0
+    private var pendingW = 0; private var pendingH = 0; private var pendingScale = 1f
 
-        // Every terrain patch shares one set of triangles
-        val idx = Terrain.INDICES
-        terrainIbo = gl.genBuffer()
-        gl.bindBuffer(Gl.ELEMENT_ARRAY_BUFFER, terrainIbo)
-        gl.bufferData(Gl.ELEMENT_ARRAY_BUFFER, idx.size * 2, shorts(idx), Gl.STATIC_DRAW)
+    /** Starts setting up again from nothing (a new graphics context: the old handles are gone). */
+    fun init() { initStage = 0 }
 
-        val (sv, si) = Textures.sphere(64, 128)
-        sphereVao = meshVao(sv, si, 12); sphereCount = si.size
-        val (rv, ri) = Textures.ring(0.3f, 256)
-        ringVao = meshVao(rv, ri, 12); ringCount = ri.size
-        quadVao = gl.genVertexArray()
-        // The sun's square: four corners
-        val q = ByteBuffer.allocateDirect(4 * 8).order(ByteOrder.nativeOrder())
-        for (c in floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)) q.putFloat(c)
-        q.flip()
-        sunVao = gl.genVertexArray(); gl.bindVertexArray(sunVao)
-        val sb = gl.genBuffer(); gl.bindBuffer(Gl.ARRAY_BUFFER, sb); gl.bufferData(Gl.ARRAY_BUFFER, 32, q, Gl.STATIC_DRAW)
-        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, Gl.FLOAT, false, 8, 0)
-        gl.bindVertexArray(0)
-
-        detailTex = texture2D(DETAIL, DETAIL, Textures.detail(DETAIL), true, Gl.REPEAT)
-        ship.init(gl)
-        fx.init(gl)
-        makeNoiseCube()
+    /**
+     * Sets up a little at a time, one piece per frame (so the app never stops answering while it starts):
+     * returns true once everything is ready.
+     */
+    fun initStep(): Boolean {
+        when (initStage) {
+            0 -> {
+                sceneFb = 0; sceneTex = 0; depthRb = 0
+                bloomFb.fill(0); bloomTex.fill(0)
+                skyCube = 0; skyFor = -1; skyFace = 0; starsVao = 0; starsVbo = 0; noiseCube = 0
+                Textures.prepare()
+                val ext = gl.extensions()
+                hdr = ext.contains("GL_EXT_color_buffer_half_float") || ext.contains("GL_EXT_color_buffer_float")
+                pTerrain = program("terrain.vert", "terrain.frag")
+                pSky = program("sphere.vert", "sky.frag")
+                pClouds = program("sphere.vert", "clouds.frag")
+            }
+            1 -> {
+                pRing = program("ring.vert", "ring.frag")
+                pSun = program("sun.vert", "sun.frag")
+                pStars = program("stars.vert", "stars.frag")
+                pSpace = program("quad.vert", "space.frag")
+                pGen = program("quad.vert", "gen.frag")
+            }
+            2 -> {
+                pPost = program("quad.vert", "post.frag")
+                pFinal = program("quad.vert", "final.frag")
+                pShip = program("ship.vert", "ship.frag")
+                pFx = program("fx.vert", "fx.frag")
+            }
+            3 -> {
+                // Every terrain patch shares one set of triangles
+                val idx = Terrain.INDICES
+                terrainIbo = gl.genBuffer()
+                gl.bindBuffer(Gl.ELEMENT_ARRAY_BUFFER, terrainIbo)
+                gl.bufferData(Gl.ELEMENT_ARRAY_BUFFER, idx.size * 2, shorts(idx), Gl.STATIC_DRAW)
+                val (sv, si) = Textures.sphere(64, 128)
+                sphereVao = meshVao(sv, si, 12); sphereCount = si.size
+                val (rv, ri) = Textures.ring(0.3f, 256)
+                ringVao = meshVao(rv, ri, 12); ringCount = ri.size
+                quadVao = gl.genVertexArray()
+                // The sun's square: four corners
+                val q = ByteBuffer.allocateDirect(4 * 8).order(ByteOrder.nativeOrder())
+                for (c in floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)) q.putFloat(c)
+                q.flip()
+                sunVao = gl.genVertexArray(); gl.bindVertexArray(sunVao)
+                val sb = gl.genBuffer(); gl.bindBuffer(Gl.ARRAY_BUFFER, sb); gl.bufferData(Gl.ARRAY_BUFFER, 32, q, Gl.STATIC_DRAW)
+                gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, Gl.FLOAT, false, 8, 0)
+                gl.bindVertexArray(0)
+                ship.init(gl)
+                fx.init(gl)
+            }
+            4 -> {
+                // The ground's detail picture is painted on another thread: wait for it
+                val d = Textures.detailData ?: return false
+                detailTex = texture2D(DETAIL, DETAIL, d, true, Gl.REPEAT)
+                noiseCube = cubeTexture(NOISE_CUBE, false)
+            }
+            in 5..10 -> paintCube(noiseCube, NOISE_CUBE, 0, initStage - 5) {}
+            else -> return true
+        }
+        initStage++
+        if (initStage > LAST_STAGE && pendingW > 0) resize(pendingW, pendingH, pendingScale)
+        return initStage > LAST_STAGE
     }
 
     private var sunVao = 0
 
     /** Called when the screen's size changes (or the detail level does). */
     fun resize(w: Int, h: Int, renderScale: Float) {
+        if (!ready) { pendingW = w; pendingH = h; pendingScale = renderScale; return }
         width = w; height = h; scale = renderScale
         fbW = max(1, (w * renderScale).toInt()); fbH = max(1, (h * renderScale).toInt())
         if (sceneFb != 0) { gl.deleteFramebuffer(sceneFb); gl.deleteTexture(sceneTex); gl.deleteRenderbuffer(depthRb) }
@@ -208,6 +237,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
 
     fun draw(s: Scene) {
         val sys = s.system ?: return
+        if (!ready || sceneFb == 0) return
         if (skyFor != sys.index) makeSky(sys)
         for (b in s.bodies) if (b.lutTex == 0) b.lutTex = texture2D(Air.LUT_W, Air.LUT_H, b.air.lut, false, Gl.CLAMP_TO_EDGE)
         val cf = s.camFrame
@@ -667,32 +697,39 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
 
     // ---- Things made once ----
 
-    private fun makeNoiseCube() {
-        noiseCube = cubeTexture(NOISE_CUBE, false)
-        paintCube(noiseCube, NOISE_CUBE, 0) {}
-    }
+    private var skyFace = 0
+    private var skyBuilding = -1
+    private val skyA = FloatArray(3); private val skyB = FloatArray(3); private val skyC = FloatArray(3)
+    private val skySeed = FloatArray(3); private val skyCore = FloatArray(3)
+    private var skyNeb = 0f
 
-    /** Paints this system's sky (dust lanes and nebulae) and loads its stars. */
+    /** Paints this system's sky (dust lanes and nebulae), a face a frame, then loads its stars. */
     private fun makeSky(sys: StarSystem) {
         if (skyCube == 0) skyCube = cubeTexture(SKY_CUBE, true)
-        val r = Rng(Rng.mix(sys.seed, 404))
-        val ca = FloatArray(3); val cb = FloatArray(3); val cc = FloatArray(3)
-        val h = r.f()
-        PlanetSpec.hsv(h, 0.65f + r.f() * 0.3f, 0.9f, ca)
-        PlanetSpec.hsv(h + 0.12f + r.f() * 0.25f, 0.6f, 0.85f, cb)
-        PlanetSpec.hsv(h + 0.5f, 0.5f, 0.9f, cc)
-        val gx = -Galaxy.x[sys.index]; val gy = -Galaxy.y[sys.index]; val gz = -Galaxy.z[sys.index]
-        val gl0 = sqrt(gx * gx + gy * gy + gz * gz).coerceAtLeast(1f)
-        val neb = 0.35f + r.f() * 0.9f
-        paintCube(skyCube, SKY_CUBE, 1) { p ->
-            gl.uniform3f(p.u("uSeed"), r.f() * 50f, r.f() * 50f, r.f() * 50f)
-            gl.uniform3f(p.u("uColA"), ca[0], ca[1], ca[2])
-            gl.uniform3f(p.u("uColB"), cb[0], cb[1], cb[2])
-            gl.uniform3f(p.u("uColC"), cc[0], cc[1], cc[2])
-            gl.uniform3f(p.u("uCore"), gx / gl0, gy / gl0, gz / gl0)
-            gl.uniform3f(p.u("uPlane"), 0f, 1f, 0f)
-            gl.uniform1f(p.u("uNeb"), neb)
+        if (skyBuilding != sys.index) {
+            skyBuilding = sys.index; skyFace = 0
+            val r = Rng(Rng.mix(sys.seed, 404))
+            val h = r.f()
+            PlanetSpec.hsv(h, 0.65f + r.f() * 0.3f, 0.9f, skyA)
+            PlanetSpec.hsv(h + 0.12f + r.f() * 0.25f, 0.6f, 0.85f, skyB)
+            PlanetSpec.hsv(h + 0.5f, 0.5f, 0.9f, skyC)
+            val gx = -Galaxy.x[sys.index]; val gy = -Galaxy.y[sys.index]; val gz = -Galaxy.z[sys.index]
+            val gl0 = sqrt(gx * gx + gy * gy + gz * gz).coerceAtLeast(1f)
+            skyCore[0] = gx / gl0; skyCore[1] = gy / gl0; skyCore[2] = gz / gl0
+            skyNeb = 0.35f + r.f() * 0.9f
+            skySeed[0] = r.f() * 50f; skySeed[1] = r.f() * 50f; skySeed[2] = r.f() * 50f
         }
+        paintCube(skyCube, SKY_CUBE, 1, skyFace) { p ->
+            gl.uniform3f(p.u("uSeed"), skySeed[0], skySeed[1], skySeed[2])
+            gl.uniform3f(p.u("uColA"), skyA[0], skyA[1], skyA[2])
+            gl.uniform3f(p.u("uColB"), skyB[0], skyB[1], skyB[2])
+            gl.uniform3f(p.u("uColC"), skyC[0], skyC[1], skyC[2])
+            gl.uniform3f(p.u("uCore"), skyCore[0], skyCore[1], skyCore[2])
+            gl.uniform3f(p.u("uPlane"), 0f, 1f, 0f)
+            gl.uniform1f(p.u("uNeb"), skyNeb)
+        }
+        skyFace++
+        if (skyFace < 6) return
         gl.bindTexture(Gl.TEXTURE_CUBE_MAP, skyCube)
         gl.generateMipmap(Gl.TEXTURE_CUBE_MAP)
         // The stars
@@ -706,6 +743,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.bindVertexArray(0)
         starCount = STARS
         skyFor = sys.index
+        skyBuilding = -1
     }
 
     private fun cubeTexture(size: Int, mips: Boolean): Int {
@@ -720,7 +758,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         return t
     }
 
-    private fun paintCube(tex: Int, size: Int, mode: Int, setup: (Prog) -> Unit) {
+    /** Paints face [f] of cube map [tex]. */
+    private fun paintCube(tex: Int, size: Int, mode: Int, f: Int, setup: (Prog) -> Unit) {
         val fb = gl.genFramebuffer()
         gl.bindFramebuffer(fb)
         gl.viewport(0, 0, size, size)
@@ -730,11 +769,9 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.uniform1f(pGen.u("uEnc"), 1f)
         setup(pGen)
         gl.bindVertexArray(quadVao)
-        for (f in 0 until 6) {
-            gl.framebufferTexture2D(Gl.COLOR_ATTACHMENT0, Gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, tex, 0)
-            gl.uniform1i(pGen.u("uFace"), f)
-            gl.drawArrays(Gl.TRIANGLES, 0, 3)
-        }
+        gl.framebufferTexture2D(Gl.COLOR_ATTACHMENT0, Gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, tex, 0)
+        gl.uniform1i(pGen.u("uFace"), f)
+        gl.drawArrays(Gl.TRIANGLES, 0, 3)
         gl.bindVertexArray(0)
         gl.bindFramebuffer(0)
         gl.deleteFramebuffer(fb)
@@ -837,5 +874,6 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         const val STARS = 5000
         const val BLOOM = 5
         const val UPLOADS_PER_FRAME = 10
+        private const val LAST_STAGE = 10
     }
 }

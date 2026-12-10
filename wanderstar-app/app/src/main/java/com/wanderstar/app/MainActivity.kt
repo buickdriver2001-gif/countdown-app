@@ -56,6 +56,8 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         d = resources.displayMetrics.density
         prefs = getSharedPreferences("wanderstar", Context.MODE_PRIVATE)
+        // Start painting what can be painted ahead (off the drawing thread)
+        Textures.prepare()
         quality = prefs.getInt("quality", 1).coerceIn(0, 2)
         invert = prefs.getBoolean("invert", false)
         lookSpeed = prefs.getInt("look", 1).coerceIn(0, 2)
@@ -370,15 +372,10 @@ class MainActivity : Activity() {
 
         override fun onSurfaceCreated(unused: GL10?, config: EGLConfig?) {
             val r = renderer ?: Renderer(gl) { name -> assets.open("shaders/$name").bufferedReader().use { it.readText() } }.also { renderer = it }
-            // A new graphics context: whatever the game had on the card is gone
+            // A new graphics context: whatever the game had on the card is gone (setting up again happens a
+            // little each frame, so the app keeps answering while it starts)
             game?.let { g -> for (b in g.scene.bodies) { b.terrain.lostGpu(); b.lutTex = 0 } }
             r.init()
-            if (game == null) {
-                val g = Game(r, { r.release(it) }, input)
-                val saved = prefs.getString("game", null)
-                if (saved == null || !g.load(saved)) g.start()
-                game = g
-            }
             last = System.nanoTime()
         }
 
@@ -388,8 +385,22 @@ class MainActivity : Activity() {
         }
 
         override fun onDrawFrame(unused: GL10?) {
-            val g = game ?: return
             val r = renderer ?: return
+            if (!r.ready) {
+                gl.clearColor(0.008f, 0.016f, 0.055f, 1f); gl.clear(Gl.COLOR_BUFFER_BIT)
+                r.initStep()
+                last = System.nanoTime()
+                return
+            }
+            if (game == null) {
+                val g = Game(r, { r.release(it) }, input)
+                val saved = prefs.getString("game", null)
+                if (saved == null || !g.load(saved)) g.start()
+                game = g
+                last = System.nanoTime()
+                return
+            }
+            val g = game ?: return
             val now = System.nanoTime()
             val dt = ((now - last) / 1e9).coerceIn(0.0, 0.1)
             last = now

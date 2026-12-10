@@ -13,6 +13,16 @@ import kotlin.math.sqrt
 
 /** Pictures the game paints for itself instead of loading: ground detail and the stars of each system's sky. */
 object Textures {
+    /** The ground detail picture once painted (on its own thread, so starting up never stalls). */
+    @Volatile var detailData: ByteBuffer? = null
+    private var started = false
+
+    @Synchronized fun prepare() {
+        if (started) return
+        started = true
+        Thread({ detailData = detail(Renderer.DETAIL) }, "textures").apply { isDaemon = true; start() }
+    }
+
     /**
      * Ground detail that tiles seamlessly, [size] square, RGBA: r and g the slope of a field of small bumps
      * (0.5 flat), b the bumps' height, a a pattern of cracks between stones (dark in the cracks).
