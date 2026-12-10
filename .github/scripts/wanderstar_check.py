@@ -53,6 +53,8 @@ def look(dx_dp, ms=700):
 def main():
     apk, out = sys.argv[1], sys.argv[2]
     p.setup(apk, PKG, out)
+    # (Android's one-time "Viewing full screen" box would otherwise sit over the game for the whole check)
+    p.sh("settings put secure immersive_mode_confirmations confirmed")
 
     p.step("First start: landed on the home planet (the ground builds as it starts)")
     start()
