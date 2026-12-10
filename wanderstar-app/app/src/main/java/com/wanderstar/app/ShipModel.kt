@@ -117,6 +117,11 @@ class ShipModel {
              inAir: Float, env: Int, enc: Float) {
         val x = (s.shipPos.x - s.cam.x).toFloat(); val y = (s.shipPos.y - s.cam.y).toFloat(); val z = (s.shipPos.z - s.cam.z).toFloat()
         M4.model(model, x, y, z, s.shipFrame, 1f)
+        if (s.stretch > 0.001f) {
+            // Falling into a black hole: drawn out long and thin
+            val k = 1f + 2.4f * s.stretch; val q = 1f - 0.5f * s.stretch
+            for (i in 0..2) { model[8 + i] *= k; model[i] *= q; model[4 + i] *= q }
+        }
         begin(gl, p, vp, s, s.shipPos, sunDir, sunCol, amb, gnd, inAir, env, enc, s.engine)
         gl.uniformMatrix4fv(p.u("uModel"), model)
         val k = design.coerceIn(0, DESIGNS.size - 1)

@@ -4,6 +4,7 @@ in vec3 vCam;
 in vec3 vDir;
 uniform vec3 uColor;
 uniform float uTime;
+uniform float uHole;        // 1: a black hole's horizon (pure black)
 out vec4 frag;
 
 float vn(vec3 p) {
@@ -14,6 +15,7 @@ float vn(vec3 p) {
 }
 
 void main() {
+    if (uHole > 0.5) { frag = vec4(0.0, 0.0, 0.0, 1.0); return; }
     vec3 n = normalize(vDir);
     vec3 v = normalize(-vCam);
     float mu = max(dot(n, v), 0.0);

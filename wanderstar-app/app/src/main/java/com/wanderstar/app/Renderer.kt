@@ -2,7 +2,10 @@ package com.wanderstar.app
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.PI
 import kotlin.math.atan
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -34,6 +37,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     private lateinit var pFoliage: Prog
     private lateinit var pShield: Prog
     private lateinit var pStar: Prog
+    private lateinit var pDisk: Prog
+    private var diskVao = 0; private var diskCount = 0
     private val floraVao = IntArray(FloraModel.COUNT); private val floraCount = IntArray(FloraModel.COUNT)
     private lateinit var pFx: Prog
 
@@ -119,6 +124,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                 pFoliage = program("foliage.vert", "foliage.frag")
                 pShield = program("shield.vert", "shield.frag")
                 pStar = program("sphere.vert", "star.frag")
+                pDisk = program("disk.vert", "disk.frag")
             }
             3 -> {
                 // Every terrain patch shares one set of triangles
@@ -128,6 +134,24 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                 gl.bufferData(Gl.ELEMENT_ARRAY_BUFFER, idx.size * 2, shorts(idx), Gl.STATIC_DRAW)
                 val (sv, si) = Textures.sphere(64, 128)
                 sphereVao = meshVao(sv, si, 12); sphereCount = si.size
+                // A flat ring (angle round it, and how far across it) for a black hole's glowing disc
+                run {
+                    val segs = 128; val rings = 12
+                    val vb = ByteBuffer.allocateDirect((segs + 1) * (rings + 1) * 12).order(ByteOrder.nativeOrder())
+                    for (i in 0..rings) for (j in 0..segs) {
+                        val a = 2 * PI * j / segs
+                        vb.putFloat(cos(a).toFloat()); vb.putFloat(sin(a).toFloat()); vb.putFloat(i / rings.toFloat())
+                    }
+                    vb.flip()
+                    val idx = ShortArray(rings * segs * 6)
+                    var n = 0
+                    for (i in 0 until rings) for (j in 0 until segs) {
+                        val a = i * (segs + 1) + j; val b = a + 1; val c = a + segs + 1; val dd = c + 1
+                        idx[n++] = a.toShort(); idx[n++] = c.toShort(); idx[n++] = b.toShort()
+                        idx[n++] = b.toShort(); idx[n++] = c.toShort(); idx[n++] = dd.toShort()
+                    }
+                    diskVao = meshVao(vb, idx, 12); diskCount = idx.size
+                }
                 val (rv, ri) = Textures.ring(0.3f, 256)
                 ringVao = meshVao(rv, ri, 12); ringCount = ri.size
                 quadVao = gl.genVertexArray()
@@ -286,6 +310,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         val sDist = sqrt(srx * srx + sry * sry + srz * srz)
         markInto(stationMark, s, srx, sry, srz)
         if (s.courseOn) markInto(courseMark, s, s.courseDir.x * 1e12, s.courseDir.y * 1e12, s.courseDir.z * 1e12)
+        markInto(holeMark, s, -s.cam.x, -s.cam.y, -s.cam.z)
         val cmb = s.combat
         if (cmb != null) {
             val tmp = FloatArray(5)
@@ -364,6 +389,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     /** Where the station, and the star you've set course for, are on screen (as [marks]). */
     val stationMark = FloatArray(5)
     val courseMark = FloatArray(5)
+    /** Where a black hole (at the system's middle) is on screen. */
+    val holeMark = FloatArray(5)
     /** Up to four pirates (5 numbers each, as [marks]), the lock's lead point, and where the ship's nose points. */
     val pirateMarks = FloatArray(20)
     val leadMark = FloatArray(5)
@@ -462,7 +489,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         val cf = s.camFrame
         val d = s.courseDir
         val k = s.cruise * (0.25f + 2.5f * p * p)
-        val col = Galaxy.starColor(s.courseTo.coerceIn(0, Galaxy.COUNT - 1))
+        val col = if (s.courseTo < 0) floatArrayOf(0.85f, 0.88f, 1f) else Galaxy.starColor(s.courseTo.coerceIn(0, Galaxy.COUNT - 1))
         gl.useProgram(pSun.id)
         gl.uniformMatrix4fv(pSun.u("uVP"), vp)
         gl.uniform3f(pSun.u("uPos"), (d.x * dist).toFloat(), (d.y * dist).toFloat(), (d.z * dist).toFloat())
@@ -786,8 +813,9 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     private fun drawStarPass(s: Scene, aspect: Float, dist: Double) {
         val sys = s.system ?: return
         val R = sys.starRadius
-        val near = max(1.0, (dist - R * 4.5) * 0.9).toFloat()
-        M4.perspective(proj, s.fov, aspect, near, (dist + R * 4.5).toFloat())
+        val ext = if (sys.starKind == Galaxy.STAR_HOLE) 9.0 else 4.5
+        val near = max(1.0, (dist - R * ext) * 0.9).toFloat()
+        M4.perspective(proj, s.fov, aspect, near, (dist + R * ext).toFloat())
         M4.mul(vp, proj, view)
         gl.depthMask(true)
         gl.clear(Gl.DEPTH_BUFFER_BIT)
@@ -796,6 +824,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.disable(Gl.BLEND)
         val col = sys.starColor
         val cx = (-s.cam.x).toFloat(); val cy = (-s.cam.y).toFloat(); val cz = (-s.cam.z).toFloat()
+        if (sys.starKind == Galaxy.STAR_HOLE) { drawHole(s, R, cx, cy, cz); return }
         gl.useProgram(pStar.id)
         gl.uniformMatrix4fv(pStar.u("uVP"), vp)
         gl.uniform3f(pStar.u("uCenter"), cx, cy, cz)
@@ -822,6 +851,70 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.depthMask(false)
         gl.enable(Gl.BLEND); gl.blendFunc(Gl.ONE, Gl.ONE)
         gl.disable(Gl.CULL_FACE)
+        gl.bindVertexArray(sunVao)
+        gl.drawArrays(Gl.TRIANGLE_STRIP, 0, 4)
+        gl.bindVertexArray(0)
+        gl.depthMask(true); gl.disable(Gl.BLEND); gl.enable(Gl.CULL_FACE)
+    }
+
+    /**
+     * A black hole: a perfectly black sphere, its glowing disc of infalling gas (hot white-blue inside, red at the
+     * rim, brighter on the side swinging toward you), the far side of the disc bent up over the top and round
+     * the bottom by its gravity, and a faint glow.
+     */
+    private fun drawHole(s: Scene, R: Double, cx: Float, cy: Float, cz: Float) {
+        // The horizon: black, and hiding what's behind it
+        gl.useProgram(pStar.id)
+        gl.uniformMatrix4fv(pStar.u("uVP"), vp)
+        gl.uniform3f(pStar.u("uCenter"), cx, cy, cz)
+        gl.uniform1f(pStar.u("uScale"), R.toFloat())
+        gl.uniform3f(pStar.u("uColor"), 0f, 0f, 0f)
+        gl.uniform1f(pStar.u("uHole"), 1f)
+        gl.uniform1f(pStar.u("uEnc"), enc)
+        gl.bindVertexArray(sphereVao)
+        gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
+        gl.uniform1f(pStar.u("uHole"), 0f)
+        // The disc, tilted a little, and its bent-over image facing the camera
+        val p = pDisk
+        gl.useProgram(p.id)
+        gl.uniformMatrix4fv(p.u("uVP"), vp)
+        gl.uniform3f(p.u("uCenter"), cx, cy, cz)
+        gl.uniform1f(p.u("uTime"), (s.time % 10000.0).toFloat())
+        gl.uniform1f(p.u("uEnc"), enc)
+        gl.enable(Gl.BLEND); gl.blendFunc(Gl.ONE, Gl.ONE)
+        gl.depthMask(false); gl.disable(Gl.CULL_FACE)
+        gl.enable(Gl.DEPTH_TEST); gl.depthFunc(Gl.LEQUAL)
+        val nrm = V3(0.18, 1.0, 0.12).norm()
+        val ax = V3().cross(nrm, V3(0.0, 0.0, 1.0)).norm()
+        val az = V3().cross(ax, nrm).norm()
+        // (the camera's position across the disc, for which side is coming toward you)
+        val toCam = V3(-cx.toDouble(), -cy.toDouble(), -cz.toDouble()).norm()
+        fun disc(a: V3, b: V3, inner: Double, outer: Double, k: Float, lensed: Float) {
+            gl.uniform3f(p.u("uAx"), a.x.toFloat(), a.y.toFloat(), a.z.toFloat())
+            gl.uniform3f(p.u("uAz"), b.x.toFloat(), b.y.toFloat(), b.z.toFloat())
+            gl.uniform1f(p.u("uInner"), (inner * R).toFloat()); gl.uniform1f(p.u("uOuter"), (outer * R).toFloat())
+            gl.uniform1f(p.u("uBright"), k)
+            gl.uniform1f(p.u("uLensed"), lensed)
+            gl.uniform3f(p.u("uView"), toCam.dot(a).toFloat(), toCam.dot(b).toFloat(), 0f)
+            gl.bindVertexArray(diskVao)
+            gl.drawElements(Gl.TRIANGLES, diskCount, Gl.UNSIGNED_SHORT, 0)
+        }
+        disc(ax, az, 2.3, 7.5, 1f, 0f)
+        val cf = s.camFrame
+        disc(V3(cf.right.x, cf.right.y, cf.right.z), V3(cf.up.x, cf.up.y, cf.up.z), 1.02, 2.4, 0.55f, 1f)
+        gl.bindVertexArray(0)
+        // A soft glow round it all
+        gl.useProgram(pSun.id)
+        gl.uniformMatrix4fv(pSun.u("uVP"), vp)
+        gl.uniform3f(pSun.u("uPos"), cx, cy, cz)
+        gl.uniform3f(pSun.u("uRight"), cf.right.x.toFloat(), cf.right.y.toFloat(), cf.right.z.toFloat())
+        gl.uniform3f(pSun.u("uUp"), cf.up.x.toFloat(), cf.up.y.toFloat(), cf.up.z.toFloat())
+        gl.uniform1f(pSun.u("uSize"), (R * 9.0).toFloat())
+        gl.uniform1f(pSun.u("uDisk"), 0.11f)
+        gl.uniform1f(pSun.u("uGlow"), 0.5f)
+        gl.uniform1f(pSun.u("uTime"), s.time.toFloat())
+        gl.uniform3f(pSun.u("uColor"), 0.5f, 0.35f, 0.25f)
+        gl.uniform1f(pSun.u("uEnc"), enc)
         gl.bindVertexArray(sunVao)
         gl.drawArrays(Gl.TRIANGLE_STRIP, 0, 4)
         gl.bindVertexArray(0)

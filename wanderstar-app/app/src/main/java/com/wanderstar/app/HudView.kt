@@ -266,7 +266,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
         // The course to another star
         if (s.courseOn && (s.mode == Game.Mode.FLY) && !s.inAir) {
             val x = s.cMark[0] * w; val y = s.cMark[1] * h
-            val label = "${s.courseName.uppercase()} · %.1f LY".format(s.courseLy)
+            val label = "${s.courseName.uppercase()} · ${lyShort(s.courseLy)}"
             if (x.isNaN() || x < 0 || x > w || y < 0 || y > h) edgeArrow(c, w, h, s.cMark[3], s.cMark[4], "★ " + s.courseName)
             else {
                 accent.color = Color.rgb(255, 205, 110); accent.alpha = 230
@@ -307,7 +307,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 s.altitude > 10_000 -> "${(s.altitude / 1000).toInt()} KM"
                 else -> "${s.altitude.toInt()} M"
             }
-            val txt = if (s.cruise > 0.05f) "CRUISE  ·  %.1f LY TO ${s.courseName.uppercase()}  ·  %d:%02d".format(s.courseLy, (s.courseEta / 60).toInt(), (s.courseEta % 60).toInt())
+            val txt = if (s.cruise > 0.05f) "CRUISE  ·  ${lyShort(s.courseLy)} TO ${s.courseName.uppercase()}  ·  %d:%02d".format((s.courseEta / 60).toInt(), (s.courseEta % 60).toInt())
                 else "SPEED $sp      HEIGHT $alt${if (s.pulsing) "      PULSE DRIVE ON" else ""}"
             mono.textSize = 11 * d; mono.alpha = 235
             mono.textAlign = Paint.Align.CENTER
@@ -495,6 +495,8 @@ class HudView(context: Context, private val input: Input, private val actions: (
         edgeArrow(c, w, h, dx, dy, "PIRATE")
         accent.color = CYAN
     }
+
+    private fun lyShort(ly: Double) = if (ly >= 1e6) "%.1f MILLION LY".format(ly / 1e6) else "%.1f LY".format(ly)
 
     /** Four corner brackets round a point. */
     private fun brackets(c: Canvas, x: Float, y: Float, r: Float) {

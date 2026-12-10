@@ -38,7 +38,16 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     var range = Galaxy.JUMP_RANGE
     var goals: Set<Int> = emptySet()
     var course = -1
+    /** The universe view: the galaxy you're in, those you've been to, a course to another (-1: none). */
+    var universe = false
+    var galaxy = 0
+    var galaxiesSeen: Set<Int> = setOf(0)
+    var galaxyCourse = -1
+    /** Seconds of cruising for a number of light years (the game's own sum). */
+    var cruiseSeconds: (Double) -> Double = { 10.0 }
     private var selected = -1
+    private var gSelected = -1
+    private var ux = 0f; private var uz = 0f; private var uScale = 0f
     // View: galaxy point at the screen's middle, and pixels per light year
     private var cx = 0f; private var cz = 0f; private var scale = 1f
 
@@ -58,21 +67,34 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     private val glowPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val path = Path()
     private val closeRect = RectF(); private val centreRect = RectF(); private val jumpRect = RectF(); private val courseRect = RectF()
+    private val modeRect = RectF()
     private val m = Matrix()
+
+    private var ptsFor = -1
 
     init {
         for (k in 0 until 6) starPaint[k].color = starRGB[k]
-        for (k in 0 until 6) {
-            val n = (0 until Galaxy.COUNT).count { Galaxy.starKind(it) == k }
-            pts[k] = FloatArray(n * 2)
-        }
         setBackgroundColor(Color.rgb(2, 4, 10))
+    }
+
+    /** Room for every star of each colour in the galaxy you're in. */
+    private fun sizePoints() {
+        if (ptsFor == Galaxy.index) return
+        ptsFor = Galaxy.index
+        for (k in 0 until 6) pts[k] = FloatArray((0 until Galaxy.COUNT).count { Galaxy.starKind(it) == k } * 2 + 2)
     }
 
     /** Opens centred on where you are, zoomed so the hyperdrive's reach fills a good part of the screen. */
     fun open(at: Int, seen: Set<Int>, jumpOk: Boolean, reason: String) {
-        here = at; visited = seen; canJump = jumpOk; whyNot = reason; selected = if (course >= 0) course else -1
-        cx = Galaxy.x[at]; cz = Galaxy.z[at]
+        // (Only indices of this galaxy's stars, in case it changed a moment ago)
+        val n = Galaxy.COUNT
+        here = at.coerceIn(0, n - 1); visited = seen.filter { it in 0 until n }.toSet(); goals = goals.filter { it in 0 until n }.toSet()
+        if (course >= n) course = -1
+        canJump = jumpOk; whyNot = reason; selected = if (course >= 0) course else -1
+        galaxy = galaxy.coerceIn(0, Universe.COUNT - 1)
+        universe = false; gSelected = if (galaxyCourse in 0 until Universe.COUNT) galaxyCourse else -1
+        ux = Universe.x[galaxy]; uz = Universe.z[galaxy]; uScale = 0f
+        cx = Galaxy.x[here]; cz = Galaxy.z[here]
         scale = if (height > 0) height * 0.3f / range else 2f
         invalidate()
     }
@@ -82,6 +104,20 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
+        // Space dust behind everything, drifting a little as you look round
+        dust(Galaxy.index, this)?.let { b ->
+            m.reset()
+            val k = max(w / b.width, h / b.height) * 1.25f
+            m.postScale(k, k)
+            val mx = (b.width * k - w) / 2; val my = (b.height * k - h) / 2
+            val px = if (universe) ux / 70f else cx / max(GLOW_EXTENT, 1f)
+            val pz = if (universe) uz / 70f else cz / max(GLOW_EXTENT, 1f)
+            m.postTranslate(-mx - px.coerceIn(-1f, 1f) * mx * 0.8f, -my - pz.coerceIn(-1f, 1f) * my * 0.8f)
+            glowPaint.alpha = if (universe) 230 else 170
+            c.drawBitmap(b, m, glowPaint)
+        }
+        if (universe) { drawUniverse(c, w, h); return }
+        sizePoints()
         // The galaxy's glow: its arms and core, painted once
         val g = glow()
         m.reset()
@@ -103,6 +139,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         val counts = IntArray(6)
         for (i in 0 until Galaxy.COUNT) {
             val k = Galaxy.starKind(i)
+            if (k >= 6) continue
             val x = sx(i); val y = sy(i)
             if (x < -4 || y < -4 || x > w + 4 || y > h + 4) continue
             pts[k][counts[k] * 2] = x; pts[k][counts[k] * 2 + 1] = y; counts[k]++
@@ -127,6 +164,17 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
                 c.drawText(Galaxy.name(i).uppercase(), x + dot + 4 * d, y + 3 * d, mono)
                 if (++shownN > 40) break
             }
+        }
+        // The black hole at the heart
+        run {
+            val bx = sx(Galaxy.CORE); val by = sy(Galaxy.CORE)
+            fill.color = Color.argb(150, 255, 150, 60); c.drawCircle(bx, by, 11 * d, fill)
+            fill.color = Color.BLACK; c.drawCircle(bx, by, 7 * d, fill)
+            ring.color = Color.rgb(255, 190, 120); ring.alpha = 230; ring.strokeWidth = 1.4f * d
+            c.drawOval(RectF(bx - 17 * d, by - 5 * d, bx + 17 * d, by + 5 * d), ring)
+            mono.textSize = 9.5f * d; mono.alpha = 220; mono.color = Color.rgb(255, 200, 140)
+            c.drawText("BLACK HOLE", bx + 20 * d, by + 4 * d, mono)
+            mono.color = Color.rgb(205, 240, 255)
         }
         val hx = sx(here); val hy = sy(here)
         // The hyperdrive's reach
@@ -164,9 +212,9 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         ring.strokeWidth = 1.4f * d
 
         // Heading, legend, scale
-        c.drawText("GALAXY MAP", 18 * d, 34 * d, title)
+        c.drawText(Galaxy.galaxyName.uppercase(), 18 * d, 34 * d, title)
         mono.alpha = 180; mono.textSize = 10 * d
-        c.drawText("${"%,d".format(Galaxy.COUNT)} STAR SYSTEMS  ·  ${"%,d".format(Galaxy.worldCount)} WORLDS  ·  ${visited.size} VISITED", 18 * d, 52 * d, mono)
+        c.drawText("GALAXY MAP  ·  ${"%,d".format(Galaxy.COUNT - 1)} STAR SYSTEMS  ·  ${visited.size} VISITED", 18 * d, 52 * d, mono)
         var lx = 18 * d
         val ly = h - 40 * d
         for (k in 0 until 6) {
@@ -192,8 +240,10 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         // Buttons
         closeRect.set(w - 104 * d, 16 * d, w - 16 * d, 50 * d)
         centreRect.set(w - 204 * d, 16 * d, w - 114 * d, 50 * d)
+        modeRect.set(w - 314 * d, 16 * d, w - 214 * d, 50 * d)
         button(c, closeRect, "CLOSE", true)
         button(c, centreRect, "CENTRE", true)
+        button(c, modeRect, "UNIVERSE", true, gold = true)
         if (selected >= 0) card(c, w, h)
     }
 
@@ -212,7 +262,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         title.textSize = 20 * d
         val dist = Galaxy.distance(here, s)
         mono.alpha = 210; mono.textSize = 10 * d
-        c.drawText("${Galaxy.STAR_NAMES[Galaxy.starKind(s)].uppercase()}  ·  ${if (s == here) "YOU ARE HERE" else "${dist.toInt()} LIGHT YEARS"}" +
+        c.drawText((if (s == Galaxy.CORE) "BLACK HOLE · HORIZON ${(Galaxy.holeRadius / 1000).toInt()} KM" else Galaxy.STAR_NAMES[Galaxy.starKind(s)].uppercase()) + "  ·  ${if (s == here) "YOU ARE HERE" else "${dist.toInt()} LIGHT YEARS"}" +
             (if (s in visited) "  ·  VISITED" else "") + (if (s in goals) "  ·  MISSION" else ""), r.left + 16 * d, y, mono)
         y += 20 * d
         // Its worlds (moons set in)
@@ -235,11 +285,14 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         courseRect.set(jumpRect.right + 8 * d, jumpRect.top, r.right - 16 * d, jumpRect.bottom)
         val jumpOk = inReach && canJump
         button(c, jumpRect, when { s == here -> "HERE"; !inReach -> "OUT OF REACH"; !canJump -> "CAN'T JUMP"; else -> "JUMP" }, jumpOk, filled = jumpOk)
-        val courseOk = s != here && dist <= MAX_COURSE
-        button(c, courseRect, when { s == here -> "—"; s == course -> "CLEAR COURSE"; !courseOk -> "TOO FAR TO FLY"; else -> "SET COURSE" }, courseOk || s == course, filled = false, gold = true)
+        val courseOk = s != here
+        button(c, courseRect, when { s == here -> "—"; s == course -> "CLEAR COURSE"; else -> "SET COURSE" }, courseOk || s == course, filled = false, gold = true)
         if (!jumpOk && inReach && !canJump && whyNot.isNotEmpty()) {
             mono.alpha = 170; mono.textSize = 9 * d
             c.drawText(whyNot.uppercase(), r.left + 16 * d, jumpRect.top - 8 * d, mono)
+        } else if (courseOk && s != course) {
+            mono.alpha = 170; mono.textSize = 9 * d
+            c.drawText("OR CRUISE THERE: ABOUT ${timeText(cruiseSeconds(dist.toDouble()))}", r.left + 16 * d, jumpRect.top - 8 * d, mono)
         }
     }
 
@@ -288,6 +341,88 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         c.drawPath(path, p)
     }
 
+    private fun timeText(sec: Double): String {
+        val m = (sec / 60).toInt(); val s2 = (sec % 60).toInt()
+        return if (m > 0) "$m MIN $s2 S" else "$s2 S"
+    }
+
+    private fun gx(g: Int) = width / 2f + (Universe.x[g] - ux) * uScale
+    private fun gy(g: Int) = height / 2f + (Universe.z[g] - uz) * uScale
+
+    /** The universe: every galaxy, millions of light years apart. */
+    private fun drawUniverse(c: Canvas, w: Float, h: Float) {
+        if (uScale <= 0f) uScale = min(w, h) / 2f / 32f
+        for (g in 0 until Universe.COUNT) {
+            val x = gx(g); val y = gy(g)
+            if (x < -40 || y < -40 || x > w + 40 || y > h + 40) continue
+            val r = (3f + Universe.size(g) * 3f) * d * (uScale / (6f * d)).coerceIn(0.6f, 3f)
+            val hue = Universe.arms(g)
+            val col = when (hue % 4) { 0 -> Color.rgb(255, 220, 180); 1 -> Color.rgb(180, 210, 255); 2 -> Color.rgb(230, 190, 255); else -> Color.rgb(200, 255, 230) }
+            fill.color = col; fill.alpha = 40; c.drawCircle(x, y, r * 2.2f, fill)
+            fill.alpha = 110; c.drawOval(RectF(x - r * 1.5f, y - r * 0.6f, x + r * 1.5f, y + r * 0.6f), fill)
+            fill.alpha = 255; c.drawCircle(x, y, r * 0.35f, fill)
+            if (g in galaxiesSeen && g != galaxy) { ring.color = CYAN; ring.alpha = 150; ring.strokeWidth = 1.2f * d; c.drawCircle(x, y, r * 2.4f, ring) }
+            if (uScale > 9f * d || g == gSelected) { mono.textSize = 9 * d; mono.alpha = 160; c.drawText(Universe.name(g).uppercase(), x + r * 2f, y + 3 * d, mono) }
+        }
+        val hx = gx(galaxy); val hy = gy(galaxy)
+        if (galaxyCourse >= 0) { dashed.color = GOLD; dashed.alpha = 220; c.drawLine(hx, hy, gx(galaxyCourse), gy(galaxyCourse), dashed) }
+        if (gSelected >= 0 && gSelected != galaxy && gSelected != galaxyCourse) { dashed.color = CYAN; dashed.alpha = 200; c.drawLine(hx, hy, gx(gSelected), gy(gSelected), dashed) }
+        if (gSelected >= 0) { ring.color = CYAN; ring.alpha = 255; ring.strokeWidth = 1.8f * d; brackets(c, gx(gSelected), gy(gSelected), 16 * d) }
+        ring.color = Color.WHITE; ring.alpha = 255; ring.strokeWidth = 2f * d
+        c.drawCircle(hx, hy, 14 * d, ring)
+        mono.alpha = 230; mono.textSize = 10 * d
+        c.drawText("YOU ARE HERE", hx + 18 * d, hy + 4 * d, mono)
+        c.drawText("THE UNIVERSE", 18 * d, 34 * d, title)
+        mono.alpha = 180; mono.textSize = 10 * d
+        c.drawText("${Universe.COUNT} GALAXIES  ·  ${galaxiesSeen.size} VISITED", 18 * d, 52 * d, mono)
+        mono.alpha = 140
+        c.drawText("TAP A GALAXY  ·  DRAG  ·  PINCH TO ZOOM", 18 * d, h - 18 * d, mono)
+        closeRect.set(w - 104 * d, 16 * d, w - 16 * d, 50 * d)
+        centreRect.set(w - 204 * d, 16 * d, w - 114 * d, 50 * d)
+        modeRect.set(w - 314 * d, 16 * d, w - 214 * d, 50 * d)
+        button(c, closeRect, "CLOSE", true)
+        button(c, centreRect, "CENTRE", true)
+        button(c, modeRect, "GALAXY", true, gold = true)
+        if (gSelected >= 0) universeCard(c, w, h)
+    }
+
+    private fun universeCard(c: Canvas, w: Float, h: Float) {
+        val g = gSelected
+        val cw = 290 * d; val ch = 210 * d
+        val r = RectF(w - cw - 16 * d, max(64 * d, h - ch - 16 * d), w - 16 * d, h - 16 * d)
+        cutPanel(c, r, Color.argb(232, 6, 14, 28))
+        var y = r.top + 30 * d
+        title.textSize = 18 * d
+        c.drawText(Universe.name(g).uppercase(), r.left + 16 * d, y, title); y += 20 * d
+        title.textSize = 20 * d
+        val mly = Universe.distance(galaxy, g)
+        mono.alpha = 210; mono.textSize = 10 * d
+        c.drawText(if (g == galaxy) "YOU ARE HERE" else "%.1f MILLION LIGHT YEARS AWAY".format(mly), r.left + 16 * d, y, mono); y += 20 * d
+        body.alpha = 230
+        c.drawText("${Universe.shape(g)}", r.left + 16 * d, y, body); y += 17 * d
+        c.drawText("About ${"%,d".format(Universe.stars(g))} star systems", r.left + 16 * d, y, body); y += 17 * d
+        c.drawText("Black hole at its heart: ${Universe.holeKm(g)} km horizon", r.left + 16 * d, y, body); y += 17 * d
+        if (g != galaxy) c.drawText("Cruise there: about ${timeText(cruiseSeconds(mly * 1e6)).lowercase()}", r.left + 16 * d, y, body)
+        courseRect.set(r.left + 16 * d, r.bottom - 52 * d, r.right - 16 * d, r.bottom - 16 * d)
+        if (g != galaxy) button(c, courseRect, if (g == galaxyCourse) "CLEAR COURSE" else "SET COURSE", true, gold = true)
+    }
+
+    private fun tapUniverse(x: Float, y: Float) {
+        if (centreRect.contains(x, y)) { ux = Universe.x[galaxy]; uz = Universe.z[galaxy]; invalidate(); return }
+        if (gSelected >= 0 && gSelected != galaxy && courseRect.contains(x, y)) {
+            if (gSelected == galaxyCourse) { galaxyCourse = -1; onCourse(-2); invalidate() }
+            else { galaxyCourse = gSelected; course = -1; onCourse(-1000 - gSelected) }
+            return
+        }
+        var best = -1; var bd = 30 * d
+        for (g in 0 until Universe.COUNT) {
+            val dd = hypot(gx(g) - x, gy(g) - y)
+            if (dd < bd) { bd = dd; best = g }
+        }
+        gSelected = best
+        invalidate()
+    }
+
     // ---- Touch: drag, pinch, tap ----
 
     private var downX = 0f; private var downY = 0f; private var lastX = 0f; private var lastY = 0f
@@ -302,12 +437,12 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             MotionEvent.ACTION_MOVE -> {
                 if (e.pointerCount >= 2) {
                     val sp = spread(e)
-                    if (pinchDist > 0) scale = (scale * sp / pinchDist).coerceIn(0.05f, 40f)
+                    if (pinchDist > 0) { if (universe) uScale = (uScale * sp / pinchDist).coerceIn(1f * d, 120f * d) else scale = (scale * sp / pinchDist).coerceIn(0.05f, 40f) }
                     pinchDist = sp
                 } else {
                     val dx = e.x - lastX; val dy = e.y - lastY
                     if (hypot(e.x - downX, e.y - downY) > 10 * d) moved = true
-                    if (moved) { cx -= dx / scale; cz -= dy / scale }
+                    if (moved) { if (universe) { ux -= dx / uScale; uz -= dy / uScale } else { cx -= dx / scale; cz -= dy / scale } }
                 }
                 lastX = e.x; lastY = e.y
                 invalidate()
@@ -322,6 +457,8 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
 
     private fun tap(x: Float, y: Float) {
         if (closeRect.contains(x, y)) { onClose(); return }
+        if (modeRect.contains(x, y)) { universe = !universe; invalidate(); return }
+        if (universe) { tapUniverse(x, y); return }
         if (centreRect.contains(x, y)) { cx = Galaxy.x[here]; cz = Galaxy.z[here]; invalidate(); return }
         if (selected >= 0 && jumpRect.contains(x, y)) {
             if (selected != here && Galaxy.distance(here, selected) <= range && canJump) onJump(selected)
@@ -330,7 +467,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         if (selected >= 0 && courseRect.contains(x, y)) {
             val s = selected
             if (s == course) { course = -1; onCourse(-2); invalidate() }
-            else if (s != here && Galaxy.distance(here, s) <= MAX_COURSE) { course = s; onCourse(s) }
+            else if (s != here) { course = s; galaxyCourse = -1; onCourse(s) }
             return
         }
         // The nearest star to the tap, if it's close enough
@@ -344,17 +481,70 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     }
 
     companion object {
-        /** Farthest a course can be set to fly (light years). */
-        const val MAX_COURSE = 200f
         private const val GLOW_N = 320
         private var glowBitmap: Bitmap? = null
+        private var glowFor = -1
         private var GLOW_EXTENT = 1f
+        @Volatile private var dustBitmap: Bitmap? = null
+        @Volatile private var dustFor = -1
+        @Volatile private var dustBusy = false
+
+        /** Coloured clouds of space dust for the map's background (painted off the screen's thread, once per galaxy). */
+        private fun dust(g: Int, v: View): Bitmap? {
+            if (dustFor == g) return dustBitmap
+            if (!dustBusy) {
+                dustBusy = true
+                Thread {
+                    try {
+                        val bm = paintDust(g)
+                        synchronized(this) { dustBitmap = bm; dustFor = g }
+                        v.postInvalidate()
+                    } finally { dustBusy = false }
+                }.apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+            }
+            return if (dustFor >= 0) dustBitmap else null
+        }
+
+        private fun paintDust(g: Int): Bitmap {
+            val w = 480; val h = 300
+            val n = Noise(Rng.mix(0xD057L, g.toLong()))
+            val r = Rng(Rng.mix(0xC010L, g.toLong()))
+            // Two colours of glowing gas for this galaxy, bright strands through it and dark lanes of dust
+            val pal = arrayOf(floatArrayOf(0.15f, 0.55f, 0.85f), floatArrayOf(0.7f, 0.22f, 0.75f), floatArrayOf(0.95f, 0.45f, 0.15f), floatArrayOf(0.2f, 0.75f, 0.55f), floatArrayOf(0.3f, 0.32f, 0.95f), floatArrayOf(0.9f, 0.25f, 0.35f))
+            val ia = r.int(pal.size); val a = pal[ia]; val b = pal[(ia + 1 + r.int(pal.size - 1)) % pal.size]
+            val px = IntArray(w * h)
+            for (yy in 0 until h) for (xx in 0 until w) {
+                val fx = xx / 150f; val fy = yy / 150f
+                // Swirl the coordinates so the clouds flow rather than blot
+                val wx = fx + 0.8f * n.fbm(fx * 0.8f, fy * 0.8f, 11f, 3f)
+                val wy = fy + 0.8f * n.fbm(fx * 0.8f + 5f, fy * 0.8f, 13f, 3f)
+                val c1 = n.fbm(wx, wy, 0.5f, 5f) * 0.5f + 0.5f
+                val c2 = n.fbm(wx * 1.6f + 9f, wy * 1.6f, 3.1f, 4f) * 0.5f + 0.5f
+                val ridge = 1f - kotlin.math.abs(n.fbm(wx * 2.2f + 2f, wy * 2.2f, 7.7f, 4f))
+                val strand = ridge * ridge * ridge * ridge * ridge * ridge
+                val lane = n.fbm(wx * 3f + 3f, wy * 3f + 7f, 6f, 3f) * 0.5f + 0.5f
+                val k1 = ((c1 - 0.42f) * 2.2f).coerceIn(0f, 1f)
+                val k2 = ((c2 - 0.48f) * 2.2f).coerceIn(0f, 1f)
+                val dark = 1f - 0.75f * ((lane - 0.55f) * 3.5f).coerceIn(0f, 1f)
+                val glow = (k1 + k2) * 0.5f
+                val st = strand * (0.2f + glow) * 0.6f
+                var rr = (a[0] * k1 + b[0] * k2 + st * 0.9f) * dark
+                var gg = (a[1] * k1 + b[1] * k2 + st * 0.85f) * dark
+                var bb = (a[2] * k1 + b[2] * k2 + st * 0.95f) * dark
+                // Faraway stars, a few to a patch
+                if (r.f() < 0.0025f) { val s = 0.35f + r.f() * 0.65f; rr += s; gg += s; bb += s * 1.1f }
+                px[yy * w + xx] = Color.rgb((rr * 150 + 3).toInt().coerceIn(0, 255), (gg * 150 + 5).toInt().coerceIn(0, 255), (bb * 150 + 12).toInt().coerceIn(0, 255))
+            }
+            return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+        }
 
         /** The galaxy's glow: every star blurred into a soft density, coloured blue in the arms to warm in the core. */
         @Synchronized private fun glow(): Bitmap {
-            glowBitmap?.let { return it }
+            if (glowFor == Galaxy.index) glowBitmap?.let { return it }
+            glowFor = Galaxy.index
             var ext = 1f
             for (i in 0 until Galaxy.COUNT) ext = max(ext, max(kotlin.math.abs(Galaxy.x[i]), kotlin.math.abs(Galaxy.z[i])))
+            ext = max(ext, 200f)
             ext *= 1.1f
             GLOW_EXTENT = ext
             val n = GLOW_N

@@ -9,65 +9,108 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * The whole galaxy: [COUNT] star systems in a spiral disc, every one made the same way every time from the
- * galaxy's seed. Only a system's place, star and name are kept for all of them; its planets are made when asked.
+ * The galaxy you're in: its star systems in a spiral (or a ball), every one made the same way every time from
+ * the galaxy's seed, with a black hole at its heart (the last system, [CORE]). Only a system's place, star and
+ * name are kept for all of them; its planets are made when asked. The universe holds [Universe.COUNT]
+ * galaxies; [load] switches to another (galaxy 0 is the one every game starts in).
  */
 object Galaxy {
-    const val SEED = 0x57A12F00DL
-    const val COUNT = 12000
+    const val BASE_SEED = 0x57A12F00DL
     /** How far a hyperdrive jump reaches, in light years. */
     const val JUMP_RANGE = 60f
 
-    val x = FloatArray(COUNT); val y = FloatArray(COUNT); val z = FloatArray(COUNT)
-    private val starKind = IntArray(COUNT)
+    /** One galaxy's stars, made from its number. */
+    class Data(val index: Int) {
+        val seed = if (index == 0) BASE_SEED else Rng.mix(BASE_SEED, index * 7919L + 13)
+        private val shape = Rng(seed xor 0x6A1AL)
+        /** Spiral arms (0: a round, armless galaxy), its size against the first one's, and its star count (with the core). */
+        val arms = if (index == 0) 4 else if (shape.chance(0.15f)) 0 else 2 + shape.int(5)
+        val size = if (index == 0) 1f else 0.6f + shape.f() * 1.1f
+        val count = (if (index == 0) 12000 else (6000 + shape.int(10000))) + 1
+        /** The black hole's event horizon (metres): every galaxy's is its own size. */
+        val holeRadius = if (index == 0) 42_000.0 else 16_000.0 + shape.d() * 80_000.0
+        val name = if (index == 0) "Wanderer's Reach" else Universe.name(index)
+        val x = FloatArray(count); val y = FloatArray(count); val z = FloatArray(count)
+        val kind = IntArray(count)
 
-    init {
-        val r = Rng(SEED)
-        for (i in 0 until COUNT) {
-            // Four arms winding out from a bright core; most stars in the arms, some scattered between
-            val core = r.chance(0.16f)
-            val rad: Float
-            val ang: Float
-            if (core) {
-                rad = (-ln(1f - r.f() * 0.98f) * 90f).coerceAtMost(420f)
-                ang = r.f() * 2f * PI.toFloat()
-            } else {
-                rad = 120f + r.f().pow(0.8f) * 1300f
-                val arm = r.int(4)
-                val spread = (r.f() - 0.5f) * (0.9f - 0.35f * rad / 1400f) * (if (r.chance(0.25f)) 2.6f else 1f)
-                ang = arm * (PI.toFloat() / 2f) + rad / 360f + spread
+        init {
+            val r = Rng(seed)
+            val stars = count - 1
+            for (i in 0 until stars) {
+                // Arms winding out from a bright core; most stars in the arms, some scattered between
+                val core = r.chance(if (arms == 0) 1f else 0.16f)
+                val rad: Float
+                val ang: Float
+                if (core) {
+                    rad = if (arms == 0) (-ln(1f - r.f() * 0.98f) * 260f * size).coerceAtMost(1400f * size)
+                          else (-ln(1f - r.f() * 0.98f) * 90f).coerceAtMost(420f)
+                    ang = r.f() * 2f * PI.toFloat()
+                } else {
+                    val raw = 120f + r.f().pow(0.8f) * 1300f
+                    rad = raw * size
+                    val arm = r.int(arms)
+                    val spread = (r.f() - 0.5f) * (0.9f - 0.35f * raw / 1400f) * (if (r.chance(0.25f)) 2.6f else 1f)
+                    ang = arm * (2f * PI.toFloat() / arms) + raw / 360f + spread
+                }
+                x[i] = cos(ang) * rad + (r.f() - 0.5f) * 40f
+                z[i] = sin(ang) * rad + (r.f() - 0.5f) * 40f
+                y[i] = (r.f() - 0.5f) * (if (core) 110f else 60f) * (1f - rad / (1800f * size))
+                val k = r.f()
+                kind[i] = when {
+                    k < 0.36f -> STAR_YELLOW
+                    k < 0.58f -> STAR_ORANGE
+                    k < 0.76f -> STAR_RED
+                    k < 0.88f -> STAR_WHITE
+                    k < 0.96f -> STAR_BLUE
+                    else -> STAR_GREEN
+                }
             }
-            x[i] = cos(ang) * rad + (r.f() - 0.5f) * 40f
-            z[i] = sin(ang) * rad + (r.f() - 0.5f) * 40f
-            y[i] = (r.f() - 0.5f) * (if (core) 110f else 60f) * (1f - rad / 1800f)
-            val k = r.f()
-            starKind[i] = when {
-                k < 0.36f -> STAR_YELLOW
-                k < 0.58f -> STAR_ORANGE
-                k < 0.76f -> STAR_RED
-                k < 0.88f -> STAR_WHITE
-                k < 0.96f -> STAR_BLUE
-                else -> STAR_GREEN
-            }
+            // The heart: a black hole
+            x[stars] = 0f; y[stars] = 0f; z[stars] = 0f; kind[stars] = STAR_HOLE
         }
     }
 
+    @Volatile private var d = Data(0)
+    val index get() = d.index
+    val SEED get() = d.seed
+    val COUNT get() = d.count
+    /** The black hole at the galaxy's heart. */
+    val CORE get() = d.count - 1
+    val x get() = d.x
+    val y get() = d.y
+    val z get() = d.z
+    val galaxyName get() = d.name
+    val arms get() = d.arms
+    val holeRadius get() = d.holeRadius
+
+    /** Switches to galaxy [g] (its systems, names and planets from then on). */
+    @Synchronized fun load(g: Int) {
+        if (g == d.index) return
+        d = Data(g)
+        cache.clear(); homeCache = -1; worldCache = -1
+    }
+
     const val STAR_YELLOW = 0; const val STAR_ORANGE = 1; const val STAR_RED = 2
-    const val STAR_WHITE = 3; const val STAR_BLUE = 4; const val STAR_GREEN = 5
-    val STAR_NAMES = arrayOf("Yellow star", "Orange star", "Red dwarf", "White star", "Blue giant", "Green star")
+    const val STAR_WHITE = 3; const val STAR_BLUE = 4; const val STAR_GREEN = 5; const val STAR_HOLE = 6
+    /** A black hole pulls ships in from this many event-horizon radii out. */
+    const val PULL_REACH = 9.0
+    val STAR_NAMES = arrayOf("Yellow star", "Orange star", "Red dwarf", "White star", "Blue giant", "Green star", "Black hole")
     private val STAR_COLORS = arrayOf(
         floatArrayOf(1f, 0.9f, 0.74f), floatArrayOf(1f, 0.74f, 0.48f), floatArrayOf(1f, 0.55f, 0.36f),
-        floatArrayOf(0.96f, 0.97f, 1f), floatArrayOf(0.66f, 0.78f, 1f), floatArrayOf(0.62f, 1f, 0.72f)
+        floatArrayOf(0.96f, 0.97f, 1f), floatArrayOf(0.66f, 0.78f, 1f), floatArrayOf(0.62f, 1f, 0.72f),
+        // (a black hole's light is its glowing disc's: dimmer, warm)
+        floatArrayOf(0.62f, 0.5f, 0.45f)
     )
 
-    fun starKind(i: Int) = starKind[i]
-    fun starColor(i: Int): FloatArray = STAR_COLORS[starKind[i]]
-    fun seedOf(i: Int) = Rng.mix(SEED, i.toLong() + 1)
-    fun name(i: Int) = Names.system(seedOf(i))
+    fun starKind(i: Int) = d.kind[i]
+    fun starColor(i: Int): FloatArray = STAR_COLORS[d.kind[i]]
+    fun seedOf(i: Int) = Rng.mix(d.seed, i.toLong() + 1)
+    fun name(i: Int) = if (i == CORE) "Heart of ${d.name}" else Names.system(seedOf(i))
     fun planetCount(i: Int): Int = Rng(seedOf(i)).let { 2 + it.int(5) }
 
     fun distance(a: Int, b: Int): Float {
-        val dx = x[a] - x[b]; val dy = y[a] - y[b]; val dz = z[a] - z[b]
+        val dd = d
+        val dx = dd.x[a] - dd.x[b]; val dy = dd.y[a] - dd.y[b]; val dz = dd.z[a] - dd.z[b]
         return sqrt(dx * dx + dy * dy + dz * dz)
     }
 
@@ -87,23 +130,90 @@ object Galaxy {
         if (cache.size > 6) cache.keys.filter { k -> k != i }.take(cache.size - 6).forEach { k -> cache.remove(k) }
     }
 
-    /** The first system with a lush, watery world to wake up on. */
-    val home: Int by lazy {
+    private var homeCache = -1
+    /** The first system with a lush, watery world to wake up on (in galaxy 0 that's where every game starts). */
+    val home: Int get() {
+        if (homeCache >= 0) return homeCache
         var found = 0
-        for (i in 0 until COUNT) {
-            if (starKind[i] != STAR_YELLOW) continue
+        for (i in 0 until COUNT - 1) {
+            if (starKind(i) != STAR_YELLOW) continue
             val s = StarSystem(i)
             if (s.planets.any { it.kind == Kind.LUSH && !it.moon }) { found = i; break }
         }
-        found
+        homeCache = found
+        return found
     }
 
+    private var worldCache = -1
     /** Every planet and moon in the galaxy (counted once, the first time it's asked). */
-    val worldCount: Int by lazy {
+    val worldCount: Int get() {
+        if (worldCache >= 0) return worldCache
         var n = 0
         for (i in 0 until COUNT) n += StarSystem.countWorlds(seedOf(i))
-        n
+        worldCache = n
+        return n
     }
+
+    /** A system on the galaxy's outskirts (where ships arrive from other galaxies), chosen by [r]. */
+    fun outskirts(r: Rng): Int {
+        var best = 0; var far = -1f
+        repeat(40) {
+            val i = r.int(COUNT - 1)
+            val dd = x[i] * x[i] + z[i] * z[i]
+            if (dd > far) { far = dd; best = i }
+        }
+        return best
+    }
+}
+
+/**
+ * The universe: galaxies scattered through millions of light years, each a different distance from the next.
+ * Positions are in millions of light years; galaxy 0 sits at the middle.
+ */
+object Universe {
+    const val COUNT = 256
+    val x = FloatArray(COUNT); val y = FloatArray(COUNT); val z = FloatArray(COUNT)
+
+    init {
+        val r = Rng(0x0DD5EEDL)
+        for (g in 1 until COUNT) {
+            // Clumped: some in groups close together, some far out on their own
+            val rad = 1.2f + r.f().pow(0.6f) * 60f
+            val a = r.f() * 2f * PI.toFloat()
+            val e = (r.f() - 0.5f) * 1.4f
+            x[g] = cos(a) * cos(e) * rad; z[g] = sin(a) * cos(e) * rad; y[g] = sin(e) * rad * 0.5f
+        }
+    }
+
+    /** Millions of light years between two galaxies. */
+    fun distance(a: Int, b: Int): Float {
+        val dx = x[a] - x[b]; val dy = y[a] - y[b]; val dz = z[a] - z[b]
+        return sqrt(dx * dx + dy * dy + dz * dz)
+    }
+
+    fun name(g: Int): String {
+        if (g == 0) return "Wanderer's Reach"
+        val r = Rng(Rng.mix(0x6A1A7L, g.toLong()))
+        val word = Names.system(Rng.mix(0x7EA1L, g.toLong())).split(' ', '-')[0]
+        return word + " " + arrayOf("Spiral", "Cloud", "Wheel", "Drift", "Expanse", "Veil", "Crown", "Whorl", "Lantern", "Deep")[r.int(10)]
+    }
+
+    /** The galaxy's shape for the map (arms, 0 for a round one), without making its stars. */
+    fun arms(g: Int): Int {
+        if (g == 0) return 4
+        val shape = Rng(Rng.mix(Galaxy.BASE_SEED, g * 7919L + 13) xor 0x6A1AL)
+        return if (shape.chance(0.15f)) 0 else 2 + shape.int(5)
+    }
+
+    fun shape(g: Int): String = when (arms(g)) { 0 -> "Round (elliptical)"; else -> "${arms(g)}-armed spiral" }
+
+    /** The galaxy's shape numbers, past its arms (drawn in the same order [Galaxy.Data] draws them). */
+    private fun shapeRng(g: Int) = Rng(Rng.mix(Galaxy.BASE_SEED, g * 7919L + 13) xor 0x6A1AL).also { if (!it.chance(0.15f)) it.int(5) }
+
+    /** Its size against the first galaxy's, its star systems, and its black hole's event horizon in km (as [Galaxy.Data] makes them). */
+    fun size(g: Int): Float { if (g == 0) return 1f; val r = shapeRng(g); return 0.6f + r.f() * 1.1f }
+    fun stars(g: Int): Int { if (g == 0) return 12000; val r = shapeRng(g); r.f(); return 6000 + r.int(10000) }
+    fun holeKm(g: Int): Int { if (g == 0) return 42; val r = shapeRng(g); r.f(); r.int(10000); return ((16_000.0 + r.d() * 80_000.0) / 1000).toInt() }
 }
 
 /** The kinds of world, each with its own ground, seas, skies and weather. */
@@ -117,6 +227,8 @@ enum class Liquid { NONE, WATER, ICE, LAVA, ACID }
 
 /** One star system: its star and its planets (with their moons), all made from the system's seed. */
 class StarSystem(val index: Int) {
+    /** The galaxy it's in. */
+    val galaxy = Galaxy.index
     val seed = Galaxy.seedOf(index)
     val name = Galaxy.name(index)
     val starColor: FloatArray = Galaxy.starColor(index)
@@ -127,10 +239,13 @@ class StarSystem(val index: Int) {
     init {
         val r = Rng(seed)
         val count = 2 + r.int(5)
-        starRadius = 60000.0 * (when (starKind) { Galaxy.STAR_RED -> 0.62; Galaxy.STAR_ORANGE -> 0.85; Galaxy.STAR_BLUE -> 1.55; Galaxy.STAR_WHITE -> 1.15; else -> 1.0 })
+        starRadius = if (starKind == Galaxy.STAR_HOLE) Galaxy.holeRadius
+            else 60000.0 * (when (starKind) { Galaxy.STAR_RED -> 0.62; Galaxy.STAR_ORANGE -> 0.85; Galaxy.STAR_BLUE -> 1.55; Galaxy.STAR_WHITE -> 1.15; else -> 1.0 })
         val list = ArrayList<PlanetSpec>()
         // Planets on near-circular paths spaced out from the star, all roughly in one plane
         var orbit = 160_000.0 + r.d() * 60_000.0
+        // (round a black hole, the worlds keep well clear of its pull)
+        if (starKind == Galaxy.STAR_HOLE) orbit += starRadius * Galaxy.PULL_REACH + 120_000.0
         val tiltX = (r.d() - 0.5) * 0.3; val tiltZ = (r.d() - 0.5) * 0.3
         val moonsLeft = intArrayOf(r.int(4))
         for (i in 0 until count) {

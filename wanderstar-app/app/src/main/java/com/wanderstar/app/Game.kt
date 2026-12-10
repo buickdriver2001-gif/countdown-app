@@ -81,6 +81,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     val frame = Frame()
     var speed = 0.0; private set
     var pulsing = false; private set
+    /** The pulse began away from the station (so heading for it docks; leaving it doesn't). */
+    private var pulseFar = false
     private var pulseAmt = 0.0
     private var heat = 0.0
     private var gear = 1.0
@@ -112,6 +114,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private var warpBoom = false
 
     /** Planets entered so far ("system:planet"), and star systems been to. */
+    /** The galaxy you're in, the ones you've been to, and your progress in the others (their part of the save). */
+    var galaxy = 0; private set
+    val galaxiesSeen = HashSet<Int>().also { it.add(0) }
+    private val elsewhere = HashMap<Int, String>()
     val discovered = HashSet<String>()
     val visited = HashSet<Int>()
     /** A copy of [visited] that other threads may read. */
@@ -176,6 +182,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private var dugCount = 0
     private var dugSaidT = 0.0
     private var dockT = 0.0
+    private var dockDur = 2.5
     private val dockFrom = V3()
     private val dockFwd = V3()
 
@@ -224,8 +231,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** A new game: on the home system's lush world, landed near the sea in the late afternoon. */
     fun start() {
         combat.reset(); kills = 0
+        Galaxy.load(0); galaxy = 0; elsewhere.clear(); galaxiesSeen.clear(); galaxiesSeen.add(0)
+        discovered.clear(); visited.clear()
         terraform.clear()
-        course = -1; cruise = 0.0; cruising = false
+        course = -1; galaxyCourse = -1; cruise = 0.0; cruising = false
         synchronized(lock) {
             creditsN = 250; cargo.fill(0); owned.fill(false); owned[0] = true; rangeLevel = 0; round = 0
             missions.clear(); mined.clear()
@@ -353,12 +362,13 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.shipNearGround = mode == Mode.WALK || mode == Mode.LANDED || mode == Mode.LANDING || mode == Mode.TAKEOFF ||
             (b.aboveGround(pos) < 900 && b.altitude(pos) < b.spec.airHeight * 1.5)
         scene.heat = heat.toFloat()
-        scene.pulse = (pulseAmt * (1.0 + 0.7 * cruiseAmt)).toFloat()
+        scene.pulse = (pulseAmt * (1.0 + 0.7 * cruiseAmt) + stretchAmt * 1.6).toFloat()
         scene.cruise = cruiseAmt.toFloat()
         scene.cruiseProgress = cruise.toFloat()
-        scene.courseOn = course >= 0
-        scene.courseTo = course
-        if (course >= 0) scene.courseDir.set(courseDir())
+        scene.courseOn = courseOn
+        scene.courseTo = if (galaxyCourse >= 0) -1 else course
+        scene.stretch = stretchAmt.toFloat()
+        if (courseOn) scene.courseDir.set(courseDir())
         if (flashT > 0) { flashT = max(0.0, flashT - dt); if (mode != Mode.WARP) scene.flash = (flashT / 0.6).toFloat() }
         scene.shipDesign = design
         scene.gun = mode == Mode.WALK
@@ -386,7 +396,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     // ---- Flying ----
 
     /** Can the pulse drive start? (out in space, clear of every planet's air) */
-    fun canPulse(): Boolean = mode == Mode.FLY && !combat.jammed && scene.bodies.all { it.altitude(pos) > it.spec.airHeight + 3000 }
+    fun canPulse(): Boolean = mode == Mode.FLY && !combat.jammed && scene.bodies.all { it.altitude(pos) > it.spec.airHeight + 3000 } &&
+        !(sys.starKind == Galaxy.STAR_HOLE && pos.len() < sys.starRadius * HOLE_GRIP)
     /** Can the ship set down here? (low over ground, not too fast) */
     fun canLand(): Boolean = mode == Mode.FLY && !pulsing && altitude < 300 && speed < 160
     fun canWarp(): Boolean = mode == Mode.FLY && !pulsing && scene.bodies.all { it.altitude(pos) > it.spec.airHeight + 1500 }
@@ -420,8 +431,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             val np = navPos()
             val lk = combat.lock
             when {
-                pulsing && input.autoPilot && np != null -> steerToward(aroundStar(np), 0.9, dt)
-                pulsing && input.autoPilot && course >= 0 -> steerToward(courseDir(), 0.9, dt)
+                pulsing && input.autoPilot && np != null -> steerToward(if (nav == NAV_HOLE) V3(np.x - pos.x, np.y - pos.y, np.z - pos.z).norm() else aroundStar(np), 0.9, dt)
+                pulsing && input.autoPilot && courseOn -> steerToward(courseDir(), 0.9, dt)
                 !pulsing && input.autoChase && lk != null -> {
                     val aim = if (combat.leadOn) combat.lead else lk.pos
                     steerToward(V3(aim.x - pos.x, aim.y - pos.y, aim.z - pos.z).norm(), 1.5 * sh.agility * input.steer, dt)
@@ -429,8 +440,18 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 }
             }
         }
-        // At the station, the pulse drive drops out by itself
-        if (pulsing && nav == NAV_STATION && pos.dist(scene.stationPos) < 6000) { pulsing = false; say("Arrived at ${scene.stationName}") }
+        // Pulsing to the station (as the target, or straight at it): drop out and dock by itself
+        if (pulsing && pulseFar) {
+            val sp = scene.stationPos
+            val sd = pos.dist(sp)
+            val along = (sp.x - pos.x) * frame.fwd.x + (sp.y - pos.y) * frame.fwd.y + (sp.z - pos.z) * frame.fwd.z
+            val side = sqrt(max(0.0, sd * sd - along * along))
+            if ((nav == NAV_STATION && sd < AUTO_DOCK) || (along > 0 && side < 2500 && sd < AUTO_DOCK)) {
+                pulsing = false
+                if (nav == NAV_STATION) nav = -1
+                beginDock(sd)
+            }
+        }
         if (lowish) {
             // Bank: above 0 with the right wing up. Turning right should drop the right wing (bank below 0),
             // and a positive roll lowers the right wing.
@@ -442,7 +463,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         // Pulse drive
         if (input.pulse) {
             if (pulsing) { pulsing = false; say("Pulse drive off") }
-            else if (canPulse()) { pulsing = true; say("Pulse drive engaged") }
+            else if (canPulse()) { pulsing = true; pulseFar = pos.dist(scene.stationPos) > AUTO_DOCK; say("Pulse drive engaged") }
             else say(if (combat.jammed) "Pulse drive jammed: pirates nearby" else if (mode == Mode.FLY) "Get clear of the planet to pulse" else "")
         }
         if (pulsing) {
@@ -458,10 +479,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             }
         }
         if (pulsing && combat.jammed) { pulsing = false; say("Pirates pulled you out of the pulse!") }
-        // The star: the pulse drive drops out before it, and nothing flies into it
+        // The star: the pulse drive drops out before it, and nothing flies into it (a black hole pulls instead)
         val starR = sys.starRadius
         val toStar = pos.len()
-        if (pulsing) {
+        val hole = sys.starKind == Galaxy.STAR_HOLE
+        if (hole) holePull(dt)
+        if (pulsing && !hole) {
             val along = -(pos.x * frame.fwd.x + pos.y * frame.fwd.y + pos.z * frame.fwd.z)
             val side2 = toStar * toStar - along * along
             val ahead = speed * 1.6 + 4000
@@ -470,7 +493,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 pulsing = false; say("Pulse drive disengaged: the star is ahead")
             }
         }
-        if (toStar < starR * 1.3) {
+        if (!hole && toStar < starR * 1.3) {
             heat = max(heat, ((starR * 1.3 - toStar) / (starR * 0.15)).coerceIn(0.0, 1.0))
             if (toStar < starR * 1.15) {
                 pos.scale(starR * 1.15 / toStar)
@@ -542,11 +565,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             if (speed > 40) { shake = max(shake, 0.6); speed *= 0.6; if (scene.time - scrapeT > 0.6) { scrapeT = scene.time; event("scrape") } }
         }
         if (sd < 7000) tip("station", "A trade station: fly up close and tap DOCK to sell what you've collected and take on missions")
-        if (input.dock && canDock()) {
-            mode = Mode.DOCKED; dockT = 0.0
-            dockFrom.set(pos); dockFwd.set(frame.fwd)
-            pulsing = false
-        }
+        if (input.dock && canDock()) beginDock(pos.dist(scene.stationPos))
         gear += ((if (altitude < 60 && speed < 40) 1.0 else 0.0) - gear) * min(1.0, dt * 2)
         // Hints, the first time each applies
         if (inAir && altitude < 1200) tip("land", "To land: fly low and slow, then tap LAND")
@@ -837,12 +856,21 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (paid) event("reward")
     }
 
+    /** Starts easing in to the station's bay from wherever the ship is ([dist] metres away). */
+    private fun beginDock(dist: Double) {
+        mode = Mode.DOCKED; dockT = 0.0
+        dockFrom.set(pos); dockFwd.set(frame.fwd)
+        dockDur = 2.5 + max(0.0, dist - DOCK_RANGE) / 2200.0
+        pulsing = false; cruising = false
+        say("Docking at ${scene.stationName}")
+    }
+
     /** Easing in to the station's bay, then held there until you undock. */
     private fun docked(dt: Double) {
         val sp = scene.stationPos; val sf = scene.stationFwd
         val bay = V3(sp.x, sp.y, sp.z).add(sf, BAY)
         if (dockT < 1.0) {
-            dockT = min(1.0, dockT + dt / 2.5)
+            dockT = min(1.0, dockT + dt / dockDur)
             val k = dockT * dockT * (3 - 2 * dockT)
             pos.set(dockFrom.x + (bay.x - dockFrom.x) * k, dockFrom.y + (bay.y - dockFrom.y) * k, dockFrom.z + (bay.z - dockFrom.z) * k)
             val f = V3(dockFwd.x + (-sf.x - dockFwd.x) * k, dockFwd.y + (-sf.y - dockFwd.y) * k, dockFwd.z + (-sf.z - dockFwd.z) * k)
@@ -917,18 +945,21 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     @Volatile var nav = -1; private set
     private fun navPos(): V3? = when {
         nav == NAV_STATION -> scene.stationPos
+        nav == NAV_HOLE -> V3(0.0, 0.0, 0.0)
         nav in scene.bodies.indices -> scene.bodies[nav].pos
         else -> null
     }
     fun navName(): String = when {
         nav == NAV_STATION -> scene.stationName
+        nav == NAV_HOLE -> "the black hole"
         nav in scene.bodies.indices -> scene.bodies[nav].spec.name
         else -> ""
     }
 
     private fun pickNav(code: Int) {
         if (code < 0 || code == nav) { if (nav >= 0) say("Target cleared"); nav = -1; return }
-        if (code != NAV_STATION && code !in scene.bodies.indices) return
+        if (code != NAV_STATION && code != NAV_HOLE && code !in scene.bodies.indices) return
+        if (code == NAV_HOLE && sys.starKind != Galaxy.STAR_HOLE) return
         nav = code
         say("Target: ${navName()}" + (if (mode == Mode.FLY) "  ·  engage PULSE and the ship flies you there" else ""))
     }
@@ -1010,46 +1041,78 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private var cruiseAmt = 0.0
     private var flashT = 0.0
 
-    /** Which way the course's star lies (the sky's stars are where they really are). */
+    /** A course to another galaxy (-1: none). */
+    @Volatile var galaxyCourse = -1; private set
+    /** Any course set (to a star here, or another galaxy). */
+    val courseOn get() = course >= 0 || galaxyCourse >= 0
+
+    fun courseName(): String = when {
+        galaxyCourse >= 0 -> Universe.name(galaxyCourse)
+        course >= 0 -> Galaxy.name(course)
+        else -> ""
+    }
+
+    /** Which way the course lies: the star (the sky's stars are where they really are), or the other galaxy. */
     fun courseDir(to: Int = course): V3 {
+        if (galaxyCourse >= 0 && to == course) {
+            val g = galaxyCourse
+            return V3((Universe.x[g] - Universe.x[galaxy]).toDouble(), (Universe.y[g] - Universe.y[galaxy]).toDouble(), (Universe.z[g] - Universe.z[galaxy]).toDouble()).norm()
+        }
         val dx = (Galaxy.x[to] - Galaxy.x[system]).toDouble(); val dy = (Galaxy.y[to] - Galaxy.y[system]).toDouble(); val dz = (Galaxy.z[to] - Galaxy.z[system]).toDouble()
         return V3(dx, dy, dz).norm()
     }
 
-    /** Seconds of cruising from here to [to]. */
-    fun cruiseTime(to: Int = course) = 8.0 + Galaxy.distance(system, to) * 0.45
+    /** Light years to the course's end (all of it). */
+    private fun courseLy(): Double = when {
+        galaxyCourse >= 0 -> Universe.distance(galaxy, galaxyCourse) * 1e6
+        course >= 0 -> Galaxy.distance(system, course).toDouble()
+        else -> 0.0
+    }
+
+    /** Seconds of cruising for [ly] light years: longer for farther, but never more than a few minutes. */
+    fun cruiseSeconds(ly: Double) = 10.0 + 22.0 * kotlin.math.log10(1.0 + ly / 5.0)
+
+    /** Seconds of cruising for the whole course (or to system [to]). */
+    fun cruiseTime(to: Int = course) = if (to == course) cruiseSeconds(courseLy()) else cruiseSeconds(Galaxy.distance(system, to).toDouble())
 
     /** Light years still to go on the course. */
-    fun courseLeft() = if (course < 0) 0.0 else Galaxy.distance(system, course) * (1 - cruise)
+    fun courseLeft() = courseLy() * (1 - cruise)
 
-    /** Out of any air, pulsing toward the course's star: the cruise starts, carries you there, then drops you at its edge. */
+    /** Out of any air, pulsing toward the course: the cruise starts, carries you there, then drops you at the edge. */
     private fun cruiseStep(dt: Double, inAir: Boolean) {
-        val c = course
-        if (c >= 0 && pulsing && !inAir) {
+        if (courseOn && pulsing && !inAir) {
             val al = frame.fwd.dot(courseDir())
             if (!cruising) {
                 if (al > cos(0.17)) {
                     cruiseCharge += dt
-                    if (cruiseCharge > 2.5) { cruising = true; say("Interstellar cruise: heading for ${Galaxy.name(c)}"); event("cruise") }
+                    if (cruiseCharge > 2.5) {
+                        cruising = true; event("cruise")
+                        say(if (galaxyCourse >= 0) "Intergalactic cruise: heading for ${courseName()}" else "Interstellar cruise: heading for ${courseName()}")
+                    }
                 } else cruiseCharge = 0.0
             } else if (al < cos(0.5)) {
                 cruising = false; cruiseCharge = 0.0
-                say("Course lost: turn back toward ${Galaxy.name(c)}")
+                say("Course lost: turn back toward ${courseName()}")
             } else {
                 cruise += dt / cruiseTime()
                 if (cruise >= 1.0) arriveByCruise()
             }
         } else if (cruising) {
             cruising = false; cruiseCharge = 0.0
-            say("Stopped between the stars: ${"%.1f".format(courseLeft())} light years to go")
+            say("Stopped between the stars: ${lyText(courseLeft())} to go")
         }
         cruiseAmt += ((if (cruising) 1.0 else 0.0) - cruiseAmt) * min(1.0, dt * 1.5)
     }
 
-    /** At the edge of the new system, still pulsing, facing in toward its star. */
+    /** At the edge of the new system (in another galaxy, if that was the course), still pulsing, facing in. */
     private fun arriveByCruise() {
-        val to = course
-        val dir = courseDir(to)
+        val dir = courseDir()
+        val toGalaxy = galaxyCourse
+        val to: Int
+        if (toGalaxy >= 0) {
+            switchGalaxy(toGalaxy)
+            to = Galaxy.outskirts(Rng(System.nanoTime()))
+        } else to = course
         enter(to)
         val edge = scene.bodies.maxOf { it.pos.len() + it.reach } + 60_000
         pos.set(dir).scale(-edge)
@@ -1057,18 +1120,62 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         camOff.set(0.0, 4.5, -17.0)
         orbitYaw = 0.0; orbitPitch = 0.0
         speed = PULSE_SPEED * 0.5; vel.set(frame.fwd).scale(speed)
-        pulsing = true
-        course = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0
+        pulsing = true; pulseFar = true
+        course = -1; galaxyCourse = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0
         flashT = 0.6
         event("jump")
-        say("Arrived: ${sys.name} (${sys.planets.size} worlds)")
+        say(if (toGalaxy >= 0) "Welcome to ${Galaxy.galaxyName}: arrived at ${sys.name}" else "Arrived: ${sys.name} (${sys.planets.size} worlds)")
     }
 
     /** Sets (or clears, with -1) the course to fly to another system. */
     private fun setCourse(to: Int) {
-        if (to < 0 || to == system) { if (course >= 0) say("Course cleared"); course = -1; cruise = 0.0; cruising = false; return }
-        if (to != course) { course = to; cruise = 0.0; cruising = false; cruiseCharge = 0.0 }
+        if (to <= -1000) { setGalaxyCourse(-1000 - to); return }
+        if (to < 0 || to == system) { if (courseOn) say("Course cleared"); course = -1; galaxyCourse = -1; cruise = 0.0; cruising = false; return }
+        if (to != course || galaxyCourse >= 0) { course = to; galaxyCourse = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0 }
         say("Course set for ${Galaxy.name(to)}: get out of the air, aim at the marker and engage PULSE")
+    }
+
+    private fun setGalaxyCourse(g: Int) {
+        if (g !in 0 until Universe.COUNT || g == galaxy) return
+        if (g != galaxyCourse) { galaxyCourse = g; course = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0 }
+        say("Course set for ${Universe.name(g)}, ${lyText(courseLy())} away: get out of the air, aim at the marker and PULSE")
+    }
+
+    /** Light years, readably ("34 light years", "2.6 million light years"). */
+    fun lyText(ly: Double) = if (ly >= 1e6) "%.1f million light years".format(ly / 1e6) else if (ly >= 10) "${ly.toInt()} light years" else "%.1f light years".format(ly)
+
+    // ---- The black hole ----
+    /** How far through the black hole's grip you are (0 outside it .. 1 at the event horizon): the stretching. */
+    private var stretchAmt = 0.0
+    private var wormhole = false
+    private var wormholeTo = -1
+    private var wormholeFrom = 0
+
+    /** Near a black hole: its pull drags the ship in; close in, the ship stretches; at the horizon, a wormhole. */
+    private fun holePull(dt: Double) {
+        val Rs = sys.starRadius
+        val d = pos.len()
+        val reach = Rs * Galaxy.PULL_REACH
+        if (d > reach) { stretchAmt = 0.0; return }
+        tip("hole", "A black hole! Its pull grows the closer you get; boost away while you can, or fall in and see where it takes you")
+        if (pulsing && d < Rs * HOLE_GRIP) { pulsing = false; say("The black hole's gravity drags you out of the pulse") }
+        val pull = 3600.0 * (Rs / d) * (Rs / d)
+        pos.add(V3(-pos.x / d, -pos.y / d, -pos.z / d), pull * dt)
+        stretchAmt = ((Rs * 4.0 - d) / (Rs * 2.8)).coerceIn(0.0, 1.0)
+        shake = max(shake, stretchAmt * 0.8)
+        if (d < Rs * 1.3 && mode == Mode.FLY) enterWormhole()
+    }
+
+    /** Through the event horizon: a wormhole to a galaxy picked at random. */
+    private fun enterWormhole() {
+        val r = Rng(System.nanoTime())
+        var g = r.int(Universe.COUNT)
+        if (g == galaxy) g = (g + 1 + r.int(Universe.COUNT - 1)) % Universe.COUNT
+        wormhole = true; wormholeTo = g
+        mode = Mode.WARP; t = 0.0; warpTarget = -1; warpLoaded = false; warpBoom = false
+        pulsing = false; cruising = false
+        event("wormhole")
+        say("Torn through the event horizon...")
     }
 
     /**
@@ -1167,13 +1274,27 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (t > 4.0 && scene.flash > 0.3f && !warpBoom) { warpBoom = true; event("jump") }
         if (!warpLoaded && t > 2.4) {
             warpLoaded = true
-            enter(warpTarget)
-            arrive()
+            if (wormhole) {
+                // Out the far end, in another galaxy altogether
+                val from = galaxy
+                switchGalaxy(wormholeTo)
+                val r = Rng(System.nanoTime())
+                warpTarget = r.int(Galaxy.COUNT - 1)
+                enter(warpTarget)
+                arrive()
+                wormholeFrom = from
+            } else {
+                enter(warpTarget)
+                arrive()
+            }
         }
         if (t > 4.6) {
             mode = Mode.FLY; speed = 400.0; vel.set(frame.fwd).scale(400.0); pulseAmt = 0.0
             scene.warp = 0f; scene.flash = 0f
-            say("Arrived: ${sys.name} (${sys.planets.size} worlds)")
+            if (wormhole) {
+                wormhole = false; stretchAmt = 0.0
+                say("Through the wormhole: you're in ${Galaxy.galaxyName}, ${lyText(Universe.distance(wormholeFrom, galaxy) * 1e6)} from ${Universe.name(wormholeFrom)}")
+            } else say("Arrived: ${sys.name} (${sys.planets.size} worlds)")
         }
     }
 
@@ -1249,6 +1370,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** Everything needed to carry on later, as plain text. */
     fun save(): String {
         val sb = StringBuilder("ws1\n")
+        sb.append("galaxy ").append(galaxy).append('\n')
         sb.append("sys ").append(system).append('\n')
         val b = near ?: scene.bodies.first()
         sb.append("body ").append(b.spec.index).append('\n')
@@ -1260,20 +1382,32 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         v("pos", if (mode == Mode.LANDING) to else pos)
         d("fwd", if (mode == Mode.LANDING) toFrame.fwd else frame.fwd)
         d("up", if (mode == Mode.LANDING) toFrame.up else frame.up)
-        sb.append("found ").append(discovered.joinToString(",")).append('\n')
-        sb.append("visited ").append(visited.joinToString(",")).append('\n')
         sb.append("ship ").append(design).append('\n')
-        if (course >= 0) sb.append("course ").append(course).append(' ').append(cruise).append('\n')
+        if (galaxyCourse >= 0) sb.append("gcourse ").append(galaxyCourse).append(' ').append(cruise).append('\n')
         synchronized(lock) {
             sb.append("credits ").append(creditsN).append('\n')
             sb.append("cargo ").append(cargo.joinToString(",")).append('\n')
             sb.append("owned ").append(owned.joinToString(",") { if (it) "1" else "0" }).append('\n')
             sb.append("range ").append(rangeLevel).append('\n')
+        }
+        sb.append("tool ").append(if (toolBuild) 1 else 0).append('\n')
+        sb.append(localText())
+        // Your progress in the other galaxies you've been to
+        for ((g, t) in elsewhere) sb.append("elsewhere ").append(g).append(' ').append(java.util.Base64.getEncoder().encodeToString(t.toByteArray())).append('\n')
+        return sb.toString()
+    }
+
+    /** What belongs to this galaxy: worlds found, systems visited, missions, mined deposits, changed ground, the course. */
+    private fun localText(): String {
+        val sb = StringBuilder()
+        sb.append("found ").append(discovered.joinToString(",")).append('\n')
+        sb.append("visited ").append(visited.joinToString(",")).append('\n')
+        if (course >= 0) sb.append("course ").append(course).append(' ').append(cruise).append('\n')
+        synchronized(lock) {
             sb.append("round ").append(round).append('\n')
             for (m in missions) sb.append("mission ").append(m.write()).append('\n')
             for ((k, set) in mined) if (set.isNotEmpty()) sb.append("mined ").append(k.replace(':', ' ')).append(' ').append(set.joinToString(" ")).append('\n')
         }
-        sb.append("tool ").append(if (toolBuild) 1 else 0).append('\n')
         // The ground changed on each world (written again only when it's changed)
         var sig = terraform.size.toLong()
         for ((k, e) in terraform) sig = sig * 31 + e.version + k.hashCode()
@@ -1292,26 +1426,69 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         return sb.toString()
     }
 
+    /** Takes this galaxy's part of a save (from [localText]); [here] is the system you're in (not a course). */
+    private fun readLocal(text: String, here: Int) {
+        val kv = HashMap<String, List<String>>()
+        for (line in text.lines()) { val p = line.trim().split(' '); if (p.size >= 2) kv[p[0]] = p.drop(1) }
+        discovered.clear(); visited.clear(); terraform.clear(); editsSig = -1
+        for (line in text.lines()) {
+            if (!line.startsWith("edits ")) continue
+            val p = line.trim().split(' ')
+            val si = p.getOrNull(1)?.toIntOrNull() ?: continue
+            val bi = p.getOrNull(2)?.toIntOrNull() ?: continue
+            if (si !in 0 until Galaxy.COUNT) continue
+            val spec = Galaxy.system(si).planets.firstOrNull { it.index == bi } ?: continue
+            val e = Edits(spec.radius)
+            e.read(p.drop(3))
+            if (e.count > 0) terraform["$si:$bi"] = e
+        }
+        synchronized(lock) {
+            round = kv["round"]?.getOrNull(0)?.toIntOrNull() ?: 0
+            missions.clear(); mined.clear()
+            for (line in text.lines()) {
+                if (line.startsWith("mission ")) Trade.Mission.read(line.substring(8).trim())?.let { if (missions.size < Trade.MAX_MISSIONS) missions.add(it) }
+                if (line.startsWith("mined ")) {
+                    val p = line.trim().split(' ')
+                    if (p.size > 3) mined["${p[1]}:${p[2]}"] = p.drop(3).mapNotNull { it.toLongOrNull() }.toHashSet()
+                }
+            }
+        }
+        course = kv["course"]?.getOrNull(0)?.toIntOrNull()?.takeIf { it in 0 until Galaxy.COUNT && it != here } ?: -1
+        if (galaxyCourse < 0) cruise = if (course >= 0) (kv["course"]?.getOrNull(1)?.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 0.99) else 0.0
+        kv["found"]?.getOrNull(0)?.split(',')?.filter { it.isNotBlank() }?.let { discovered.addAll(it) }
+        kv["visited"]?.getOrNull(0)?.split(',')?.mapNotNull { it.toIntOrNull() }?.filter { it in 0 until Galaxy.COUNT }?.let { visited.addAll(it) }
+        visitedCopy = HashSet(visited)
+    }
+
+    /** Leaves this galaxy for [g]: this one's progress is kept aside, [g]'s (if you've been) brought back. */
+    private fun switchGalaxy(g: Int) {
+        if (g == galaxy) return
+        elsewhere[galaxy] = localText()
+        Galaxy.load(g)
+        galaxy = g
+        readLocal(elsewhere.remove(g) ?: "", -1)
+        galaxiesSeen.add(g)
+    }
+
     /** Carries on from [text] (from [save]); false if it can't be read (then start a new game). */
     fun load(text: String): Boolean {
         try {
             val kv = HashMap<String, List<String>>()
             for (line in text.lines()) { val p = line.trim().split(' '); if (p.size >= 2) kv[p[0]] = p.drop(1) }
             if (!text.startsWith("ws1")) return false
+            val gx = (kv["galaxy"]?.getOrNull(0)?.toIntOrNull() ?: 0).coerceIn(0, Universe.COUNT - 1)
+            Galaxy.load(gx)
+            galaxy = gx
             val s = kv["sys"]!![0].toInt()
             if (s !in 0 until Galaxy.COUNT) return false
-            // Changed ground first, so the worlds are built with it
-            terraform.clear()
+            elsewhere.clear(); galaxiesSeen.clear(); galaxiesSeen.add(gx)
             for (line in text.lines()) {
-                if (!line.startsWith("edits ")) continue
+                if (!line.startsWith("elsewhere ")) continue
                 val p = line.trim().split(' ')
-                val si = p.getOrNull(1)?.toIntOrNull() ?: continue
-                val bi = p.getOrNull(2)?.toIntOrNull() ?: continue
-                if (si !in 0 until Galaxy.COUNT) continue
-                val spec = Galaxy.system(si).planets.firstOrNull { it.index == bi } ?: continue
-                val e = Edits(spec.radius)
-                e.read(p.drop(3))
-                if (e.count > 0) terraform["$si:$bi"] = e
+                val g = p.getOrNull(1)?.toIntOrNull() ?: continue
+                val body = p.getOrNull(2) ?: ""
+                if (g !in 0 until Universe.COUNT || g == gx) continue
+                try { elsewhere[g] = String(java.util.Base64.getDecoder().decode(body)); galaxiesSeen.add(g) } catch (_: IllegalArgumentException) { }
             }
             kv["ship"]?.getOrNull(0)?.toIntOrNull()?.let { if (it in ShipModel.DESIGNS.indices) design = it }
             synchronized(lock) {
@@ -1323,20 +1500,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 // Only ships actually bought (the starter aside): anything else goes back to the Kestrel
                 if (!owned[design]) design = 0
                 rangeLevel = (kv["range"]?.getOrNull(0)?.toIntOrNull() ?: 0).coerceIn(0, Trade.RANGE.size - 1)
-                round = kv["round"]?.getOrNull(0)?.toIntOrNull() ?: 0
-                missions.clear(); mined.clear()
-                for (line in text.lines()) {
-                    if (line.startsWith("mission ")) Trade.Mission.read(line.substring(8).trim())?.let { if (missions.size < Trade.MAX_MISSIONS) missions.add(it) }
-                    if (line.startsWith("mined ")) {
-                        val p = line.trim().split(' ')
-                        if (p.size > 3) mined["${p[1]}:${p[2]}"] = p.drop(3).mapNotNull { it.toLongOrNull() }.toHashSet()
-                    }
-                }
             }
             toolBuild = kv["tool"]?.getOrNull(0) == "1"
-            course = kv["course"]?.getOrNull(0)?.toIntOrNull()?.takeIf { it in 0 until Galaxy.COUNT && it != s } ?: -1
-            cruise = if (course >= 0) (kv["course"]?.getOrNull(1)?.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 0.99) else 0.0
+            galaxyCourse = kv["gcourse"]?.getOrNull(0)?.toIntOrNull()?.takeIf { it in 0 until Universe.COUNT && it != gx } ?: -1
+            cruise = if (galaxyCourse >= 0) (kv["gcourse"]?.getOrNull(1)?.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 0.99) else 0.0
             cruising = false
+            readLocal(text, s)
             enter(s)
             val bi = kv["body"]!![0].toInt()
             val b = scene.bodies.firstOrNull { it.spec.index == bi } ?: return false
@@ -1344,9 +1513,6 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             val p = v("pos")
             pos.set(b.pos).add(p)
             frame.look(v("fwd"), v("up"))
-            kv["found"]?.getOrNull(0)?.split(',')?.filter { it.isNotBlank() }?.let { discovered.addAll(it) }
-            kv["visited"]?.getOrNull(0)?.split(',')?.mapNotNull { it.toIntOrNull() }?.filter { it in 0 until Galaxy.COUNT }?.let { visited.addAll(it) }
-            visitedCopy = HashSet(visited)
             if (kv["mode"]?.get(0) == "landed") {
                 // Back down on the ground exactly
                 landAt(b, p.norm())
@@ -1380,6 +1546,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         const val TIP = "\u0001"
         /** The station as a target. */
         const val NAV_STATION = 1000
+        /** The black hole (at a galaxy's heart) as a target. */
+        const val NAV_HOLE = 2000
+        /** Inside this many event-horizon radii a black hole's grip is too strong for the pulse drive. */
+        const val HOLE_GRIP = 3.0
+        /** Pulsing toward the station, the ship drops out and docks by itself inside this range (m). */
+        const val AUTO_DOCK = 7000.0
         /** How far the terrain tool reaches (metres). */
         const val RANGE = 40.0
         /** Worlds whose changed ground is remembered. */

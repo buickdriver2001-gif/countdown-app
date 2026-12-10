@@ -150,6 +150,10 @@ class MainActivity : Activity() {
         map.range = loop.game?.jumpRange ?: Galaxy.JUMP_RANGE
         map.goals = loop.game?.goalSystems() ?: emptySet()
         map.course = loop.game?.course ?: -1
+        map.galaxy = Galaxy.index
+        map.galaxiesSeen = loop.game?.galaxiesSeen?.toSet() ?: setOf(0)
+        map.galaxyCourse = loop.game?.galaxyCourse ?: -1
+        map.cruiseSeconds = { ly -> loop.game?.cruiseSeconds(ly) ?: 10.0 }
         map.open(sys, seen, reason.isEmpty(), reason)
         map.visibility = View.VISIBLE
         hud.hidden = true
@@ -164,7 +168,7 @@ class MainActivity : Activity() {
     /** A course chosen on the map (-2 clears it): the game takes it from here. */
     private fun setCourse(target: Int) {
         loop.input.course = target
-        if (target >= 0) closeMap()
+        if (target >= 0 || target <= -1000) closeMap()
     }
 
     private fun jumpTo(target: Int) {
@@ -758,6 +762,7 @@ class MainActivity : Activity() {
                 "boom" -> { sound.explode(); buzz(120) }
                 "pirates" -> { sound.alarm(); buzz(80) }
                 "missile" -> { sound.missile(); buzz(40) }
+                "wormhole" -> { sound.jump(); sound.explode(); buzz(300) }
                 "destroyed" -> { sound.explode(); buzz(300) }
                 "mine" -> buzz(6)
                 "collect" -> buzz(30)
@@ -804,12 +809,11 @@ class MainActivity : Activity() {
                 s.canDock = g.canDock()
                 s.credits = g.credits; s.cargoUsed = g.cargoUsed; s.cargoCap = g.capacity
                 s.goal = g.goalText()
-                val crs = g.course
-                s.courseOn = crs >= 0
-                if (crs >= 0) {
-                    s.courseName = Galaxy.name(crs)
+                s.courseOn = g.courseOn
+                if (g.courseOn) {
+                    s.courseName = g.courseName()
                     s.courseLy = g.courseLeft()
-                    s.courseEta = g.cruiseTime(crs) * (1 - g.cruise)
+                    s.courseEta = g.cruiseTime() * (1 - g.cruise)
                     s.courseProgress = g.cruise.toFloat()
                     System.arraycopy(r.courseMark, 0, s.cMark, 0, 5)
                 }
@@ -855,6 +859,14 @@ class MainActivity : Activity() {
                     s.mx[n] = m[0]; s.my[n] = m[1]; s.dist[n] = m[2]; s.ax[n] = m[3]; s.ay[n] = m[4]
                     n++
                 }
+                // The black hole, in a galaxy's heart
+                if (g.mode == Game.Mode.FLY && n < 16 && g.sys.starKind == Galaxy.STAR_HOLE) {
+                    val m = r.holeMark
+                    s.code[n] = Game.NAV_HOLE
+                    s.names[n] = "Black hole"; s.kind[n] = "Horizon ${(g.sys.starRadius / 1000).toInt()} km"
+                    s.mx[n] = m[0]; s.my[n] = m[1]; s.dist[n] = m[2]; s.ax[n] = m[3]; s.ay[n] = m[4]
+                    n++
+                }
                 // The trade station, out in space
                 if (g.mode == Game.Mode.FLY && n < 16 && g.scene.stationName.isNotEmpty()) {
                     val m = r.stationMark
@@ -881,8 +893,9 @@ class MainActivity : Activity() {
             "Collecting: on foot, digging with the terrain tool turns up the world's ground (carbon, silica, iron…) and the glowing crystal deposits are worth far more: hold DIG on one to mine it.",
             "Targets: tap a planet's or the station's marker to make it your target (gold). Engage PULSE and the ship steers itself there; the pulse drops out when you arrive. Tap the marker again to clear it. With a course set to another star, the pulse steers for that star.",
             "Pirates: out in space they may come for your cargo (sooner the more you carry). Hold FIRE to shoot your twin cannons; tap MISSILE for a homing missile (it reloads in a few seconds). The ship locks on to the pirate nearest your sight (or tap a pirate to lock it) and, while you leave the stick alone, chases it. A lead ring shows where to aim: when your small gun sight (it swings out as you turn and catches up) sits in the ring, it turns green and your shots go true. Your shield soaks up hits and refills when you stop being hit; the hull under it is mended at stations. Pirates jam the pulse drive and hyperdrive, and keep away from stations. If you're shot down, they take your cargo and you're towed to the station.",
+            "Black holes and other galaxies: every galaxy has a black hole at its heart (on the map). Fly close and its pull drags you in; boost away while you can. Fall through its event horizon and you're stretched out and thrown through a wormhole into another galaxy, chosen at random. Or open the map, switch to UNIVERSE, pick a galaxy and SET COURSE: the cruise carries you across millions of light years in a few minutes. Your progress in each galaxy is kept.",
             "Flying to another star: on the map, tap a star and SET COURSE (up to 200 light years). Out in space, aim at the gold course marker and engage PULSE: after a moment the interstellar cruise takes over and carries you there. Turn away or stop and you'll wait between the stars until you carry on. JUMP is quicker but only reaches as far as your hyperdrive.",
-            "Trade stations: every system has one, near where you arrive. Fly up to it and tap DOCK to sell your cargo, buy goods, take on missions, buy ships and upgrade your hyperdrive. Prices differ from system to system.",
+            "Trade stations: every system has one, near where you arrive. Pulse straight at it (or tap its marker to target it) and you'll drop out and dock by yourself; or fly up to it and tap DOCK to sell your cargo, buy goods, take on missions, buy ships and upgrade your hyperdrive. Prices differ from system to system.",
             "Missions: bring a station what it asks for, land on a world it wants surveyed, or carry a parcel to another system's station. Your current goal shows top left; mission systems are ringed in gold on the map.",
             "Ships: switch between the ships you own from the MENU. Each flies differently and carries a different amount; the hauler carries the most.",
             "Between planets: once you're out of a planet's air, tap PULSE to cross the system fast. Steer toward the planet markers; the pulse drive stops by itself before you reach one.",

@@ -84,6 +84,8 @@ class Scene {
     var cruiseProgress = 0f
     var courseOn = false
     var courseTo = -1
+    /** Being pulled into a black hole: how stretched (0..1). */
+    var stretch = 0f
     val courseDir = V3(0.0, 0.0, 1.0)
 
     /** Pirates, bolts and blasts (the game's own; read on the drawing thread). */
