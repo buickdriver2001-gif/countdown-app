@@ -46,6 +46,7 @@ class ShipModel {
     private var gearVao = 0; private var gearCount = 0
     private var gunVao = 0; private var gunCount = 0
     private var stationVao = 0; private var stationCount = 0
+    private val pirateVao = IntArray(PIRATES.size); private val pirateCount = IntArray(PIRATES.size)
     private val crystalVao = IntArray(Trade.RES.size); private val crystalCount = IntArray(Trade.RES.size)
     private val thing = Frame()
     private val gunFrame = Frame()
@@ -74,6 +75,12 @@ class ShipModel {
         buildGun(gun)
         val (uv, ui) = gun.finish()
         gunVao = upload(gl, uv, ui); gunCount = ui.size
+        for ((k, d) in PIRATES.withIndex()) {
+            val b = Builder()
+            build(b, d)
+            val (v, i) = b.finish()
+            pirateVao[k] = upload(gl, v, i); pirateCount[k] = i.size
+        }
         val st = Builder()
         buildStation(st)
         val (sv, si) = st.finish()
@@ -139,6 +146,17 @@ class ShipModel {
         gl.uniformMatrix4fv(p.u("uModel"), model)
         gl.bindVertexArray(gunVao)
         gl.drawElements(Gl.TRIANGLES, gunCount, Gl.UNSIGNED_SHORT, 0)
+        gl.bindVertexArray(0)
+    }
+
+    /** A pirate ship. */
+    fun drawPirate(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, pr: Pirate, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float) {
+        val k = pr.design.coerceIn(0, PIRATES.size - 1)
+        M4.model(model, (pr.pos.x - s.cam.x).toFloat(), (pr.pos.y - s.cam.y).toFloat(), (pr.pos.z - s.cam.z).toFloat(), pr.frame, 1f)
+        begin(gl, p, vp, s, pr.pos, sunDir, sunCol, amb, gnd, 0f, env, enc, 0.9f)
+        gl.uniformMatrix4fv(p.u("uModel"), model)
+        gl.bindVertexArray(pirateVao[k])
+        gl.drawElements(Gl.TRIANGLES, pirateCount[k], Gl.UNSIGNED_SHORT, 0)
         gl.bindVertexArray(0)
     }
 
@@ -768,5 +786,13 @@ class ShipModel {
                 floatArrayOf(), ring = true),
         )
         val NOZZLES: Array<Array<FloatArray>> = Array(DESIGNS.size) { DESIGNS[it].nozzles }
+
+        private fun recolor(d: Design, name: String, paint: FloatArray, accent: FloatArray, glow: FloatArray) = Design(name, "Pirate", "", d.speed, d.agility, d.pulse,
+            paint, accent, glow, d.halfW, d.halfH, d.midY, d.square, d.canopy, d.wing, d.engines, d.fin, d.ring)
+        /** Pirate ships: familiar shapes in black and blood red, or gunmetal and hazard yellow. */
+        val PIRATES = arrayOf(
+            recolor(DESIGNS[0], "Raider", c(0.13f, 0.13f, 0.14f), c(0.8f, 0.1f, 0.07f), c(1f, 0.35f, 0.2f)),
+            recolor(DESIGNS[3], "Marauder", c(0.25f, 0.25f, 0.27f), c(0.95f, 0.7f, 0.08f), c(1f, 0.45f, 0.15f)),
+        )
     }
 }

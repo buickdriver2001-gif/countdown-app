@@ -345,56 +345,106 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(4f), 0, 0, 0) })
     }
 
-    /** The station's screen when docked; otherwise your missions and cargo. */
+    /** Which part of the station's screen is showing: 0 sell, 1 buy, 2 missions, 3 ships and upgrades. */
+    private var stationTab = 0
+
+    /** A row of tabs; the chosen one lit. */
+    private fun tabs(labels: List<String>, on: Int, pick: (Int) -> Unit) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(6f), 0, dp(8f)) }
+        for ((i, l) in labels.withIndex()) addView(button(l, i == on) { pick(i) }.apply { textSize = 13.5f; setPadding(dp(4f), dp(10f), dp(4f), dp(10f)) },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3f), 0, dp(3f), 0) })
+    }
+
+    /** A thin bar showing how full something is. */
+    private fun meter(frac: Float, col: Int) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        layoutParams = LinearLayout.LayoutParams(-1, dp(6f)).apply { setMargins(dp(2f), dp(2f), dp(2f), dp(8f)) }
+        setBackgroundColor(Color.argb(90, 110, 228, 255))
+        addView(View(this@MainActivity).apply { setBackgroundColor(col) }, LinearLayout.LayoutParams(0, -1, frac.coerceIn(0f, 1f) + 0.0001f))
+        addView(View(this@MainActivity), LinearLayout.LayoutParams(0, -1, (1f - frac).coerceIn(0f, 1f) + 0.0001f))
+    }
+
+    private fun missionKind(m: Trade.Mission) = when (m.kind) { Trade.Mission.GATHER -> "DELIVERY"; Trade.Mission.SURVEY -> "SURVEY"; else -> "PARCEL" }
+
+    /** The station's screen when docked (sell, buy, missions, ships); otherwise your cargo and missions. */
     private fun fillStation() {
         val g = loop.game ?: return
         val shop = g.shop()
         val col = stationCol
         col.removeAllViews()
         val refresh = { fillStation() }
-        col.addView(heading(if (shop.docked) Trade.stationName(shop.sys) else "Missions & cargo"))
-        col.addView(card("%,d credits\nCargo %d / %d  ·  Hyperdrive reach %d ly".format(shop.credits, shop.cargo.sum(), shop.capacity, Trade.RANGE[shop.rangeLevel].toInt())))
-        // Your missions
-        col.addView(note("Your missions (up to ${Trade.MAX_MISSIONS})"))
-        if (shop.missions.isEmpty()) col.addView(note(if (shop.docked) "None yet: take one on below." else "None yet: dock at a trade station to find work."))
-        for (m in shop.missions) {
-            col.addView(card("${m.title}  ·  ${"%,d".format(m.reward)} cr\n${m.detail}"))
-            col.addView(row("", "Abandon" to { confirm("Abandon this mission?", m.title, "Abandon") { g.abandon(m); refresh() } }))
-        }
-        if (shop.docked) {
-            col.addView(note("Missions on offer"))
-            for (m in shop.offers) {
-                col.addView(card("${m.title}  ·  ${"%,d".format(m.reward)} cr\n${m.detail}"))
-                col.addView(row("", "Take it" to { val why = g.accept(m); if (why != null) toast(why); refresh() }))
+        val used = shop.cargo.sum()
+        col.addView(heading(if (shop.docked) Trade.stationName(shop.sys) else "Cargo & missions"))
+        col.addView(card("Credits:  ${"%,d".format(shop.credits)}\nCargo hold:  $used of ${shop.capacity} spaces used"))
+        col.addView(meter(used / shop.capacity.toFloat(), if (used >= shop.capacity) Color.rgb(255, 120, 90) else Color.rgb(110, 228, 255)))
+        val names = if (shop.docked) listOf("Sell", "Buy", "Missions", "Ships") else listOf("Cargo", "Missions")
+        if (stationTab >= names.size) stationTab = 0
+        col.addView(tabs(names, stationTab) { stationTab = it; refresh() })
+        val tab = if (shop.docked) stationTab else (if (stationTab == 1) 2 else 0)
+        when (tab) {
+            0 -> {
+                // Selling (or, away from a station, just what you're carrying)
+                val items = shop.cargo.withIndex().filter { it.value > 0 }
+                if (items.isEmpty()) col.addView(note("Your cargo hold is empty. On foot, dig with the terrain tool and mine the glowing crystals; shoot down pirates for their loot."))
+                else if (shop.docked) {
+                    val total = items.sumOf { it.value * Trade.sellPrice(shop.sys, it.index) }
+                    col.addView(note("Tap Sell to turn cargo into credits. Prices differ between systems: ▲ means this station pays more than usual, ▼ less."))
+                    col.addView(button("Sell everything for ${"%,d".format(total)} credits", true) {
+                        var got = 0
+                        for ((k, n) in items) got += g.sell(k, n)
+                        toast("Sold everything for ${"%,d".format(got)} credits"); refresh()
+                    })
+                } else col.addView(note("Dock at a trade station to sell. Every system has one near where you arrive."))
+                for ((k, n) in items) {
+                    val name = Trade.RES[k].name
+                    if (shop.docked) {
+                        val p = Trade.sellPrice(shop.sys, k)
+                        val rate = p / Trade.RES[k].value.toFloat()
+                        val tag = when { rate >= 1.15f -> "  ▲ good price"; rate <= 0.85f -> "  ▼ low price"; else -> "" }
+                        col.addView(row("$name  ×$n\n$p credits each$tag", "Sell 1" to { g.sell(k, 1); refresh() },
+                            "Sell all\n${"%,d".format(p * n)} cr" to { val got = g.sell(k, n); toast("Sold $n $name for ${"%,d".format(got)} credits"); refresh() }))
+                    } else col.addView(row("$name  ×$n\nworth about ${Trade.RES[k].value} credits each"))
+                }
+            }
+            1 -> {
+                val room = shop.capacity - used
+                col.addView(note("Goods sold here, cheaper than usual. Carry them to another system to sell, or use them for delivery missions. Room in your hold: $room."))
+                for (k in Trade.forSale(shop.sys)) {
+                    val p = Trade.buyPrice(shop.sys, k)
+                    val fit = minOf(room, shop.credits / p)
+                    col.addView(row("${Trade.RES[k].name}\n$p credits each", "Buy 1" to { g.buy(k, 1)?.let { toast(it) }; refresh() },
+                        (if (fit > 0) "Buy $fit\n${"%,d".format(fit * p)} cr" else "Can't\nbuy more") to { if (fit > 0) g.buy(k, fit)?.let { toast(it) }; refresh() }))
+                }
+            }
+            2 -> {
+                col.addView(note("Your missions: ${shop.missions.size} of ${Trade.MAX_MISSIONS}"))
+                if (shop.missions.isEmpty()) col.addView(note(if (shop.docked) "None yet. Pick one from the list below." else "None yet. Dock at a trade station to find work."))
+                for (m in shop.missions) {
+                    val progress = if (m.kind == Trade.Mission.GATHER) "\nYou have ${minOf(shop.cargo[m.res], m.qty)} of ${m.qty}." else ""
+                    col.addView(card("${missionKind(m)}  ·  pays ${"%,d".format(m.reward)} credits\n${m.title}\n${m.detail}$progress"))
+                    col.addView(row("", "Abandon" to { confirm("Abandon this mission?", m.title, "Abandon") { g.abandon(m); refresh() } }))
+                }
+                if (shop.docked) {
+                    col.addView(note("On offer here"))
+                    for (m in shop.offers) {
+                        col.addView(card("${missionKind(m)}  ·  pays ${"%,d".format(m.reward)} credits\n${m.title}\n${m.detail}"))
+                        col.addView(row("", "Take this mission" to { val why = g.accept(m); toast(why ?: "Mission added: ${m.title}"); refresh() }))
+                    }
+                }
+            }
+            else -> {
+                col.addView(note("Your ship is repaired every time you dock."))
+                if (shop.rangeLevel < Trade.RANGE.size - 1) {
+                    val next = shop.rangeLevel + 1
+                    col.addView(row("Hyperdrive upgrade\nJump range ${Trade.RANGE[shop.rangeLevel].toInt()} → ${Trade.RANGE[next].toInt()} light years",
+                        "Buy\n${"%,d".format(Trade.RANGE_PRICE[next])} cr" to { val why = g.buyRange(); toast(why ?: "Hyperdrive upgraded"); refresh() }))
+                } else col.addView(note("Your hyperdrive is fully upgraded (${Trade.RANGE.last().toInt()} light years)."))
+                col.addView(button("Browse ships for sale") { show(shipsPanel) })
             }
         }
-        // Cargo: what you have (and, docked, what it sells for)
-        col.addView(note(if (shop.docked) "Sell" else "Cargo"))
-        var any = false
-        for ((k, n) in shop.cargo.withIndex()) {
-            if (n <= 0) continue
-            any = true
-            val name = Trade.RES[k].name
-            if (shop.docked) {
-                val p = Trade.sellPrice(shop.sys, k)
-                col.addView(row("$name ×$n\n$p cr each", "Sell 1" to { g.sell(k, 1); refresh() }, "All" to { val got = g.sell(k, n); toast("Sold for %,d cr".format(got)); refresh() }))
-            } else col.addView(row("$name ×$n"))
-        }
-        if (!any) col.addView(note("Empty. Dig with the terrain tool, and mine glowing crystals, on foot."))
         if (shop.docked) {
-            col.addView(note("For sale here"))
-            for (k in Trade.forSale(shop.sys)) {
-                val p = Trade.buyPrice(shop.sys, k)
-                col.addView(row("${Trade.RES[k].name}\n$p cr each", "Buy 5" to { g.buy(k, 5)?.let { toast(it) }; refresh() }, "Buy 20" to { g.buy(k, 20)?.let { toast(it) }; refresh() }))
-            }
-            col.addView(note("Upgrades"))
-            if (shop.rangeLevel < Trade.RANGE.size - 1) {
-                val next = shop.rangeLevel + 1
-                col.addView(row("Hyperdrive reach to ${Trade.RANGE[next].toInt()} ly\n%,d cr".format(Trade.RANGE_PRICE[next]),
-                    "Buy" to { val why = g.buyRange(); toast(why ?: "Hyperdrive upgraded"); refresh() }))
-            } else col.addView(note("Your hyperdrive is fully upgraded."))
-            col.addView(button("Ships for sale") { show(shipsPanel) })
-            col.addView(button("Undock", true) { loop.input.undock = true; resume() })
+            col.addView(button("Undock and fly", true) { loop.input.undock = true; resume() })
             col.addView(button("Stay docked") { resume() })
         } else col.addView(button("Back") { show(pausePanel) })
     }
@@ -654,6 +704,14 @@ class MainActivity : Activity() {
                 "scrape" -> buzz(25)
                 "jump" -> { sound.jump(); buzz(90) }
                 "dig", "build" -> buzz(8)
+                "laser" -> sound.laser(false)
+                "enemylaser" -> sound.laser(true)
+                "shieldhit" -> { sound.shieldHit(); buzz(15) }
+                "hit" -> sound.hit()
+                "hurt" -> { sound.hit(); buzz(45) }
+                "boom" -> { sound.explode(); buzz(120) }
+                "pirates" -> { sound.alarm(); buzz(80) }
+                "destroyed" -> { sound.explode(); buzz(300) }
                 "mine" -> buzz(6)
                 "collect" -> buzz(30)
                 "reward" -> buzz(60)
@@ -709,6 +767,23 @@ class MainActivity : Activity() {
                     System.arraycopy(r.courseMark, 0, s.cMark, 0, 5)
                 }
                 s.cruise = g.scene.cruise
+                // The fight
+                val cb = g.combat
+                s.shield = (cb.shield / Combat.SHIELD).toFloat(); s.hull = (cb.hull / Combat.HULL).toFloat()
+                s.shieldHit = cb.shieldHit; s.hurt = cb.hurt
+                val ps = cb.pirates.take(4)
+                s.pirates = ps.size
+                System.arraycopy(r.pirateMarks, 0, s.pm, 0, 20)
+                s.locked = -1
+                for ((k, pr) in ps.withIndex()) {
+                    s.pShield[k] = (pr.shield / Combat.PIRATE_SHIELD).toFloat().coerceAtLeast(0f)
+                    s.pHull[k] = (pr.hull / Combat.PIRATE_HULL).toFloat().coerceAtLeast(0f)
+                    if (pr === cb.lock) s.locked = k
+                }
+                s.leadOn = cb.leadOn && cb.lock != null
+                if (s.leadOn) System.arraycopy(r.leadMark, 0, s.lead, 0, 5)
+                s.onTarget = cb.onTarget
+                System.arraycopy(r.noseMark, 0, s.nose, 0, 5)
                 s.canPulse = g.canPulse()
                 s.pulsing = g.pulsing
                 s.nearShip = g.nearShip()
@@ -752,6 +827,7 @@ class MainActivity : Activity() {
             "On foot: the left side walks, the right side looks. Hold JETPACK to fly up for a moment (it refills on the ground) and RUN to go faster. Walk back to the ship and tap BOARD.",
             "Terrain tool: on foot, hold DIG to blast a hole where you're looking, or tap SWAP and hold BUILD to heap ground up. It never runs out. It won't work right next to your ship.",
             "Collecting: on foot, digging with the terrain tool turns up the world's ground (carbon, silica, iron…) and the glowing crystal deposits are worth far more: hold DIG on one to mine it.",
+            "Pirates: out in space they may come for your cargo (sooner the more you carry). Hold FIRE to shoot your twin cannons. The ship locks on to the pirate nearest your sight and shows a lead ring: steer so your small gun sight (it swings out as you turn and catches up) sits in the ring, which turns green, and your shots go true. Your shield soaks up hits and refills when you stop being hit; the hull under it is mended at stations. Pirates jam the pulse drive and hyperdrive, and keep away from stations. If you're shot down, they take your cargo and you're towed to the station.",
             "Flying to another star: on the map, tap a star and SET COURSE (up to 200 light years). Out in space, aim at the gold course marker and engage PULSE: after a moment the interstellar cruise takes over and carries you there. Turn away or stop and you'll wait between the stars until you carry on. JUMP is quicker but only reaches as far as your hyperdrive.",
             "Trade stations: every system has one, near where you arrive. Fly up to it and tap DOCK to sell your cargo, buy goods, take on missions, buy ships and upgrade your hyperdrive. Prices differ from system to system.",
             "Missions: bring a station what it asks for, land on a world it wants surveyed, or carry a parcel to another system's station. Your current goal shows top left; mission systems are ringed in gold on the map.",

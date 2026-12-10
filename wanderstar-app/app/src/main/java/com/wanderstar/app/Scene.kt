@@ -86,6 +86,9 @@ class Scene {
     var courseTo = -1
     val courseDir = V3(0.0, 0.0, 1.0)
 
+    /** Pirates, bolts and blasts (the game's own; read on the drawing thread). */
+    var combat: Combat? = null
+
     /** Which ship design is being flown. */
     var shipDesign = 0
     /** The terrain tool, held on foot: shown, its beam (0..1) to [beamHit] (or [beamEnd] when it hits nothing), building or digging, kick. */

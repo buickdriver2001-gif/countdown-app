@@ -41,6 +41,21 @@ class HudState {
     var cruise = 0f
     var courseProgress = 0f
     var cMark = FloatArray(5)
+    /** The fight: your shield and hull (0..1), flashes when hit, pirates on screen (5 numbers each) with their
+     *  shield and hull, which one's locked (-1: none), its lead point, whether your sight's on it, and where your nose points. */
+    var shield = 1f
+    var hull = 1f
+    var shieldHit = 0f
+    var hurt = 0f
+    var pirates = 0
+    val pm = FloatArray(20)
+    val pShield = FloatArray(4)
+    val pHull = FloatArray(4)
+    var locked = -1
+    var leadOn = false
+    val lead = FloatArray(5)
+    var onTarget = false
+    val nose = FloatArray(5)
     var fuel = 1.0
     var found = 0
     var heat = 0f
@@ -60,6 +75,9 @@ class HudState {
         System.arraycopy(o.cMark, 0, cMark, 0, 5); credits = o.credits; cargoUsed = o.cargoUsed; cargoCap = o.cargoCap; goal = o.goal
         pulsing = o.pulsing; nearShip = o.nearShip; toolBuild = o.toolBuild; fuel = o.fuel; found = o.found; heat = o.heat; count = o.count
         system = o.system; warpBlocked = o.warpBlocked; visited = o.visited
+        shield = o.shield; hull = o.hull; shieldHit = o.shieldHit; hurt = o.hurt; pirates = o.pirates; locked = o.locked; leadOn = o.leadOn; onTarget = o.onTarget
+        System.arraycopy(o.pm, 0, pm, 0, 20); System.arraycopy(o.pShield, 0, pShield, 0, 4); System.arraycopy(o.pHull, 0, pHull, 0, 4)
+        System.arraycopy(o.lead, 0, lead, 0, 5); System.arraycopy(o.nose, 0, nose, 0, 5)
         for (i in 0 until count) { names[i] = o.names[i]; mx[i] = o.mx[i]; my[i] = o.my[i]; dist[i] = o.dist[i]; kind[i] = o.kind[i]; ax[i] = o.ax[i]; ay[i] = o.ay[i] }
     }
 }
@@ -114,23 +132,24 @@ class HudView(context: Context, private val input: Input, private val actions: (
         val want = ArrayList<Btn>()
         when (s.mode) {
             Game.Mode.FLY -> {
+                want.add(Btn("fire", "FIRE", true))
                 want.add(Btn("boost", "BOOST", true)); want.add(Btn("brake", "BRAKE", true))
-                if (s.canPulse || s.pulsing) want.add(Btn("pulse", if (s.pulsing) "STOP" else "PULSE", false))
+                if (s.canPulse || s.pulsing) want.add(Btn("pulse", if (s.pulsing) "STOP\nPULSE" else "PULSE", false))
                 if (s.canLand) want.add(Btn("land", "LAND", false))
                 if (s.canDock) want.add(Btn("dock", "DOCK", false))
             }
             Game.Mode.DOCKED -> { want.add(Btn("station", "STATION", false)); want.add(Btn("undock", "UNDOCK", false)) }
-            Game.Mode.LANDED -> { want.add(Btn("takeoff", "TAKE OFF", false)); want.add(Btn("exit", "GET OUT", false)) }
+            Game.Mode.LANDED -> { want.add(Btn("takeoff", "TAKE\nOFF", false)); want.add(Btn("exit", "GET\nOUT", false)) }
             Game.Mode.WALK -> {
                 want.add(Btn("fire", if (s.toolBuild) "BUILD" else "DIG", true))
                 want.add(Btn("jet", "JETPACK", true)); want.add(Btn("run", "RUN", true))
-                want.add(Btn("swap", "SWAP", false))
+                want.add(Btn("swap", if (s.toolBuild) "SWITCH\nTO DIG" else "SWITCH\nTO BUILD", false))
                 if (s.nearShip) want.add(Btn("board", "BOARD", false))
             }
             else -> {}
         }
         want.add(Btn("map", "MAP", false))
-        want.add(Btn("pause", "II", false))
+        want.add(Btn("pause", "MENU", false))
         val sig = want.joinToString { it.id + it.label }
         if (sig == layoutSig) return
         layoutSig = sig
@@ -226,12 +245,12 @@ class HudView(context: Context, private val input: Input, private val actions: (
             val cx = w / 2; val by = h - 26 * d
             val sp = if (s.speed >= 1000) "%.1f KM/S".format(s.speed / 1000) else "${s.speed.toInt()} M/S"
             val alt = when {
-                s.altitude > 100_000 -> "SPACE"
+                s.altitude > 100_000 -> "IN SPACE"
                 s.altitude > 10_000 -> "${(s.altitude / 1000).toInt()} KM"
                 else -> "${s.altitude.toInt()} M"
             }
             val txt = if (s.cruise > 0.05f) "CRUISE  ·  %.1f LY TO ${s.courseName.uppercase()}  ·  %d:%02d".format(s.courseLy, (s.courseEta / 60).toInt(), (s.courseEta % 60).toInt())
-                else "SPD $sp      ALT $alt${if (s.pulsing) "      PULSE" else ""}"
+                else "SPEED $sp      HEIGHT $alt${if (s.pulsing) "      PULSE DRIVE ON" else ""}"
             mono.textSize = 11 * d; mono.alpha = 235
             mono.textAlign = Paint.Align.CENTER
             val tw = mono.measureText(txt) / 2 + 16 * d
@@ -286,6 +305,8 @@ class HudView(context: Context, private val input: Input, private val actions: (
             small.alpha = 90
             c.drawText(if (s.mode == Game.Mode.WALK) "move" else if (s.mode == Game.Mode.FLY) "steer" else "", 34 * d, h - 30 * d, small)
         }
+        if (s.mode == Game.Mode.FLY) combatHud(c, s, w, h)
+
         // Buttons: hexagons with a lit edge (filled when held)
         for (b in buttons) {
             val down = held.values.contains(b)
@@ -299,7 +320,9 @@ class HudView(context: Context, private val input: Input, private val actions: (
             c.drawPath(path, line)
             line.strokeWidth = 1.6f * d
             label.textSize = (if (b.r < 22 * d) 9.5f else 10.5f) * d
-            c.drawText(b.label, b.x, b.y + label.textSize * 0.36f, label)
+            val lines = b.label.split('\n')
+            if (b.r < 22 * d) label.textSize = 8.5f * d
+            for ((li, ln) in lines.withIndex()) c.drawText(ln, b.x, b.y + label.textSize * (0.36f + (li - (lines.size - 1) / 2f) * 1.05f), label)
         }
         // Jetpack fuel
         if (s.mode == Game.Mode.WALK) {
@@ -330,6 +353,75 @@ class HudView(context: Context, private val input: Input, private val actions: (
         mono.textAlign = Paint.Align.CENTER
         c.drawText(name.uppercase(), x - dx * 24 * d, y - dy * 24 * d + 4 * d, mono)
         mono.textAlign = Paint.Align.LEFT
+    }
+
+    private val RED = Color.rgb(255, 90, 70)
+
+    /** Shield and hull bars, pirates' markers and health, the lock and its lead ring, the nose sight, and hit flashes. */
+    private fun combatHud(c: Canvas, s: HudState, w: Float, h: Float) {
+        // Your shield and hull, above the readout
+        val bw = 150 * d; val bx = w / 2 - bw / 2; val by = h - 58 * d
+        fun bar(y: Float, v: Float, col: Int, name: String) {
+            fill.color = Color.argb(110, 4, 12, 24); c.drawRect(bx, y, bx + bw, y + 5 * d, fill)
+            fill.color = col; c.drawRect(bx, y, bx + bw * v.coerceIn(0f, 1f), y + 5 * d, fill)
+            mono.textSize = 8.5f * d; mono.alpha = 210
+            mono.textAlign = Paint.Align.RIGHT; c.drawText(name, bx - 6 * d, y + 5 * d, mono); mono.textAlign = Paint.Align.LEFT
+        }
+        bar(by - 9 * d, s.shield, Color.argb(230, 100, 210, 255), "SHIELD")
+        bar(by, s.hull, if (s.hull < 0.3f) RED else Color.argb(230, 255, 170, 80), "HULL")
+        // Pirates: red brackets with their shield and hull under them; arrows at the edge for those off screen
+        for (k in 0 until min(s.pirates, 4)) {
+            val o = k * 5
+            val x = s.pm[o] * w; val y = s.pm[o + 1] * h
+            if (x.isNaN() || x < 0 || x > w || y < 0 || y > h) { redArrow(c, w, h, s.pm[o + 3], s.pm[o + 4]); continue }
+            accent.color = RED; accent.alpha = 230
+            brackets(c, x, y, if (k == s.locked) 16 * d else 11 * d)
+            accent.color = CYAN
+            val hw = 22 * d
+            fill.color = Color.argb(120, 0, 0, 0); c.drawRect(x - hw, y + 18 * d, x + hw, y + 24 * d, fill)
+            fill.color = Color.argb(220, 100, 210, 255); c.drawRect(x - hw, y + 18 * d, x - hw + hw * 2 * s.pShield[k].coerceIn(0f, 1f), y + 20.5f * d, fill)
+            fill.color = RED; c.drawRect(x - hw, y + 21.5f * d, x - hw + hw * 2 * s.pHull[k].coerceIn(0f, 1f), y + 24 * d, fill)
+            mono.textSize = 9 * d; mono.alpha = 220; mono.color = Color.rgb(255, 170, 150)
+            val dist = s.pm[o + 2]
+            c.drawText(if (k == s.locked) "LOCKED · ${dist.toInt()} M" else "PIRATE · ${dist.toInt()} M", x + 20 * d, y - 8 * d, mono)
+            mono.color = Color.rgb(200, 240, 255)
+        }
+        // The lead ring: aim your sight into it (it turns green when your shots will hit)
+        if (s.leadOn) {
+            val lx = s.lead[0] * w; val ly = s.lead[1] * h
+            if (!lx.isNaN()) {
+                accent.color = if (s.onTarget) Color.rgb(120, 255, 140) else RED; accent.alpha = 240
+                c.drawCircle(lx, ly, 13 * d, accent)
+                c.drawLine(lx - 18 * d, ly, lx - 13 * d, ly, accent); c.drawLine(lx + 13 * d, ly, lx + 18 * d, ly, accent)
+                accent.color = CYAN
+            }
+        }
+        // Where the guns point: a small sight that swings out as you turn and catches up with the ring in the middle
+        val nx = s.nose[0] * w; val ny = s.nose[1] * h
+        if (!nx.isNaN()) {
+            line.alpha = 230; line.strokeWidth = 1.8f * d
+            c.drawCircle(nx, ny, 5 * d, line)
+            c.drawLine(nx - 9 * d, ny, nx - 5 * d, ny, line); c.drawLine(nx + 5 * d, ny, nx + 9 * d, ny, line)
+            line.strokeWidth = 1.6f * d
+        }
+        // Hit flashes round the edges: blue on the shield, red on the hull
+        if (s.shieldHit > 0.02f) edgeFlash(c, w, h, Color.argb((s.shieldHit * 90).toInt(), 90, 200, 255))
+        if (s.hurt > 0.02f) edgeFlash(c, w, h, Color.argb((s.hurt * 140).toInt(), 255, 40, 30))
+    }
+
+    private fun edgeFlash(c: Canvas, w: Float, h: Float, col: Int) {
+        val t = 40 * d
+        fill.shader = android.graphics.LinearGradient(0f, 0f, t, 0f, col, Color.TRANSPARENT, android.graphics.Shader.TileMode.CLAMP); c.drawRect(0f, 0f, t, h, fill)
+        fill.shader = android.graphics.LinearGradient(w, 0f, w - t, 0f, col, Color.TRANSPARENT, android.graphics.Shader.TileMode.CLAMP); c.drawRect(w - t, 0f, w, h, fill)
+        fill.shader = android.graphics.LinearGradient(0f, 0f, 0f, t, col, Color.TRANSPARENT, android.graphics.Shader.TileMode.CLAMP); c.drawRect(0f, 0f, w, t, fill)
+        fill.shader = android.graphics.LinearGradient(0f, h, 0f, h - t, col, Color.TRANSPARENT, android.graphics.Shader.TileMode.CLAMP); c.drawRect(0f, h - t, w, h, fill)
+        fill.shader = null
+    }
+
+    private fun redArrow(c: Canvas, w: Float, h: Float, dx: Float, dy: Float) {
+        accent.color = RED
+        edgeArrow(c, w, h, dx, dy, "PIRATE")
+        accent.color = CYAN
     }
 
     /** Four corner brackets round a point. */

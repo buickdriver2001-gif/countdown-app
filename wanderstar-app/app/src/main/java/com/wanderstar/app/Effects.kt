@@ -37,6 +37,7 @@ class Effects {
         if (s.heat > 0.01f && s.shipShown) flames(s)
         if (s.warp > 0.01f) tunnel(s)
         if (s.gun && s.beam > 0.01f) beam(s)
+        s.combat?.let { combat(s, it) }
         if (quads == 0) return
         buf.flip()
         gl.useProgram(p.id)
@@ -93,6 +94,58 @@ class Effects {
             strip(px, py, pz, ex, ey, ez, 0.42 * wide, gc[0], gc[1], gc[2], k * 1.4f)
             strip(px, py, pz, px - f.fwd.x * len * 0.55, py - f.fwd.y * len * 0.55, pz - f.fwd.z * len * 0.55, 0.2 * wide,
                 0.6f + 0.4f * gc[0], 0.6f + 0.4f * gc[1], 0.6f + 0.4f * gc[2], k * 3f)
+        }
+    }
+
+    /** Laser bolts (yours green, pirates' red), pirates' exhausts, explosions. */
+    private fun combat(s: Scene, c: Combat) {
+        val cx = s.cam.x; val cy = s.cam.y; val cz = s.cam.z
+        for (b in c.bolts) {
+            if (quads > MAX - 40) break
+            val l = b.vel.len()
+            val dx = b.vel.x / l; val dy = b.vel.y / l; val dz = b.vel.z / l
+            val x = b.pos.x - cx; val y = b.pos.y - cy; val z = b.pos.z - cz
+            if (x * x + y * y + z * z > 9e6) continue
+            if (b.mine) {
+                strip(x, y, z, x - dx * 16, y - dy * 16, z - dz * 16, 0.5, 0.25f, 1f, 0.45f, 2.2f)
+                strip(x, y, z, x - dx * 12, y - dy * 12, z - dz * 12, 0.16, 0.8f, 1f, 0.85f, 4f)
+            } else {
+                strip(x, y, z, x - dx * 16, y - dy * 16, z - dz * 16, 0.55, 1f, 0.22f, 0.1f, 2.2f)
+                strip(x, y, z, x - dx * 12, y - dy * 12, z - dz * 12, 0.17, 1f, 0.75f, 0.6f, 4f)
+            }
+        }
+        for (p in c.pirates) {
+            if (quads > MAX - 40) break
+            val f = p.frame
+            val d = ShipModel.PIRATES[p.design.coerceIn(0, ShipModel.PIRATES.size - 1)]
+            for (n in d.nozzles) {
+                // (the model's +x is the ship's left)
+                val px = p.pos.x - cx - f.right.x * n[0] + f.up.x * n[1] + f.fwd.x * n[2]
+                val py = p.pos.y - cy - f.right.y * n[0] + f.up.y * n[1] + f.fwd.y * n[2]
+                val pz = p.pos.z - cz - f.right.z * n[0] + f.up.z * n[1] + f.fwd.z * n[2]
+                val len = 4.0 + p.speed / 60.0
+                strip(px, py, pz, px - f.fwd.x * len, py - f.fwd.y * len, pz - f.fwd.z * len, 0.5, d.glow[0], d.glow[1], d.glow[2], 1.8f)
+            }
+        }
+        for (bl in c.blasts) {
+            if (quads > MAX - 60) break
+            val x = bl.pos.x - cx; val y = bl.pos.y - cy; val z = bl.pos.z - cz
+            val t = bl.t / (2.2 * bl.size + 0.3)
+            val fade = ((1 - t) * (1 - t)).toFloat()
+            val r = bl.size * (8.0 + 42.0 * kotlin.math.sqrt(t))
+            // A fireball (crossed strips toward the camera) and sparks flying out
+            val ux = s.camFrame.up.x; val uy = s.camFrame.up.y; val uz = s.camFrame.up.z
+            val rx = s.camFrame.right.x; val ry = s.camFrame.right.y; val rz = s.camFrame.right.z
+            strip(x - ux * r * 0.5, y - uy * r * 0.5, z - uz * r * 0.5, x + ux * r * 0.5, y + uy * r * 0.5, z + uz * r * 0.5, r, 1f, 0.55f, 0.2f, 1.6f * fade)
+            strip(x - rx * r * 0.3, y - ry * r * 0.3, z - rz * r * 0.3, x + rx * r * 0.3, y + ry * r * 0.3, z + rz * r * 0.3, r * 0.6, 1f, 0.85f, 0.6f, 2.2f * fade * fade)
+            if (bl.size > 0.5) {
+                val sr = Rng(bl.pos.x.toLong() * 31 + bl.pos.z.toLong())
+                for (k in 0 until 14) {
+                    val dx = sr.range(-1f, 1f).toDouble(); val dy = sr.range(-1f, 1f).toDouble(); val dz = sr.range(-1f, 1f).toDouble()
+                    val sp = bl.size * (20.0 + 30.0 * sr.f()) * kotlin.math.sqrt(t) * 2
+                    strip(x + dx * sp, y + dy * sp, z + dz * sp, x + dx * sp * 0.8, y + dy * sp * 0.8, z + dz * sp * 0.8, 0.35 * bl.size, 1f, 0.7f, 0.35f, 3f * fade)
+                }
+            }
         }
     }
 

@@ -32,6 +32,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     private lateinit var pFinal: Prog
     private lateinit var pShip: Prog
     private lateinit var pFoliage: Prog
+    private lateinit var pShield: Prog
     private val floraVao = IntArray(FloraModel.COUNT); private val floraCount = IntArray(FloraModel.COUNT)
     private lateinit var pFx: Prog
 
@@ -115,6 +116,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                 pShip = program("ship.vert", "ship.frag")
                 pFx = program("fx.vert", "fx.frag")
                 pFoliage = program("foliage.vert", "foliage.frag")
+                pShield = program("shield.vert", "shield.frag")
             }
             3 -> {
                 // Every terrain patch shares one set of triangles
@@ -282,6 +284,17 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         val sDist = sqrt(srx * srx + sry * sry + srz * srz)
         markInto(stationMark, s, srx, sry, srz)
         if (s.courseOn) markInto(courseMark, s, s.courseDir.x * 1e12, s.courseDir.y * 1e12, s.courseDir.z * 1e12)
+        val cmb = s.combat
+        if (cmb != null) {
+            val tmp = FloatArray(5)
+            for ((k, pr) in cmb.pirates.take(4).withIndex()) {
+                markInto(tmp, s, pr.pos.x - s.cam.x, pr.pos.y - s.cam.y, pr.pos.z - s.cam.z)
+                System.arraycopy(tmp, 0, pirateMarks, k * 5, 5)
+            }
+            if (cmb.leadOn) markInto(leadMark, s, cmb.lead.x - s.cam.x, cmb.lead.y - s.cam.y, cmb.lead.z - s.cam.z)
+        }
+        val nf = s.shipFrame.fwd
+        markInto(noseMark, s, s.shipPos.x + nf.x * 1500 - s.cam.x, s.shipPos.y + nf.y * 1500 - s.cam.y, s.shipPos.z + nf.z * 1500 - s.cam.z)
         val stationWithShip = sDist < 2500 && !s.onFoot && !s.shipNearGround
         var stationDone = stationWithShip || sDist > 250_000 || !sphereVisible(srx, sry, srz, 160.0)
         for (b in order) {
@@ -313,6 +326,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             if (shipHere || (s.onFoot && s.near === b)) {
                 if (s.shipShown) drawShip(s, b)
                 if (s.onFoot) drawShip(s, b, what = DEPOSITS)
+                drawCombat(s, b)
                 // Dust, streaks and flames, in the same depth range so the hull and hills hide them properly
                 fx.draw(gl, pFx, vp, s, enc, ship)
                 shipDone = true
@@ -326,12 +340,13 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         }
         if (!stationDone) drawStationPass(s, aspect, sDist)
         if (!shipDone) {
-            M4.perspective(proj, s.fov, aspect, 0.25f, 3000f)
+            M4.perspective(proj, s.fov, aspect, 0.25f, 9000f)
             M4.mul(vp, proj, view)
             gl.depthMask(true)
             gl.clear(Gl.DEPTH_BUFFER_BIT)
             if (stationWithShip) drawShip(s, null, what = STATION)
             if (s.shipShown) drawShip(s, s.near)
+            drawCombat(s, s.near)
             fx.draw(gl, pFx, vp, s, enc, ship)
         }
         gl.invalidateDepth()
@@ -343,6 +358,10 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     /** Where the station, and the star you've set course for, are on screen (as [marks]). */
     val stationMark = FloatArray(5)
     val courseMark = FloatArray(5)
+    /** Up to four pirates (5 numbers each, as [marks]), the lock's lead point, and where the ship's nose points. */
+    val pirateMarks = FloatArray(20)
+    val leadMark = FloatArray(5)
+    val noseMark = FloatArray(5)
 
     private fun markInto(m: FloatArray, s: Scene, rx: Double, ry: Double, rz: Double) {
         val cf = s.camFrame
@@ -727,6 +746,36 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.enable(Gl.CULL_FACE)
     }
 
+    /** Pirates and the shield bubbles (yours and theirs) that flare when hit. */
+    private fun drawCombat(s: Scene, b: Body?) {
+        val c = s.combat ?: return
+        for (pr in c.pirates) if (pr.pos.dist(s.cam) < 8500) drawShip(s, b, what = PIRATE, pirate = pr)
+        val bubbles = ArrayList<Triple<V3, Frame, Float>>()
+        if (c.shieldHit > 0.01f && s.shipShown) bubbles.add(Triple(s.shipPos, s.shipFrame, c.shieldHit))
+        for (pr in c.pirates) if (pr.shieldHit > 0.01f) bubbles.add(Triple(pr.pos, pr.frame, pr.shieldHit))
+        if (bubbles.isEmpty()) return
+        val p = pShield
+        gl.useProgram(p.id)
+        gl.uniformMatrix4fv(p.u("uVP"), vp)
+        gl.uniform1f(p.u("uEnc"), enc)
+        gl.uniform1f(p.u("uTime"), (s.time % 1000.0).toFloat())
+        gl.enable(Gl.BLEND); gl.blendFunc(Gl.ONE, Gl.ONE)
+        gl.depthMask(false); gl.disable(Gl.CULL_FACE)
+        gl.bindVertexArray(sphereVao)
+        for ((at, f, amt) in bubbles) {
+            val mine = at === s.shipPos
+            gl.uniform3f(p.u("uCenter"), (at.x - s.cam.x).toFloat(), (at.y - s.cam.y).toFloat(), (at.z - s.cam.z).toFloat())
+            gl.uniform3f(p.u("uAx"), (f.right.x * 7.5).toFloat(), (f.right.y * 7.5).toFloat(), (f.right.z * 7.5).toFloat())
+            gl.uniform3f(p.u("uAy"), (f.up.x * 3.8).toFloat(), (f.up.y * 3.8).toFloat(), (f.up.z * 3.8).toFloat())
+            gl.uniform3f(p.u("uAz"), (f.fwd.x * 8.5).toFloat(), (f.fwd.y * 8.5).toFloat(), (f.fwd.z * 8.5).toFloat())
+            if (mine) gl.uniform3f(p.u("uColor"), 0.35f, 0.85f, 1.6f) else gl.uniform3f(p.u("uColor"), 1.6f, 0.45f, 0.3f)
+            gl.uniform1f(p.u("uAmt"), amt)
+            gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
+        }
+        gl.bindVertexArray(0)
+        gl.depthMask(true); gl.disable(Gl.BLEND); gl.enable(Gl.CULL_FACE)
+    }
+
     /** The station in a depth range of its own. */
     private fun drawStationPass(s: Scene, aspect: Float, dist: Double) {
         val near = max(0.5, (dist - 200) * 0.5).toFloat()
@@ -737,8 +786,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         drawShip(s, null, what = STATION)
     }
 
-    private fun drawShip(s: Scene, b: Body?, what: Int = SHIP) {
-        val at = when (what) { GUN, DEPOSITS -> s.cam; STATION -> s.stationPos; else -> s.shipPos }
+    private fun drawShip(s: Scene, b: Body?, what: Int = SHIP, pirate: Pirate? = null) {
+        val at = when (what) { GUN, DEPOSITS -> s.cam; STATION -> s.stationPos; PIRATE -> pirate!!.pos; else -> s.shipPos }
         val sunCol = sunAt(s, at, b?.takeIf { it.spec.hasAir && it.altitude(at) < it.spec.airHeight })
         // Light from the sky round the ship (or from nearly nothing, out in space)
         val amb = FloatArray(3); val gnd = FloatArray(3)
@@ -760,6 +809,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         when (what) {
             GUN -> ship.drawGun(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
             STATION -> ship.drawStation(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, skyCube, enc)
+            PIRATE -> ship.drawPirate(gl, pShip, vp, s, pirate!!, sunDir, sunCol, amb, gnd, skyCube, enc)
             DEPOSITS -> if (b != null) ship.drawDeposits(gl, pShip, vp, s, b, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
             else -> ship.draw(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
         }
@@ -1000,5 +1050,6 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         private const val GUN = 1
         private const val STATION = 2
         private const val DEPOSITS = 3
+        private const val PIRATE = 4
     }
 }

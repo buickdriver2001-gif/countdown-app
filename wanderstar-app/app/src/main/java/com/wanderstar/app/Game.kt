@@ -87,6 +87,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
 
     // Camera
     private val camOff = V3()        // chase camera's offset from the ship, in the ship's own axes (right, up, fwd)
+    /** The way the camera faces, easing after the ship's nose (so the sight swings out in a turn and catches up). */
+    private val lagFwd = V3(0.0, 0.0, 1.0)
+    private val lagUp = V3(0.0, 1.0, 0.0)
+    private val lag = Frame()
     private var orbitYaw = 0.0
     private var orbitPitch = 0.0
     private var shake = 0.0
@@ -210,6 +214,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
 
     /** A new game: on the home system's lush world, landed near the sea in the late afternoon. */
     fun start() {
+        combat.reset(); kills = 0
         terraform.clear()
         course = -1; cruise = 0.0; cruising = false
         synchronized(lock) {
@@ -317,6 +322,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             Mode.WARP -> warp(dt)
             Mode.DOCKED -> docked(dt)
         }
+        // Pirates, lasers, shields
+        val flying = mode == Mode.FLY
+        val inSpace = flying && scene.bodies.all { it.altitude(pos) > it.spec.airHeight + 500 }
+        combat.step(dt, flying, inSpace, flying && input.fire, if (flying) cargoWorth() else 0, pos.dist(scene.stationPos) < 3500)
+        if (mode == Mode.DOCKED) combat.repair()
+        scene.combat = combat
         // First time in a planet's air (or low over an airless one): it's discovered
         if (mode != Mode.WARP && (inAir || b.altitude(p) < 2500)) discover(b)
         camera(b, dt)
@@ -361,7 +372,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     // ---- Flying ----
 
     /** Can the pulse drive start? (out in space, clear of every planet's air) */
-    fun canPulse(): Boolean = mode == Mode.FLY && scene.bodies.all { it.altitude(pos) > it.spec.airHeight + 3000 }
+    fun canPulse(): Boolean = mode == Mode.FLY && !combat.jammed && scene.bodies.all { it.altitude(pos) > it.spec.airHeight + 3000 }
     /** Can the ship set down here? (low over ground, not too fast) */
     fun canLand(): Boolean = mode == Mode.FLY && !pulsing && altitude < 300 && speed < 160
     fun canWarp(): Boolean = mode == Mode.FLY && !pulsing && scene.bodies.all { it.altitude(pos) > it.spec.airHeight + 1500 }
@@ -372,6 +383,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     fun warpBlocked(): String = when {
         mode == Mode.WARP -> "Jumping…"
         mode == Mode.DOCKED -> "Undock first"
+        combat.jammed -> "Pirates are jamming the hyperdrive"
         mode != Mode.FLY -> "Take off first"
         pulsing -> "Stop the pulse drive first"
         !canWarp() -> "Fly out of the planet's air first"
@@ -399,7 +411,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (input.pulse) {
             if (pulsing) { pulsing = false; say("Pulse drive off") }
             else if (canPulse()) { pulsing = true; say("Pulse drive engaged") }
-            else say(if (mode == Mode.FLY) "Get clear of the planet to pulse" else "")
+            else say(if (combat.jammed) "Pulse drive jammed: pirates nearby" else if (mode == Mode.FLY) "Get clear of the planet to pulse" else "")
         }
         if (pulsing) {
             // Drop out of the pulse before running into a planet's air (one on the way ahead, or any very close)
@@ -413,6 +425,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 if ((onPath && gap < ahead) || gap < 1500) { pulsing = false; say("Pulse drive disengaged: ${o.spec.name} ahead"); break }
             }
         }
+        if (pulsing && combat.jammed) { pulsing = false; say("Pirates pulled you out of the pulse!") }
         cruiseStep(dt, inAir)
         if (input.land) {
             if (canLand()) startLanding(b) else if (altitude >= 300) say("Fly lower to land") else say("Slow down to land")
@@ -837,6 +850,48 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
 
     private var menuAng = 0.0
 
+    // ---- Pirates and lasers ----
+    val combat = Combat(this)
+    /** Pirates shot down (for the record). */
+    var kills = 0; private set
+
+    internal fun combatSay(m: String) = say(m)
+    internal fun combatEvent(e: String) = event(e)
+    internal fun isPulsingFar() = cruising
+
+    /** What the cargo's worth at its usual price (pirates come sooner for more). */
+    private fun cargoWorth(): Int = synchronized(lock) { cargo.indices.sumOf { cargo[it] * Trade.RES[it].value } }
+
+    /** A pirate shot down: what it was carrying is yours. */
+    internal fun pirateDown(r: Rng) {
+        kills++
+        val cr = 150 + r.int(7) * 50
+        val res = Trade.crystal(scene.bodies[r.int(scene.bodies.size)].spec.kind)
+        val n = 2 + r.int(5)
+        var got = 0
+        synchronized(lock) {
+            creditsN += cr
+            got = min(n, capacity - cargo.sum()).coerceAtLeast(0)
+            cargo[res] += got
+        }
+        say("Pirate destroyed: +$cr cr" + (if (got > 0) ", +$got ${Trade.RES[res].name}" else ""))
+        event("reward")
+    }
+
+    /** Shot down: the pirates take your cargo, and you wake up docked at the station, ship mended. */
+    internal fun destroyed() {
+        synchronized(lock) { cargo.fill(0) }
+        pulsing = false; cruising = false; cruiseCharge = 0.0
+        val sp = scene.stationPos; val sf = scene.stationFwd
+        pos.set(sp).add(sf, BAY)
+        frame.look(V3(-sf.x, -sf.y, -sf.z), scene.stationUp)
+        speed = 0.0; vel.set(0.0, 0.0, 0.0)
+        mode = Mode.DOCKED; dockT = 1.0
+        flashT = 0.6
+        event("destroyed")
+        say("Your ship was shot down. The pirates took your cargo; you've been towed to ${scene.stationName} and repaired")
+    }
+
     // ---- Flying between the stars ----
     /** The system you've set course for (-1: none), how far along the way you are (0..1), and whether cruising now. */
     @Volatile var course = -1; private set
@@ -1047,6 +1102,13 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val dist = when (mode) { Mode.LANDED, Mode.LANDING -> 19.0; else -> 17.0 + 5.0 * pulseAmt + min(6.0, speed / 120.0) }
         val height = when (mode) { Mode.LANDED, Mode.LANDING -> 3.5; else -> 4.2 }
         // Behind and above, turned by the orbit
+        // The camera's own frame trails the ship's when flying
+        val kl = 1 - exp(-(if (mode == Mode.FLY) 4.5 else 14.0) * dt)
+        lagFwd.set(lagFwd.x + (frame.fwd.x - lagFwd.x) * kl, lagFwd.y + (frame.fwd.y - lagFwd.y) * kl, lagFwd.z + (frame.fwd.z - lagFwd.z) * kl).norm()
+        lagUp.set(lagUp.x + (frame.up.x - lagUp.x) * kl, lagUp.y + (frame.up.y - lagUp.y) * kl, lagUp.z + (frame.up.z - lagUp.z) * kl).norm()
+        if (lagFwd.len() < 0.5 || abs(lagFwd.dot(lagUp)) > 0.98) { lagFwd.set(frame.fwd); lagUp.set(frame.up) }
+        lag.look(lagFwd, lagUp)
+        val frame = lag
         val cy = cos(orbitYaw); val sy = sin(orbitYaw); val cp = cos(orbitPitch); val sp = sin(orbitPitch)
         val back = V3(-frame.fwd.x, -frame.fwd.y, -frame.fwd.z)
         val dir = V3(back.x * cy * cp + frame.right.x * sy * cp + frame.up.x * sp,
