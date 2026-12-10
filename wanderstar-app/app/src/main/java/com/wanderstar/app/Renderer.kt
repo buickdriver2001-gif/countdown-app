@@ -90,7 +90,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     private var pendingW = 0; private var pendingH = 0; private var pendingScale = 1f
 
     /** Starts setting up again from nothing (a new graphics context: the old handles are gone). */
-    fun init() { initStage = 0 }
+    fun init() { initStage = 0; initSub = 0 }
+    private var initSub = 0
 
     /**
      * Sets up a little at a time, one piece per frame (so the app never stops answering while it starts):
@@ -127,43 +128,49 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                 pDisk = program("disk.vert", "disk.frag")
             }
             3 -> {
-                // Every terrain patch shares one set of triangles
-                val idx = Terrain.INDICES
-                terrainIbo = gl.genBuffer()
-                gl.bindBuffer(Gl.ELEMENT_ARRAY_BUFFER, terrainIbo)
-                gl.bufferData(Gl.ELEMENT_ARRAY_BUFFER, idx.size * 2, shorts(idx), Gl.STATIC_DRAW)
-                val (sv, si) = Textures.sphere(64, 128)
-                sphereVao = meshVao(sv, si, 12); sphereCount = si.size
-                // A flat ring (angle round it, and how far across it) for a black hole's glowing disc
-                run {
-                    val segs = 128; val rings = 12
-                    val vb = ByteBuffer.allocateDirect((segs + 1) * (rings + 1) * 12).order(ByteOrder.nativeOrder())
-                    for (i in 0..rings) for (j in 0..segs) {
-                        val a = 2 * PI * j / segs
-                        vb.putFloat(cos(a).toFloat()); vb.putFloat(sin(a).toFloat()); vb.putFloat(i / rings.toFloat())
+                if (initSub == 0) {
+                    // Every terrain patch shares one set of triangles
+                    val idx = Terrain.INDICES
+                    terrainIbo = gl.genBuffer()
+                    gl.bindBuffer(Gl.ELEMENT_ARRAY_BUFFER, terrainIbo)
+                    gl.bufferData(Gl.ELEMENT_ARRAY_BUFFER, idx.size * 2, shorts(idx), Gl.STATIC_DRAW)
+                    val (sv, si) = Textures.sphere(64, 128)
+                    sphereVao = meshVao(sv, si, 12); sphereCount = si.size
+                    // A flat ring (angle round it, and how far across it) for a black hole's glowing disc
+                    run {
+                        val segs = 128; val rings = 12
+                        val vb = ByteBuffer.allocateDirect((segs + 1) * (rings + 1) * 12).order(ByteOrder.nativeOrder())
+                        for (i in 0..rings) for (j in 0..segs) {
+                            val a = 2 * PI * j / segs
+                            vb.putFloat(cos(a).toFloat()); vb.putFloat(sin(a).toFloat()); vb.putFloat(i / rings.toFloat())
+                        }
+                        vb.flip()
+                        val idx = ShortArray(rings * segs * 6)
+                        var n = 0
+                        for (i in 0 until rings) for (j in 0 until segs) {
+                            val a = i * (segs + 1) + j; val b = a + 1; val c = a + segs + 1; val dd = c + 1
+                            idx[n++] = a.toShort(); idx[n++] = c.toShort(); idx[n++] = b.toShort()
+                            idx[n++] = b.toShort(); idx[n++] = c.toShort(); idx[n++] = dd.toShort()
+                        }
+                        diskVao = meshVao(vb, idx, 12); diskCount = idx.size
                     }
-                    vb.flip()
-                    val idx = ShortArray(rings * segs * 6)
-                    var n = 0
-                    for (i in 0 until rings) for (j in 0 until segs) {
-                        val a = i * (segs + 1) + j; val b = a + 1; val c = a + segs + 1; val dd = c + 1
-                        idx[n++] = a.toShort(); idx[n++] = c.toShort(); idx[n++] = b.toShort()
-                        idx[n++] = b.toShort(); idx[n++] = c.toShort(); idx[n++] = dd.toShort()
-                    }
-                    diskVao = meshVao(vb, idx, 12); diskCount = idx.size
+                    val (rv, ri) = Textures.ring(0.3f, 256)
+                    ringVao = meshVao(rv, ri, 12); ringCount = ri.size
+                    quadVao = gl.genVertexArray()
+                    // The sun's square: four corners
+                    val q = ByteBuffer.allocateDirect(4 * 8).order(ByteOrder.nativeOrder())
+                    for (c in floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)) q.putFloat(c)
+                    q.flip()
+                    sunVao = gl.genVertexArray(); gl.bindVertexArray(sunVao)
+                    val sb = gl.genBuffer(); gl.bindBuffer(Gl.ARRAY_BUFFER, sb); gl.bufferData(Gl.ARRAY_BUFFER, 32, q, Gl.STATIC_DRAW)
+                    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, Gl.FLOAT, false, 8, 0)
+                    gl.bindVertexArray(0)
+                    initSub = 1
+                    return false
                 }
-                val (rv, ri) = Textures.ring(0.3f, 256)
-                ringVao = meshVao(rv, ri, 12); ringCount = ri.size
-                quadVao = gl.genVertexArray()
-                // The sun's square: four corners
-                val q = ByteBuffer.allocateDirect(4 * 8).order(ByteOrder.nativeOrder())
-                for (c in floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)) q.putFloat(c)
-                q.flip()
-                sunVao = gl.genVertexArray(); gl.bindVertexArray(sunVao)
-                val sb = gl.genBuffer(); gl.bindBuffer(Gl.ARRAY_BUFFER, sb); gl.bufferData(Gl.ARRAY_BUFFER, 32, q, Gl.STATIC_DRAW)
-                gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, Gl.FLOAT, false, 8, 0)
-                gl.bindVertexArray(0)
-                ship.init(gl)
+                // The ships, station and the rest, a piece a frame
+                if (!ship.initPart(gl, initSub - 1)) { initSub++; return false }
+                initSub = 0
                 fx.init(gl)
                 for (k in 0 until FloraModel.COUNT) {
                     val (fv, fi) = FloraModel.build(k).finish()

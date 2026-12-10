@@ -60,38 +60,50 @@ class ShipModel {
     /** Height of the hull's belly above the feet of the legs, fully down. */
     val legHeight = 1.55f
 
-    fun init(gl: Gl) {
-        for ((k, d) in DESIGNS.withIndex()) {
-            val b = Builder()
-            build(b, d)
-            val (v, i) = b.finish()
-            vao[k] = upload(gl, v, i); count[k] = i.size
+    /** Builds and uploads one piece of the models each call (so no single frame takes long); true once all are done. */
+    fun initPart(gl: Gl, part: Int): Boolean {
+        val ships = DESIGNS.size
+        when {
+            part < ships -> {
+                val b = Builder()
+                build(b, DESIGNS[part])
+                val (v, i) = b.finish()
+                vao[part] = upload(gl, v, i); count[part] = i.size
+            }
+            part == ships -> {
+                val gear = Builder()
+                buildGear(gear)
+                val (gv, gi) = gear.finish()
+                gearVao = upload(gl, gv, gi); gearCount = gi.size
+                val gun = Builder()
+                buildGun(gun)
+                val (uv, ui) = gun.finish()
+                gunVao = upload(gl, uv, ui); gunCount = ui.size
+            }
+            part == ships + 1 -> for ((k, d) in PIRATES.withIndex()) {
+                val b = Builder()
+                build(b, d)
+                val (v, i) = b.finish()
+                pirateVao[k] = upload(gl, v, i); pirateCount[k] = i.size
+            }
+            part == ships + 2 -> {
+                val st = Builder()
+                buildStation(st)
+                val (sv, si) = st.finish()
+                stationVao = upload(gl, sv, si); stationCount = si.size
+            }
+            else -> {
+                for ((k, r) in Trade.RES.withIndex()) {
+                    if (!r.crystal) continue
+                    val cb = Builder()
+                    buildCrystals(cb, k)
+                    val (cv, ci) = cb.finish()
+                    crystalVao[k] = upload(gl, cv, ci); crystalCount[k] = ci.size
+                }
+                return true
+            }
         }
-        val gear = Builder()
-        buildGear(gear)
-        val (gv, gi) = gear.finish()
-        gearVao = upload(gl, gv, gi); gearCount = gi.size
-        val gun = Builder()
-        buildGun(gun)
-        val (uv, ui) = gun.finish()
-        gunVao = upload(gl, uv, ui); gunCount = ui.size
-        for ((k, d) in PIRATES.withIndex()) {
-            val b = Builder()
-            build(b, d)
-            val (v, i) = b.finish()
-            pirateVao[k] = upload(gl, v, i); pirateCount[k] = i.size
-        }
-        val st = Builder()
-        buildStation(st)
-        val (sv, si) = st.finish()
-        stationVao = upload(gl, sv, si); stationCount = si.size
-        for ((k, r) in Trade.RES.withIndex()) {
-            if (!r.crystal) continue
-            val cb = Builder()
-            buildCrystals(cb, k)
-            val (cv, ci) = cb.finish()
-            crystalVao[k] = upload(gl, cv, ci); crystalCount[k] = ci.size
-        }
+        return false
     }
 
     fun upload(gl: Gl, v: ByteBuffer, idx: ShortArray): Int {
@@ -106,8 +118,8 @@ class ShipModel {
         gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, Gl.FLOAT, false, s, 36)
         val ib = gl.genBuffer(); gl.bindBuffer(Gl.ELEMENT_ARRAY_BUFFER, ib)
         val b = ByteBuffer.allocateDirect(idx.size * 2).order(ByteOrder.nativeOrder())
-        for (x in idx) b.putShort(x)
-        b.flip()
+        b.asShortBuffer().put(idx)
+        b.limit(idx.size * 2)
         gl.bufferData(Gl.ELEMENT_ARRAY_BUFFER, idx.size * 2, b, Gl.STATIC_DRAW)
         gl.bindVertexArray(0)
         return vao
@@ -273,8 +285,8 @@ class ShipModel {
         fun finish(): Pair<ByteBuffer, ShortArray> {
             check(f.size / 12 < 32768) { "too many vertices for one mesh" }
             val b = ByteBuffer.allocateDirect(f.size * 4).order(ByteOrder.nativeOrder())
-            for (x in f) b.putFloat(x)
-            b.flip()
+            b.asFloatBuffer().put(f.toFloatArray())    // (in one go: much quicker than float by float)
+            b.limit(f.size * 4)
             return b to idx.toShortArray()
         }
 
