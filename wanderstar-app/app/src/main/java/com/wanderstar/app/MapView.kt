@@ -160,7 +160,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             mono.textSize = 9.5f * d; mono.alpha = 150
             for (i in Galaxy.inReach(here, (w / scale * 0.6f).coerceAtMost(400f)).take(60)) {
                 val x = sx(i); val y = sy(i)
-                if (i == here || x < 0 || y < 0 || x > w || y > h) continue
+                if (i == here || x < 0 || y < 66 * d || x > w || y > h - 36 * d) continue
                 c.drawText(Galaxy.name(i).uppercase(), x + dot + 4 * d, y + 3 * d, mono)
                 if (++shownN > 40) break
             }
@@ -367,7 +367,8 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             fill.alpha = 110; c.drawOval(RectF(x - r * 1.5f, y - r * 0.6f, x + r * 1.5f, y + r * 0.6f), fill)
             fill.alpha = 255; c.drawCircle(x, y, r * 0.35f, fill)
             if (g in galaxiesSeen && g != galaxy) { ring.color = CYAN; ring.alpha = 150; ring.strokeWidth = 1.2f * d; c.drawCircle(x, y, r * 2.4f, ring) }
-            if (g != galaxy && (uScale > 9f * d || g == gSelected)) { mono.textSize = 9 * d; mono.alpha = 160; c.drawText(Universe.name(g).uppercase(), x + r * 2f, y + 3 * d, mono) }
+            // (Names stay clear of the heading at the top and the hint along the bottom)
+            if (g != galaxy && (uScale > 9f * d || g == gSelected) && y > 66 * d && y < h - 36 * d) { mono.textSize = 9 * d; mono.alpha = 160; c.drawText(Universe.name(g).uppercase(), x + r * 2f, y + 3 * d, mono) }
         }
         val hx = gx(galaxy); val hy = gy(galaxy)
         if (galaxyCourse >= 0) { dashed.color = GOLD; dashed.alpha = 220; c.drawLine(hx, hy, gx(galaxyCourse), gy(galaxyCourse), dashed) }
