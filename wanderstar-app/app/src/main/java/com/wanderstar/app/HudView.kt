@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 
 /** A copy of what the screen shows, taken on the drawing thread each frame and read by the HUD. */
@@ -104,6 +105,19 @@ class HudView(context: Context, private val input: Input, private val actions: (
     @Volatile var invertPitch = false
     /** The thumbstick's reach (dp; settings). */
     @Volatile var stickR = 58f
+    /** Your own arrangement (settings): the stick on the right and the buttons on the left, the buttons' size. */
+    var stickRight = false
+        set(v) { field = v; place() }
+    var buttonScale = 1f
+        set(v) { field = v; place() }
+    /** Buttons you've moved: spot -> where (fractions across and down the screen). */
+    private val custom = HashMap<String, FloatArray>()
+    /** Arranging the buttons (from the settings): drag them about, then DONE. */
+    var editing = false; private set
+    /** Called when you tap DONE while arranging. */
+    var onEditDone: (() -> Unit)? = null
+    private var dragSpot: String? = null; private var dragId = -1; private var dragDx = 0f; private var dragDy = 0f
+    private val doneRect = RectF(); private val resetRect = RectF()
     // Where and when each finger came down (to tell a tap on a marker from a drag)
     private val downAt = HashMap<Int, FloatArray>()
 
@@ -213,16 +227,121 @@ class HudView(context: Context, private val input: Input, private val actions: (
     private fun place() {
         val w = width.toFloat(); val h = height.toFloat()
         if (w <= 0f) return
-        val r = 33 * d
-        // The main action bottom right, the rest in an arc above and to its left
-        val main = buttons.filter { it.id != "map" && it.id != "pause" }
-        val spots = arrayOf(floatArrayOf(w - 62 * d, h - 70 * d), floatArrayOf(w - 148 * d, h - 52 * d), floatArrayOf(w - 70 * d, h - 158 * d), floatArrayOf(w - 160 * d, h - 138 * d), floatArrayOf(w - 236 * d, h - 60 * d), floatArrayOf(w - 246 * d, h - 146 * d))
-        for ((i, b) in main.withIndex()) {
-            val sp = spots[min(i, spots.size - 1)]
-            b.x = sp[0]; b.y = sp[1]; b.r = if (i == 0) r * 1.12f else r * 0.92f
+        val r = 33 * d * buttonScale
+        // Each button has its spot (one for flying, one on foot and so on, sharing places); the main action first
+        val taken = HashSet<Int>()
+        for (b in buttons) {
+            if (b.id == "map" || b.id == "pause") continue
+            var k = SPOT_OF[b.id] ?: 5
+            while (k in taken && k < SPOTS - 1) k++
+            taken.add(k)
+            val p = spotPos("s$k", w, h)
+            b.x = p[0]; b.y = p[1]; b.r = if (k == 0) r * 1.12f else r * 0.92f
         }
-        buttons.firstOrNull { it.id == "pause" }?.let { it.x = w - 30 * d; it.y = 30 * d; it.r = 19 * d }
-        buttons.firstOrNull { it.id == "map" }?.let { it.x = w - 78 * d; it.y = 30 * d; it.r = 19 * d }
+        for (id in listOf("map", "pause")) buttons.firstOrNull { it.id == id }?.let { val p = spotPos(id, w, h); it.x = p[0]; it.y = p[1]; it.r = 19 * d }
+    }
+
+    /** Where a spot is: where you put it, or its usual place (both mirrored if the stick's on the right). */
+    private fun spotPos(key: String, w: Float, h: Float): FloatArray {
+        val top = key == "map" || key == "pause"
+        val r = if (top) 19 * d else 33 * d * buttonScale * (if (key == "s0") 1.12f else 0.92f)
+        val c = custom[key]
+        var x: Float; var y: Float
+        if (c != null) { x = c[0] * w; y = c[1] * h }
+        else when (key) {
+            "map" -> { x = w - 78 * d; y = 30 * d }
+            "pause" -> { x = w - 30 * d; y = 30 * d }
+            else -> { val sp = DEFAULT_SPOTS[key.removePrefix("s").toIntOrNull()?.coerceIn(0, SPOTS - 1) ?: 0]; x = w - sp[0] * d; y = h - sp[1] * d }
+        }
+        if (stickRight && !top) x = w - x
+        return floatArrayOf(x.coerceIn(r, max(r, w - r)), y.coerceIn(r, max(r, h - r)))
+    }
+
+    /** The arrangement as text for saving ("" when everything's in its usual place). */
+    fun layoutText(): String = custom.entries.joinToString(";") { "${it.key}:${"%.4f".format(java.util.Locale.US, it.value[0])},${"%.4f".format(java.util.Locale.US, it.value[1])}" }
+
+    /** Restores a saved arrangement (anything unreadable is left in its usual place). */
+    fun loadLayout(t: String) {
+        custom.clear()
+        for (part in t.split(';')) {
+            val kv = part.split(':'); if (kv.size != 2) continue
+            val xy = kv[1].split(','); if (xy.size != 2) continue
+            val x = xy[0].toFloatOrNull() ?: continue; val y = xy[1].toFloatOrNull() ?: continue
+            if (kv[0] !in EDIT_SPOTS || x.isNaN() || y.isNaN()) continue
+            custom[kv[0]] = floatArrayOf(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))
+        }
+        place()
+    }
+
+    fun startEditing() { releaseAll(); dragSpot = null; dragId = -1; editing = true; invalidate() }
+    fun stopEditing() { editing = false; dragSpot = null; dragId = -1; place(); invalidate() }
+
+    /** The arranging screen: every spot, labelled with the buttons that use it, to drag about. */
+    private fun drawEditor(c: Canvas, w: Float, h: Float) {
+        fill.color = Color.argb(120, 0, 6, 14); c.drawRect(0f, 0f, w, h, fill)
+        // Where the stick goes
+        val sx = if (stickRight) w - 90 * d else 90 * d
+        line.alpha = 70; c.drawCircle(sx, h - 90 * d, stickR * d, line)
+        small.alpha = 160; small.textAlign = Paint.Align.CENTER
+        c.drawText("STICK AREA", sx, h - 90 * d + 4 * d, small); small.textAlign = Paint.Align.LEFT
+        for (key in EDIT_SPOTS) {
+            val p = spotPos(key, w, h)
+            val top = key == "map" || key == "pause"
+            val r = if (top) 19 * d else 33 * d * buttonScale * (if (key == "s0") 1.12f else 0.92f)
+            hexagon(p[0], p[1], r)
+            val drag = key == dragSpot
+            fill.color = if (drag) Color.argb(170, 60, 170, 230) else Color.argb(120, 4, 14, 28)
+            c.drawPath(path, fill)
+            accent.alpha = 255; c.drawPath(path, accent)
+            val lines = SPOT_NAMES[key]!!.split('\n')
+            label.textSize = (if (top) 8.5f else 9f) * d
+            for ((li, ln) in lines.withIndex()) c.drawText(ln, p[0], p[1] + label.textSize * (0.36f + (li - (lines.size - 1) / 2f) * 1.1f), label)
+        }
+        // The heading and its two buttons, top middle
+        val cx = w / 2
+        big.textAlign = Paint.Align.CENTER; big.textSize = 15 * d
+        c.drawText("ARRANGE BUTTONS", cx, 34 * d, big)
+        big.textAlign = Paint.Align.LEFT; big.textSize = 17 * d
+        mono.textAlign = Paint.Align.CENTER; mono.textSize = 10 * d; mono.alpha = 220
+        c.drawText("DRAG A BUTTON TO MOVE IT  ·  EACH SPOT HOLDS A FLYING BUTTON AND AN ON-FOOT ONE", cx, 54 * d, mono)
+        mono.textAlign = Paint.Align.LEFT
+        resetRect.set(cx - 128 * d, 66 * d, cx - 8 * d, 100 * d)
+        doneRect.set(cx + 8 * d, 66 * d, cx + 128 * d, 100 * d)
+        for ((rr, t) in listOf(resetRect to "RESET", doneRect to "DONE")) {
+            fill.color = if (t == "DONE") Color.argb(220, 30, 120, 170) else Color.argb(170, 8, 20, 38); c.drawRect(rr, fill)
+            accent.alpha = 230; c.drawRect(rr, accent)
+            label.textSize = 12 * d; c.drawText(t, rr.centerX(), rr.centerY() + 4 * d, label)
+        }
+    }
+
+    private fun editTouch(e: MotionEvent) {
+        val i = e.actionIndex
+        val w = width.toFloat(); val h = height.toFloat()
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (dragId >= 0) return
+                val x = e.getX(i); val y = e.getY(i)
+                if (doneRect.contains(x, y)) { stopEditing(); onEditDone?.invoke(); return }
+                if (resetRect.contains(x, y)) { custom.clear(); place(); return }
+                var best: String? = null; var bd = 44 * d
+                for (key in EDIT_SPOTS) { val p = spotPos(key, w, h); val dd = hypot(x - p[0], y - p[1]); if (dd < bd) { bd = dd; best = key } }
+                if (best != null) {
+                    val p = spotPos(best, w, h)
+                    dragSpot = best; dragId = e.getPointerId(i); dragDx = p[0] - x; dragDy = p[1] - y
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val key = dragSpot ?: return
+                val pi = e.findPointerIndex(dragId); if (pi < 0) return
+                var x = e.getX(pi) + dragDx; val y = e.getY(pi) + dragDy
+                // (kept as if the stick were on the left, so swapping sides mirrors it too)
+                if (stickRight && key != "map" && key != "pause") x = w - x
+                custom[key] = floatArrayOf((x / w).coerceIn(0f, 1f), (y / h).coerceIn(0f, 1f))
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
+                if (e.actionMasked == MotionEvent.ACTION_CANCEL || e.getPointerId(i) == dragId) { dragSpot = null; dragId = -1; place() }
+            }
+        }
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { place() }
@@ -231,6 +350,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
         // The latest copy of the game's state (written on the drawing thread)
         synchronized(state) { shown.copyFrom(state) }
         layoutButtons()
+        if (editing) { drawEditor(c, width.toFloat(), height.toFloat()); postInvalidateOnAnimation(); return }
         if (hidden) { postInvalidateOnAnimation(); return }
         val s = shown
         val w = width.toFloat(); val h = height.toFloat()
@@ -368,7 +488,8 @@ class HudView(context: Context, private val input: Input, private val actions: (
             fill.color = Color.argb(110, 255, 255, 255); c.drawCircle(stickX + stickDx, stickY + stickDy, 22 * d, fill)
         } else if (s.mode != Game.Mode.WARP) {
             small.alpha = 90
-            c.drawText(if (s.mode == Game.Mode.WALK) "move" else if (s.mode == Game.Mode.FLY) "steer" else "", 34 * d, h - 30 * d, small)
+            val hint = if (s.mode == Game.Mode.WALK) "move" else if (s.mode == Game.Mode.FLY) "steer" else ""
+            c.drawText(hint, if (stickRight) w - 34 * d - small.measureText(hint) else 34 * d, h - 30 * d, small)
         }
         if (s.mode == Game.Mode.FLY) combatHud(c, s, w, h)
 
@@ -528,6 +649,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (editing) { editTouch(e); invalidate(); return true }
         val i = e.actionIndex
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
@@ -536,7 +658,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 if (b != null) {
                     held[id] = b
                     if (b.hold) setHeld(b.id, true)
-                } else if (x < width * 0.42f && stickId < 0) {
+                } else if ((if (stickRight) x > width * 0.58f else x < width * 0.42f) && stickId < 0) {
                     stickId = id; stickX = x; stickY = y; stickDx = 0f; stickDy = 0f
                     downAt[id] = floatArrayOf(x, y, SystemClock.uptimeMillis().toFloat())
                 } else if (lookId < 0) {
@@ -625,5 +747,25 @@ class HudView(context: Context, private val input: Input, private val actions: (
         held.clear()
         stickId = -1; lookId = -1
         input.mx = 0f; input.my = 0f; input.boost = false; input.brake = false; input.jet = false; input.looking = false
+    }
+
+    companion object {
+        /** How many places there are for the main buttons. */
+        const val SPOTS = 6
+        /** Each spot's usual place: dp in from the right edge and up from the bottom. */
+        private val DEFAULT_SPOTS = arrayOf(floatArrayOf(62f, 70f), floatArrayOf(148f, 52f), floatArrayOf(70f, 158f), floatArrayOf(160f, 138f), floatArrayOf(236f, 60f), floatArrayOf(246f, 146f))
+        /** Which spot each button uses (buttons that never show at the same time share one). */
+        private val SPOT_OF = mapOf(
+            "fire" to 0, "takeoff" to 0, "station" to 0,
+            "missile" to 1, "jet" to 1, "exit" to 1, "undock" to 1,
+            "boost" to 2, "run" to 2,
+            "brake" to 3, "swap" to 3,
+            "pulse" to 4, "land" to 4, "board" to 4,
+            "dock" to 5)
+        private val EDIT_SPOTS = listOf("s0", "s1", "s2", "s3", "s4", "s5", "map", "pause")
+        /** What the arranging screen calls each spot. */
+        private val SPOT_NAMES = mapOf(
+            "s0" to "FIRE\nDIG", "s1" to "MISSILE\nJETPACK", "s2" to "BOOST\nRUN", "s3" to "BRAKE\nSWITCH",
+            "s4" to "PULSE\nLAND\nBOARD", "s5" to "DOCK", "map" to "MAP", "pause" to "MENU")
     }
 }

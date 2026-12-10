@@ -68,6 +68,8 @@ class MainActivity : Activity() {
     private var autoChase = true
     private var autoPilot = true
     private var msgs = 0             // 0 all, 1 important only, 2 off
+    private var stickSide = 0        // 0 stick on the left, 1 on the right
+    private var btnSize = 1          // 0 small, 1 normal, 2 large
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -85,6 +87,8 @@ class MainActivity : Activity() {
         autoChase = prefs.getBoolean("chase", true)
         autoPilot = prefs.getBoolean("autopilot", true)
         msgs = prefs.getInt("msgs", 0).coerceIn(0, 2)
+        stickSide = prefs.getInt("stickSide", 0).coerceIn(0, 1)
+        btnSize = prefs.getInt("btnSize", 1).coerceIn(0, 2)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         root = FrameLayout(this)
@@ -98,6 +102,7 @@ class MainActivity : Activity() {
         root.addView(glView, FrameLayout.LayoutParams(-1, -1))
         hud = HudView(this, loop.input) { action(it) }
         applySettings()
+        hud.loadLayout(prefs.getString("layout", "") ?: "")
         // (no buttons until the main menu's up and you've chosen to play)
         hud.hidden = true
         root.addView(hud, FrameLayout.LayoutParams(-1, -1))
@@ -190,6 +195,7 @@ class MainActivity : Activity() {
     }
 
     private fun show(p: View?) {
+        if (p != null && hud.editing) { hud.stopEditing(); saveLayout() }
         if (p === shipsPanel) markShips(loop.game?.design ?: 0)
         if (p === stationPanel) fillStation()
         if (p === menuPanel) fillMenu()
@@ -219,6 +225,8 @@ class MainActivity : Activity() {
     private lateinit var chaseRow: LinearLayout
     private lateinit var msgRow: LinearLayout
     private lateinit var soundRow: LinearLayout
+    private lateinit var sideRow: LinearLayout
+    private lateinit var sizeRow: LinearLayout
 
     private fun buildSettings() = panel { col ->
         col.addView(heading("Settings"))
@@ -236,6 +244,15 @@ class MainActivity : Activity() {
         col.addView(note("Thumbstick size: how far your thumb moves for a full turn. Smaller is quicker, larger is finer."))
         stickRow = chips(listOf("Small", "Normal", "Large")) { stick = it; saveSettings() }
         col.addView(stickRow)
+        col.addView(section("BUTTON LAYOUT"))
+        col.addView(note("Move the on-screen buttons wherever suits your thumbs: drag them about, then tap DONE."))
+        col.addView(button("Arrange buttons") { arrangeButtons() })
+        col.addView(note("Which side the stick is on (the buttons go to the other side)."))
+        sideRow = chips(listOf("Stick on left", "Stick on right")) { stickSide = it; saveSettings() }
+        col.addView(sideRow)
+        col.addView(note("Button size."))
+        sizeRow = chips(listOf("Small", "Normal", "Large")) { btnSize = it; saveSettings() }
+        col.addView(sizeRow)
         col.addView(section("FLYING HELP"))
         col.addView(note("Pulse autopilot: tap a planet's or the station's marker to make it your target; with the pulse drive on, the ship steers itself there (any push on the stick takes over)."))
         pilotRow = chips(listOf("On", "Off")) { autoPilot = it == 0; saveSettings() }
@@ -498,9 +515,19 @@ class MainActivity : Activity() {
         col.addView(button("Back") { show(home()) })
     }
 
+    /** The arranging screen: the panels go, the buttons are dragged about; DONE goes back to the settings. */
+    private fun arrangeButtons() {
+        show(null)
+        hud.onEditDone = { saveLayout(); show(settingsPanel) }
+        hud.startEditing()
+    }
+
+    private fun saveLayout() { prefs.edit().putString("layout", hud.layoutText()).apply() }
+
     private fun saveSettings() {
         prefs.edit().putInt("quality", quality).putBoolean("invert", invert).putInt("look", lookSpeed).putBoolean("sound", soundOn)
-            .putInt("steer", steer).putInt("stick", stick).putBoolean("chase", autoChase).putBoolean("autopilot", autoPilot).putInt("msgs", msgs).apply()
+            .putInt("steer", steer).putInt("stick", stick).putBoolean("chase", autoChase).putBoolean("autopilot", autoPilot).putInt("msgs", msgs)
+            .putInt("stickSide", stickSide).putInt("btnSize", btnSize).apply()
         applySettings()
         refreshChips()
     }
@@ -509,6 +536,8 @@ class MainActivity : Activity() {
         hud.invertPitch = invert
         hud.messageMode = msgs
         hud.stickR = when (stick) { 0 -> 44f; 2 -> 76f; else -> 58f }
+        hud.stickRight = stickSide == 1
+        hud.buttonScale = when (btnSize) { 0 -> 0.82f; 2 -> 1.2f; else -> 1f }
         loop.input.steer = when (steer) { 0 -> 0.7f; 2 -> 1.35f; else -> 1f }
         loop.input.autoChase = autoChase
         loop.input.autoPilot = autoPilot
@@ -521,6 +550,7 @@ class MainActivity : Activity() {
         if (!::qualityRow.isInitialized) return
         mark(qualityRow, quality); mark(invertRow, if (invert) 1 else 0); mark(lookRow, lookSpeed); mark(soundRow, if (soundOn) 0 else 1)
         mark(steerRow, steer); mark(stickRow, stick); mark(pilotRow, if (autoPilot) 0 else 1); mark(chaseRow, if (autoChase) 0 else 1); mark(msgRow, msgs)
+        mark(sideRow, stickSide); mark(sizeRow, btnSize)
     }
 
     /** A short buzz (when the phone allows it). */
@@ -557,6 +587,7 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
+            hud.editing -> { hud.stopEditing(); saveLayout(); show(settingsPanel) }
             map.visibility == View.VISIBLE -> closeMap()
             atMenu && shown == null -> {}
             shown === pausePanel -> resume()
