@@ -90,7 +90,8 @@ interface Gl {
         const val REPEAT = 0x2901; const val CLAMP_TO_EDGE = 0x812F
         const val RGBA = 0x1908; const val RGB = 0x1907; const val RGBA8 = 0x8058; const val RGBA16F = 0x881A
         const val RGB10_A2 = 0x8059; const val UNSIGNED_INT_2_10_10_10_REV = 0x8368
-        const val DEPTH_COMPONENT24 = 0x81A6
+        const val DEPTH_COMPONENT24 = 0x81A6; const val DEPTH_COMPONENT = 0x1902; const val UNSIGNED_INT = 0x1405
+        const val TEXTURE_COMPARE_MODE = 0x884C; const val TEXTURE_COMPARE_FUNC = 0x884D; const val COMPARE_REF_TO_TEXTURE = 0x884E
         const val FRAMEBUFFER_COMPLETE = 0x8CD5
         const val COLOR_ATTACHMENT0 = 0x8CE0; const val DEPTH_ATTACHMENT = 0x8D00
         const val COLOR_BUFFER_BIT = 0x4000; const val DEPTH_BUFFER_BIT = 0x100

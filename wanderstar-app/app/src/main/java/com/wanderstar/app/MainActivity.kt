@@ -59,7 +59,7 @@ class MainActivity : Activity() {
     @Volatile private var paused = false
 
     // Settings
-    private var quality = 1          // 0 smooth .. 2 sharp
+    private var quality = 3          // 0 smooth .. 2 sharp, 3 ultra
     private var invert = false
     private var lookSpeed = 1
     private var soundOn = true
@@ -78,7 +78,9 @@ class MainActivity : Activity() {
         hadSave = prefs.contains("game")
         // Start painting what can be painted ahead (off the drawing thread)
         Textures.prepare()
-        quality = prefs.getInt("quality", 1).coerceIn(0, 2)
+        quality = prefs.getInt("quality", 3).coerceIn(0, 3)
+        // Everyone starts on the new top setting once (it can be turned down in the settings)
+        if (!prefs.getBoolean("ultraOffered", false)) { quality = 3; prefs.edit().putBoolean("ultraOffered", true).putInt("quality", 3).apply() }
         invert = prefs.getBoolean("invert", false)
         lookSpeed = prefs.getInt("look", 1).coerceIn(0, 2)
         soundOn = prefs.getBoolean("sound", true)
@@ -231,9 +233,9 @@ class MainActivity : Activity() {
     private fun buildSettings() = panel { col ->
         col.addView(heading("Settings"))
         col.addView(section("GRAPHICS"))
-        qualityRow = chips(listOf("Smooth", "Balanced", "Sharp")) { quality = it; saveSettings() }
+        qualityRow = chips(listOf("Smooth", "Balanced", "Sharp", "Ultra")) { quality = it; saveSettings() }
         col.addView(qualityRow)
-        col.addView(note("Smooth runs best on older phones; Sharp draws finer ground and more pixels. The game also eases off on its own if your phone can't keep up."))
+        col.addView(note("Ultra: real sun shadows, smoothed edges, the sky and clouds mirrored in the ship and the sea, the finest ground and plants further out. Sharp has the shadows and reflections with a little less detail. Balanced and Smooth run best on older phones (and use less battery). The game also eases off its resolution on its own if your phone can't keep up."))
         col.addView(section("STEERING"))
         col.addView(note("Pitch: which way to push the left stick to point the nose up."))
         invertRow = chips(listOf("Push up to climb", "Pull down to climb")) { invert = it == 1; saveSettings() }
@@ -714,7 +716,7 @@ class MainActivity : Activity() {
         @Volatile var newGame = false
         /** The main menu's been put up over the game (once it's loaded). */
         var menuShown = false
-        @Volatile var quality = 1
+        @Volatile var quality = 3
         private var scale = 0.8f
         private var appliedQuality = -1
         private var avg = 0.033
@@ -763,6 +765,10 @@ class MainActivity : Activity() {
                 appliedQuality = quality
                 scale = MAX_SCALE[quality] * 0.9f
                 Terrain.maxError = DETAIL[quality]
+                r.shadowSize = when (quality) { 3 -> 2048; 2 -> 1024; else -> 0 }
+                r.smoothEdges = quality >= 2
+                r.airReflections = quality >= 2
+                Foliage.reach = if (quality == 3) 1.4 else 1.0
                 r.resize(width, height, scale)
                 sinceChange = 0.0
             }
@@ -912,8 +918,8 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        private val MAX_SCALE = floatArrayOf(0.62f, 0.8f, 1f)
-        private val DETAIL = doubleArrayOf(6.5, 4.5, 3.2)
+        private val MAX_SCALE = floatArrayOf(0.62f, 0.8f, 1f, 1f)
+        private val DETAIL = doubleArrayOf(6.5, 4.5, 3.2, 2.7)
 
         private val HOW = listOf(
             "Wanderstar is a galaxy of ${"%,d".format(Galaxy.COUNT)} star systems, every planet and moon a whole world you can fly down to, land on and walk around. Each is made fresh from the galaxy's seed: oceans, deserts, frozen wastes, lava worlds, toxic swamps and stranger places.",

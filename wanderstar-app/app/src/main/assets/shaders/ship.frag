@@ -1,4 +1,5 @@
 #include common
+#include shadow
 in vec3 vCam;
 in vec3 vNrm;
 in vec3 vObj;
@@ -55,7 +56,7 @@ void main() {
     vec3 F = F0 + (1.0 - F0) * pow(1.0 - max(dot(H, V), 0.0), 5.0);
     vec3 spec = F * ggx(ndh, a) * smithG(ndv, ndl, rough) / max(4.0 * ndv * ndl, 1e-3);
     vec3 diff = albedo * (1.0 - metal) / PI * (1.0 - F);
-    vec3 col = (diff * PI + spec * PI) * uSunCol * ndl;
+    vec3 col = (diff * PI + spec * PI) * uSunCol * ndl * sunShadow(vCam, n);
 
     // Light from all round: sky above, ground below, and the stars' sky mirrored in the metal
     float up = dot(n, uUp) * 0.5 + 0.5;
@@ -65,6 +66,8 @@ void main() {
     env = env * env * 0.9;
     float rUp = dot(R, uUp);
     vec3 skyEnv = mix(uGnd * 0.8, uAmb * 0.9, smoothstep(-0.15, 0.25, rUp));
+    // (the real sky and clouds, where there's a map of them; the ground below the horizon)
+    if (uEnvAirOn > 0.5) skyEnv = mix(uGnd * 0.8, airSky(R, rough * 5.0), smoothstep(-0.12, 0.06, rUp));
     env = mix(env, skyEnv, uInAir);
     vec3 Fr = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(1.0 - ndv, 5.0);
     col += albedo * (1.0 - metal) * ambient + env * Fr * (1.0 - rough * 0.5);

@@ -3,6 +3,8 @@ package com.wanderstar.app
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.atan
 import kotlin.math.cos
 import kotlin.math.sin
@@ -41,6 +43,25 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     private var diskVao = 0; private var diskCount = 0
     private val floraVao = IntArray(FloraModel.COUNT); private val floraCount = IntArray(FloraModel.COUNT)
     private lateinit var pFx: Prog
+    // The world drawn as the sun sees it (only depth), for shadows
+    private lateinit var pTerrainSh: Prog
+    private lateinit var pFoliageSh: Prog
+    private lateinit var pShipSh: Prog
+
+    // ---- High-end extras (set from the graphics setting) ----
+    /** Size of the sun's shadow map in texels (0: no real shadows). */
+    @Volatile var shadowSize = 0
+    /** Smooth jagged edges in the last pass. */
+    @Volatile var smoothEdges = false
+    /** Mirror the real sky and clouds in the ship and the sea, in a planet's air. */
+    @Volatile var airReflections = false
+    private var shadowTex = 0; private var shadowFb = 0; private var shadowMade = 0; private var noShadowTex = 0
+    private val shadowVP = FloatArray(16)
+    private var shadowOn = false
+    private var shadowTexel = 0f
+    private var envAir = 0; private var envAirFb = 0; private var envAirFace = 0
+    private var envAirReady = false; private var envAirOn = false; private var envAirBody: Body? = null
+    private val faceView = FloatArray(16); private val faceProj = FloatArray(16); private val faceVP = FloatArray(16)
 
     private var terrainIbo = 0
     private var sphereVao = 0; private var sphereCount = 0
@@ -103,6 +124,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                 sceneFb = 0; sceneTex = 0; depthRb = 0
                 bloomFb.fill(0); bloomTex.fill(0)
                 skyCube = 0; skyFor = -1; skyFace = 0; starsVao = 0; starsVbo = 0; noiseCube = 0
+                shadowTex = 0; shadowFb = 0; shadowMade = 0; noShadowTex = 0
+                envAir = 0; envAirFb = 0; envAirFace = 0; envAirReady = false; envAirBody = null
                 Textures.prepare()
                 val ext = gl.extensions()
                 hdr = ext.contains("GL_EXT_color_buffer_half_float") || ext.contains("GL_EXT_color_buffer_float")
@@ -126,6 +149,9 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                 pShield = program("shield.vert", "shield.frag")
                 pStar = program("sphere.vert", "star.frag")
                 pDisk = program("disk.vert", "disk.frag")
+                pTerrainSh = program("terrain.vert", "depth.frag")
+                pFoliageSh = program("foliage.vert", "depth.frag")
+                pShipSh = program("ship.vert", "depth.frag")
             }
             3 -> {
                 if (initSub == 0) {
@@ -165,6 +191,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                     val sb = gl.genBuffer(); gl.bindBuffer(Gl.ARRAY_BUFFER, sb); gl.bufferData(Gl.ARRAY_BUFFER, 32, q, Gl.STATIC_DRAW)
                     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, Gl.FLOAT, false, 8, 0)
                     gl.bindVertexArray(0)
+                    // A tiny shadow map that's all light, for when real shadows are off
+                    noShadowTex = depthTexture(4)
                     initSub = 1
                     return false
                 }
@@ -292,6 +320,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         M4.perspective(proj, s.fov, aspect, 1f, 1000f)
         M4.mul(vp, proj, view)
         framePlanes(vp, planes)
+
+        extras(s)
 
         gl.bindFramebuffer(sceneFb)
         gl.viewport(0, 0, fbW, fbH)
@@ -627,7 +657,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.uniform3f(p.u("uNight"), 0.012f, 0.014f, 0.022f)
         gl.uniform1f(p.u("uSeaR"), (b.R + sp.seaLevel).toFloat())
         // The ship's shadow on the ground under it
-        if (s.shipShown && s.near === b && s.shipNearGround) {
+        if (s.shipShown && s.near === b && s.shipNearGround && !shadowOn) {
             val sx = s.shipPos.x - s.cam.x; val sy = s.shipPos.y - s.cam.y; val sz = s.shipPos.z - s.cam.z
             // Cast away from the sun onto the ground: go down along -sun until we reach the ground height
             val h = max(0.0, b.aboveGround(s.shipPos))
@@ -669,27 +699,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             gl.enable(Gl.CULL_FACE)
         }
         // Clouds: the far layer, then the near
-        if (sp.cloudCover > 0.01f) {
-            gl.useProgram(pClouds.id)
-            gl.uniformMatrix4fv(pClouds.u("uVP"), vp)
-            val cr = b.R + sp.cloudHeight
-            gl.uniform1f(pClouds.u("uScale"), cr.toFloat())
-            gl.uniform3f(pClouds.u("uCenter"), rx.toFloat(), ry.toFloat(), rz.toFloat())
-            air(pClouds, s, b, rx, ry, rz)
-            clouds(pClouds, s, b)
-            gl.uniform3f(pClouds.u("uCloudCol"), sp.cloudColor[0], sp.cloudColor[1], sp.cloudColor[2])
-            gl.uniform3f(pClouds.u("uAmb"), amb[0], amb[1], amb[2])
-            gl.uniform3f(pClouds.u("uNight"), 0.01f, 0.012f, 0.02f)
-            val camR = sqrt(rx * rx + ry * ry + rz * rz)
-            gl.uniform1f(pClouds.u("uBelow"), if (camR < cr) 1f else 0f)
-            gl.activeTexture(Gl.TEXTURE0); gl.bindTexture(Gl.TEXTURE_2D, detailTex)
-            gl.uniform1i(pClouds.u("uDetail"), 0)
-            gl.bindVertexArray(sphereVao)
-            gl.cullFace(Gl.FRONT)
-            gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
-            gl.cullFace(Gl.BACK)
-            gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
-        }
+        drawClouds(s, b, rx, ry, rz, vp, amb)
         // Rings
         if (sp.rings) {
             gl.disable(Gl.CULL_FACE)
@@ -718,6 +728,31 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.depthMask(true)
         gl.disable(Gl.BLEND)
         gl.enable(Gl.CULL_FACE)
+    }
+
+    /** A planet's clouds (the far side of the layer, then the near), drawn with view [m]. */
+    private fun drawClouds(s: Scene, b: Body, rx: Double, ry: Double, rz: Double, m: FloatArray, amb: FloatArray) {
+        val sp = b.spec
+        if (sp.cloudCover <= 0.01f) return
+        gl.useProgram(pClouds.id)
+        gl.uniformMatrix4fv(pClouds.u("uVP"), m)
+        val cr = b.R + sp.cloudHeight
+        gl.uniform1f(pClouds.u("uScale"), cr.toFloat())
+        gl.uniform3f(pClouds.u("uCenter"), rx.toFloat(), ry.toFloat(), rz.toFloat())
+        air(pClouds, s, b, rx, ry, rz)
+        clouds(pClouds, s, b)
+        gl.uniform3f(pClouds.u("uCloudCol"), sp.cloudColor[0], sp.cloudColor[1], sp.cloudColor[2])
+        gl.uniform3f(pClouds.u("uAmb"), amb[0], amb[1], amb[2])
+        gl.uniform3f(pClouds.u("uNight"), 0.01f, 0.012f, 0.02f)
+        val camR = sqrt(rx * rx + ry * ry + rz * rz)
+        gl.uniform1f(pClouds.u("uBelow"), if (camR < cr) 1f else 0f)
+        gl.activeTexture(Gl.TEXTURE0); gl.bindTexture(Gl.TEXTURE_2D, detailTex)
+        gl.uniform1i(pClouds.u("uDetail"), 0)
+        gl.bindVertexArray(sphereVao)
+        gl.cullFace(Gl.FRONT)
+        gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
+        gl.cullFace(Gl.BACK)
+        gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
     }
 
     private fun skyColours(s: Scene, b: Body, rx: Double, ry: Double, rz: Double, zen: FloatArray, hor: FloatArray) {
@@ -769,8 +804,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             if (n == 0 || f.buffer(k) == 0) continue
             gl.uniform1f(farLoc, when (k) {
                 FloraModel.TREE, FloraModel.PINE -> 1e6f
-                FloraModel.GRASS -> 42f
-                FloraModel.BUSH -> 150f
+                FloraModel.GRASS -> (42.0 * Foliage.reach).toFloat()
+                FloraModel.BUSH -> (150.0 * Foliage.reach).toFloat()
                 FloraModel.ROCK -> 220f
                 else -> Foliage.TREE_REACH.toFloat()
             })
@@ -967,6 +1002,200 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         }
     }
 
+    // ---- Shadows and reflections (drawn before the scene, each frame) ----
+
+    /** The sun's shadow map round the camera and a face of the sky's reflection map; then tells the shaders. */
+    private fun extras(s: Scene) {
+        shadowOn = false; envAirOn = false
+        val b = s.near
+        if (b != null) {
+            val rx = b.pos.x - s.cam.x; val ry = b.pos.y - s.cam.y; val rz = b.pos.z - s.cam.z
+            val alt = b.altitude(s.cam)
+            if (shadowSize > 0 && alt < 1500) drawShadowMap(s, b, rx, ry, rz, alt)
+            if (airReflections && b.spec.hasAir && alt < b.spec.airHeight) updateEnvAir(s, b, rx, ry, rz)
+        }
+        // (bound every frame, on or off, so these never share a texture unit with another kind of picture)
+        gl.activeTexture(Gl.TEXTURE0 + 6); gl.bindTexture(Gl.TEXTURE_2D, if (shadowOn) shadowTex else noShadowTex)
+        gl.activeTexture(Gl.TEXTURE0 + 7); gl.bindTexture(Gl.TEXTURE_CUBE_MAP, if (envAirOn) envAir else skyCube)
+        gl.activeTexture(Gl.TEXTURE0)
+        for (p in arrayOf(pTerrain, pFoliage, pShip)) {
+            gl.useProgram(p.id)
+            gl.uniform1i(p.u("uShadow"), 6)
+            gl.uniform1i(p.u("uEnvAir"), 7)
+            gl.uniform1f(p.u("uShadowOn"), if (shadowOn) 1f else 0f)
+            gl.uniform1f(p.u("uEnvAirOn"), if (envAirOn) 1f else 0f)
+            gl.uniformMatrix4fv(p.u("uShadowVP"), shadowVP)
+            gl.uniform1f(p.u("uShadowTexel"), shadowTexel)
+            gl.uniform1f(p.u("uShadowUV"), 1f / max(1, shadowMade))
+        }
+    }
+
+    private fun depthTexture(n: Int): Int {
+        val t = gl.genTexture()
+        gl.bindTexture(Gl.TEXTURE_2D, t)
+        gl.texImage2D(Gl.TEXTURE_2D, 0, Gl.DEPTH_COMPONENT24, n, n, Gl.DEPTH_COMPONENT, Gl.UNSIGNED_INT, if (n <= 4) ByteBuffer.allocateDirect(n * n * 4).order(ByteOrder.nativeOrder()).apply { asIntBuffer().put(IntArray(n * n) { -1 }) } else null)
+        gl.texParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_MIN_FILTER, Gl.LINEAR)
+        gl.texParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_MAG_FILTER, Gl.LINEAR)
+        gl.texParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_WRAP_S, Gl.CLAMP_TO_EDGE)
+        gl.texParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_WRAP_T, Gl.CLAMP_TO_EDGE)
+        gl.texParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_COMPARE_MODE, Gl.COMPARE_REF_TO_TEXTURE)
+        gl.texParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_COMPARE_FUNC, Gl.LEQUAL)
+        return t
+    }
+
+    /** Ground, plants, rocks and the ship near the camera, as the sun sees them: only how far each texel's surface is. */
+    private fun drawShadowMap(s: Scene, b: Body, rx: Double, ry: Double, rz: Double, alt: Double) {
+        val L = b.sunDir
+        val cr = sqrt(rx * rx + ry * ry + rz * rz)
+        if ((-rx * L.x - ry * L.y - rz * L.z) / cr < -0.08) return      // the sun's down
+        val size = shadowSize
+        if (shadowTex == 0 || shadowMade != size) {
+            if (shadowTex != 0) gl.deleteTexture(shadowTex)
+            if (shadowFb == 0) shadowFb = gl.genFramebuffer()
+            shadowTex = depthTexture(size)
+            gl.bindFramebuffer(shadowFb)
+            gl.framebufferTexture2D(Gl.DEPTH_ATTACHMENT, Gl.TEXTURE_2D, shadowTex, 0)
+            shadowMade = size
+            // A phone that can't draw into a depth picture keeps the soft shadow under the ship instead
+            if (gl.checkFramebufferStatus() != Gl.FRAMEBUFFER_COMPLETE) { shadowSize = 0; gl.bindFramebuffer(0); return }
+        }
+        // How much ground it covers: close round you on foot, wider from the ship
+        val R = when { s.onFoot -> 42.0; s.shipNearGround -> 85.0; else -> 140.0 + alt * 0.12 }
+        val D = 700.0
+        val f = s.camFrame.fwd
+        var cx = f.x * R * 0.5; var cy = f.y * R * 0.5; var cz = f.z * R * 0.5
+        // The map's axes, across and up as the sun sees it
+        val ref = if (abs(L.y) < 0.9) V3(0.0, 1.0, 0.0) else V3(1.0, 0.0, 0.0)
+        val ax = V3().cross(V3(-L.x, -L.y, -L.z), ref).norm()
+        val ay = V3().cross(ax, V3(-L.x, -L.y, -L.z)).norm()
+        // Snapped to whole texels (measured from the planet's middle), so shadow edges don't crawl as you move
+        val texel = 2 * R / size
+        val px = cx - rx; val py = cy - ry; val pz = cz - rz
+        val a = px * ax.x + py * ax.y + pz * ax.z; val bq = px * ay.x + py * ay.y + pz * ay.z
+        val da = floor(a / texel) * texel - a; val db = floor(bq / texel) * texel - bq
+        cx += ax.x * da + ay.x * db; cy += ax.y * da + ay.y * db; cz += ax.z * da + ay.z * db
+        val m = shadowVP
+        m[0] = (ax.x / R).toFloat(); m[4] = (ax.y / R).toFloat(); m[8] = (ax.z / R).toFloat(); m[12] = (-(cx * ax.x + cy * ax.y + cz * ax.z) / R).toFloat()
+        m[1] = (ay.x / R).toFloat(); m[5] = (ay.y / R).toFloat(); m[9] = (ay.z / R).toFloat(); m[13] = (-(cx * ay.x + cy * ay.y + cz * ay.z) / R).toFloat()
+        m[2] = (-L.x / D).toFloat(); m[6] = (-L.y / D).toFloat(); m[10] = (-L.z / D).toFloat(); m[14] = ((cx * L.x + cy * L.y + cz * L.z) / D).toFloat()
+        m[3] = 0f; m[7] = 0f; m[11] = 0f; m[15] = 1f
+
+        gl.bindFramebuffer(shadowFb)
+        gl.viewport(0, 0, size, size)
+        gl.enable(Gl.DEPTH_TEST); gl.depthFunc(Gl.LEQUAL); gl.depthMask(true)
+        gl.clear(Gl.DEPTH_BUFFER_BIT)
+        gl.disable(Gl.BLEND); gl.disable(Gl.CULL_FACE)
+        // The ground: only patches the map covers
+        val p = pTerrainSh
+        gl.useProgram(p.id)
+        gl.uniformMatrix4fv(p.u("uVP"), m)
+        val loc = p.u("uChunkCam")
+        for (c in b.terrain.drawList) {
+            val qx = c.cx + rx - cx; val qy = c.cy + ry - cy; val qz = c.cz + rz - cz
+            val reach = R + c.bound
+            if (abs(qx * ax.x + qy * ax.y + qz * ax.z) > reach || abs(qx * ay.x + qy * ay.y + qz * ay.z) > reach) continue
+            gl.uniform3f(loc, (c.cx + rx).toFloat(), (c.cy + ry).toFloat(), (c.cz + rz).toFloat())
+            gl.bindVertexArray(c.vao)
+            gl.drawElements(Gl.TRIANGLES, Terrain.INDICES.size, Gl.UNSIGNED_SHORT, 0)
+        }
+        // Trees, bushes and rocks (grass is too small to bother)
+        val fo = b.foliage
+        if (fo != null && fo.shown && alt < Foliage.MAX_ALT) {
+            val q = pFoliageSh
+            gl.useProgram(q.id)
+            gl.uniformMatrix4fv(q.u("uVP"), m)
+            gl.uniform3f(q.u("uOrigin"), (rx + fo.ox).toFloat(), (ry + fo.oy).toFloat(), (rz + fo.oz).toFloat())
+            gl.uniform1f(q.u("uTime"), (s.time % 10000.0).toFloat())
+            val st = Foliage.INST * 4
+            for (k in 0 until FloraModel.COUNT) {
+                if (k == FloraModel.GRASS) continue
+                // (close round you on foot, trees far off can't reach the map)
+                if (R < 50 && (k == FloraModel.TREE_FAR || k == FloraModel.PINE_FAR)) continue
+                val n = fo.counts[k]
+                if (n == 0 || fo.buffer(k) == 0) continue
+                gl.bindVertexArray(floraVao[k])
+                gl.bindBuffer(Gl.ARRAY_BUFFER, fo.buffer(k))
+                gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, Gl.FLOAT, false, st, 0); gl.vertexAttribDivisor(4, 1)
+                gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, Gl.FLOAT, false, st, 16); gl.vertexAttribDivisor(5, 1)
+                gl.enableVertexAttribArray(6); gl.vertexAttribPointer(6, 3, Gl.FLOAT, false, st, 32); gl.vertexAttribDivisor(6, 1)
+                gl.drawElementsInstanced(Gl.TRIANGLES, floraCount[k], Gl.UNSIGNED_SHORT, 0, n)
+            }
+        }
+        gl.bindVertexArray(0)
+        // The ship
+        if (s.shipShown && s.near === b && (s.shipNearGround || s.onFoot)) {
+            val none = FloatArray(3)
+            ship.draw(gl, pShipSh, m, s, L, none, none, none, 0f, skyCube, enc)
+        }
+        gl.disable(Gl.CULL_FACE)
+        shadowTexel = texel.toFloat()
+        shadowOn = true
+    }
+
+    /** One face (of six, in turn) of a small map of the sky and clouds round the camera, for reflections. */
+    private fun updateEnvAir(s: Scene, b: Body, rx: Double, ry: Double, rz: Double) {
+        if (envAir == 0) {
+            envAir = gl.genTexture()
+            gl.activeTexture(Gl.TEXTURE0 + 7)
+            gl.bindTexture(Gl.TEXTURE_CUBE_MAP, envAir)
+            for (f in 0 until 6) {
+                if (colorFormat == Gl.RGBA16F) gl.texImage2D(Gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, Gl.RGBA16F, ENV_AIR, ENV_AIR, Gl.RGBA, Gl.HALF_FLOAT, null)
+                else gl.texImage2D(Gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, Gl.RGB10_A2, ENV_AIR, ENV_AIR, Gl.RGBA, Gl.UNSIGNED_INT_2_10_10_10_REV, null)
+            }
+            gl.texParameteri(Gl.TEXTURE_CUBE_MAP, Gl.TEXTURE_MIN_FILTER, Gl.LINEAR_MIPMAP_LINEAR)
+            gl.texParameteri(Gl.TEXTURE_CUBE_MAP, Gl.TEXTURE_MAG_FILTER, Gl.LINEAR)
+            gl.texParameteri(Gl.TEXTURE_CUBE_MAP, Gl.TEXTURE_WRAP_S, Gl.CLAMP_TO_EDGE)
+            gl.texParameteri(Gl.TEXTURE_CUBE_MAP, Gl.TEXTURE_WRAP_T, Gl.CLAMP_TO_EDGE)
+            gl.texParameteri(Gl.TEXTURE_CUBE_MAP, Gl.TEXTURE_WRAP_R, Gl.CLAMP_TO_EDGE)
+            gl.generateMipmap(Gl.TEXTURE_CUBE_MAP)
+            gl.activeTexture(Gl.TEXTURE0)
+            envAirFb = gl.genFramebuffer()
+            gl.bindFramebuffer(envAirFb)
+            gl.framebufferTexture2D(Gl.COLOR_ATTACHMENT0, Gl.TEXTURE_CUBE_MAP_POSITIVE_X, envAir, 0)
+            if (gl.checkFramebufferStatus() != Gl.FRAMEBUFFER_COMPLETE) { airReflections = false; gl.bindFramebuffer(0); return }
+        }
+        if (envAirBody !== b) { envAirBody = b; envAirReady = false; envAirFace = 0 }
+        val f = envAirFace
+        gl.bindFramebuffer(envAirFb)
+        gl.framebufferTexture2D(Gl.COLOR_ATTACHMENT0, Gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, envAir, 0)
+        gl.viewport(0, 0, ENV_AIR, ENV_AIR)
+        gl.clearColor(0f, 0f, 0f, 1f)
+        gl.clear(Gl.COLOR_BUFFER_BIT)
+        gl.disable(Gl.DEPTH_TEST); gl.depthMask(false)
+        gl.enable(Gl.BLEND); gl.blendFunc(Gl.ONE, Gl.ONE_MINUS_SRC_ALPHA)
+        gl.enable(Gl.CULL_FACE)
+        val dist = sqrt(rx * rx + ry * ry + rz * rz)
+        M4.perspective(faceProj, (PI / 2).toFloat(), 1f, 1f, (dist + b.airTop * 1.05).toFloat())
+        val fd = FACE_DIR[f]; val fu = FACE_UP[f]
+        val fwd = V3(fd[0], fd[1], fd[2])
+        val right = V3().cross(fwd, V3(fu[0], fu[1], fu[2])).norm()
+        val up = V3().cross(right, fwd)
+        M4.view(faceView, right, up, fwd)
+        M4.mul(faceVP, faceProj, faceView)
+        // The air, then the clouds
+        gl.cullFace(Gl.FRONT)
+        gl.useProgram(pSky.id)
+        gl.uniformMatrix4fv(pSky.u("uVP"), faceVP)
+        gl.uniform1f(pSky.u("uScale"), (b.airTop * 1.002).toFloat())
+        gl.uniform3f(pSky.u("uCenter"), rx.toFloat(), ry.toFloat(), rz.toFloat())
+        air(pSky, s, b, rx, ry, rz)
+        gl.bindVertexArray(sphereVao)
+        gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
+        drawClouds(s, b, rx, ry, rz, faceVP, skyLight(s, b))
+        gl.bindVertexArray(0)
+        gl.disable(Gl.BLEND); gl.cullFace(Gl.BACK); gl.depthMask(true)
+        envAirFace = (f + 1) % 6
+        if (f == 5) {
+            gl.bindFramebuffer(0)
+            gl.activeTexture(Gl.TEXTURE0 + 7)
+            gl.bindTexture(Gl.TEXTURE_CUBE_MAP, envAir)
+            gl.generateMipmap(Gl.TEXTURE_CUBE_MAP)
+            gl.activeTexture(Gl.TEXTURE0)
+            envAirReady = true
+        }
+        envAirOn = envAirReady
+    }
+
     private fun post(s: Scene) {
         gl.disable(Gl.DEPTH_TEST); gl.disable(Gl.CULL_FACE); gl.disable(Gl.BLEND); gl.depthMask(false)
         gl.useProgram(pPost.id)
@@ -1013,6 +1242,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.uniform1f(pFinal.u("uFlash"), s.flash)
         gl.uniform1f(pFinal.u("uTime"), (s.time % 1000.0).toFloat())
         gl.uniform2f(pFinal.u("uRes"), width.toFloat(), height.toFloat())
+        gl.uniform1f(pFinal.u("uAA"), if (smoothEdges) 1f else 0f)
+        gl.uniform2f(pFinal.u("uSceneTexel"), 1f / fbW, 1f / fbH)
         gl.drawArrays(Gl.TRIANGLES, 0, 3)
         gl.bindVertexArray(0)
         gl.activeTexture(Gl.TEXTURE0)
@@ -1197,6 +1428,11 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         const val STARS = 5000
         const val BLOOM = 5
         const val UPLOADS_PER_FRAME = 10
+        /** Size of each face of the sky's reflection map. */
+        const val ENV_AIR = 48
+        // Which way each face of a cube map looks, and its up (the usual layout: +x, -x, +y, -y, +z, -z)
+        private val FACE_DIR = arrayOf(doubleArrayOf(1.0, 0.0, 0.0), doubleArrayOf(-1.0, 0.0, 0.0), doubleArrayOf(0.0, 1.0, 0.0), doubleArrayOf(0.0, -1.0, 0.0), doubleArrayOf(0.0, 0.0, 1.0), doubleArrayOf(0.0, 0.0, -1.0))
+        private val FACE_UP = arrayOf(doubleArrayOf(0.0, -1.0, 0.0), doubleArrayOf(0.0, -1.0, 0.0), doubleArrayOf(0.0, 0.0, 1.0), doubleArrayOf(0.0, 0.0, -1.0), doubleArrayOf(0.0, -1.0, 0.0), doubleArrayOf(0.0, -1.0, 0.0))
         private const val LAST_STAGE = 10
         private const val SHIP = 0
         private const val GUN = 1

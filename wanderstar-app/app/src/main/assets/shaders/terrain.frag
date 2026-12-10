@@ -1,6 +1,7 @@
 #include common
 #include atmo
 #include clouds
+#include shadow
 in vec3 vCam;
 in vec3 vLocal;
 in vec3 vNrm;
@@ -99,8 +100,9 @@ void main() {
         float d = length(vCam - uShipSh.xyz);
         shade *= 1.0 - 0.6 * (1.0 - smoothstep(uShipSh.w * 0.35, uShipSh.w, d));
     }
-    // (and the hills' own shadows, worked out when the ground was built)
+    // (and the hills' own shadows, worked out when the ground was built; trees', rocks' and the ship's close by)
     shade *= vSunVis;
+    shade *= sunShadow(vCam, normalize(vNrm));
     vec3 sun = uSunCol * ts * shade;
     float day = smoothstep(-0.22, 0.25, dot(up, L));
     vec3 col;
@@ -136,7 +138,9 @@ void main() {
             vec3 lit = body * (sun * max(dot(up, L), 0.0) * 0.55 + uAmb * day * 0.8 + uNight);
             vec3 R = reflect(-V, wn);
             float el = dot(R, up);
-            vec3 sky = mix(uSkyHor, uSkyZen, smoothstep(0.0, 0.5, el)) * (uAir > 0.5 ? 1.0 : 0.0);
+            vec3 sky = mix(uSkyHor, uSkyZen, smoothstep(0.0, 0.5, el));
+            if (uEnvAirOn > 0.5) sky = mix(sky, airSky(R, 0.6), smoothstep(-0.05, 0.08, el));
+            sky *= uAir > 0.5 ? 1.0 : 0.0;
             vec3 H = normalize(L + V);
             float spec = ggx(max(dot(wn, H), 0.0), 0.11) * max(dot(wn, L), 0.0);
             col = mix(lit, sky, F) + sun * F * spec * 1.6;

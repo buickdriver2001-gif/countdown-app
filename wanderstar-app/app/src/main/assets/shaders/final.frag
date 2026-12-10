@@ -11,6 +11,8 @@ uniform float uPulse;       // 0..1 during the pulse drive: colour fringes and a
 uniform float uFlash;       // white-out for a hyperspace jump
 uniform float uTime;
 uniform vec2 uRes;
+uniform float uAA;          // smooth jagged edges (1) or not (0)
+uniform vec2 uSceneTexel;   // one pixel of the scene picture
 out vec4 frag;
 
 vec3 aces(vec3 x) {
@@ -23,6 +25,31 @@ vec3 aces(vec3 x) {
     return clamp(m2 * (a / b), 0.0, 1.0);
 }
 
+// Brightness as it will look on screen (roughly), for finding edges
+float seen(vec3 c) { float l = luma(c) * uDec * uExposure; return l / (1.0 + l); }
+
+// Fast approximate anti-aliasing: find where brightness changes sharply and blend along the edge
+vec3 smoothEdges(vec2 uv) {
+    vec2 t = uSceneTexel;
+    vec3 cM = texture(uScene, uv).rgb;
+    float lM = seen(cM);
+    float lNW = seen(texture(uScene, uv + vec2(-1.0, -1.0) * t).rgb);
+    float lNE = seen(texture(uScene, uv + vec2(1.0, -1.0) * t).rgb);
+    float lSW = seen(texture(uScene, uv + vec2(-1.0, 1.0) * t).rgb);
+    float lSE = seen(texture(uScene, uv + vec2(1.0, 1.0) * t).rgb);
+    float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+    float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+    if (lMax - lMin < max(0.03, lMax * 0.125)) return cM;
+    vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
+    float reduce = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);
+    float k = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
+    dir = clamp(dir * k, vec2(-8.0), vec2(8.0)) * t;
+    vec3 a = 0.5 * (texture(uScene, uv - dir * (1.0 / 6.0)).rgb + texture(uScene, uv + dir * (1.0 / 6.0)).rgb);
+    vec3 b = a * 0.5 + 0.25 * (texture(uScene, uv - dir * 0.5).rgb + texture(uScene, uv + dir * 0.5).rgb);
+    float lB = seen(b);
+    return (lB < lMin || lB > lMax) ? a : b;
+}
+
 void main() {
     vec2 uv = vUV;
     vec3 c;
@@ -32,6 +59,8 @@ void main() {
         vec3 blur = vec3(0.0);
         for (int i = 1; i <= 4; i++) blur += texture(uScene, mix(uv, vec2(0.5), float(i) * 0.012 * uPulse)).rgb;
         c = mix(c, blur * 0.25, uPulse * 0.5);
+    } else if (uAA > 0.5) {
+        c = smoothEdges(uv);
     } else {
         c = texture(uScene, uv).rgb;
     }

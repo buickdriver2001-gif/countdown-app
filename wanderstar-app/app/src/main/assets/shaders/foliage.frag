@@ -1,6 +1,7 @@
 #include common
 #include atmo
 #include clouds
+#include shadow
 in vec3 vCam;
 in vec3 vLocal;
 in vec3 vNrm;
@@ -29,12 +30,15 @@ void main() {
         float t = -b + sqrt(max(b * b - c, 0.0));
         shade *= 1.0 - 0.72 * cloudDensity(normalize(vLocal + L * t));
     }
+    float sh = sunShadow(vCam, n);
     vec3 sun = uSunCol * ts * shade;
     float day = smoothstep(-0.22, 0.25, dot(up, L));
     // Leaves: light wraps round them and shines through from behind
     float ndl = dot(n, L);
-    float lit = mix(max(ndl, 0.0), max(ndl * 0.55 + 0.45, 0.0), vLeaf * 0.8);
-    float through = max(-ndl, 0.0) * 0.3 * vLeaf;
+    // (in shadow, direct sun goes but some light still wraps round and through the leaves)
+    float direct = max(ndl, 0.0);
+    float lit = direct * sh + (mix(direct, max(ndl * 0.55 + 0.45, 0.0), vLeaf * 0.8) - direct) * mix(0.55, 1.0, sh);
+    float through = max(-ndl, 0.0) * 0.3 * vLeaf * mix(0.6, 1.0, sh);
     float sky = 0.55 + 0.45 * dot(n, up);
     vec3 col = vCol * (sun * (lit + through) + uAmb * sky * day + uNight * sky);
     col += vCol * vGlow * 3.0;

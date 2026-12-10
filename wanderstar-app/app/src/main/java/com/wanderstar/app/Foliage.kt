@@ -168,8 +168,8 @@ class Foliage(private val body: Body) {
         val fl = flora
         if (fl != null) {
             ring(1, 13.0, TREE_REACH, { h0, dens -> if (h0 < dens * fl.forest * 0.85) fl.trees[((h0 * 997).toInt()) % fl.trees.size] else -1 }, 0.75f, 1.35f, 0.6, 12.0)
-            ring(2, 6.5, 150.0, { h0, dens -> if (h0 < 0.12 + dens * 0.3) fl.shrubs[((h0 * 991).toInt()) % fl.shrubs.size] else -1 }, 0.5f, 1.2f, 0.75, 7.0)
-            if (fl.grass && grassToo) ring(3, 1.9, 42.0, { h0, dens -> if (h0 < 0.25 + dens * 0.5) FloraModel.GRASS else -1 }, 0.8f, 1.5f, 1.2, 5.0)
+            ring(2, 6.5, 150.0 * reach, { h0, dens -> if (h0 < 0.12 + dens * 0.3) fl.shrubs[((h0 * 991).toInt()) % fl.shrubs.size] else -1 }, 0.5f, 1.2f, 0.75, 7.0)
+            if (fl.grass && grassToo) ring(3, 1.9, 42.0 * reach, { h0, dens -> if (h0 < 0.25 + dens * 0.5) FloraModel.GRASS else -1 }, 0.8f, 1.5f, 1.2, 5.0)
         }
         // Loose rocks on every world with ground
         ring(4, 11.0, 220.0, { h0, _ -> if (h0 < 0.09) FloraModel.ROCK else -1 }, 0.35f, 2.2f, 99.0, 8.0)
@@ -180,6 +180,8 @@ class Foliage(private val body: Body) {
 
     companion object {
         /** Floats per plant: position (3) and size, up (3) and turn, tint (3). */
+        /** How far out bushes and grass grow (the graphics setting: 1, or more on Ultra). */
+        @Volatile var reach = 1.0
         const val INST = 11
         /** How far the camera moves before a new set; the highest it can be and still see them. */
         const val STEP = 22.0
