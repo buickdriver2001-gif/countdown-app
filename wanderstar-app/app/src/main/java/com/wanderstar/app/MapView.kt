@@ -160,7 +160,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             mono.textSize = 9.5f * d; mono.alpha = 150
             for (i in Galaxy.inReach(here, (w / scale * 0.6f).coerceAtMost(400f)).take(60)) {
                 val x = sx(i); val y = sy(i)
-                if (x < 0 || y < 0 || x > w || y > h) continue
+                if (i == here || x < 0 || y < 0 || x > w || y > h) continue
                 c.drawText(Galaxy.name(i).uppercase(), x + dot + 4 * d, y + 3 * d, mono)
                 if (++shownN > 40) break
             }
@@ -208,7 +208,12 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         ring.color = Color.WHITE; ring.alpha = 255; ring.strokeWidth = 2f * d
         c.drawCircle(hx, hy, dot + 6 * d, ring)
         mono.alpha = 230; mono.textSize = 10 * d
-        c.drawText("YOU ARE HERE", hx + dot + 11 * d, hy + 4 * d, mono)
+        if (scale > 4f) {
+            // Close up: your system's name, and "you are here" on the line below it
+            c.drawText(Galaxy.name(here).uppercase(), hx + dot + 11 * d, hy - 1 * d, mono)
+            mono.alpha = 170; mono.textSize = 8.5f * d
+            c.drawText("YOU ARE HERE", hx + dot + 11 * d, hy + 11 * d, mono)
+        } else c.drawText("YOU ARE HERE", hx + dot + 11 * d, hy + 4 * d, mono)
         ring.strokeWidth = 1.4f * d
 
         // Heading, legend, scale
@@ -362,7 +367,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             fill.alpha = 110; c.drawOval(RectF(x - r * 1.5f, y - r * 0.6f, x + r * 1.5f, y + r * 0.6f), fill)
             fill.alpha = 255; c.drawCircle(x, y, r * 0.35f, fill)
             if (g in galaxiesSeen && g != galaxy) { ring.color = CYAN; ring.alpha = 150; ring.strokeWidth = 1.2f * d; c.drawCircle(x, y, r * 2.4f, ring) }
-            if (uScale > 9f * d || g == gSelected) { mono.textSize = 9 * d; mono.alpha = 160; c.drawText(Universe.name(g).uppercase(), x + r * 2f, y + 3 * d, mono) }
+            if (g != galaxy && (uScale > 9f * d || g == gSelected)) { mono.textSize = 9 * d; mono.alpha = 160; c.drawText(Universe.name(g).uppercase(), x + r * 2f, y + 3 * d, mono) }
         }
         val hx = gx(galaxy); val hy = gy(galaxy)
         if (galaxyCourse >= 0) { dashed.color = GOLD; dashed.alpha = 220; c.drawLine(hx, hy, gx(galaxyCourse), gy(galaxyCourse), dashed) }
@@ -370,8 +375,12 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         if (gSelected >= 0) { ring.color = CYAN; ring.alpha = 255; ring.strokeWidth = 1.8f * d; brackets(c, gx(gSelected), gy(gSelected), 16 * d) }
         ring.color = Color.WHITE; ring.alpha = 255; ring.strokeWidth = 2f * d
         c.drawCircle(hx, hy, 14 * d, ring)
+        // Your galaxy's name, and "you are here" on the line below it
+        val hr = max(18 * d, (3f + Universe.size(galaxy) * 3f) * d * (uScale / (6f * d)).coerceIn(0.6f, 3f) * 2f)
         mono.alpha = 230; mono.textSize = 10 * d
-        c.drawText("YOU ARE HERE", hx + 18 * d, hy + 4 * d, mono)
+        c.drawText(Universe.name(galaxy).uppercase(), hx + hr, hy - 1 * d, mono)
+        mono.alpha = 170; mono.textSize = 8.5f * d
+        c.drawText("YOU ARE HERE", hx + hr, hy + 11 * d, mono)
         c.drawText("THE UNIVERSE", 18 * d, 34 * d, title)
         mono.alpha = 180; mono.textSize = 10 * d
         c.drawText("${Universe.COUNT} GALAXIES  ·  ${galaxiesSeen.size} VISITED", 18 * d, 52 * d, mono)

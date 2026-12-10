@@ -326,7 +326,7 @@ class MainActivity : Activity() {
             setShadowLayer(18f, 0f, 0f, Color.argb(160, 90, 160, 255))
         })
         col.addView(TextView(this).apply {
-            text = "Twelve thousand stars. Every world yours to land on."
+            text = "Hundreds of galaxies. Every world yours to land on."
             textSize = 13f; setTextColor(Color.argb(200, 200, 220, 245)); letterSpacing = 0.04f
             setPadding(dp(3f), 0, 0, dp(16f))
         })
