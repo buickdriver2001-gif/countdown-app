@@ -139,6 +139,7 @@ def main():
     start()
     time.sleep(10)
     p.shot("back-again")
+    p.tap("Carry on", 3)
     p.alive("coming back")
 
     p.step("Flying on")

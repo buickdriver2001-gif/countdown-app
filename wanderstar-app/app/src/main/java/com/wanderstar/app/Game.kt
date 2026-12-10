@@ -833,6 +833,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.time += dt
         menuAng += dt * 0.07
         scene.gun = false; scene.beam = 0f
+        scene.fov = 1.0f
         val sp = scene.shipPos
         val b = scene.bodies.minByOrNull { it.altitude(sp) } ?: return
         val low = b.altitude(sp) < 40_000
@@ -1063,7 +1064,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 kv["cargo"]?.getOrNull(0)?.split(',')?.forEachIndexed { i, v -> if (i < cargo.size) cargo[i] = (v.toIntOrNull() ?: 0).coerceAtLeast(0) }
                 owned.fill(false); owned[0] = true
                 kv["owned"]?.getOrNull(0)?.split(',')?.forEachIndexed { i, v -> if (i < owned.size && v == "1") owned[i] = true }
-                owned[design] = true
+                // Only ships actually bought (the starter aside): anything else goes back to the Kestrel
+                if (!owned[design]) design = 0
                 rangeLevel = (kv["range"]?.getOrNull(0)?.toIntOrNull() ?: 0).coerceIn(0, Trade.RANGE.size - 1)
                 round = kv["round"]?.getOrNull(0)?.toIntOrNull() ?: 0
                 missions.clear(); mined.clear()

@@ -88,6 +88,8 @@ class MainActivity : Activity() {
         root.addView(glView, FrameLayout.LayoutParams(-1, -1))
         hud = HudView(this, loop.input) { action(it) }
         applySettings()
+        // (no buttons until the main menu's up and you've chosen to play)
+        hud.hidden = true
         root.addView(hud, FrameLayout.LayoutParams(-1, -1))
         map = MapView(this, { jumpTo(it) }, { closeMap() }).apply { visibility = View.GONE }
         root.addView(map, FrameLayout.LayoutParams(-1, -1))
@@ -430,6 +432,8 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        // Back from another app to the pause menu, not straight into the action
+        if (!atMenu && shown == null && map.visibility != View.VISIBLE && loop.game != null) pauseGame()
         saveNow()
         hud.releaseAll()
         sound.stop()
@@ -447,6 +451,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         when {
             map.visibility == View.VISIBLE -> closeMap()
+            atMenu && shown == null -> {}
             shown === pausePanel -> resume()
             shown === stationPanel && loop.game?.mode == Game.Mode.DOCKED -> resume()
             shown === shipsPanel && loop.game?.mode == Game.Mode.DOCKED -> show(stationPanel)
