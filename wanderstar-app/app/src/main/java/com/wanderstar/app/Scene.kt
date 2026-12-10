@@ -70,6 +70,13 @@ class Scene {
     /** The body whose air (or near space) the camera is in, if any. */
     var near: Body? = null
 
+    /** The system's trade station: where, which way its bay faces, its name; crystal deposits near the walker. */
+    val stationPos = V3()
+    val stationFwd = V3(0.0, 0.0, 1.0)
+    val stationUp = V3(0.0, 1.0, 0.0)
+    var stationName = ""
+    var deposits: List<Deposit> = emptyList()
+
     /** Which ship design is being flown. */
     var shipDesign = 0
     /** The terrain tool, held on foot: shown, its beam (0..1) to [beamHit] (or [beamEnd] when it hits nothing), building or digging, kick. */

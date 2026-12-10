@@ -269,9 +269,16 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         uploadsLeft = UPLOADS_PER_FRAME
         chunksDrawn = 0
         var shipDone = false
+        // The station: drawn in turn with the planets (farthest first), or with the ship when it's close
+        val srx = s.stationPos.x - s.cam.x; val sry = s.stationPos.y - s.cam.y; val srz = s.stationPos.z - s.cam.z
+        val sDist = sqrt(srx * srx + sry * sry + srz * srz)
+        markInto(stationMark, s, srx, sry, srz)
+        val stationWithShip = sDist < 2500 && !s.onFoot && !s.shipNearGround
+        var stationDone = stationWithShip || sDist > 250_000 || !sphereVisible(srx, sry, srz, 160.0)
         for (b in order) {
             val rx = b.pos.x - s.cam.x; val ry = b.pos.y - s.cam.y; val rz = b.pos.z - s.cam.z
             val dist = sqrt(rx * rx + ry * ry + rz * rz)
+            if (!stationDone && sDist > dist) { drawStationPass(s, aspect, sDist); stationDone = true }
             mark(s, b, rx, ry, rz)
             // Keep the patches up to date (the camera, planet-relative), seen or not
             for (k in 0 until 6) {
@@ -296,6 +303,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             drawPlanet(s, b, rx, ry, rz, inAir === b, far)
             if (shipHere || (s.onFoot && s.near === b)) {
                 if (s.shipShown) drawShip(s, b)
+                if (s.onFoot) drawShip(s, b, what = DEPOSITS)
                 // Dust, streaks and flames, in the same depth range so the hull and hills hide them properly
                 fx.draw(gl, pFx, vp, s, enc, ship)
                 shipDone = true
@@ -303,15 +311,17 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                 if (s.onFoot && s.gun) {
                     gl.depthMask(true)
                     gl.clear(Gl.DEPTH_BUFFER_BIT)
-                    drawShip(s, b, gun = true)
+                    drawShip(s, b, what = GUN)
                 }
             }
         }
+        if (!stationDone) drawStationPass(s, aspect, sDist)
         if (!shipDone) {
             M4.perspective(proj, s.fov, aspect, 0.25f, 3000f)
             M4.mul(vp, proj, view)
             gl.depthMask(true)
             gl.clear(Gl.DEPTH_BUFFER_BIT)
+            if (stationWithShip) drawShip(s, null, what = STATION)
             if (s.shipShown) drawShip(s, s.near)
             fx.draw(gl, pFx, vp, s, enc, ship)
         }
@@ -319,8 +329,12 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         post(s)
     }
 
-    private fun mark(s: Scene, b: Body, rx: Double, ry: Double, rz: Double) {
-        val m = marks.getOrPut(b) { FloatArray(5) }
+    private fun mark(s: Scene, b: Body, rx: Double, ry: Double, rz: Double) = markInto(marks.getOrPut(b) { FloatArray(5) }, s, rx, ry, rz)
+
+    /** Where the station is on screen (as [marks]). */
+    val stationMark = FloatArray(5)
+
+    private fun markInto(m: FloatArray, s: Scene, rx: Double, ry: Double, rz: Double) {
         val cf = s.camFrame
         val z = rx * cf.fwd.x + ry * cf.fwd.y + rz * cf.fwd.z
         val x = rx * cf.right.x + ry * cf.right.y + rz * cf.right.z
@@ -629,8 +643,18 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         b.air.sky(px, py, pz, ex / el, ey / el, ez / el, b.sunDir, sc, hor)
     }
 
-    private fun drawShip(s: Scene, b: Body?, gun: Boolean = false) {
-        val at = if (gun) s.cam else s.shipPos
+    /** The station in a depth range of its own. */
+    private fun drawStationPass(s: Scene, aspect: Float, dist: Double) {
+        val near = max(0.5, (dist - 200) * 0.5).toFloat()
+        M4.perspective(proj, s.fov, aspect, near, (dist + 200).toFloat())
+        M4.mul(vp, proj, view)
+        gl.depthMask(true)
+        gl.clear(Gl.DEPTH_BUFFER_BIT)
+        drawShip(s, null, what = STATION)
+    }
+
+    private fun drawShip(s: Scene, b: Body?, what: Int = SHIP) {
+        val at = when (what) { GUN, DEPOSITS -> s.cam; STATION -> s.stationPos; else -> s.shipPos }
         val sunCol = sunAt(s, at, b?.takeIf { it.spec.hasAir && it.altitude(at) < it.spec.airHeight })
         // Light from the sky round the ship (or from nearly nothing, out in space)
         val amb = FloatArray(3); val gnd = FloatArray(3)
@@ -649,8 +673,12 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             for (k in 0..2) { amb[k] = 0.02f; gnd[k] = 0.01f }
         }
         val inAirAmt = if (b != null && b.spec.hasAir) (1.0 - clampD(b.altitude(at) / b.spec.airHeight, 0.0, 1.0)).toFloat() else 0f
-        if (gun) ship.drawGun(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
-        else ship.draw(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
+        when (what) {
+            GUN -> ship.drawGun(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
+            STATION -> ship.drawStation(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, skyCube, enc)
+            DEPOSITS -> if (b != null) ship.drawDeposits(gl, pShip, vp, s, b, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
+            else -> ship.draw(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
+        }
     }
 
     private fun post(s: Scene) {
@@ -884,5 +912,9 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         const val BLOOM = 5
         const val UPLOADS_PER_FRAME = 10
         private const val LAST_STAGE = 10
+        private const val SHIP = 0
+        private const val GUN = 1
+        private const val STATION = 2
+        private const val DEPOSITS = 3
     }
 }

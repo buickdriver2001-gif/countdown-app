@@ -37,14 +37,28 @@ class Input {
     @Volatile var swap = false
     /** A ship chosen in the hangar (-1: none). */
     @Volatile var ship = -1
+    /** Dock at the station / leave it. */
+    @Volatile var dock = false
+    @Volatile var undock = false
 }
+
+/** A crystal deposit on the ground (planet-relative), mined with the terrain tool. */
+class Deposit(val key: Long, val local: V3, val up: V3, val fwd: V3, val res: Int, val size: Float, val amount: Int) {
+    var mined = 0f
+}
+
+/** What the station's screens show: a snapshot taken under the game's lock. */
+class Shop(
+    val sys: Int, val credits: Int, val cargo: IntArray, val capacity: Int, val docked: Boolean,
+    val offers: List<Trade.Mission>, val missions: List<Trade.Mission>, val owned: BooleanArray, val design: Int, val rangeLevel: Int,
+)
 
 /**
  * The game: flying the ship through a system and down onto its planets, landing, walking, taking off, the
  * pulse drive between planets and the hyperdrive between stars. Runs on the drawing thread, one step a frame.
  */
 class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, val input: Input = Input()) {
-    enum class Mode { FLY, LANDING, LANDED, TAKEOFF, WALK, WARP }
+    enum class Mode { FLY, LANDING, LANDED, TAKEOFF, WALK, WARP, DOCKED }
 
     val scene = Scene()
     @Volatile var mode = Mode.LANDED; private set
@@ -122,6 +136,35 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private var editsText = ""
     private var editsSig = -1L
 
+    // ---- Trade, cargo and missions (shared with the station's screens: always under [lock]) ----
+    private val lock = Any()
+    private var creditsN = 250
+    private val cargo = IntArray(Trade.RES.size)
+    private val owned = BooleanArray(ShipModel.DESIGNS.size).also { it[0] = true }
+    private var rangeLevel = 0
+    private val missions = ArrayList<Trade.Mission>()
+    /** Goes up as jobs are taken or done, so stations offer new ones. */
+    private var round = 0
+    /** Crystal deposits already mined, per planet ("system:planet"). */
+    private val mined = LinkedHashMap<String, HashSet<Long>>()
+
+    val credits get() = synchronized(lock) { creditsN }
+    val capacity get() = Trade.CARGO[design]
+    val cargoUsed get() = synchronized(lock) { cargo.sum() }
+    /** How far the hyperdrive reaches (light years). */
+    val jumpRange get() = Trade.RANGE[rangeLevel]
+
+    /** Deposits near the walker (refreshed as they go). */
+    val deposits = ArrayList<Deposit>()
+    private var depBody: Body? = null
+    private val depAt = V3()
+    private var dugRes = -1
+    private var dugCount = 0
+    private var dugSaidT = 0.0
+    private var dockT = 0.0
+    private val dockFrom = V3()
+    private val dockFwd = V3()
+
     // ---- Setting up ----
 
     /** Goes to system [index] (leaving the one before), building its planets. */
@@ -136,6 +179,29 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         for (p in s.planets) scene.bodies.add(Body(p, gpu))
         for (b in scene.bodies) b.world.edits = terraform[editKey(b)]
         near = null
+        // The system's trade station: a little way in from where ships arrive, off to one side
+        val (pick, d) = arrivalPoint()
+        val a = V3(pick.pos.x, pick.pos.y, pick.pos.z).add(d, pick.R * 4.5 + 9000)
+        val toP = V3(pick.pos.x - a.x, pick.pos.y - a.y, pick.pos.z - a.z).norm()
+        val side = V3().cross(toP, V3(0.2, 1.0, 0.1).norm()).norm()
+        scene.stationPos.set(a).add(toP, 2600.0).add(side, 650.0)
+        scene.stationFwd.set(a.x - scene.stationPos.x, a.y - scene.stationPos.y, a.z - scene.stationPos.z).norm()
+        scene.stationUp.set(V3().cross(scene.stationFwd, side).norm())
+        scene.stationName = Trade.stationName(s.index)
+        deposits.clear(); depBody = null
+        scene.deposits = deposits
+    }
+
+    /** The planet ships arrive at in this system, and which way from it they come in. */
+    private fun arrivalPoint(): Pair<Body, V3> {
+        val pick = scene.bodies.filter { !it.spec.moon }.maxByOrNull {
+            when (it.spec.kind) { Kind.LUSH -> 5; Kind.OCEAN -> 4; Kind.EXOTIC -> 4; Kind.FROZEN -> 3; Kind.DESERT -> 3; Kind.TOXIC -> 2; Kind.VOLCANIC -> 2; else -> 1 } +
+                (if (it.spec.rings) 2 else 0)
+        } ?: scene.bodies.first()
+        // Off to the day side, a good way out
+        val sideways = V3().cross(pick.sunDir, V3(0.2, 1.0, 0.1).norm()).norm()
+        val d = V3(pick.sunDir.x * 0.75 + sideways.x * 0.66, pick.sunDir.y * 0.75 + sideways.y * 0.66, pick.sunDir.z * 0.75 + sideways.z * 0.66).norm()
+        return Pair(pick, d)
     }
 
     private fun editKey(b: Body) = "$system:${b.spec.index}"
@@ -143,6 +209,11 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** A new game: on the home system's lush world, landed near the sea in the late afternoon. */
     fun start() {
         terraform.clear()
+        synchronized(lock) {
+            creditsN = 250; cargo.fill(0); owned.fill(false); owned[0] = true; rangeLevel = 0; round = 0
+            missions.clear(); mined.clear()
+        }
+        design = 0
         enter(Galaxy.home)
         val b = scene.bodies.firstOrNull { it.spec.kind == Kind.LUSH && !it.spec.moon } ?: scene.bodies.first()
         val spot = findSpot(b, 72.0)
@@ -222,7 +293,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val pick = input.ship
         if (pick >= 0) {
             input.ship = -1
-            if (pick < ShipModel.DESIGNS.size && pick != design) {
+            if (pick < ShipModel.DESIGNS.size && pick != design && owns(pick)) {
                 if (mode == Mode.WARP) say("Wait until the jump's over")
                 else { design = pick; say("Now flying the ${ship.name}") }
             }
@@ -239,6 +310,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             Mode.TAKEOFF -> takingOff(b, dt)
             Mode.WALK -> walk(b, dt)
             Mode.WARP -> warp(dt)
+            Mode.DOCKED -> docked(dt)
         }
         // First time in a planet's air (or low over an airless one): it's discovered
         if (mode != Mode.WARP && (inAir || b.altitude(p) < 2500)) discover(b)
@@ -258,6 +330,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.gunBuild = toolBuild
         // Clear one-off buttons that didn't apply
         input.pulse = false; input.land = false; input.takeOff = false; input.exit = false; input.board = false; input.swap = false
+        input.dock = false; input.undock = false
     }
 
     private fun nearest(p: V3): Body {
@@ -281,9 +354,13 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** Can the ship set down here? (low over ground, not too fast) */
     fun canLand(): Boolean = mode == Mode.FLY && !pulsing && altitude < 300 && speed < 160
     fun canWarp(): Boolean = mode == Mode.FLY && !pulsing && scene.bodies.all { it.altitude(pos) > it.spec.airHeight + 1500 }
+    /** Close enough to the trade station, and slow enough, to dock? */
+    fun canDock(): Boolean = mode == Mode.FLY && !pulsing && pos.dist(scene.stationPos) < DOCK_RANGE && speed < 260
+
     /** Why a hyperdrive jump can't start right now ("" if it can). */
     fun warpBlocked(): String = when {
         mode == Mode.WARP -> "Jumping…"
+        mode == Mode.DOCKED -> "Undock first"
         mode != Mode.FLY -> "Take off first"
         pulsing -> "Stop the pulse drive first"
         !canWarp() -> "Fly out of the planet's air first"
@@ -367,6 +444,22 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             // pull the nose up off the ground
             if (frame.fwd.dot(up) < 0.05) frame.pitch(0.8 * dt)
         }
+        // Never through the station
+        val sd = pos.dist(scene.stationPos)
+        if (sd < STATION_R) {
+            val out = V3(pos.x - scene.stationPos.x, pos.y - scene.stationPos.y, pos.z - scene.stationPos.z).norm()
+            pos.set(scene.stationPos).add(out, STATION_R)
+            val into = vel.dot(out)
+            if (into < 0) vel.add(out, -into * 1.3)
+            if (pulsing) { pulsing = false; say("Pulse drive stopped: too close to the station") }
+            if (speed > 40) { shake = max(shake, 0.6); speed *= 0.6; if (scene.time - scrapeT > 0.6) { scrapeT = scene.time; event("scrape") } }
+        }
+        if (sd < 7000) tip("station", "A trade station: fly up close and tap DOCK to sell what you've collected and take on missions")
+        if (input.dock && canDock()) {
+            mode = Mode.DOCKED; dockT = 0.0
+            dockFrom.set(pos); dockFwd.set(frame.fwd)
+            pulsing = false
+        }
         gear += ((if (altitude < 60 && speed < 40) 1.0 else 0.0) - gear) * min(1.0, dt * 2)
         // Hints, the first time each applies
         if (inAir && altitude < 1200) tip("land", "To land: fly low and slow, then tap LAND")
@@ -403,7 +496,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         gear = min(1.0, gear + dt * 1.2)
         speed = 0.0; vel.set(0.0, 0.0, 0.0)
         scene.engine = (0.5 * (1 - e)).toFloat(); scene.boost = 0f; scene.vel.set(0.0, 0.0, 0.0)
-        if (t >= 1) { mode = Mode.LANDED; scene.engine = 0f; shake = 0.15; event("land") }
+        if (t >= 1) { mode = Mode.LANDED; scene.engine = 0f; shake = 0.15; event("land"); surveyed(b) }
     }
 
     private fun landed(b: Body, dt: Double) {
@@ -473,6 +566,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val gr = b.world.groundRadius(d.x, d.y, d.z, 0.8f)
         onGround = r <= gr + 0.02
         if (r < gr) { walkPos.set(b.pos).add(d, gr); if (walkVv < 0) walkVv = 0.0 }
+        refreshDeposits(b)
         // The terrain tool
         if (input.swap) {
             toolBuild = !toolBuild
@@ -494,6 +588,22 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val dir = rotateAbout(walkFwd, right, walkPitch).norm()
         scene.beam = min(1f, scene.beam + dt.toFloat() * 10f)
         val hit = groundHit(b, eye, dir, RANGE)
+        // A crystal deposit in the line of fire (and nearer than the ground behind it) is mined instead
+        var target: Deposit? = null
+        var best = hit?.dist(eye)?.plus(1.5) ?: RANGE
+        for (dp in deposits) {
+            val cx = b.pos.x + dp.local.x + dp.up.x * 0.6 * dp.size
+            val cy = b.pos.y + dp.local.y + dp.up.y * 0.6 * dp.size
+            val cz = b.pos.z + dp.local.z + dp.up.z * 0.6 * dp.size
+            val tt = (cx - eye.x) * dir.x + (cy - eye.y) * dir.y + (cz - eye.z) * dir.z
+            if (tt <= 0 || tt > best) continue
+            val ox = eye.x + dir.x * tt - cx; val oy = eye.y + dir.y * tt - cy; val oz = eye.z + dir.z * tt - cz
+            if (ox * ox + oy * oy + oz * oz < (0.8 * dp.size + 0.3).let { it * it }) { target = dp; best = tt }
+        }
+        if (target != null) {
+            mine(b, target, eye, dir, best, dt)
+            return
+        }
         scene.beamHits = hit != null
         scene.beamEnd.set(hit ?: V3(eye.x, eye.y, eye.z).add(dir, RANGE))
         if (hit == null) return
@@ -518,6 +628,16 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (ed.full) { sayOnce("This world can't take any more changes"); return }
         val lx = c.x - b.pos.x; val ly = c.y - b.pos.y; val lz = c.z - b.pos.z
         if (!ed.add(lx, ly, lz, r, build)) return
+        // Digging turns up the world's ground: some to keep
+        if (!build) {
+            val res = Trade.soil(b.spec.kind)
+            val got = synchronized(lock) { if (cargo.sum() < capacity) { cargo[res]++; true } else false }
+            if (got) {
+                if (dugRes != res) { dugRes = res; dugCount = 0 }
+                dugCount++
+                if (scene.time - dugSaidT > 2.5) { dugSaidT = scene.time; say("+$dugCount ${Trade.RES[res].name}  ·  cargo ${cargoUsed}/$capacity"); dugCount = 0 }
+            } else sayOnce("Cargo hold full: sell some at a station")
+        }
         // (kept in order of last use; the oldest worlds' changes are let go of past a limit)
         terraform.remove(key); terraform[key] = ed
         while (terraform.size > MAX_WORLDS) {
@@ -528,6 +648,199 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         b.terrain.touch(lx, ly, lz, r + Edits.TALUS)
         scene.gunKick = 1f
         event(if (build) "build" else "dig")
+    }
+
+    /** The beam on a crystal deposit: it breaks up over a second or so, then its crystals are yours. */
+    private fun mine(b: Body, dp: Deposit, eye: V3, dir: V3, dist: Double, dt: Double) {
+        scene.beamHits = true
+        scene.beamEnd.set(eye).add(dir, dist)
+        val room = capacity - cargoUsed
+        if (room <= 0) {
+            if (scene.time - toolSaidT > 2.5) { toolSaidT = scene.time; say("Cargo hold full: sell some at a station") }
+            return
+        }
+        dp.mined += (dt / 1.4).toFloat()
+        toolT -= dt
+        if (toolT <= 0) { toolT = 0.22; scene.gunKick = 0.6f; event("mine") }
+        if (dp.mined < 1f) return
+        val n = min(dp.amount, room)
+        synchronized(lock) { cargo[dp.res] += n }
+        val key = editKey(b)
+        val set = mined.remove(key) ?: HashSet()
+        set.add(dp.key); mined[key] = set
+        while (mined.size > 16) mined.remove(mined.keys.first())
+        deposits.remove(dp)
+        event("collect")
+        say("+$n ${Trade.RES[dp.res].name}  ·  cargo ${cargoUsed}/$capacity")
+        tip("sell", "Crystals sell well at trade stations. Fly out into space and look for the station marker")
+    }
+
+    /** Finds the crystal deposits within reach of the walker (every so often, as they move). */
+    private fun refreshDeposits(b: Body) {
+        if (depBody === b && depAt.dist(walkPos) < 25) return
+        depBody = b; depAt.set(walkPos)
+        deposits.clear()
+        val R = b.R
+        val lx = walkPos.x - b.pos.x; val ly = walkPos.y - b.pos.y; val lz = walkPos.z - b.pos.z
+        val ax = abs(lx); val ay = abs(ly); val az = abs(lz)
+        // Which cube face the walker's over, and where on it (deposits sit on a grid of cells across each face)
+        val axis = if (ax >= ay && ax >= az) 0 else if (ay >= az) 1 else 2
+        val m = when (axis) { 0 -> lx; 1 -> ly; else -> lz }
+        val face = axis * 2 + (if (m < 0) 1 else 0)
+        val am = abs(m)
+        val pu = when (axis) { 0 -> ly; else -> lx } / am
+        val pv = when (axis) { 2 -> ly; else -> lz } / am
+        val cs = DEP_CELL / R
+        val iu0 = kotlin.math.floor(pu / cs).toInt(); val iv0 = kotlin.math.floor(pv / cs).toInt()
+        val skip = mined[editKey(b)]
+        val res = Trade.crystal(b.spec.kind)
+        val seed = b.spec.seed
+        for (du in -DEP_SPAN..DEP_SPAN) for (dv in -DEP_SPAN..DEP_SPAN) {
+            val iu = iu0 + du; val iv = iv0 + dv
+            val key = (face.toLong() shl 44) or ((iu + (1 shl 21)).toLong() shl 22) or (iv + (1 shl 21)).toLong()
+            if (Trade.hash01(seed xor key) > DEP_CHANCE) continue
+            if (skip != null && key in skip) continue
+            val u = (iu + 0.15 + 0.7 * Trade.hash01(seed + key * 3 + 1)) * cs
+            val v = (iv + 0.15 + 0.7 * Trade.hash01(seed + key * 5 + 2)) * cs
+            val sg = if (m < 0) -1.0 else 1.0
+            val d = when (axis) { 0 -> V3(sg, u, v); 1 -> V3(u, sg, v); else -> V3(u, v, sg) }.norm()
+            val w = b.world
+            val h = w.height(d.x, d.y, d.z, 0.8f)
+            if (w.hasSea && h < w.sea + 0.3f) continue
+            val p = V3(d.x, d.y, d.z).scale(R + h)
+            if (p.dist(V3(lx, ly, lz)) > DEP_CELL * DEP_SPAN) continue
+            val size = (1.1 + 0.8 * Trade.hash01(seed + key * 7 + 3)).toFloat()
+            val ang = 6.283 * Trade.hash01(seed + key * 11 + 4)
+            val t1 = V3().cross(d, if (abs(d.y) < 0.9) V3(0.0, 1.0, 0.0) else V3(1.0, 0.0, 0.0)).norm()
+            val t2 = V3().cross(d, t1)
+            val f = V3(t1.x * cos(ang) + t2.x * sin(ang), t1.y * cos(ang) + t2.y * sin(ang), t1.z * cos(ang) + t2.z * sin(ang))
+            val amount = ((6 + size * 6) * (if (Trade.RES[res].value > 50) 0.6f else 1f)).toInt()
+            deposits.add(Deposit(key, p.add(d, -0.15), d, f, res, size, amount))
+        }
+    }
+
+    /** Landed somewhere: a survey job for it is done. */
+    private fun surveyed(b: Body) {
+        synchronized(lock) {
+            val m = missions.firstOrNull { it.kind == Trade.Mission.SURVEY && it.sys == system && it.target == b.spec.index } ?: return
+            missions.remove(m); creditsN += m.reward; round++
+            say("Mission done: ${m.title}  ·  +${"%,d".format(m.reward)} cr")
+        }
+        event("reward")
+    }
+
+    /** Docked: anything owed to this station is handed in. */
+    private fun handIn() {
+        var paid = false
+        synchronized(lock) {
+            val it = missions.iterator()
+            while (it.hasNext()) {
+                val m = it.next()
+                if (m.sys != system) continue
+                val ok = when (m.kind) {
+                    Trade.Mission.COURIER -> true
+                    Trade.Mission.GATHER -> if (cargo[m.res] >= m.qty) { cargo[m.res] -= m.qty; true } else false
+                    else -> false
+                }
+                if (!ok) continue
+                it.remove(); creditsN += m.reward; round++; paid = true
+                say("Mission done: ${m.title}  ·  +${"%,d".format(m.reward)} cr")
+            }
+        }
+        if (paid) event("reward")
+    }
+
+    /** Easing in to the station's bay, then held there until you undock. */
+    private fun docked(dt: Double) {
+        val sp = scene.stationPos; val sf = scene.stationFwd
+        val bay = V3(sp.x, sp.y, sp.z).add(sf, BAY)
+        if (dockT < 1.0) {
+            dockT = min(1.0, dockT + dt / 2.5)
+            val k = dockT * dockT * (3 - 2 * dockT)
+            pos.set(dockFrom.x + (bay.x - dockFrom.x) * k, dockFrom.y + (bay.y - dockFrom.y) * k, dockFrom.z + (bay.z - dockFrom.z) * k)
+            val f = V3(dockFwd.x + (-sf.x - dockFwd.x) * k, dockFwd.y + (-sf.y - dockFwd.y) * k, dockFwd.z + (-sf.z - dockFwd.z) * k)
+            if (f.len() > 0.1) frame.look(f.norm(), frame.up)
+            scene.engine = (0.4 * (1 - k)).toFloat()
+            if (dockT >= 1.0) { event("dock"); handIn() }
+        } else {
+            pos.set(bay)
+            scene.engine = 0f
+        }
+        speed = 0.0; vel.set(0.0, 0.0, 0.0)
+        if (input.undock && dockT >= 1.0) {
+            frame.look(V3(sf.x, sf.y, sf.z), frame.up)
+            mode = Mode.FLY; speed = 70.0; vel.set(frame.fwd).scale(70.0)
+            say("Undocked from ${scene.stationName}")
+        }
+    }
+
+    // ---- The station's screens (called from the screen thread) ----
+
+    fun shop(): Shop = synchronized(lock) {
+        val active = ArrayList(missions)
+        val offers = if (mode == Mode.DOCKED) Trade.offers(system, round).filter { o -> active.none { it.write() == o.write() } } else emptyList()
+        Shop(system, creditsN, cargo.copyOf(), capacity, mode == Mode.DOCKED, offers, active, owned.copyOf(), design, rangeLevel)
+    }
+
+    /** Sells [n] of [res] here; what it made. */
+    fun sell(res: Int, n: Int): Int = synchronized(lock) {
+        if (mode != Mode.DOCKED) return 0
+        val k = min(n, cargo[res])
+        cargo[res] -= k
+        val got = k * Trade.sellPrice(system, res)
+        creditsN += got
+        got
+    }
+
+    /** Buys [n] of [res] here (null if done, else why not). */
+    fun buy(res: Int, n: Int): String? = synchronized(lock) {
+        if (mode != Mode.DOCKED) return "Dock first"
+        if (res !in Trade.forSale(system)) return "Not sold here"
+        val room = capacity - cargo.sum()
+        val k = min(n, room)
+        if (k <= 0) return "No room in the cargo hold"
+        val cost = k * Trade.buyPrice(system, res)
+        if (cost > creditsN) return "Not enough credits"
+        creditsN -= cost; cargo[res] += k
+        null
+    }
+
+    fun accept(m: Trade.Mission): String? = synchronized(lock) {
+        if (missions.size >= Trade.MAX_MISSIONS) return "You can take ${Trade.MAX_MISSIONS} missions at a time"
+        if (missions.any { it.write() == m.write() }) return null
+        missions.add(m); round++
+        null
+    }
+
+    fun abandon(m: Trade.Mission) = synchronized(lock) { missions.removeAll { it.write() == m.write() }; Unit }
+
+    /** Buys ship [k] (at a station) and flies it. */
+    fun buyShip(k: Int): String? = synchronized(lock) {
+        if (k !in owned.indices || owned[k]) return null
+        if (mode != Mode.DOCKED) return "Ships are sold at trade stations: dock at one"
+        if (creditsN < Trade.SHIP_PRICE[k]) return "Not enough credits"
+        creditsN -= Trade.SHIP_PRICE[k]; owned[k] = true
+        null
+    }
+
+    /** The first mission, as a short line for the screen ("" for none). */
+    fun goalText(): String = synchronized(lock) {
+        val m = missions.firstOrNull() ?: return ""
+        if (m.kind == Trade.Mission.GATHER) "${m.title} (${min(cargo[m.res], m.qty)}/${m.qty})" else m.title
+    }
+
+    /** Systems your missions lead to. */
+    fun goalSystems(): Set<Int> = synchronized(lock) { missions.map { it.sys }.toSet() }
+
+    fun owns(k: Int) = synchronized(lock) { k in owned.indices && owned[k] }
+
+    fun buyRange(): String? = synchronized(lock) {
+        if (rangeLevel >= Trade.RANGE.size - 1) return "Your hyperdrive's fully upgraded"
+        if (mode != Mode.DOCKED) return "Dock at a station first"
+        val price = Trade.RANGE_PRICE[rangeLevel + 1]
+        if (creditsN < price) return "Not enough credits"
+        creditsN -= price; rangeLevel++
+        null
     }
 
     /** Where the line from [o] along [d] first meets the ground of [b] within [maxD] metres (null: it doesn't). */
@@ -557,7 +870,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     // ---- Hyperdrive ----
 
     fun startWarp(target: Int) {
-        if (!canWarp() || target == system) return
+        if (!canWarp() || target == system || Galaxy.distance(system, target) > jumpRange) return
         mode = Mode.WARP; t = 0.0; warpTarget = target; warpLoaded = false; warpBoom = false
         pulsing = false
         say("Hyperdrive: jumping to ${Galaxy.name(target)}")
@@ -587,13 +900,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
 
     /** Puts the ship in space near the system's most inviting planet, facing it. */
     private fun arrive() {
-        val pick = scene.bodies.filter { !it.spec.moon }.maxByOrNull {
-            when (it.spec.kind) { Kind.LUSH -> 5; Kind.OCEAN -> 4; Kind.EXOTIC -> 4; Kind.FROZEN -> 3; Kind.DESERT -> 3; Kind.TOXIC -> 2; Kind.VOLCANIC -> 2; else -> 1 } +
-                (if (it.spec.rings) 2 else 0)
-        } ?: scene.bodies.first()
-        // Off to the day side, a good way out
-        val sideways = V3().cross(pick.sunDir, V3(0.2, 1.0, 0.1).norm()).norm()
-        val d = V3(pick.sunDir.x * 0.75 + sideways.x * 0.66, pick.sunDir.y * 0.75 + sideways.y * 0.66, pick.sunDir.z * 0.75 + sideways.z * 0.66).norm()
+        val (pick, d) = arrivalPoint()
         pos.set(pick.pos).add(d, pick.R * 4.5 + 9000)
         val toP = V3(pick.pos.x - pos.x, pick.pos.y - pos.y, pick.pos.z - pos.z).norm()
         frame.look(toP, V3(0.0, 1.0, 0.0))
@@ -670,6 +977,15 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         sb.append("found ").append(discovered.joinToString(",")).append('\n')
         sb.append("visited ").append(visited.joinToString(",")).append('\n')
         sb.append("ship ").append(design).append('\n')
+        synchronized(lock) {
+            sb.append("credits ").append(creditsN).append('\n')
+            sb.append("cargo ").append(cargo.joinToString(",")).append('\n')
+            sb.append("owned ").append(owned.joinToString(",") { if (it) "1" else "0" }).append('\n')
+            sb.append("range ").append(rangeLevel).append('\n')
+            sb.append("round ").append(round).append('\n')
+            for (m in missions) sb.append("mission ").append(m.write()).append('\n')
+            for ((k, set) in mined) if (set.isNotEmpty()) sb.append("mined ").append(k.replace(':', ' ')).append(' ').append(set.joinToString(" ")).append('\n')
+        }
         sb.append("tool ").append(if (toolBuild) 1 else 0).append('\n')
         // The ground changed on each world (written again only when it's changed)
         var sig = terraform.size.toLong()
@@ -711,6 +1027,24 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 if (e.count > 0) terraform["$si:$bi"] = e
             }
             kv["ship"]?.getOrNull(0)?.toIntOrNull()?.let { if (it in ShipModel.DESIGNS.indices) design = it }
+            synchronized(lock) {
+                creditsN = kv["credits"]?.getOrNull(0)?.toIntOrNull()?.coerceAtLeast(0) ?: 250
+                cargo.fill(0)
+                kv["cargo"]?.getOrNull(0)?.split(',')?.forEachIndexed { i, v -> if (i < cargo.size) cargo[i] = (v.toIntOrNull() ?: 0).coerceAtLeast(0) }
+                owned.fill(false); owned[0] = true
+                kv["owned"]?.getOrNull(0)?.split(',')?.forEachIndexed { i, v -> if (i < owned.size && v == "1") owned[i] = true }
+                owned[design] = true
+                rangeLevel = (kv["range"]?.getOrNull(0)?.toIntOrNull() ?: 0).coerceIn(0, Trade.RANGE.size - 1)
+                round = kv["round"]?.getOrNull(0)?.toIntOrNull() ?: 0
+                missions.clear(); mined.clear()
+                for (line in text.lines()) {
+                    if (line.startsWith("mission ")) Trade.Mission.read(line.substring(8).trim())?.let { if (missions.size < Trade.MAX_MISSIONS) missions.add(it) }
+                    if (line.startsWith("mined ")) {
+                        val p = line.trim().split(' ')
+                        if (p.size > 3) mined["${p[1]}:${p[2]}"] = p.drop(3).mapNotNull { it.toLongOrNull() }.toHashSet()
+                    }
+                }
+            }
             toolBuild = kv["tool"]?.getOrNull(0) == "1"
             enter(s)
             val bi = kv["body"]!![0].toInt()
@@ -755,5 +1089,13 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         const val RANGE = 40.0
         /** Worlds whose changed ground is remembered. */
         const val MAX_WORLDS = 12
+        /** The station's size (as a sphere ships keep out of), how near to dock, and where docked ships wait. */
+        const val STATION_R = 95.0
+        const val DOCK_RANGE = 1200.0
+        const val BAY = 130.0
+        /** Crystal deposits: grid cell (metres), cells searched each way, and how many cells have one. */
+        const val DEP_CELL = 40.0
+        const val DEP_SPAN = 6
+        const val DEP_CHANCE = 0.2
     }
 }

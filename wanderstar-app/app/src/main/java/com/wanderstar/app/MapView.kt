@@ -23,6 +23,9 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     var visited: Set<Int> = emptySet()
     var canJump = false
     var whyNot = ""
+    /** The hyperdrive's reach (light years) and systems your missions send you to. */
+    var range = Galaxy.JUMP_RANGE
+    var goals: Set<Int> = emptySet()
     private var selected = -1
     // View: galaxy point at the screen's middle, and pixels per light year
     private var cx = 0f; private var cz = 0f; private var scale = 1f
@@ -51,7 +54,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     fun open(at: Int, seen: Set<Int>, jumpOk: Boolean, reason: String) {
         here = at; visited = seen; canJump = jumpOk; whyNot = reason; selected = -1
         cx = Galaxy.x[at]; cz = Galaxy.z[at]
-        scale = if (height > 0) height * 0.34f / Galaxy.JUMP_RANGE else 2f
+        scale = if (height > 0) height * 0.34f / range else 2f
         invalidate()
     }
 
@@ -77,10 +80,14 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         // The jump's reach round where you are
         val hx = sx(here); val hy = sy(here)
         ring.alpha = 70
-        c.drawCircle(hx, hy, Galaxy.JUMP_RANGE * scale, ring)
+        c.drawCircle(hx, hy, range * scale, ring)
         // Where you've been
         ring.alpha = 140; ring.strokeWidth = 1.2f * d
         for (v in visited) if (v != here) c.drawCircle(sx(v), sy(v), dot + 3 * d, ring)
+        // Where missions lead (gold)
+        ring.color = Color.rgb(255, 200, 80); ring.alpha = 230
+        for (gs in goals) if (gs != here) c.drawCircle(sx(gs), sy(gs), dot + 9 * d, ring)
+        ring.color = Color.WHITE
         // You
         ring.alpha = 255; ring.strokeWidth = 2f * d
         c.drawCircle(hx, hy, dot + 6 * d, ring)
@@ -118,9 +125,9 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         c.drawText(Galaxy.name(s), r.left + 16 * d, y, title); y += 22 * d
         val dist = Galaxy.distance(here, s)
         small.alpha = 210
-        c.drawText("${Galaxy.STAR_NAMES[Galaxy.starKind(s)]} · ${Galaxy.planetCount(s)} planets${if (s in visited) " · visited" else ""}", r.left + 16 * d, y, small); y += 17 * d
+        c.drawText("${Galaxy.STAR_NAMES[Galaxy.starKind(s)]} · ${Galaxy.planetCount(s)} planets${if (s in visited) " · visited" else ""}${if (s in goals) " · mission" else ""}", r.left + 16 * d, y, small); y += 17 * d
         c.drawText(if (s == here) "You are here" else "${dist.toInt()} light years away", r.left + 16 * d, y, small)
-        val inReach = s != here && dist <= Galaxy.JUMP_RANGE
+        val inReach = s != here && dist <= range
         jumpRect.set(r.left + 16 * d, r.bottom - 58 * d, r.right - 16 * d, r.bottom - 16 * d)
         val ok = inReach && canJump
         fill.color = if (ok) Color.rgb(60, 130, 220) else Color.argb(160, 50, 56, 70)
@@ -172,7 +179,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     private fun tap(x: Float, y: Float) {
         if (closeRect.contains(x, y)) { onClose(); return }
         if (selected >= 0 && jumpRect.contains(x, y)) {
-            if (selected != here && Galaxy.distance(here, selected) <= Galaxy.JUMP_RANGE && canJump) onJump(selected)
+            if (selected != here && Galaxy.distance(here, selected) <= range && canJump) onJump(selected)
             return
         }
         // The nearest star to the tap, if it's close enough

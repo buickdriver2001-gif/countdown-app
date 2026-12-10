@@ -24,6 +24,11 @@ class HudState {
     var altitude = 0.0
     var inAir = false
     var canLand = false
+    var canDock = false
+    var credits = 0
+    var cargoUsed = 0
+    var cargoCap = 0
+    var goal = ""
     var canPulse = false
     var pulsing = false
     var nearShip = false
@@ -43,6 +48,7 @@ class HudState {
     fun copyFrom(o: HudState) {
         mode = o.mode; systemName = o.systemName; planetName = o.planetName; planetKind = o.planetKind; weather = o.weather
         speed = o.speed; altitude = o.altitude; inAir = o.inAir; canLand = o.canLand; canPulse = o.canPulse
+        canDock = o.canDock; credits = o.credits; cargoUsed = o.cargoUsed; cargoCap = o.cargoCap; goal = o.goal
         pulsing = o.pulsing; nearShip = o.nearShip; toolBuild = o.toolBuild; fuel = o.fuel; found = o.found; heat = o.heat; count = o.count
         system = o.system; warpBlocked = o.warpBlocked; visited = o.visited
         for (i in 0 until count) { names[i] = o.names[i]; mx[i] = o.mx[i]; my[i] = o.my[i]; dist[i] = o.dist[i]; kind[i] = o.kind[i]; ax[i] = o.ax[i]; ay[i] = o.ay[i] }
@@ -97,7 +103,9 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 want.add(Btn("boost", "BOOST", true)); want.add(Btn("brake", "BRAKE", true))
                 if (s.canPulse || s.pulsing) want.add(Btn("pulse", if (s.pulsing) "STOP" else "PULSE", false))
                 if (s.canLand) want.add(Btn("land", "LAND", false))
+                if (s.canDock) want.add(Btn("dock", "DOCK", false))
             }
+            Game.Mode.DOCKED -> { want.add(Btn("station", "STATION", false)); want.add(Btn("undock", "UNDOCK", false)) }
             Game.Mode.LANDED -> { want.add(Btn("takeoff", "TAKE OFF", false)); want.add(Btn("exit", "GET OUT", false)) }
             Game.Mode.WALK -> {
                 want.add(Btn("fire", if (s.toolBuild) "BUILD" else "DIG", true))
@@ -178,6 +186,11 @@ class HudView(context: Context, private val input: Input, private val actions: (
         }
         if (s.mode == Game.Mode.FLY || s.mode == Game.Mode.WARP) c.drawText("$sp$alt", 16 * d, ty, small)
         else if (s.mode == Game.Mode.WALK && s.weather.isNotEmpty()) c.drawText(s.weather, 16 * d, ty, small)
+        // Money, cargo and the current goal
+        ty += 15 * d
+        small.alpha = 185
+        c.drawText("%,d cr · cargo %d/%d".format(s.credits, s.cargoUsed, s.cargoCap), 16 * d, ty, small)
+        if (s.goal.isNotEmpty()) { ty += 15 * d; c.drawText("◆ ${s.goal}", 16 * d, ty, small) }
         // Middle: a fine sight
         line.alpha = 120
         if (s.mode == Game.Mode.FLY) {

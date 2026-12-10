@@ -21,6 +21,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
@@ -46,6 +47,8 @@ class MainActivity : Activity() {
     private lateinit var settingsPanel: FrameLayout
     private lateinit var howPanel: FrameLayout
     private lateinit var shipsPanel: FrameLayout
+    private lateinit var stationPanel: FrameLayout
+    private lateinit var stationCol: LinearLayout
     private val shipButtons = ArrayList<TextView>()
     @Volatile private var paused = false
 
@@ -85,7 +88,8 @@ class MainActivity : Activity() {
         settingsPanel = buildSettings()
         howPanel = buildHow()
         shipsPanel = buildShips()
-        for (p in listOf(pausePanel, settingsPanel, howPanel, shipsPanel)) root.addView(p, FrameLayout.LayoutParams(-1, -1))
+        stationPanel = panel { col -> stationCol = col }
+        for (p in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel)) root.addView(p, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         hideBars()
         LaunchFade.attach(this, "WANDERSTAR") { loop.ready }
@@ -102,6 +106,9 @@ class MainActivity : Activity() {
             "exit" -> inp.exit = true
             "board" -> inp.board = true
             "swap" -> inp.swap = true
+            "dock" -> inp.dock = true
+            "undock" -> inp.undock = true
+            "station" -> openStation()
             "map" -> openMap()
             "pause" -> pauseGame()
         }
@@ -115,6 +122,8 @@ class MainActivity : Activity() {
         paused = true
         val s = hud.state
         val (sys, reason, seen) = synchronized(s) { Triple(s.system, s.warpBlocked, s.visited) }
+        map.range = loop.game?.jumpRange ?: Galaxy.JUMP_RANGE
+        map.goals = loop.game?.goalSystems() ?: emptySet()
         map.open(sys, seen, reason.isEmpty(), reason)
         map.visibility = View.VISIBLE
         hud.hidden = true
@@ -146,7 +155,8 @@ class MainActivity : Activity() {
 
     private fun show(p: View?) {
         if (p === shipsPanel) markShips(loop.game?.design ?: 0)
-        for (v in listOf(pausePanel, settingsPanel, howPanel, shipsPanel)) v.visibility = if (v === p) View.VISIBLE else View.GONE
+        if (p === stationPanel) fillStation()
+        for (v in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel)) v.visibility = if (v === p) View.VISIBLE else View.GONE
         shown = p
         hud.hidden = p != null
     }
@@ -155,6 +165,7 @@ class MainActivity : Activity() {
         col.addView(heading("Paused"))
         col.addView(button("Carry on", true) { resume() })
         col.addView(button("Galaxy map") { show(null); openMap() })
+        col.addView(button("Missions & cargo") { show(stationPanel) })
         col.addView(button("Ships") { show(shipsPanel) })
         col.addView(button("How to play") { show(howPanel) })
         col.addView(button("Settings") { show(settingsPanel) })
@@ -193,7 +204,7 @@ class MainActivity : Activity() {
 
     private fun buildShips() = panel { col ->
         col.addView(heading("Ships"))
-        col.addView(note("Pick the ship you fly. You can change whenever you like."))
+        col.addView(note("Switch between ships you own at any time. New ships are bought at trade stations."))
         val pics = intArrayOf(R.drawable.ship_0, R.drawable.ship_1, R.drawable.ship_2, R.drawable.ship_3, R.drawable.ship_4)
         for ((k, dz) in ShipModel.DESIGNS.withIndex()) {
             col.addView(ImageView(this).apply {
@@ -205,6 +216,12 @@ class MainActivity : Activity() {
             fun bar(v: Float) = "■".repeat((v * 5f).toInt().coerceIn(1, 7))
             col.addView(card("${dz.name}  ·  ${dz.role}\n${dz.about}\nSpeed ${bar(dz.speed)}   Turning ${bar(dz.agility)}   Pulse ${bar(dz.pulse)}"))
             val b = button("Fly the ${dz.name}") {
+                val g = loop.game ?: return@button
+                if (!g.owns(k)) {
+                    val why = g.buyShip(k)
+                    if (why != null) { toast(why); return@button }
+                    toast("The ${dz.name} is yours")
+                }
                 loop.input.ship = k
                 markShips(k)
                 resume()
@@ -216,10 +233,89 @@ class MainActivity : Activity() {
     }
 
     private fun markShips(on: Int) {
+        val g = loop.game
         for ((k, b) in shipButtons.withIndex()) {
-            b.text = if (k == on) "Flying now" else "Fly the ${ShipModel.DESIGNS[k].name}"
+            val have = g?.owns(k) ?: (k == 0)
+            b.text = when {
+                k == on -> "Flying now"
+                have -> "Fly the ${ShipModel.DESIGNS[k].name}"
+                else -> "Buy for %,d cr  ·  holds %d".format(Trade.SHIP_PRICE[k], Trade.CARGO[k])
+            }
             (b.background as? GradientDrawable)?.setColor(if (k == on) Color.rgb(54, 116, 206) else Color.argb(170, 26, 36, 58))
         }
+    }
+
+    private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
+
+    private fun openStation() {
+        hud.releaseAll()
+        paused = true
+        show(stationPanel)
+    }
+
+    /** One line of text with small buttons beside it. */
+    private fun row(t: String, vararg acts: Pair<String, () -> Unit>) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(3f), 0, dp(3f)) }
+        addView(TextView(this@MainActivity).apply {
+            text = t; textSize = 14f; setTextColor(Color.rgb(222, 230, 242)); setPadding(dp(8f), 0, dp(6f), 0)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        for ((label, act) in acts) addView(button(label) { act() }.apply { textSize = 13.5f; setPadding(dp(12f), dp(9f), dp(12f), dp(9f)) },
+            LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(4f), 0, 0, 0) })
+    }
+
+    /** The station's screen when docked; otherwise your missions and cargo. */
+    private fun fillStation() {
+        val g = loop.game ?: return
+        val shop = g.shop()
+        val col = stationCol
+        col.removeAllViews()
+        val refresh = { fillStation() }
+        col.addView(heading(if (shop.docked) Trade.stationName(shop.sys) else "Missions & cargo"))
+        col.addView(card("%,d credits\nCargo %d / %d  ·  Hyperdrive reach %d ly".format(shop.credits, shop.cargo.sum(), shop.capacity, Trade.RANGE[shop.rangeLevel].toInt())))
+        // Your missions
+        col.addView(note("Your missions (up to ${Trade.MAX_MISSIONS})"))
+        if (shop.missions.isEmpty()) col.addView(note(if (shop.docked) "None yet: take one on below." else "None yet: dock at a trade station to find work."))
+        for (m in shop.missions) {
+            col.addView(card("${m.title}  ·  ${"%,d".format(m.reward)} cr\n${m.detail}"))
+            col.addView(row("", "Abandon" to { confirm("Abandon this mission?", m.title, "Abandon") { g.abandon(m); refresh() } }))
+        }
+        if (shop.docked) {
+            col.addView(note("Missions on offer"))
+            for (m in shop.offers) {
+                col.addView(card("${m.title}  ·  ${"%,d".format(m.reward)} cr\n${m.detail}"))
+                col.addView(row("", "Take it" to { val why = g.accept(m); if (why != null) toast(why); refresh() }))
+            }
+        }
+        // Cargo: what you have (and, docked, what it sells for)
+        col.addView(note(if (shop.docked) "Sell" else "Cargo"))
+        var any = false
+        for ((k, n) in shop.cargo.withIndex()) {
+            if (n <= 0) continue
+            any = true
+            val name = Trade.RES[k].name
+            if (shop.docked) {
+                val p = Trade.sellPrice(shop.sys, k)
+                col.addView(row("$name ×$n\n$p cr each", "Sell 1" to { g.sell(k, 1); refresh() }, "All" to { val got = g.sell(k, n); toast("Sold for %,d cr".format(got)); refresh() }))
+            } else col.addView(row("$name ×$n"))
+        }
+        if (!any) col.addView(note("Empty. Dig with the terrain tool, and mine glowing crystals, on foot."))
+        if (shop.docked) {
+            col.addView(note("For sale here"))
+            for (k in Trade.forSale(shop.sys)) {
+                val p = Trade.buyPrice(shop.sys, k)
+                col.addView(row("${Trade.RES[k].name}\n$p cr each", "Buy 5" to { g.buy(k, 5)?.let { toast(it) }; refresh() }, "Buy 20" to { g.buy(k, 20)?.let { toast(it) }; refresh() }))
+            }
+            col.addView(note("Upgrades"))
+            if (shop.rangeLevel < Trade.RANGE.size - 1) {
+                val next = shop.rangeLevel + 1
+                col.addView(row("Hyperdrive reach to ${Trade.RANGE[next].toInt()} ly\n%,d cr".format(Trade.RANGE_PRICE[next]),
+                    "Buy" to { val why = g.buyRange(); toast(why ?: "Hyperdrive upgraded"); refresh() }))
+            } else col.addView(note("Your hyperdrive is fully upgraded."))
+            col.addView(button("Ships for sale") { show(shipsPanel) })
+            col.addView(button("Undock", true) { loop.input.undock = true; resume() })
+            col.addView(button("Stay docked") { resume() })
+        } else col.addView(button("Back") { show(pausePanel) })
     }
 
     private fun buildHow() = panel { col ->
@@ -280,6 +376,8 @@ class MainActivity : Activity() {
         when {
             map.visibility == View.VISIBLE -> closeMap()
             shown === pausePanel -> resume()
+            shown === stationPanel && loop.game?.mode == Game.Mode.DOCKED -> resume()
+            shown === shipsPanel && loop.game?.mode == Game.Mode.DOCKED -> show(stationPanel)
             shown != null -> show(pausePanel)
             else -> pauseGame()
         }
@@ -466,6 +564,10 @@ class MainActivity : Activity() {
                 "scrape" -> buzz(25)
                 "jump" -> { sound.jump(); buzz(90) }
                 "dig", "build" -> buzz(8)
+                "mine" -> buzz(6)
+                "collect" -> buzz(30)
+                "reward" -> buzz(60)
+                "dock" -> { buzz(40); runOnUiThread { if (shown == null) openStation() } }
             }
             // What you hear
             val walking = g.mode == Game.Mode.WALK
@@ -504,6 +606,9 @@ class MainActivity : Activity() {
                 s.altitude = g.altitude
                 s.inAir = g.inAir
                 s.canLand = g.canLand()
+                s.canDock = g.canDock()
+                s.credits = g.credits; s.cargoUsed = g.cargoUsed; s.cargoCap = g.capacity
+                s.goal = g.goalText()
                 s.canPulse = g.canPulse()
                 s.pulsing = g.pulsing
                 s.nearShip = g.nearShip()
@@ -524,6 +629,13 @@ class MainActivity : Activity() {
                     s.mx[n] = m[0]; s.my[n] = m[1]; s.dist[n] = m[2]; s.ax[n] = m[3]; s.ay[n] = m[4]
                     n++
                 }
+                // The trade station, out in space
+                if (g.mode == Game.Mode.FLY && n < 16 && g.scene.stationName.isNotEmpty()) {
+                    val m = r.stationMark
+                    s.names[n] = "Station"; s.kind[n] = "Trade · missions"
+                    s.mx[n] = m[0]; s.my[n] = m[1]; s.dist[n] = m[2]; s.ax[n] = m[3]; s.ay[n] = m[4]
+                    n++
+                }
                 s.count = n
             }
         }
@@ -539,7 +651,10 @@ class MainActivity : Activity() {
             "Landing: fly low (under about 300 m) and not too fast, and LAND appears. The ship sets itself down. GET OUT to walk; TAKE OFF to lift off again.",
             "On foot: the left side walks, the right side looks. Hold JETPACK to fly up for a moment (it refills on the ground) and RUN to go faster. Walk back to the ship and tap BOARD.",
             "Terrain tool: on foot, hold DIG to blast a hole where you're looking, or tap SWAP and hold BUILD to heap ground up. It never runs out. It won't work right next to your ship.",
-            "Ships: open the menu (II) and choose Ships. Each flies differently: some are faster, some turn quicker, and the explorer has the fastest pulse drive.",
+            "Collecting: on foot, digging with the terrain tool turns up the world's ground (carbon, silica, iron…) and the glowing crystal deposits are worth far more: hold DIG on one to mine it.",
+            "Trade stations: every system has one, near where you arrive. Fly up to it and tap DOCK to sell your cargo, buy goods, take on missions, buy ships and upgrade your hyperdrive. Prices differ from system to system.",
+            "Missions: bring a station what it asks for, land on a world it wants surveyed, or carry a parcel to another system's station. Your current goal shows top left; mission systems are ringed in gold on the map.",
+            "Ships: switch between the ships you own from the menu (II). Each flies differently and carries a different amount; the hauler carries the most.",
             "Between planets: once you're out of a planet's air, tap PULSE to cross the system fast. Steer toward the planet markers; the pulse drive stops by itself before you reach one.",
             "Between stars: open the MAP, tap a star inside the circle (your hyperdrive's reach) and tap Jump here. You need to be out in space, not on the pulse drive.",
             "Coming down into a planet's air too fast makes the ship burn up the air round it: slow down and the flames die away. Your place is saved as you go."

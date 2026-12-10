@@ -45,6 +45,9 @@ class ShipModel {
     private val vao = IntArray(DESIGNS.size); private val count = IntArray(DESIGNS.size)
     private var gearVao = 0; private var gearCount = 0
     private var gunVao = 0; private var gunCount = 0
+    private var stationVao = 0; private var stationCount = 0
+    private val crystalVao = IntArray(Trade.RES.size); private val crystalCount = IntArray(Trade.RES.size)
+    private val thing = Frame()
     private val gunFrame = Frame()
     private val model = FloatArray(16)
     private val gearM = FloatArray(16)
@@ -71,6 +74,17 @@ class ShipModel {
         buildGun(gun)
         val (uv, ui) = gun.finish()
         gunVao = upload(gl, uv, ui); gunCount = ui.size
+        val st = Builder()
+        buildStation(st)
+        val (sv, si) = st.finish()
+        stationVao = upload(gl, sv, si); stationCount = si.size
+        for ((k, r) in Trade.RES.withIndex()) {
+            if (!r.crystal) continue
+            val cb = Builder()
+            buildCrystals(cb, k)
+            val (cv, ci) = cb.finish()
+            crystalVao[k] = upload(gl, cv, ci); crystalCount[k] = ci.size
+        }
     }
 
     private fun upload(gl: Gl, v: ByteBuffer, idx: ShortArray): Int {
@@ -125,6 +139,40 @@ class ShipModel {
         gl.uniformMatrix4fv(p.u("uModel"), model)
         gl.bindVertexArray(gunVao)
         gl.drawElements(Gl.TRIANGLES, gunCount, Gl.UNSIGNED_SHORT, 0)
+        gl.bindVertexArray(0)
+    }
+
+    /** The system's trade station, turning slowly about its bay. */
+    fun drawStation(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float) {
+        val a = s.time * 0.035
+        val f = s.stationFwd; val u0 = s.stationUp
+        val r0 = V3().cross(f, u0)
+        thing.look(f, V3(u0.x * cos(a) + r0.x * sin(a), u0.y * cos(a) + r0.y * sin(a), u0.z * cos(a) + r0.z * sin(a)))
+        M4.model(model, (s.stationPos.x - s.cam.x).toFloat(), (s.stationPos.y - s.cam.y).toFloat(), (s.stationPos.z - s.cam.z).toFloat(), thing, 1f)
+        begin(gl, p, vp, s, s.stationPos, sunDir, sunCol, amb, gnd, 0f, env, enc, 1f)
+        gl.uniformMatrix4fv(p.u("uModel"), model)
+        gl.bindVertexArray(stationVao)
+        gl.drawElements(Gl.TRIANGLES, stationCount, Gl.UNSIGNED_SHORT, 0)
+        gl.bindVertexArray(0)
+    }
+
+    /** Crystal deposits near the walker (each shrinking as it's mined). */
+    fun drawDeposits(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, b: Body, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray,
+                     inAir: Float, env: Int, enc: Float) {
+        if (s.deposits.isEmpty()) return
+        begin(gl, p, vp, s, s.cam, sunDir, sunCol, amb, gnd, inAir, env, enc, 1f)
+        for (dp in s.deposits) {
+            val x = b.pos.x + dp.local.x - s.cam.x; val y = b.pos.y + dp.local.y - s.cam.y; val z = b.pos.z + dp.local.z - s.cam.z
+            if (x * x + y * y + z * z > 300.0 * 300.0) continue
+            val vao = crystalVao[dp.res]
+            if (vao == 0) continue
+            thing.look(dp.fwd, dp.up)
+            val k = dp.size * (1f - 0.65f * dp.mined)
+            M4.model(model, x.toFloat(), y.toFloat(), z.toFloat(), thing, k)
+            gl.uniformMatrix4fv(p.u("uModel"), model)
+            gl.bindVertexArray(vao)
+            gl.drawElements(Gl.TRIANGLES, crystalCount[dp.res], Gl.UNSIGNED_SHORT, 0)
+        }
         gl.bindVertexArray(0)
     }
 
@@ -462,6 +510,95 @@ class ShipModel {
         ellipsoid(b, 0f, -0.13f, -0.115f, 0.025f, 0.012f, 0.025f, 6, 12, darkMetal, false)
         // Orange flashes down the sides
         for (sd in intArrayOf(1, -1)) ellipsoid(b, sd * 0.039f, 0.008f, 0.02f, 0.006f, 0.014f, 0.07f, 6, 12, trim, false)
+    }
+
+    /** A trade station about 150 m across: a long hub with a lit docking ring at its bay (+z), a turning habitat ring, solar wings. */
+    private fun buildStation(b: Builder) {
+        val hull = Mat(lin(floatArrayOf(0.78f, 0.79f, 0.8f)), 0.35f, 0.4f)
+        val hullDark = Mat(lin(floatArrayOf(0.32f, 0.34f, 0.37f)), 0.6f, 0.45f)
+        val stripe = Mat(lin(floatArrayOf(0.95f, 0.5f, 0.12f)), 0.1f, 0.4f)
+        val window = Mat(floatArrayOf(1f, 0.78f, 0.45f), 0f, 0.4f, 0.9f)
+        val bayGlow = Mat(floatArrayOf(0.4f, 0.85f, 1f), 0f, 0.4f, 1f)
+        val solar = Mat(floatArrayOf(0.01f, 0.025f, 0.07f), 0.6f, 0.15f)
+        loft(b, floatArrayOf(-62f, 8f, -52f, 15f, -20f, 18f, 20f, 18f, 38f, 14f, 46f, 10f),
+            floatArrayOf(-62f, 8f, -52f, 15f, -20f, 18f, 20f, 18f, 38f, 14f, 46f, 10f),
+            floatArrayOf(-62f, 0f, 46f, 0f), 2.3f, 40, 36, hullDark) { p ->
+            val z = p[2]
+            when {
+                abs(z - 12f) < 2.5f || abs(z + 34f) < 2.5f -> stripe
+                abs(z - 28f) < 1.2f && (p[1] > 0f) -> window
+                z < -50f || z > 40f -> hullDark
+                else -> hull
+            }
+        }
+        // The bay mouth: a glowing ring
+        torus(b, 0f, 0f, 47f, 10.5f, 1.4f, 48, 10) { _ -> bayGlow }
+        // The habitat ring, lit windows round its outer face, and its spokes
+        torus(b, 0f, 0f, -4f, 70f, 7f, 120, 18) { p ->
+            val rr = sqrt(p[0] * p[0] + p[1] * p[1])
+            if (rr > 75.5f && abs(p[2] + 4f) < 2.2f) window else if (abs(p[2] + 4f) > 5.5f) hullDark else hull
+        }
+        for (k in 0 until 4) {
+            val a = (k + 0.5f) * PI.toFloat() / 2
+            cylinder(b, cos(a) * 16f, sin(a) * 16f, -4f, cos(a) * 64f, sin(a) * 64f, -4f, 2.6f, hullDark)
+        }
+        // Solar wings off the back
+        for (sd in intArrayOf(1, -1)) {
+            cylinder(b, sd * 12f, 0f, -50f, sd * 105f, 0f, -50f, 1.6f, hullDark)
+            for (i in 0 until 3) box(b, sd * (34f + i * 26f), 0f, -50f, 11.5f, 0.5f, 10f, solar)
+        }
+        // Antenna and its beacon
+        cylinder(b, 0f, 0f, -62f, 0f, 0f, -84f, 0.9f, hull)
+        ellipsoid(b, 0f, 0f, -85f, 1.6f, 1.6f, 1.6f, 6, 12, Mat(floatArrayOf(1f, 0.15f, 0.1f), 0f, 0.4f, 1f), false)
+        // Guide lights round the bay
+        for (k in 0 until 8) {
+            val a = k * PI.toFloat() / 4
+            val col = if (k % 2 == 0) floatArrayOf(0.15f, 1f, 0.3f) else floatArrayOf(1f, 0.9f, 0.6f)
+            ellipsoid(b, cos(a) * 14f, sin(a) * 14f, 44f, 0.9f, 0.9f, 0.9f, 6, 10, Mat(col, 0f, 0.4f, 1f), false)
+        }
+    }
+
+    /** A ring of tube [r] round the z axis, [R] out, centred at z [cz]. */
+    private fun torus(b: Builder, cx: Float, cy: Float, cz: Float, R: Float, r: Float, nu: Int, nv: Int, mat: (FloatArray) -> Mat) {
+        b.grid(nu, nv, true, false, { i, j, out ->
+            val a = 2 * PI.toFloat() * i / (nu - 1)
+            val t = 2 * PI.toFloat() * j / nv
+            val rr = R + r * cos(t)
+            out[0] = cx + cos(a) * rr; out[1] = cy + sin(a) * rr; out[2] = cz + r * sin(t)
+        }) { p, _ -> mat(p) }
+    }
+
+    /** A cluster of glowing crystal shards for resource [res], about a metre high, growing up (+y) from the ground. */
+    private fun buildCrystals(b: Builder, res: Int) {
+        val c = Trade.RES[res].color
+        val main = Mat(lin(c), 0.05f, 0.12f, 0.5f)
+        val pale = Mat(lin(floatArrayOf(0.5f + 0.5f * c[0], 0.5f + 0.5f * c[1], 0.5f + 0.5f * c[2])), 0.05f, 0.1f, 0.3f)
+        val rng = Rng(9100L + res * 31L)
+        val rock = Mat(lin(floatArrayOf(0.25f, 0.24f, 0.23f)), 0f, 0.8f)
+        ellipsoid(b, 0f, -0.05f, 0f, 0.55f, 0.22f, 0.5f, 6, 12, rock, false)
+        for (k in 0 until 7) {
+            val ang = rng.range(0f, 6.283f)
+            val off = if (k == 0) 0f else rng.range(0.12f, 0.38f)
+            val bx = cos(ang) * off; val bz = sin(ang) * off
+            val tilt = if (k == 0) rng.range(0f, 0.15f) else rng.range(0.25f, 0.7f)
+            val dx = cos(ang) * sin(tilt); val dy = cos(tilt); val dz = sin(ang) * sin(tilt)
+            val len = if (k == 0) 1.4f else rng.range(0.5f, 1.05f)
+            val rad = if (k == 0) 0.2f else rng.range(0.08f, 0.15f)
+            // Two axes across the shard
+            val ax = if (abs(dy) < 0.9f) floatArrayOf(dz, 0f, -dx) else floatArrayOf(1f, 0f, 0f)
+            val al = sqrt(ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2]); ax[0] /= al; ax[1] /= al; ax[2] /= al
+            val bxv = floatArrayOf(dy * ax[2] - dz * ax[1], dz * ax[0] - dx * ax[2], dx * ax[1] - dy * ax[0])
+            val m = if (k % 3 == 2) pale else main
+            b.grid(4, 6, true, true, { i, j, out ->
+                val t = floatArrayOf(-0.25f, 0.72f, 0.88f, 1f)[i] * len
+                val rr = floatArrayOf(1f, 1f, 0.55f, 0.0f)[i] * rad
+                val a = 2 * PI.toFloat() * j / 6
+                val ca = cos(a) * rr; val sa = sin(a) * rr
+                out[0] = bx + dx * t + ax[0] * ca + bxv[0] * sa
+                out[1] = dy * t + ax[1] * ca + bxv[1] * sa
+                out[2] = bz + dz * t + ax[2] * ca + bxv[2] * sa
+            }) { _, _ -> m }
+        }
     }
 
     companion object {
