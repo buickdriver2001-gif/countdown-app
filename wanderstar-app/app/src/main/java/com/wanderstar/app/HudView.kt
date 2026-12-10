@@ -204,8 +204,11 @@ class HudView(context: Context, private val input: Input, private val actions: (
         val now = SystemClock.uptimeMillis()
         synchronized(messages) {
             messages.removeAll { now - it.second > 4200 }
-            var my = 58 * d
             big.textAlign = Paint.Align.CENTER
+            big.textSize = 14 * d
+            // Long ones go below the corner text (where you are, money, goal) rather than across it
+            val wide = messages.any { big.measureText(it.first) / 2 > w / 2 - 200 * d }
+            var my = (if (wide) 128 else 58) * d
             for ((m, t0) in messages) {
                 val age = (now - t0) / 1000f
                 big.alpha = (255 * min(1f, min(age * 4f, (4.2f - age) * 2f))).toInt().coerceIn(0, 255)
