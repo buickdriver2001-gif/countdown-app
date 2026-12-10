@@ -17,6 +17,6 @@ void main() {
     vec3 trans;
     vec3 ins = scatter(o, d, t0, t1, 14, trans);
     // Stars fade out behind a bright sky as well as behind thick air
-    float a = clamp(max(1.0 - dot(trans, vec3(0.3333)), luma(ins) * 1.6), 0.0, 1.0);
+    float a = clamp(max(1.0 - dot(trans, vec3(0.3333)), luma(ins) * 5.0), 0.0, 1.0);
     frag = outColor(ins, a);
 }
