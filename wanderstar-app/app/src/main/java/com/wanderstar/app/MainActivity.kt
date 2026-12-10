@@ -63,6 +63,10 @@ class MainActivity : Activity() {
     private var invert = false
     private var lookSpeed = 1
     private var soundOn = true
+    private var steer = 1            // 0 gentle .. 2 sharp
+    private var stick = 1            // 0 small .. 2 large
+    private var autoChase = true
+    private var autoPilot = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,6 +79,10 @@ class MainActivity : Activity() {
         invert = prefs.getBoolean("invert", false)
         lookSpeed = prefs.getInt("look", 1).coerceIn(0, 2)
         soundOn = prefs.getBoolean("sound", true)
+        steer = prefs.getInt("steer", 1).coerceIn(0, 2)
+        stick = prefs.getInt("stick", 1).coerceIn(0, 2)
+        autoChase = prefs.getBoolean("chase", true)
+        autoPilot = prefs.getBoolean("autopilot", true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         root = FrameLayout(this)
@@ -116,11 +124,16 @@ class MainActivity : Activity() {
             "exit" -> inp.exit = true
             "board" -> inp.board = true
             "swap" -> inp.swap = true
+            "missile" -> inp.missile = true
             "dock" -> inp.dock = true
             "undock" -> inp.undock = true
             "station" -> openStation()
             "map" -> openMap()
             "pause" -> pauseGame()
+            else -> when {
+                id.startsWith("nav:") -> inp.nav = id.substring(4).toIntOrNull() ?: -1
+                id.startsWith("lock:") -> inp.lockPick = id.substring(5).toIntOrNull() ?: -1
+            }
         }
     }
 
@@ -194,6 +207,10 @@ class MainActivity : Activity() {
     private lateinit var qualityRow: LinearLayout
     private lateinit var invertRow: LinearLayout
     private lateinit var lookRow: LinearLayout
+    private lateinit var steerRow: LinearLayout
+    private lateinit var stickRow: LinearLayout
+    private lateinit var pilotRow: LinearLayout
+    private lateinit var chaseRow: LinearLayout
     private lateinit var soundRow: LinearLayout
 
     private fun buildSettings() = panel { col ->
@@ -202,10 +219,25 @@ class MainActivity : Activity() {
         qualityRow = chips(listOf("Smooth", "Balanced", "Sharp")) { quality = it; saveSettings() }
         col.addView(qualityRow)
         col.addView(note("Smooth runs best on older phones; Sharp draws finer ground and more pixels. The game also eases off on its own if your phone can't keep up."))
-        col.addView(section("FLYING"))
+        col.addView(section("STEERING"))
+        col.addView(note("Pitch: which way to push the left stick to point the nose up."))
         invertRow = chips(listOf("Push up to climb", "Pull down to climb")) { invert = it == 1; saveSettings() }
         col.addView(invertRow)
+        col.addView(note("Turning speed: how sharply the ship turns for the same push of the stick."))
+        steerRow = chips(listOf("Gentle", "Normal", "Sharp")) { steer = it; saveSettings() }
+        col.addView(steerRow)
+        col.addView(note("Thumbstick size: how far your thumb moves for a full turn. Smaller is quicker, larger is finer."))
+        stickRow = chips(listOf("Small", "Normal", "Large")) { stick = it; saveSettings() }
+        col.addView(stickRow)
+        col.addView(section("FLYING HELP"))
+        col.addView(note("Pulse autopilot: tap a planet's or the station's marker to make it your target; with the pulse drive on, the ship steers itself there (any push on the stick takes over)."))
+        pilotRow = chips(listOf("On", "Off")) { autoPilot = it == 0; saveSettings() }
+        col.addView(pilotRow)
+        col.addView(note("Chase locked pirates: when you're locked on (tap a pirate to pick one), the ship turns and keeps pace after it while you leave the stick alone."))
+        chaseRow = chips(listOf("On", "Off")) { autoChase = it == 0; saveSettings() }
+        col.addView(chaseRow)
         col.addView(section("LOOKING ROUND"))
+        col.addView(note("How fast the view turns when you drag on the right side of the screen."))
         lookRow = chips(listOf("Slow", "Normal", "Fast")) { lookSpeed = it; saveSettings() }
         col.addView(lookRow)
         col.addView(section("SOUND"))
@@ -456,13 +488,18 @@ class MainActivity : Activity() {
     }
 
     private fun saveSettings() {
-        prefs.edit().putInt("quality", quality).putBoolean("invert", invert).putInt("look", lookSpeed).putBoolean("sound", soundOn).apply()
+        prefs.edit().putInt("quality", quality).putBoolean("invert", invert).putInt("look", lookSpeed).putBoolean("sound", soundOn)
+            .putInt("steer", steer).putInt("stick", stick).putBoolean("chase", autoChase).putBoolean("autopilot", autoPilot).apply()
         applySettings()
         refreshChips()
     }
 
     private fun applySettings() {
         hud.invertPitch = invert
+        hud.stickR = when (stick) { 0 -> 44f; 2 -> 76f; else -> 58f }
+        loop.input.steer = when (steer) { 0 -> 0.7f; 2 -> 1.35f; else -> 1f }
+        loop.input.autoChase = autoChase
+        loop.input.autoPilot = autoPilot
         hud.lookSpeed = when (lookSpeed) { 0 -> 0.6f; 2 -> 1.6f; else -> 1f }
         loop.quality = quality
         sound.on = soundOn
@@ -471,6 +508,7 @@ class MainActivity : Activity() {
     private fun refreshChips() {
         if (!::qualityRow.isInitialized) return
         mark(qualityRow, quality); mark(invertRow, if (invert) 1 else 0); mark(lookRow, lookSpeed); mark(soundRow, if (soundOn) 0 else 1)
+        mark(steerRow, steer); mark(stickRow, stick); mark(pilotRow, if (autoPilot) 0 else 1); mark(chaseRow, if (autoChase) 0 else 1)
     }
 
     /** A short buzz (when the phone allows it). */
@@ -711,6 +749,7 @@ class MainActivity : Activity() {
                 "hurt" -> { sound.hit(); buzz(45) }
                 "boom" -> { sound.explode(); buzz(120) }
                 "pirates" -> { sound.alarm(); buzz(80) }
+                "missile" -> { sound.missile(); buzz(40) }
                 "destroyed" -> { sound.explode(); buzz(300) }
                 "mine" -> buzz(6)
                 "collect" -> buzz(30)
@@ -783,6 +822,9 @@ class MainActivity : Activity() {
                 s.leadOn = cb.leadOn && cb.lock != null
                 if (s.leadOn) System.arraycopy(r.leadMark, 0, s.lead, 0, 5)
                 s.onTarget = cb.onTarget
+                s.nav = g.nav
+                s.missile = (cb.missileCd / Combat.MISSILE_COOLDOWN).toFloat()
+                s.chasing = g.chasing
                 System.arraycopy(r.noseMark, 0, s.nose, 0, 5)
                 s.canPulse = g.canPulse()
                 s.pulsing = g.pulsing
@@ -795,11 +837,12 @@ class MainActivity : Activity() {
                 s.warpBlocked = g.warpBlocked()
                 s.visited = g.visitedCopy
                 var n = 0
-                for (o in g.scene.bodies) {
+                for ((bi, o) in g.scene.bodies.withIndex()) {
                     if (n >= 16) break
                     val m = r.marks[o] ?: continue
                     // Only planets you're not standing on or about to land on
                     if (o === b && close) continue
+                    s.code[n] = bi
                     s.names[n] = o.spec.name; s.kind[n] = o.spec.kind.label
                     s.mx[n] = m[0]; s.my[n] = m[1]; s.dist[n] = m[2]; s.ax[n] = m[3]; s.ay[n] = m[4]
                     n++
@@ -807,6 +850,7 @@ class MainActivity : Activity() {
                 // The trade station, out in space
                 if (g.mode == Game.Mode.FLY && n < 16 && g.scene.stationName.isNotEmpty()) {
                     val m = r.stationMark
+                    s.code[n] = Game.NAV_STATION
                     s.names[n] = "Station"; s.kind[n] = "Trade · missions"
                     s.mx[n] = m[0]; s.my[n] = m[1]; s.dist[n] = m[2]; s.ax[n] = m[3]; s.ay[n] = m[4]
                     n++
@@ -827,7 +871,8 @@ class MainActivity : Activity() {
             "On foot: the left side walks, the right side looks. Hold JETPACK to fly up for a moment (it refills on the ground) and RUN to go faster. Walk back to the ship and tap BOARD.",
             "Terrain tool: on foot, hold DIG to blast a hole where you're looking, or tap SWAP and hold BUILD to heap ground up. It never runs out. It won't work right next to your ship.",
             "Collecting: on foot, digging with the terrain tool turns up the world's ground (carbon, silica, iron…) and the glowing crystal deposits are worth far more: hold DIG on one to mine it.",
-            "Pirates: out in space they may come for your cargo (sooner the more you carry). Hold FIRE to shoot your twin cannons. The ship locks on to the pirate nearest your sight and shows a lead ring: steer so your small gun sight (it swings out as you turn and catches up) sits in the ring, which turns green, and your shots go true. Your shield soaks up hits and refills when you stop being hit; the hull under it is mended at stations. Pirates jam the pulse drive and hyperdrive, and keep away from stations. If you're shot down, they take your cargo and you're towed to the station.",
+            "Targets: tap a planet's or the station's marker to make it your target (gold). Engage PULSE and the ship steers itself there; the pulse drops out when you arrive. Tap the marker again to clear it. With a course set to another star, the pulse steers for that star.",
+            "Pirates: out in space they may come for your cargo (sooner the more you carry). Hold FIRE to shoot your twin cannons; tap MISSILE for a homing missile (it reloads in a few seconds). The ship locks on to the pirate nearest your sight (or tap a pirate to lock it) and, while you leave the stick alone, chases it. A lead ring shows where to aim: when your small gun sight (it swings out as you turn and catches up) sits in the ring, it turns green and your shots go true. Your shield soaks up hits and refills when you stop being hit; the hull under it is mended at stations. Pirates jam the pulse drive and hyperdrive, and keep away from stations. If you're shot down, they take your cargo and you're towed to the station.",
             "Flying to another star: on the map, tap a star and SET COURSE (up to 200 light years). Out in space, aim at the gold course marker and engage PULSE: after a moment the interstellar cruise takes over and carries you there. Turn away or stop and you'll wait between the stars until you carry on. JUMP is quicker but only reaches as far as your hyperdrive.",
             "Trade stations: every system has one, near where you arrive. Fly up to it and tap DOCK to sell your cargo, buy goods, take on missions, buy ships and upgrade your hyperdrive. Prices differ from system to system.",
             "Missions: bring a station what it asks for, land on a world it wants surveyed, or carry a parcel to another system's station. Your current goal shows top left; mission systems are ringed in gold on the map.",

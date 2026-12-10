@@ -43,6 +43,11 @@ class HudState {
     var cMark = FloatArray(5)
     /** The fight: your shield and hull (0..1), flashes when hit, pirates on screen (5 numbers each) with their
      *  shield and hull, which one's locked (-1: none), its lead point, whether your sight's on it, and where your nose points. */
+    /** What each marker stands for (a planet's index, or [Game.NAV_STATION]); the pulse drive's target; missile reload (0 ready .. 1). */
+    val code = IntArray(16)
+    var nav = -1
+    var missile = 0f
+    var chasing = false
     var shield = 1f
     var hull = 1f
     var shieldHit = 0f
@@ -75,6 +80,7 @@ class HudState {
         System.arraycopy(o.cMark, 0, cMark, 0, 5); credits = o.credits; cargoUsed = o.cargoUsed; cargoCap = o.cargoCap; goal = o.goal
         pulsing = o.pulsing; nearShip = o.nearShip; toolBuild = o.toolBuild; fuel = o.fuel; found = o.found; heat = o.heat; count = o.count
         system = o.system; warpBlocked = o.warpBlocked; visited = o.visited
+        System.arraycopy(o.code, 0, code, 0, 16); nav = o.nav; missile = o.missile; chasing = o.chasing
         shield = o.shield; hull = o.hull; shieldHit = o.shieldHit; hurt = o.hurt; pirates = o.pirates; locked = o.locked; leadOn = o.leadOn; onTarget = o.onTarget
         System.arraycopy(o.pm, 0, pm, 0, 20); System.arraycopy(o.pShield, 0, pShield, 0, 4); System.arraycopy(o.pHull, 0, pHull, 0, 4)
         System.arraycopy(o.lead, 0, lead, 0, 5); System.arraycopy(o.nose, 0, nose, 0, 5)
@@ -96,6 +102,10 @@ class HudView(context: Context, private val input: Input, private val actions: (
     /** Turns look-drag pixels into how far the view turns (settings). */
     @Volatile var lookSpeed = 1f
     @Volatile var invertPitch = false
+    /** The thumbstick's reach (dp; settings). */
+    @Volatile var stickR = 58f
+    // Where and when each finger came down (to tell a tap on a marker from a drag)
+    private val downAt = HashMap<Int, FloatArray>()
 
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 13 * d; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); setShadowLayer(3 * d, 0f, 0f, Color.argb(160, 0, 0, 0)) }
     private val small = Paint(text).apply { textSize = 11 * d; alpha = 210 }
@@ -133,6 +143,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
         when (s.mode) {
             Game.Mode.FLY -> {
                 want.add(Btn("fire", "FIRE", true))
+                want.add(Btn("missile", "MISSILE", false))
                 want.add(Btn("boost", "BOOST", true)); want.add(Btn("brake", "BRAKE", true))
                 if (s.canPulse || s.pulsing) want.add(Btn("pulse", if (s.pulsing) "STOP\nPULSE" else "PULSE", false))
                 if (s.canLand) want.add(Btn("land", "LAND", false))
@@ -170,7 +181,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
         val r = 33 * d
         // The main action bottom right, the rest in an arc above and to its left
         val main = buttons.filter { it.id != "map" && it.id != "pause" }
-        val spots = arrayOf(floatArrayOf(w - 62 * d, h - 70 * d), floatArrayOf(w - 148 * d, h - 52 * d), floatArrayOf(w - 70 * d, h - 158 * d), floatArrayOf(w - 160 * d, h - 138 * d), floatArrayOf(w - 236 * d, h - 60 * d))
+        val spots = arrayOf(floatArrayOf(w - 62 * d, h - 70 * d), floatArrayOf(w - 148 * d, h - 52 * d), floatArrayOf(w - 70 * d, h - 158 * d), floatArrayOf(w - 160 * d, h - 138 * d), floatArrayOf(w - 236 * d, h - 60 * d), floatArrayOf(w - 246 * d, h - 146 * d))
         for ((i, b) in main.withIndex()) {
             val sp = spots[min(i, spots.size - 1)]
             b.x = sp[0]; b.y = sp[1]; b.r = if (i == 0) r * 1.12f else r * 0.92f
@@ -192,12 +203,24 @@ class HudView(context: Context, private val input: Input, private val actions: (
         for (i in 0 until s.count) {
             val x = s.mx[i] * w; val y = s.my[i] * h
             if (x.isNaN() || x < 0 || x > w || y < 0 || y > h) {
-                if (s.mode == Game.Mode.FLY && !s.inAir) edgeArrow(c, w, h, s.ax[i], s.ay[i], s.names[i] ?: "")
+                if (s.mode == Game.Mode.FLY && !s.inAir) {
+                    val targeted = s.code[i] == s.nav && s.nav >= 0
+                    if (targeted) accent.color = Color.rgb(255, 205, 110)
+                    edgeArrow(c, w, h, s.ax[i], s.ay[i], (if (targeted) "TARGET · " else "") + (s.names[i] ?: ""))
+                    accent.color = CYAN
+                }
                 continue
             }
             val station = s.names[i] == "Station"
-            accent.alpha = 200
-            if (station) diamond(c, x, y, 8 * d) else brackets(c, x, y, 9 * d)
+            val targeted = s.code[i] == s.nav && s.nav >= 0
+            if (targeted) accent.color = Color.rgb(255, 205, 110)
+            accent.alpha = 220
+            if (station) diamond(c, x, y, 8 * d) else brackets(c, x, y, if (targeted) 13 * d else 9 * d)
+            if (targeted) {
+                mono.textSize = 9 * d; mono.alpha = 240; mono.color = Color.rgb(255, 205, 110)
+                c.drawText("TARGET", x + 15 * d, y - 15 * d, mono); mono.color = Color.rgb(200, 240, 255)
+                accent.color = CYAN
+            }
             val km = s.dist[i] / 1000f
             val dist = if (km >= 10) "${km.toInt()} KM" else "%.1f KM".format(km)
             mono.alpha = 235; mono.textSize = 11 * d
@@ -299,7 +322,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
         }
         // Thumbstick
         if (stickId >= 0) {
-            line.alpha = 90; c.drawCircle(stickX, stickY, 58 * d, line)
+            line.alpha = 90; c.drawCircle(stickX, stickY, stickR * d, line)
             fill.color = Color.argb(110, 255, 255, 255); c.drawCircle(stickX + stickDx, stickY + stickDy, 22 * d, fill)
         } else if (s.mode != Game.Mode.WARP) {
             small.alpha = 90
@@ -320,6 +343,12 @@ class HudView(context: Context, private val input: Input, private val actions: (
             c.drawPath(path, line)
             line.strokeWidth = 1.6f * d
             label.textSize = (if (b.r < 22 * d) 9.5f else 10.5f) * d
+            if (b.id == "missile" && s.missile > 0.001f) {
+                // Reloading: dimmed, with the time left sweeping round
+                fill.color = Color.argb(150, 0, 0, 0); c.drawPath(path, fill)
+                accent.alpha = 255
+                c.drawArc(RectF(b.x - b.r * 0.7f, b.y - b.r * 0.7f, b.x + b.r * 0.7f, b.y + b.r * 0.7f), -90f, -360f * s.missile, false, accent)
+            }
             val lines = b.label.split('\n')
             if (b.r < 22 * d) label.textSize = 8.5f * d
             for ((li, ln) in lines.withIndex()) c.drawText(ln, b.x, b.y + label.textSize * (0.36f + (li - (lines.size - 1) / 2f) * 1.05f), label)
@@ -383,7 +412,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
             fill.color = RED; c.drawRect(x - hw, y + 21.5f * d, x - hw + hw * 2 * s.pHull[k].coerceIn(0f, 1f), y + 24 * d, fill)
             mono.textSize = 9 * d; mono.alpha = 220; mono.color = Color.rgb(255, 170, 150)
             val dist = s.pm[o + 2]
-            c.drawText(if (k == s.locked) "LOCKED · ${dist.toInt()} M" else "PIRATE · ${dist.toInt()} M", x + 20 * d, y - 8 * d, mono)
+            c.drawText(if (k == s.locked) (if (s.chasing) "LOCKED · CHASING · ${dist.toInt()} M" else "LOCKED · ${dist.toInt()} M") else "PIRATE · ${dist.toInt()} M (TAP TO LOCK)", x + 20 * d, y - 8 * d, mono)
             mono.color = Color.rgb(200, 240, 255)
         }
         // The lead ring: aim your sight into it (it turns green when your shots will hit)
@@ -464,8 +493,10 @@ class HudView(context: Context, private val input: Input, private val actions: (
                     if (b.hold) setHeld(b.id, true)
                 } else if (x < width * 0.42f && stickId < 0) {
                     stickId = id; stickX = x; stickY = y; stickDx = 0f; stickDy = 0f
+                    downAt[id] = floatArrayOf(x, y, SystemClock.uptimeMillis().toFloat())
                 } else if (lookId < 0) {
                     lookId = id; lookLastX = x; lookLastY = y; input.looking = true
+                    downAt[id] = floatArrayOf(x, y, SystemClock.uptimeMillis().toFloat())
                 }
             }
             MotionEvent.ACTION_MOVE -> {
@@ -473,7 +504,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
                     val id = e.getPointerId(k); val x = e.getX(k); val y = e.getY(k)
                     if (id == stickId) {
                         var dx = x - stickX; var dy = y - stickY
-                        val l = hypot(dx, dy); val max = 58 * d
+                        val l = hypot(dx, dy); val max = stickR * d
                         if (l > max) { dx *= max / l; dy *= max / l }
                         stickDx = dx; stickDy = dy
                         input.mx = dx / max
@@ -495,6 +526,15 @@ class HudView(context: Context, private val input: Input, private val actions: (
                             if (hypot(x - b.x, y - b.y) < b.r * 1.5f) actions(b.id)
                         }
                     }
+                    // A quick tap that barely moved: on a marker, it picks that target
+                    val down = downAt.remove(id)
+                    if (down != null && !all && (id == stickId || id == lookId)) {
+                        val pi = e.findPointerIndex(id)
+                        if (pi >= 0) {
+                            val x = e.getX(pi); val y = e.getY(pi)
+                            if (hypot(x - down[0], y - down[1]) < 14 * d && SystemClock.uptimeMillis() - down[2] < 350) markerTap(x, y)
+                        }
+                    }
                     if (id == stickId) { stickId = -1; input.mx = 0f; input.my = 0f }
                     if (id == lookId) { lookId = -1; input.looking = false }
                 }
@@ -503,6 +543,26 @@ class HudView(context: Context, private val input: Input, private val actions: (
         }
         invalidate()
         return true
+    }
+
+    /** A tap at (x, y): a pirate there is locked on to; a planet or the station there becomes the target (tap again to clear). */
+    private fun markerTap(x: Float, y: Float) {
+        val s = shown
+        if (s.mode != Game.Mode.FLY) return
+        val w = width.toFloat(); val h = height.toFloat()
+        val reach = 38 * d
+        for (k in 0 until min(s.pirates, 4)) {
+            val px = s.pm[k * 5] * w; val py = s.pm[k * 5 + 1] * h
+            if (!px.isNaN() && hypot(px - x, py - y) < reach) { actions("lock:$k"); return }
+        }
+        var best = -1; var bd = reach
+        for (i in 0 until s.count) {
+            val mx = s.mx[i] * w; val my = s.my[i] * h
+            if (mx.isNaN()) continue
+            val dd = hypot(mx - x, my - y)
+            if (dd < bd) { bd = dd; best = i }
+        }
+        if (best >= 0) actions("nav:${s.code[best]}")
     }
 
     private fun setHeld(id: String, on: Boolean) {

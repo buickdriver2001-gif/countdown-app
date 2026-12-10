@@ -39,6 +39,7 @@ class Sound {
     fun hit() { queue.add(V_HIT) }
     fun explode() { queue.add(V_BOOM) }
     fun alarm() { queue.add(V_ALARM) }
+    fun missile() { queue.add(V_MISSILE) }
 
     fun start() {
         if (running) return
@@ -164,6 +165,13 @@ class Sound {
                             s += (vLp[v] * 1.6f + sin(vPh[v]).toFloat() * 0.35f) * exp(-t * 1.6f)
                             if (t > 2.5f) vKind[v] = -1
                         }
+                        V_MISSILE -> {
+                            // A rushing whoosh that rises, over a low roar
+                            vLp[v] += (n - vLp[v]) * (0.05f + 0.25f * kotlin.math.min(1f, t * 2f))
+                            vPh[v] += 2 * PI * (60.0 + 40.0 * t) / RATE
+                            s += (vLp[v] * 0.6f + sin(vPh[v]).toFloat() * 0.15f) * exp(-t * 1.8f) * kotlin.math.min(1f, t * 20f)
+                            if (t > 1.6f) vKind[v] = -1
+                        }
                         V_ALARM -> {
                             // Three two-tone beeps
                             val step = (t / 0.16f).toInt()
@@ -193,6 +201,7 @@ class Sound {
         private const val V_HIT = 3
         private const val V_BOOM = 4
         private const val V_ALARM = 5
+        private const val V_MISSILE = 6
         const val RATE = 22050
         const val BLOCK = 512
     }

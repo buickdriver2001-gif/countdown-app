@@ -114,6 +114,16 @@ class Effects {
                 strip(x, y, z, x - dx * 12, y - dy * 12, z - dz * 12, 0.17, 1f, 0.75f, 0.6f, 4f)
             }
         }
+        for (m in c.missiles) {
+            if (quads > MAX - 40) break
+            val l = m.vel.len().coerceAtLeast(1.0)
+            val dx = m.vel.x / l; val dy = m.vel.y / l; val dz = m.vel.z / l
+            val x = m.pos.x - cx; val y = m.pos.y - cy; val z = m.pos.z - cz
+            // The missile's body, its flame, and a long fading trail
+            strip(x, y, z, x - dx * 1.6, y - dy * 1.6, z - dz * 1.6, 0.35, 1f, 1f, 1f, 2.5f)
+            strip(x - dx * 1.6, y - dy * 1.6, z - dz * 1.6, x - dx * 7, y - dy * 7, z - dz * 7, 0.7, 1f, 0.6f, 0.2f, 2.5f)
+            strip(x - dx * 5, y - dy * 5, z - dz * 5, x - dx * 45, y - dy * 45, z - dz * 45, 1.2, 0.9f, 0.55f, 0.35f, 0.6f)
+        }
         for (p in c.pirates) {
             if (quads > MAX - 40) break
             val f = p.frame

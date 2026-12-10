@@ -33,6 +33,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     private lateinit var pShip: Prog
     private lateinit var pFoliage: Prog
     private lateinit var pShield: Prog
+    private lateinit var pStar: Prog
     private val floraVao = IntArray(FloraModel.COUNT); private val floraCount = IntArray(FloraModel.COUNT)
     private lateinit var pFx: Prog
 
@@ -117,6 +118,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                 pFx = program("fx.vert", "fx.frag")
                 pFoliage = program("foliage.vert", "foliage.frag")
                 pShield = program("shield.vert", "shield.frag")
+                pStar = program("sphere.vert", "star.frag")
             }
             3 -> {
                 // Every terrain patch shares one set of triangles
@@ -297,9 +299,12 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         markInto(noseMark, s, s.shipPos.x + nf.x * 1500 - s.cam.x, s.shipPos.y + nf.y * 1500 - s.cam.y, s.shipPos.z + nf.z * 1500 - s.cam.z)
         val stationWithShip = sDist < 2500 && !s.onFoot && !s.shipNearGround
         var stationDone = stationWithShip || sDist > 250_000 || !sphereVisible(srx, sry, srz, 160.0)
+        val starDist = s.cam.len()
+        var starDone = inAir != null
         for (b in order) {
             val rx = b.pos.x - s.cam.x; val ry = b.pos.y - s.cam.y; val rz = b.pos.z - s.cam.z
             val dist = sqrt(rx * rx + ry * ry + rz * rz)
+            if (!starDone && starDist > dist) { drawStarPass(s, aspect, starDist); starDone = true }
             if (!stationDone && sDist > dist) { drawStationPass(s, aspect, sDist); stationDone = true }
             mark(s, b, rx, ry, rz)
             // Keep the patches up to date (the camera, planet-relative), seen or not
@@ -338,6 +343,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                 }
             }
         }
+        if (!starDone) drawStarPass(s, aspect, starDist)
         if (!stationDone) drawStationPass(s, aspect, sDist)
         if (!shipDone) {
             M4.perspective(proj, s.fov, aspect, 0.25f, 9000f)
@@ -430,7 +436,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.bindVertexArray(starsVao)
         gl.drawArrays(Gl.POINTS, 0, starCount)
         // The sun, when there's no air between (inside air it's drawn with the planet, behind the hills)
-        if (inAir == null) drawSun(s, 5000f, sunCam, false)
+        // (out of any air the star is drawn full size, as a sphere, in turn with the planets)
         if (inAir == null && s.courseOn && s.cruise > 0.01f) drawCourseStar(s)
         gl.disable(Gl.BLEND)
         gl.bindVertexArray(0)
@@ -480,8 +486,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         val dx = -s.cam.x; val dy = -s.cam.y; val dz = -s.cam.z
         val d = sqrt(dx * dx + dy * dy + dz * dz)
         val fx = (dx / d).toFloat(); val fy = (dy / d).toFloat(); val fz = (dz / d).toFloat()
-        // (drawn smaller than true: a real star this close would fill a fifth of the sky)
-        val ang = (atan(sys.starRadius / d).toFloat() * 0.3f).coerceIn(0.009f, 0.03f)
+        // Its true size (seen through air, kept to a size the sky can bear)
+        val ang = atan(sys.starRadius / d).toFloat().coerceIn(0.009f, 0.06f)
         val size = dist * tan(ang * 12f)
         val cf = s.camFrame
         gl.useProgram(pSun.id)
@@ -772,6 +778,52 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             gl.uniform1f(p.u("uAmt"), amt)
             gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
         }
+        gl.bindVertexArray(0)
+        gl.depthMask(true); gl.disable(Gl.BLEND); gl.enable(Gl.CULL_FACE)
+    }
+
+    /** The star itself, its true size: a blazing sphere with a churning surface, and its corona round it. */
+    private fun drawStarPass(s: Scene, aspect: Float, dist: Double) {
+        val sys = s.system ?: return
+        val R = sys.starRadius
+        val near = max(1.0, (dist - R * 4.5) * 0.9).toFloat()
+        M4.perspective(proj, s.fov, aspect, near, (dist + R * 4.5).toFloat())
+        M4.mul(vp, proj, view)
+        gl.depthMask(true)
+        gl.clear(Gl.DEPTH_BUFFER_BIT)
+        gl.enable(Gl.DEPTH_TEST); gl.depthFunc(Gl.LEQUAL)
+        gl.enable(Gl.CULL_FACE); gl.cullFace(Gl.BACK)
+        gl.disable(Gl.BLEND)
+        val col = sys.starColor
+        val cx = (-s.cam.x).toFloat(); val cy = (-s.cam.y).toFloat(); val cz = (-s.cam.z).toFloat()
+        gl.useProgram(pStar.id)
+        gl.uniformMatrix4fv(pStar.u("uVP"), vp)
+        gl.uniform3f(pStar.u("uCenter"), cx, cy, cz)
+        gl.uniform1f(pStar.u("uScale"), R.toFloat())
+        gl.uniform3f(pStar.u("uColor"), col[0], col[1], col[2])
+        gl.uniform1f(pStar.u("uTime"), (s.time % 10000.0).toFloat())
+        gl.uniform1f(pStar.u("uEnc"), enc)
+        gl.bindVertexArray(sphereVao)
+        gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
+        gl.bindVertexArray(0)
+        // The corona: a glow round the disc, facing the camera at the star's centre (the sphere hides its middle)
+        val cf = s.camFrame
+        gl.useProgram(pSun.id)
+        gl.uniformMatrix4fv(pSun.u("uVP"), vp)
+        gl.uniform3f(pSun.u("uPos"), cx, cy, cz)
+        gl.uniform3f(pSun.u("uRight"), cf.right.x.toFloat(), cf.right.y.toFloat(), cf.right.z.toFloat())
+        gl.uniform3f(pSun.u("uUp"), cf.up.x.toFloat(), cf.up.y.toFloat(), cf.up.z.toFloat())
+        gl.uniform1f(pSun.u("uSize"), (R * 4.0).toFloat())
+        gl.uniform1f(pSun.u("uDisk"), 0.25f)
+        gl.uniform1f(pSun.u("uGlow"), 1.6f)
+        gl.uniform1f(pSun.u("uTime"), s.time.toFloat())
+        gl.uniform3f(pSun.u("uColor"), col[0], col[1], col[2])
+        gl.uniform1f(pSun.u("uEnc"), enc)
+        gl.depthMask(false)
+        gl.enable(Gl.BLEND); gl.blendFunc(Gl.ONE, Gl.ONE)
+        gl.disable(Gl.CULL_FACE)
+        gl.bindVertexArray(sunVao)
+        gl.drawArrays(Gl.TRIANGLE_STRIP, 0, 4)
         gl.bindVertexArray(0)
         gl.depthMask(true); gl.disable(Gl.BLEND); gl.enable(Gl.CULL_FACE)
     }

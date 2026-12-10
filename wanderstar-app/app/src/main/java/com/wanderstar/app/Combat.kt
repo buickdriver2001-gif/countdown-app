@@ -25,6 +25,12 @@ class Bolt(val pos: V3, val vel: V3, var life: Double, val mine: Boolean) {
     val last = V3(pos.x, pos.y, pos.z)
 }
 
+/** A homing missile: it speeds up, turns after its target, and bursts close to it. */
+class Missile(val pos: V3, val vel: V3, val target: Pirate?) {
+    var life = 7.0
+    val last = V3(pos.x, pos.y, pos.z)
+}
+
 /** An explosion (grows and fades over a couple of seconds). */
 class Blast(val pos: V3, val size: Double) { var t = 0.0 }
 
@@ -39,6 +45,9 @@ class Combat(private val g: Game) {
     val pirates = ArrayList<Pirate>()
     val bolts = ArrayList<Bolt>()
     val blasts = ArrayList<Blast>()
+    val missiles = ArrayList<Missile>()
+    /** Seconds until another missile can be fired (0: ready). */
+    var missileCd = 0.0; private set
     var shield = SHIELD; private set
     var hull = HULL; private set
     /** Shield glow (fades), red flash for hull damage (fades). */
@@ -62,7 +71,7 @@ class Combat(private val g: Game) {
     val jammed get() = pirates.any { it.pos.dist(g.pos) < JAM }
 
     fun reset() {
-        pirates.clear(); bolts.clear(); blasts.clear()
+        pirates.clear(); bolts.clear(); blasts.clear(); missiles.clear(); missileCd = 0.0
         shield = SHIELD; hull = HULL; shieldHit = 0f; hurt = 0f; lock = null; leadOn = false; onTarget = false
         spawnT = 90.0
     }
@@ -84,6 +93,8 @@ class Combat(private val g: Game) {
         if (pirates.isEmpty() && sinceHit > 6.0) hull = min(HULL, hull + 0.6 * dt)
         stepBlasts(dt)
         stepBolts(dt)
+        stepMissiles(dt)
+        missileCd = max(0.0, missileCd - dt)
         if (!flying) { if (pirates.isNotEmpty()) { pirates.clear(); lock = null }; leadOn = false; return }
 
         // Pirates turning up
@@ -177,7 +188,7 @@ class Combat(private val g: Game) {
 
     private fun targeting() {
         var l = lock
-        if (l != null && (!l.alive || l !in pirates || angleTo(l.pos) > 0.95 || l.pos.dist(g.pos) > 3600)) l = null
+        if (l != null && (!l.alive || l !in pirates || l.pos.dist(g.pos) > 4000)) l = null
         if (l == null) {
             var best = 0.55
             for (p in pirates) {
@@ -192,6 +203,56 @@ class Combat(private val g: Game) {
             if (lp != null) lead.set(lp)
             onTarget = leadOn && angleTo(lead) < ASSIST
         } else { leadOn = false; onTarget = false }
+    }
+
+    /** Locks on to [p] (picked by tapping its marker). */
+    fun pick(p: Pirate) { if (p in pirates) lock = p }
+
+    /** Fires a missile (at the lock, if there is one), if one's ready. */
+    fun launch() {
+        if (missileCd > 0) { g.combatSay("Missile reloading: ${missileCd.toInt() + 1} s"); return }
+        val f = g.frame
+        val from = V3(g.pos.x, g.pos.y, g.pos.z).add(f.up, -0.9).add(f.fwd, 1.5)
+        missiles.add(Missile(from, V3(g.vel.x, g.vel.y, g.vel.z).add(f.fwd, 120.0), lock))
+        missileCd = MISSILE_COOLDOWN
+        g.combatEvent("missile")
+        if (lock == null) g.combatSay("Missile away (no lock: it flies straight)")
+    }
+
+    private fun stepMissiles(dt: Double) {
+        val it = missiles.iterator()
+        while (it.hasNext()) {
+            val m = it.next()
+            m.last.set(m.pos)
+            m.life -= dt
+            val sp = m.vel.len()
+            var dir = V3(m.vel.x / sp, m.vel.y / sp, m.vel.z / sp)
+            val tg = m.target?.takeIf { it.alive && it in pirates }
+            if (tg != null) {
+                val aim = leadPoint(m.pos, V3(), tg.pos, tg.vel, max(sp, 400.0)) ?: tg.pos
+                val want = V3(aim.x - m.pos.x, aim.y - m.pos.y, aim.z - m.pos.z).norm()
+                val ang = acos(dir.dot(want).coerceIn(-1.0, 1.0))
+                val k = min(1.0, MISSILE_TURN * dt / max(ang, 1e-6))
+                dir = V3(dir.x + (want.x - dir.x) * k, dir.y + (want.y - dir.y) * k, dir.z + (want.z - dir.z) * k).norm()
+            }
+            val nsp = min(MISSILE_SPEED, sp + 700.0 * dt)
+            m.vel.set(dir).scale(nsp)
+            m.pos.add(m.vel, dt)
+            // Bursts beside any pirate it passes close to
+            val hit = pirates.firstOrNull { it.alive && segHits(m.last, m.pos, it.pos, 10.0) }
+            if (hit != null) {
+                it.remove()
+                blasts.add(Blast(V3(m.pos.x, m.pos.y, m.pos.z), 0.6))
+                g.combatEvent("boom")
+                // (a missile's blast goes through much of a shield)
+                val toShield = min(hit.shield, MISSILE_DAMAGE * 0.4)
+                hit.shield -= toShield; hit.shieldHit = 1f
+                hit.hull -= MISSILE_DAMAGE - toShield
+                if (!hit.alive) damagePirate(hit, 0.0, hit.pos)
+                continue
+            }
+            if (m.life <= 0) { it.remove(); blasts.add(Blast(V3(m.pos.x, m.pos.y, m.pos.z), 0.3)) }
+        }
     }
 
     private fun angleTo(p: V3): Double {
@@ -232,8 +293,10 @@ class Combat(private val g: Game) {
     }
 
     private fun damagePirate(p: Pirate, dmg: Double, at: V3) {
-        if (p.shield > 0) { p.shield -= dmg; p.shieldHit = 1f; g.combatEvent("shieldhit") }
-        else { p.hull -= dmg; blasts.add(Blast(V3(at.x, at.y, at.z), 0.25)); g.combatEvent("hit") }
+        if (dmg > 0) {
+            if (p.shield > 0) { p.shield -= dmg; p.shieldHit = 1f; g.combatEvent("shieldhit") }
+            else { p.hull -= dmg; blasts.add(Blast(V3(at.x, at.y, at.z), 0.25)); g.combatEvent("hit") }
+        }
         if (!p.alive) {
             pirates.remove(p)
             if (lock === p) lock = null
@@ -282,6 +345,11 @@ class Combat(private val g: Game) {
         /** How far off the lead ring your sight can be and still have shots go true (radians). */
         const val ASSIST = 0.05
         const val PIRATE_DESIGNS = 2
+        /** Missiles: seconds between them, top speed, turn rate, damage (enough to finish most pirates' hulls). */
+        const val MISSILE_COOLDOWN = 9.0
+        const val MISSILE_SPEED = 1100.0
+        const val MISSILE_TURN = 2.6
+        const val MISSILE_DAMAGE = 55.0
 
         /** Where to aim from [from] (moving [fv]) at a bolt speed [s] to hit something at [at] moving [tv]; null if it can't. */
         fun leadPoint(from: V3, fv: V3, at: V3, tv: V3, s: Double): V3? {

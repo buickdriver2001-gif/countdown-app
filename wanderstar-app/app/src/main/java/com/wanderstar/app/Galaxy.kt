@@ -127,7 +127,7 @@ class StarSystem(val index: Int) {
     init {
         val r = Rng(seed)
         val count = 2 + r.int(5)
-        starRadius = 26000.0 * (when (starKind) { Galaxy.STAR_RED -> 0.7; Galaxy.STAR_BLUE -> 1.6; Galaxy.STAR_WHITE -> 1.2; else -> 1.0 })
+        starRadius = 60000.0 * (when (starKind) { Galaxy.STAR_RED -> 0.62; Galaxy.STAR_ORANGE -> 0.85; Galaxy.STAR_BLUE -> 1.55; Galaxy.STAR_WHITE -> 1.15; else -> 1.0 })
         val list = ArrayList<PlanetSpec>()
         // Planets on near-circular paths spaced out from the star, all roughly in one plane
         var orbit = 160_000.0 + r.d() * 60_000.0

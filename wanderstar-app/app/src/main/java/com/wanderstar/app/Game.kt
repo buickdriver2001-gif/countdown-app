@@ -37,6 +37,14 @@ class Input {
     @Volatile var swap = false
     /** A ship chosen in the hangar (-1: none). */
     @Volatile var ship = -1
+    /** A target picked by tapping its marker (a planet's index, [Game.NAV_STATION]; -2 none), a pirate to lock (its index), a missile. */
+    @Volatile var nav = -1
+    @Volatile var lockPick = -1
+    @Volatile var missile = false
+    /** Settings: how sharply the ship turns (1 normal), whether a lock steers after the pirate, whether the pulse drive steers to the target. */
+    @Volatile var steer = 1f
+    @Volatile var autoChase = true
+    @Volatile var autoPilot = true
     /** A star system to fly to (set from the map; -2 clears the course). */
     @Volatile var course = -1
     /** Dock at the station / leave it. */
@@ -185,6 +193,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         for (p in s.planets) scene.bodies.add(Body(p, gpu))
         for (b in scene.bodies) b.world.edits = terraform[editKey(b)]
         near = null
+        nav = -1
         // The system's trade station: a little way in from where ships arrive, off to one side
         val (pick, d) = arrivalPoint()
         val a = V3(pick.pos.x, pick.pos.y, pick.pos.z).add(d, pick.R * 4.5 + 9000)
@@ -298,6 +307,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val dt = min(dtIn, 0.05)
         scene.time += dt
         input.takeLook(look)
+        val nv = input.nav
+        if (nv != -1) { input.nav = -1; pickNav(if (nv == -2) -1 else nv) }
+        val lp = input.lockPick
+        if (lp != -1) { input.lockPick = -1; combat.pirates.getOrNull(lp)?.let { combat.pick(it); say("Locked on") } }
         val crs = input.course
         if (crs != -1) { input.course = -1; setCourse(if (crs == -2) -1 else crs) }
         val pick = input.ship
@@ -325,6 +338,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         // Pirates, lasers, shields
         val flying = mode == Mode.FLY
         val inSpace = flying && scene.bodies.all { it.altitude(pos) > it.spec.airHeight + 500 }
+        if (input.missile) { input.missile = false; if (flying) combat.launch() }
         combat.step(dt, flying, inSpace, flying && input.fire, if (flying) cargoWorth() else 0, pos.dist(scene.stationPos) < 3500)
         if (mode == Mode.DOCKED) combat.repair()
         scene.combat = combat
@@ -396,9 +410,27 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         // Steering: the stick pitches and turns; near a planet the ship banks into turns and levels itself
         val mx = input.mx.toDouble(); val my = input.my.toDouble()
         val sh = ship
-        val agility = (if (pulsing) 0.35 else 1.0) * sh.agility
+        val agility = (if (pulsing) 0.35 else 1.0) * sh.agility * input.steer
         frame.pitch(my * 1.15 * agility * dt)
         frame.yaw(-mx * 0.95 * agility * dt)
+        // Hands off the stick: the pulse drive steers for its target (or the course's star); a lock chases its pirate
+        val handsOff = abs(mx) < 0.12 && abs(my) < 0.12
+        chasing = false
+        if (handsOff) {
+            val np = navPos()
+            val lk = combat.lock
+            when {
+                pulsing && input.autoPilot && np != null -> steerToward(aroundStar(np), 0.9, dt)
+                pulsing && input.autoPilot && course >= 0 -> steerToward(courseDir(), 0.9, dt)
+                !pulsing && input.autoChase && lk != null -> {
+                    val aim = if (combat.leadOn) combat.lead else lk.pos
+                    steerToward(V3(aim.x - pos.x, aim.y - pos.y, aim.z - pos.z).norm(), 1.5 * sh.agility * input.steer, dt)
+                    chasing = true
+                }
+            }
+        }
+        // At the station, the pulse drive drops out by itself
+        if (pulsing && nav == NAV_STATION && pos.dist(scene.stationPos) < 6000) { pulsing = false; say("Arrived at ${scene.stationName}") }
         if (lowish) {
             // Bank: above 0 with the right wing up. Turning right should drop the right wing (bank below 0),
             // and a positive roll lowers the right wing.
@@ -426,6 +458,29 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             }
         }
         if (pulsing && combat.jammed) { pulsing = false; say("Pirates pulled you out of the pulse!") }
+        // The star: the pulse drive drops out before it, and nothing flies into it
+        val starR = sys.starRadius
+        val toStar = pos.len()
+        if (pulsing) {
+            val along = -(pos.x * frame.fwd.x + pos.y * frame.fwd.y + pos.z * frame.fwd.z)
+            val side2 = toStar * toStar - along * along
+            val ahead = speed * 1.6 + 4000
+            val gap = toStar - starR * 1.35
+            if ((along > 0 && side2 < (starR * 1.35 + ahead * 0.5) * (starR * 1.35 + ahead * 0.5) && gap < ahead) || gap < 3000) {
+                pulsing = false; say("Pulse drive disengaged: the star is ahead")
+            }
+        }
+        if (toStar < starR * 1.3) {
+            heat = max(heat, ((starR * 1.3 - toStar) / (starR * 0.15)).coerceIn(0.0, 1.0))
+            if (toStar < starR * 1.15) {
+                pos.scale(starR * 1.15 / toStar)
+                val out = V3(pos.x, pos.y, pos.z).norm()
+                val into = vel.dot(out)
+                if (into < 0) vel.add(out, -into * 1.2)
+                speed = min(speed, 120.0); shake = max(shake, 0.5)
+                if (scene.time - scrapeT > 2.0) { scrapeT = scene.time; say("Too close to the star! Its heat pushes you back") }
+            }
+        }
         cruiseStep(dt, inAir)
         if (input.land) {
             if (canLand()) startLanding(b) else if (altitude >= 300) say("Fly lower to land") else say("Slow down to land")
@@ -440,7 +495,14 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 accel = (if (speed > 360 * sh.speed) 220.0 else 90.0) * sh.speed
             }
             else -> {
-                target = when { input.boost -> 900.0 * sh.speed; input.brake -> 20.0; else -> 160.0 * sh.speed }
+                val lk = combat.lock
+                target = when {
+                    input.boost -> 900.0 * sh.speed
+                    input.brake -> 20.0
+                    // Chasing: keep a few hundred metres behind the pirate
+                    chasing && lk != null -> (lk.speed + (lk.pos.dist(pos) - 320.0) * 0.9).coerceIn(60.0, 700.0 * sh.speed)
+                    else -> 160.0 * sh.speed
+                }
                 accel = (if (speed > 1000 * sh.speed) 6000.0 else 220.0) * sh.speed
             }
         }
@@ -850,8 +912,55 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
 
     private var menuAng = 0.0
 
+    // ---- Targets ----
+    /** What the pulse drive steers for: a planet (its index among the bodies), the station, or nothing (-1). */
+    @Volatile var nav = -1; private set
+    private fun navPos(): V3? = when {
+        nav == NAV_STATION -> scene.stationPos
+        nav in scene.bodies.indices -> scene.bodies[nav].pos
+        else -> null
+    }
+    fun navName(): String = when {
+        nav == NAV_STATION -> scene.stationName
+        nav in scene.bodies.indices -> scene.bodies[nav].spec.name
+        else -> ""
+    }
+
+    private fun pickNav(code: Int) {
+        if (code < 0 || code == nav) { if (nav >= 0) say("Target cleared"); nav = -1; return }
+        if (code != NAV_STATION && code !in scene.bodies.indices) return
+        nav = code
+        say("Target: ${navName()}" + (if (mode == Mode.FLY) "  ·  engage PULSE and the ship flies you there" else ""))
+    }
+
+    /** Which way to head for [to]: straight there, or past the star's side if it's in the way. */
+    private fun aroundStar(to: V3): V3 {
+        val dx = to.x - pos.x; val dy = to.y - pos.y; val dz = to.z - pos.z
+        val l2 = dx * dx + dy * dy + dz * dz
+        val t = (-(pos.x * dx + pos.y * dy + pos.z * dz) / l2).coerceIn(0.0, 1.0)
+        val c = V3(pos.x + dx * t, pos.y + dy * t, pos.z + dz * t)
+        val R = sys.starRadius
+        if (t <= 0.0 || t >= 1.0 || c.len() > R * 1.8) return V3(dx, dy, dz).norm()
+        // Aim for a point well out to the side the path already leans to
+        val off = if (c.len() > 1.0) V3(c.x, c.y, c.z).norm() else V3().cross(V3(dx, dy, dz).norm(), V3(0.0, 1.0, 0.0)).norm()
+        val w = V3(off.x, off.y, off.z).scale(R * 2.4)
+        return V3(w.x - pos.x, w.y - pos.y, w.z - pos.z).norm()
+    }
+
+    /** Turns the ship's nose toward [want] at up to [rate] radians a second, keeping its roll. */
+    private fun steerToward(want: V3, rate: Double, dt: Double) {
+        val f = frame.fwd
+        val ang = kotlin.math.acos(f.dot(want).coerceIn(-1.0, 1.0))
+        if (ang < 1e-4) return
+        val k = min(1.0, rate * dt / ang)
+        val nf = V3(f.x + (want.x - f.x) * k, f.y + (want.y - f.y) * k, f.z + (want.z - f.z) * k).norm()
+        frame.look(nf, frame.up)
+    }
+
     // ---- Pirates and lasers ----
     val combat = Combat(this)
+    /** The lock's steering the ship after its pirate this frame. */
+    var chasing = false; private set
     /** Pirates shot down (for the record). */
     var kills = 0; private set
 
@@ -1267,6 +1376,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         /** The ship's centre above its feet. */
         const val LEG = 1.55
         const val PULSE_SPEED = 16000.0
+        /** The station as a target. */
+        const val NAV_STATION = 1000
         /** How far the terrain tool reaches (metres). */
         const val RANGE = 40.0
         /** Worlds whose changed ground is remembered. */
