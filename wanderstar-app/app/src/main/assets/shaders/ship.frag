@@ -15,7 +15,9 @@ uniform vec3 uGnd;          // light bounced up from the ground
 uniform vec3 uUp;
 uniform float uInAir;       // 0 in space .. 1 low in a planet's air
 uniform float uEngine;
-uniform float uSteady;      // 1: glowing parts are steady lamps and windows (a station), not engines or blinking lights
+uniform float uSteady;      // 1 or more: glowing parts are steady lamps and windows (a station), this bright; not engines or blinking lights
+uniform vec4 uPaint;        // a repaint, by a (0: as painted): the colour becomes its brightness times rgb
+uniform float uFlash;       // glowing hot all over (just hit)
 uniform float uTime;
 uniform samplerCube uEnv;   // the system's sky, for reflections in space
 out vec4 frag;
@@ -36,6 +38,8 @@ void main() {
     if (dot(n, V) < 0.0) n = -n;
     // (a made model: its painted texture, tinted by the vertex colour)
     vec3 albedo = vCol * mix(vec3(1.0), pow(texture(uTex, vUv).rgb, vec3(2.2)), uUseTex);
+    // (repainted: its light and shade kept, in the new colour)
+    if (uPaint.a > 0.0) albedo = mix(albedo, dot(albedo, vec3(0.3, 0.59, 0.11)) * uPaint.rgb, uPaint.a);
     float metal = vMat.x;
     float rough = vMat.y;
     float glow = vMat.z;
@@ -81,8 +85,9 @@ void main() {
     if (glow > 0.0) {
         float blink = step(0.85, fract(uTime * 0.8 + (vObj.x > 0.0 ? 0.0 : 0.5)));
         float engine = step(4.0, -vObj.z);
-        float k = uSteady > 0.5 ? 1.0 : (engine > 0.5 ? (1.5 + 7.0 * uEngine) : (0.6 + 5.0 * blink));
+        float k = uSteady > 0.5 ? uSteady : (engine > 0.5 ? (1.5 + 7.0 * uEngine) : (0.6 + 5.0 * blink));
         col = mix(col, vCol * k * glow * 4.0, min(glow, 1.0));
     }
+    col += vec3(1.0, 0.42, 0.18) * uFlash * 1.5;
     frag = outColor(col, 1.0);
 }

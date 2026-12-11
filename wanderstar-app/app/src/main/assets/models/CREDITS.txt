@@ -4,10 +4,19 @@ Quaternius (quaternius.com), "Ultimate Spaceships" (May 2021), CC0, via https://
   kestrel = Spitfire (red)      longreach = Omen (orange)     bulwark = Pancake (orange)
   wren = Dispatcher (purple)    seraph = Striker (blue)
   raider = Insurgent (red)      marauder = Executioner (blue, tinted red)
-  battleship = Imperial (red), scaled to 10 km and fitted to the battleship's hull
+  corsair = Challenger (green)  reaver = Zenith (red)         brute = Bob (orange)
+  (pirates are repainted in the game, each in one of several colours)
+  battleship = Imperial (red), scaled to 10 km and fitted to the battleship's hull (repainted in the game, each
+  battleship its own colours)
+
+The battleship's turrets, its reactor dome, and missiles, built from kit pieces with tools/compose_kit.py --battleship:
+  Kenney (kenney.nl), "Space Kit" (2.0), CC0: turret_double and turret_single (bs_turret*), hangar_roundGlass
+  (bs_reactor), rocket_finsA, rocket_fuelA and rocket_topA (missile)
 
 The trade station and its hangar, built from kit pieces with tools/compose_kit.py (coloured from the pieces' materials):
   station = Kenney (kenney.nl), "Space Kit" (2.0), CC0: hexagonal hangars, gateways, pipes, satellite dishes
+  station_spoke, station_twin, station_wheel (tools/compose_kit.py --stations) = the same Kenney Space Kit: also its
+    large and small hangars, lattice structures, platforms, corridors, antennae and cargo and mining craft
   hangar  = Quaternius (quaternius.com), "Ultimate Modular Sci-Fi" (Feb 2021), CC0: floor, wall, roof and column tiles, props
 
 Plants and rocks (flora_*.wsf), converted with tools/convert_flora.py (leaves and cactus take each world's tint; the far

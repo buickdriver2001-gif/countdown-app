@@ -190,6 +190,7 @@ fun setUp(v: String, s: Scene, b: Body) {
             s.camFrame.look(V3(s.stationPos.x - s.cam.x, s.stationPos.y - s.cam.y, s.stationPos.z - s.cam.z).norm(), up)
             s.shipShown = false
             s.time = 20.0
+            s.stationKind = (System.getenv("STYPE") ?: "0").toInt()
         }
         "crystals" -> {
             setUp("ground", s, b)
@@ -267,6 +268,38 @@ fun setUp(v: String, s: Scene, b: Body) {
             c.blasts.add(Blast(V3(s.shipPos.x, s.shipPos.y, s.shipPos.z).add(f.fwd, 420.0).add(f.right, 120.0).add(f.up, 60.0), 1.0).also { it.t = 0.5 })
             s.combat = c
         }
+        "lasers" -> {
+            // Side on to a fight: green bolts going out, red ones coming in, a heavy bolt, a missile with its smoke
+            // (T: how far through, for the missile; the camera off to the right of your ship)
+            setUp("ship", s, b)
+            val g = Game(object : Terrain.Gpu { override fun upload(c: Terrain.Chunk) = true; override fun free(c: Terrain.Chunk) {} }, { })
+            val c = g.combat
+            val f = s.shipFrame
+            val o = V3(s.shipPos.x, s.shipPos.y, s.shipPos.z)
+            fun at(fw: Double, rt: Double, upv: Double) = V3(o.x, o.y, o.z).add(f.fwd, fw).add(f.right, rt).add(f.up, upv)
+            for (k in 0 until 4) {
+                val from = at(40.0 + k * 70.0, if (k % 2 == 0) 1.9 else -1.9, 0.0)
+                c.bolts.add(Bolt(from, V3(f.fwd.x, f.fwd.y, f.fwd.z).scale(1700.0), 1.0, true).also { it.origin.set(at(0.0, 0.0, 0.0)) })
+            }
+            for (k in 0 until 3) {
+                val from = at(90.0 + k * 55.0, -6.0, 9.0)
+                c.bolts.add(Bolt(from, V3(-f.fwd.x, -f.fwd.y, -f.fwd.z).scale(1300.0), 1.0, false).also { it.origin.set(at(600.0, -6.0, 9.0)) })
+            }
+            c.bolts.add(Bolt(at(260.0, 40.0, 60.0), V3(-f.fwd.x, -f.fwd.y, -f.fwd.z).scale(1500.0), 1.0, false, 11.0, true).also { it.origin.set(at(2000.0, 40.0, 60.0)) })
+            val m = Missile(at(70.0, 8.0, -4.0), V3(f.fwd.x, f.fwd.y, f.fwd.z).add(f.right, 0.15).norm().scale(600.0), null)
+            m.origin.set(at(0.0, 0.0, -1.0))
+            // (as in flight: a point every 0.03 s, further apart as it sped up)
+            var back = 3.0
+            for (k in 0 until 40) { m.trail.add(at(70.0 - back, 8.0 - back * 0.14, -4.0 + back * 0.015)); back += kotlin.math.max(3.0, 18.0 - k * 0.45) }
+            c.missiles.add(m)
+            val cp = (System.getenv("CP") ?: "110,95,6").split(',').map { it.toDouble() }
+            val lk = (System.getenv("LK") ?: "110,0,0").split(',').map { it.toDouble() }
+            s.cam.set(at(cp[0], cp[1], cp[2]))
+            val look = at(lk[0], lk[1], lk[2])
+            s.camFrame.look(V3(look.x - s.cam.x, look.y - s.cam.y, look.z - s.cam.z).norm(), V3(f.up.x, f.up.y, f.up.z))
+            s.shipShown = System.getenv("NOSHIP") == null
+            s.combat = c
+        }
         "portrait" -> {
             // For the ships menu: the ship three-quarters on from the front, a world behind it
             setUp("ship", s, b)
@@ -285,11 +318,15 @@ fun setUp(v: String, s: Scene, b: Body) {
             val g = Game(object : Terrain.Gpu { override fun upload(c: Terrain.Chunk) = true; override fun free(c: Terrain.Chunk) {} }, { })
             val c = g.combat
             val f = s.shipFrame
-            for (t in listOf(Triple(0, 34.0, -9.0), Triple(1, 40.0, 10.0))) {
-                val k = t.first
-                val p = V3(s.shipPos.x, s.shipPos.y, s.shipPos.z).add(f.fwd, t.second).add(f.right, t.third).add(f.up, 3.0)
-                val fr = Frame(); fr.look(V3(-f.fwd.x, -f.fwd.y, -f.fwd.z).add(f.right, if (k == 0) 0.5 else -0.5).norm(), f.up)
-                c.pirates.add(Pirate(p, fr, 300.0, k))
+            // (DES: which designs, PAINT: their paints, for up to three)
+            val des = (System.getenv("DES") ?: "0,1").split(',').map { it.toInt() }
+            val paints = (System.getenv("PAINT") ?: "0,0,0").split(',').map { it.toInt() }
+            val spots = listOf(Triple(34.0, -9.0, 0.5), Triple(40.0, 10.0, -0.5), Triple(58.0, 1.0, 0.15))
+            for ((i, k) in des.withIndex()) {
+                val t = spots[i]
+                val p = V3(s.shipPos.x, s.shipPos.y, s.shipPos.z).add(f.fwd, t.first).add(f.right, t.second).add(f.up, 3.0)
+                val fr = Frame(); fr.look(V3(-f.fwd.x, -f.fwd.y, -f.fwd.z).add(f.right, t.third).norm(), f.up)
+                c.pirates.add(Pirate(p, fr, 300.0, k, paints.getOrElse(i) { 0 }))
             }
             s.combat = c
         }
@@ -309,6 +346,27 @@ fun setUp(v: String, s: Scene, b: Body) {
                 s.camFrame.look(V3(mid.x - s.cam.x, mid.y - s.cam.y, mid.z - s.cam.z).norm(), f.up)
             }
         }
+        "bsview" -> {
+            // Close up on the battleship: the camera and where it looks, in the battleship's own frame (metres; +x its left)
+            setUp("ship", s, b)
+            val g = Game(object : Terrain.Gpu { override fun upload(c: Terrain.Chunk) = true; override fun free(c: Terrain.Chunk) {} }, { })
+            val c = g.combat
+            val f = s.shipFrame
+            val at = V3(s.shipPos.x, s.shipPos.y, s.shipPos.z).add(f.fwd, 16000.0)
+            val fr = Frame(); fr.look(V3(f.right.x, f.right.y, f.right.z), f.up)
+            val bs = Battleship(at, fr, (System.getenv("LOOK") ?: "1").toLong()).also { println("battleship ${it.name}, paint ${it.paint}, turrets ${it.weak.filter { w -> !w.reactor }.map { w -> w.kind }}") }
+            bs.arrive = 0f
+            c.placeBattleship(bs)
+            fun loc(e: String, d: String): V3 { val p = (System.getenv(e) ?: d).split(',').map { it.toDouble() }; return bs.world(V3(p[0], p[1], p[2]), V3()) }
+            val cam = loc("BSCAM", "1400,1500,1800"); val look = loc("BSAT", "368,393,2625")
+            if (System.getenv("EXPOSED") != null) for (k in 0 until 5) bs.weak[k].hp = 0.0
+            // (your ship stands where the camera is, for the turrets to aim at)
+            s.shipPos.set(cam)
+            s.cam.set(cam)
+            s.camFrame.look(V3(look.x - cam.x, look.y - cam.y, look.z - cam.z).norm(), V3(fr.up.x, fr.up.y, fr.up.z))
+            s.shipShown = false
+            s.combat = c
+        }
         "battleship", "battle" -> {
             setUp("ship", s, b)
             val g = Game(object : Terrain.Gpu { override fun upload(c: Terrain.Chunk) = true; override fun free(c: Terrain.Chunk) {} }, { })
@@ -317,7 +375,7 @@ fun setUp(v: String, s: Scene, b: Body) {
             val far = if (v == "battle") 6000.0 else 16000.0
             val at = V3(s.shipPos.x, s.shipPos.y, s.shipPos.z).add(f.fwd, far).add(f.right, if (v == "battle") 1500.0 else 3000.0).add(f.up, if (v == "battle") -1200.0 else 800.0)
             val fr = Frame(); fr.look(V3(f.right.x, f.right.y, f.right.z).add(f.fwd, -0.45).norm(), f.up)
-            val bs = Battleship(at, fr)
+            val bs = Battleship(at, fr, (System.getenv("LOOK") ?: "1").toLong()).also { println("battleship ${it.name}, paint ${it.paint}, turrets ${it.weak.filter { w -> !w.reactor }.map { w -> w.kind }}") }
             bs.arrive = 0f
             c.placeBattleship(bs)
             if (v == "battle") {

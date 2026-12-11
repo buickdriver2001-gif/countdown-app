@@ -4,13 +4,16 @@ Quaternius's CC0 Ultimate Modular Sci-Fi pieces, into .wsm meshes (see convert_o
 pieces' materials, with a plain white texture.
 
 usage: compose_kit.py spacekit_2.0.zip modular_scifi.zip out_dir
+       compose_kit.py --stations spacekit_2.0.zip out_dir     (only the other station designs)
+       compose_kit.py --battleship spacekit_2.0.zip out_dir   (only the battleship's turrets, reactor and the missile)
 """
 import sys, struct, zipfile, math
 import numpy as np
 from PIL import Image
 
-def load_obj(z, path):
-    """(triangles as [(pos, normal, material)...] per corner, material colours) from an OBJ (and its MTL) in a zip."""
+def load_obj(z, path, group=None):
+    """(triangles as [(pos, normal, material)...] per corner, material colours) from an OBJ (and its MTL) in a zip
+    (only the faces of [group], if given)."""
     txt = z.read(path).decode('utf-8', 'replace').split('\n')
     mtl_name = None
     for l in txt:
@@ -27,14 +30,15 @@ def load_obj(z, path):
                 elif p[0] == 'Kd' and cur: mats[cur]['kd'] = tuple(map(float, p[1:4]))
                 elif p[0] == 'Ke' and cur: mats[cur]['ke'] = tuple(map(float, p[1:4]))
         except KeyError: pass
-    V, N, tris, mat = [], [], [], None
+    V, N, tris, mat, grp = [], [], [], None, None
     for l in txt:
         p = l.split()
         if not p: continue
         if p[0] == 'v': V.append(tuple(map(float, p[1:4])))
         elif p[0] == 'vn': N.append(tuple(map(float, p[1:4])))
         elif p[0] == 'usemtl': mat = p[1]
-        elif p[0] == 'f':
+        elif p[0] in ('g', 'o'): grp = p[1] if len(p) > 1 else None
+        elif p[0] == 'f' and (group is None or grp == group):
             c = []
             for t in p[1:]:
                 ix = t.split('/')
@@ -45,9 +49,11 @@ def load_obj(z, path):
 
 class Mesh:
     def __init__(self): self.v = []
-    def add(self, z, path, M, style=lambda mat, kd, ke: (kd, 0.35, 0.5, 0.0)):
-        """Adds a piece, through 4x4 matrix M (any scale), coloured by style(material, Kd, Ke) -> (rgb, metal, rough, glow)."""
-        tris, mats = load_obj(z, path)
+    def add(self, z, path, M, style=lambda mat, kd, ke: (kd, 0.35, 0.5, 0.0), group=None):
+        """Adds a piece (or one group of it), through 4x4 matrix M (any scale), coloured by style(material, Kd, Ke) ->
+        (rgb, metal, rough, glow)."""
+        tris, mats = load_obj(z, path, group)
+        if not tris: raise SystemExit('%s: nothing in group %s' % (path, group))
         A = M[:3, :3]; t = M[:3, 3]; Ninv = np.linalg.inv(A).T
         flip = np.linalg.det(A) < 0
         for (a, b, c, m) in tris:
@@ -190,7 +196,137 @@ def hangar(mod, out):
         m.add(mod, P('Details_Plate_Long'), T(x, 0.25, 14.2) @ Rx(-math.pi / 2) @ S(9, 4, 4), edge)
     m.write(out)
 
+def station_variants(kit, out_dir):
+    """More trade stations (a system picks one of these or the ring station above), each the same hub and glowing bay at
+    the front (+z) as the ring station, about the same size (within ~90 m of its middle), x is port, y up:
+    station_spoke: four arms out to hangar modules (two with dishes), a lattice mast and antennae at the back;
+    station_twin: two habitat rings on spokes, dishes on the front ring, cargo craft moored to the back one;
+    station_wheel: a broad deck round the hub like a wheel, buildings and parked craft on its face, a dome behind."""
+    P = lambda n: 'Models/OBJ format/%s.obj' % n
+    hull = lambda mat, kd, ke: ({'metal': (0.86, 0.88, 0.92), 'metalDark': (0.55, 0.58, 0.64), 'metalRed': (0.98, 0.55, 0.12),
+                                 'dark': (0.2, 0.22, 0.26)}.get(mat, kd), 0.45 if mat != 'dark' else 0.6, 0.4, 0.0)
+    bay = lambda mat, kd, ke: ((0.35, 0.8, 1.0), 0.0, 0.4, 0.6) if mat == 'dark' else hull(mat, kd, ke)
+    win = lambda mat, kd, ke: ((1.0, 0.72, 0.38), 0.0, 0.4, 0.28) if mat == 'dark' else hull(mat, kd, ke)
+    dome = lambda mat, kd, ke: ((0.35, 0.75, 1.0), 0.0, 0.3, 0.55) if mat in ('dark', '_defaultMat') else hull(mat, kd, ke)
+    def core(m, back=True):
+        # The hub (two hexagonal drums back to back along z) and the docking bay ring at the front, as on the ring station
+        m.add(kit, P('hangar_roundB'), Rx(math.pi / 2) @ S(22), hull)
+        m.add(kit, P('hangar_roundB'), Rx(-math.pi / 2) @ S(22), hull)
+        m.add(kit, P('gate_complex'), T(0, 0, 44) @ S(26), bay)
+        m.add(kit, P('gate_complex'), T(0, 0, 44) @ Rz(math.pi) @ S(26), bay)
+        if back: m.add(kit, P('hangar_roundGlass'), T(0, 0, -39.6) @ Rx(-math.pi / 2) @ S(16), dome)
+    def radial(th):
+        Y = np.array([math.cos(th), math.sin(th), 0.0]); Z = np.array([0.0, 0.0, 1.0]); return np.cross(Y, Z), Y, Z
+    def ring(m, R, n, zc):
+        # A habitat ring of pipe sections round the hub at z = zc (its windows lit), collars at every other joint
+        for i in range(n):
+            th = 2 * math.pi * i / n
+            c = np.array([R * math.cos(th), R * math.sin(th), zc])
+            Z = np.array([-math.sin(th), math.cos(th), 0.0]); Y = np.array([math.cos(th), math.sin(th), 0.0]); X = np.cross(Y, Z)
+            m.add(kit, P('pipe_straight'), frame(X, Y, Z, c) @ S(18, 18, 2 * math.pi * R / n * 1.04) @ T(0, -0.3, 0), win)
+            if i % 2 == 0:
+                th2 = th + math.pi / n
+                c2 = np.array([R * math.cos(th2), R * math.sin(th2), zc])
+                Z2 = np.array([-math.sin(th2), math.cos(th2), 0.0]); Y2 = np.array([math.cos(th2), math.sin(th2), 0.0]); X2 = np.cross(Y2, Z2)
+                m.add(kit, P('pipe_ring'), frame(X2, Y2, Z2, c2) @ S(21, 21, 7) @ T(0, -0.3, 0), hull)
+    def spoke(m, th, r0, r1, zc, w):
+        Zs = np.array([math.cos(th), math.sin(th), 0.0]); Ys = np.array([0.0, 0.0, 1.0]); Xs = np.cross(Ys, Zs)
+        m.add(kit, P('pipe_straight'), frame(Xs, Ys, Zs, Zs * (r0 + r1) / 2 + np.array([0, 0, zc])) @ S(w, w, r1 - r0) @ T(0, -0.3, 0), hull)
+
+    # The spoke station
+    m = Mesh(); core(m, back=False)
+    for k in range(4):
+        th = math.pi / 4 + k * math.pi / 2
+        spoke(m, th, 18, 60, -5, 8)
+        X, Y, Z = radial(th)
+        # a hangar module at the end, its roof facing out, lit windows down its sides
+        m.add(kit, P('hangar_largeA' if k % 2 == 0 else 'hangar_largeB'), frame(X, Y, Z, Y * 58 + np.array([0, 0, -5])) @ S(13), win)
+        if k % 2 == 0: m.add(kit, P('satelliteDish_detailed'), frame(X, Y, Z, Y * 71 + np.array([0, 0, -5])) @ S(16), hull)
+        else: m.add(kit, P('machine_wireless'), frame(X, Y, Z, Y * 71 + np.array([0, 0, -5])) @ S(15), hull)
+    # a lattice mast out the back, antennae at its end
+    for j in range(3):
+        m.add(kit, P('structure_detailed'), T(0, 0, -36 - j * 14) @ Rx(-math.pi / 2) @ S(14), hull)
+    m.add(kit, P('machine_wireless'), T(0, 0, -78) @ Rx(-math.pi / 2) @ S(14), hull)
+    m.write(out_dir + '/station_spoke')
+
+    # The twin-ring station
+    m = Mesh(); core(m)
+    ring(m, 52.0, 14, 10.0); ring(m, 52.0, 14, -22.0)
+    for k in range(4):
+        spoke(m, k * math.pi / 2, 16, 46, 10.0, 7)
+        spoke(m, math.pi / 4 + k * math.pi / 2, 16, 46, -22.0, 7)
+    for k in range(4):
+        th = math.pi / 4 + k * math.pi / 2
+        X, Y, Z = radial(th)
+        m.add(kit, P('satelliteDish_large' if k % 2 == 0 else 'satelliteDish_detailed'), frame(X, Y, Z, Y * 60 + np.array([0, 0, 10.0])) @ S(10 if k % 2 == 0 else 13), hull)
+    # cargo craft moored to the back ring, nose to tail along it
+    for th, craft in ((math.pi / 2, 'craft_cargoA'), (3 * math.pi / 2, 'craft_cargoB'), (0.0, 'craft_miner')):
+        X, Y, Z = radial(th)
+        m.add(kit, P(craft), frame(-Z, Y, X, Y * 60 + np.array([0, 0, -22.0])) @ S(11), hull)
+    m.write(out_dir + '/station_twin')
+
+    # The wheel station: a deck of platform tiles round the hub, its face toward the bay
+    m = Mesh(); core(m)
+    n = 12
+    for i in range(n):
+        th = 2 * math.pi * (i + 0.5) / n
+        Rr = np.array([math.cos(th), math.sin(th), 0.0]); Tt = np.array([-math.sin(th), math.cos(th), 0.0]); N = np.array([0.0, 0.0, 1.0])
+        for rr, sz in ((34.0, 13.0), (60.0, 14.0)):
+            # (each tile as wide as its share of the way round, a little more so they meet)
+            m.add(kit, P('platform_large'), frame(Tt, N, Rr, Rr * rr + np.array([0, 0, -6.0])) @ S(math.pi * rr / n * 1.04, 4, sz), hull)
+    # buildings and craft on its face, and dishes round its rim
+    for k in range(4):
+        th = k * math.pi / 2 + math.pi / 4
+        Rr = np.array([math.cos(th), math.sin(th), 0.0]); Tt = np.array([-math.sin(th), math.cos(th), 0.0]); N = np.array([0.0, 0.0, 1.0])
+        m.add(kit, P('hangar_smallA' if k % 2 == 0 else 'corridor_window'), frame(Tt, N, Rr, Rr * 52 + np.array([0, 0, -5.0])) @ S(12), win)
+        th2 = k * math.pi / 2
+        R2 = np.array([math.cos(th2), math.sin(th2), 0.0]); T2 = np.array([-math.sin(th2), math.cos(th2), 0.0])
+        m.add(kit, P('craft_miner' if k % 2 == 0 else 'craft_cargoA'), frame(T2, N, R2, R2 * 54 + np.array([0, 0, -5.0])) @ S(9), hull)
+        m.add(kit, P('satelliteDish'), frame(np.cross(R2, N), R2, N, R2 * 74 + np.array([0, 0, -6.0])) @ S(12), hull)
+    m.write(out_dir + '/station_wheel')
+
+# The pirate battleship's parts, in its own units (1 = 100 m; its hull is 100 long), painted to go with its red hull
+BS_PAINT = {'metal': ((0.52, 0.47, 0.42), 0.55, 0.42, 0.0), 'metalDark': ((0.22, 0.2, 0.2), 0.6, 0.45, 0.0),
+            'metalRed': ((0.62, 0.1, 0.07), 0.3, 0.45, 0.0), 'dark': ((0.07, 0.07, 0.08), 0.35, 0.6, 0.0)}
+TURRET_FOOT = 1.8   # (how far below where a turret's head turns its foot stands on the hull: 180 m)
+
+def battleship_parts(kit, out_dir):
+    """The battleship's turrets: Kenney's turret_double (bs_turret_base, bs_turret_head) and turret_single
+    (bs_turret1_base, bs_turret1_head), each base and head about the point the head turns on (the origin), barrels toward
+    +z, up +y, the base's foot TURRET_FOOT below it. The reactor (bs_reactor): Kenney's glass dome (hangar_roundGlass)
+    set into the stern, facing aft (-z), its glass glowing (brightened in the game as the reactor pulses), centred on the
+    reactor's middle."""
+    P = lambda n: 'Models/OBJ format/%s.obj' % n
+    paint = lambda mat, kd, ke: BS_PAINT.get(mat, (kd, 0.4, 0.5, 0.0))
+    # (piece, its head's middle in the piece's own height, the name)
+    for piece, pivot, name in (('turret_double', 0.5, 'bs_turret'), ('turret_single', 0.6, 'bs_turret1')):
+        k = TURRET_FOOT / pivot
+        at = T(0, -TURRET_FOOT, 0) @ S(k)
+        base = Mesh(); base.add(kit, P(piece), at, paint, group=piece); base.write(out_dir + '/' + name + '_base')
+        head = Mesh(); head.add(kit, P(piece), at, paint, group='turret'); head.write(out_dir + '/' + name + '_head')
+    # The dome's foot on the stern's face (47.3 aft of the middle; the reactor's middle is 48.5 aft), 2 across the glass
+    glass = lambda mat, kd, ke: ((1.0, 0.42, 0.14), 0.0, 0.3, 0.75) if mat in ('_defaultMat', 'dark') else paint(mat, kd, ke)
+    reactor = Mesh(); reactor.add(kit, P('hangar_roundGlass'), T(0, 0, 1.2) @ Rx(-math.pi / 2) @ S(2.0), glass)
+    reactor.write(out_dir + '/bs_reactor')
+    # A missile: Kenney's rocket pieces stacked (fins, two fuel tanks, the nose), 2.5 m long and 0.4 m across, nose +z,
+    # its middle at the origin
+    rocket = {'metal': ((0.86, 0.87, 0.9), 0.5, 0.35, 0.0), 'metalDark': ((0.24, 0.25, 0.28), 0.6, 0.4, 0.0),
+              'metalRed': ((0.9, 0.2, 0.08), 0.3, 0.4, 0.0), 'dark': ((0.07, 0.07, 0.08), 0.4, 0.5, 0.0),
+              '_defaultMat': ((0.3, 0.7, 1.0), 0.0, 0.3, 0.0)}
+    rk = lambda mat, kd, ke: rocket.get(mat, (kd, 0.4, 0.5, 0.0))
+    missile = Mesh(); h = 0.0
+    for piece, height in (('rocket_finsA', 0.7), ('rocket_fuelA', 0.5), ('rocket_fuelA', 0.5), ('rocket_topA', 0.8)):
+        missile.add(kit, P(piece), Rx(math.pi / 2) @ T(0, h - 1.25, 0) @ S(0.4, 1.0, 0.4), rk)
+        h += height
+    missile.write(out_dir + '/missile')
+
 if __name__ == '__main__':
+    if sys.argv[1] == '--stations':
+        station_variants(zipfile.ZipFile(sys.argv[2]), sys.argv[3])
+        sys.exit(0)
+    if sys.argv[1] == '--battleship':
+        battleship_parts(zipfile.ZipFile(sys.argv[2]), sys.argv[3])
+        sys.exit(0)
     kit = zipfile.ZipFile(sys.argv[1])
     station(kit, sys.argv[3] + '/station')
     hangar(zipfile.ZipFile(sys.argv[2]), sys.argv[3] + '/hangar')

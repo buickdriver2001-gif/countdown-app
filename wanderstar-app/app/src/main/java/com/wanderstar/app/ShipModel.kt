@@ -54,7 +54,15 @@ class ShipModel {
     private val shipMesh = arrayOfNulls<Mesh>(DESIGNS.size)
     private val pirateMesh = arrayOfNulls<Mesh>(PIRATES.size)
     private var bsMesh: Mesh? = null
-    private var stationMesh: Mesh? = null
+    /** The battleship's turrets (bases and heads: [0] twin guns, [1] single) and its reactor dome (Kenney Space Kit). */
+    private val turretBaseMesh = arrayOfNulls<Mesh>(2)
+    private val turretHeadMesh = arrayOfNulls<Mesh>(2)
+    private var reactorMesh: Mesh? = null
+    /** A missile's body (Kenney Space Kit rocket pieces). */
+    private var missileMesh: Mesh? = null
+    private val missileFrame = Frame()
+    /** The station designs (STATION_FILES): built from Kenney Space Kit pieces. */
+    private val stationMeshes = arrayOfNulls<Mesh>(STATION_FILES.size)
     /** Inside the station: the hangar a docked ship sits in (floor at y = 0, open toward +z). */
     private var hangarMesh: Mesh? = null
     /** Whether there's a hangar to show when docked. */
@@ -137,6 +145,7 @@ class ShipModel {
     private var hoseEndVao = 0; private var hoseEndCount = 0
     private val rockFrame = Frame()
     private val turretFrame = Frame()
+    private val mountFrame = Frame()
     private val pirateVao = IntArray(PIRATES.size); private val pirateCount = IntArray(PIRATES.size)
     private val crystalVao = IntArray(Trade.RES.size); private val crystalCount = IntArray(Trade.RES.size)
     private val thing = Frame()
@@ -194,13 +203,19 @@ class ShipModel {
                 buildStation(st)
                 val (sv, si) = st.finish()
                 stationVao = upload(gl, sv, si); stationCount = si.size
-                stationMesh = loadMesh(gl, "station")
+                for ((k, n) in STATION_FILES.withIndex()) stationMeshes[k] = loadMesh(gl, n)
                 hangarMesh = loadMesh(gl, "hangar")
             }
             part == ships + 3 -> {
                 val b = Builder(); buildBattleship(b)
                 val (v, i) = b.finish(); bsVao = upload(gl, v, i); bsCount = i.size
                 bsMesh = loadMesh(gl, "battleship")
+                for (k in 0 until 2) {
+                    val n = if (k == 0) "bs_turret" else "bs_turret1"
+                    turretBaseMesh[k] = loadMesh(gl, n + "_base"); turretHeadMesh[k] = loadMesh(gl, n + "_head")
+                }
+                reactorMesh = loadMesh(gl, "bs_reactor")
+                missileMesh = loadMesh(gl, "missile")
                 val t = Builder(); buildTurret(t)
                 val (tv, ti) = t.finish(); turretVao = upload(gl, tv, ti); turretCount = ti.size
                 val c = Builder(); ellipsoid(c, 0f, 0f, 0f, 2.75f, 2.75f, 2.75f, 14, 24, Mat(floatArrayOf(1f, 0.32f, 0.12f), 0f, 0.4f, 1f), false)
@@ -298,6 +313,10 @@ class ShipModel {
         M4.model(model, (pr.pos.x - s.cam.x).toFloat(), (pr.pos.y - s.cam.y).toFloat(), (pr.pos.z - s.cam.z).toFloat(), pr.frame, 1f)
         begin(gl, p, vp, s, pr.pos, sunDir, sunCol, amb, gnd, 0f, env, enc, 0.9f)
         gl.uniformMatrix4fv(p.u("uModel"), model)
+        // (in its own colours)
+        val pp = Combat.PIRATE_PAINTS[pr.paint.coerceIn(0, Combat.PIRATE_PAINTS.size - 1)]
+        val lum = PIRATE_LUM[k]
+        gl.uniform4f(p.u("uPaint"), pp[0] / lum, pp[1] / lum, pp[2] / lum, pp[3])
         val made = pirateMesh[k]
         if (made != null) drawMesh(gl, p, made) else {
             gl.bindVertexArray(pirateVao[k])
@@ -317,7 +336,8 @@ class ShipModel {
         gl.uniformMatrix4fv(p.u("uModel"), model)
         // (its lit windows and bay shine steadily: no engines or blinking lights)
         gl.uniform1f(p.u("uSteady"), 1f)
-        val made = stationMesh
+        // (its own design, or the ring station if that one can't be read)
+        val made = stationMeshes[s.stationKind.coerceIn(0, STATION_FILES.size - 1)] ?: stationMeshes[0]
         if (made != null) drawMesh(gl, p, made) else {
             gl.bindVertexArray(stationVao)
             gl.drawElements(Gl.TRIANGLES, stationCount, Gl.UNSIGNED_SHORT, 0)
@@ -564,6 +584,27 @@ class ShipModel {
     }
 
     /** The asteroid field's rocks near the camera, each tumbling slowly. */
+    /** Missiles in flight: each pointed along its way, turning slowly about its length. */
+    fun drawMissiles(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, missiles: List<Missile>, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float) {
+        val mm = missileMesh ?: return
+        begin(gl, p, vp, s, s.cam, sunDir, sunCol, amb, gnd, 0f, env, enc, 0f)
+        for (m in missiles) {
+            val x = m.pos.x - s.cam.x; val y = m.pos.y - s.cam.y; val z = m.pos.z - s.cam.z
+            if (x * x + y * y + z * z > 4e6) continue
+            val l = m.vel.len()
+            if (l < 1e-6) continue
+            val f = V3(m.vel.x / l, m.vel.y / l, m.vel.z / l)
+            val ref = if (abs(f.y) < 0.9) V3(0.0, 1.0, 0.0) else V3(1.0, 0.0, 0.0)
+            val a = m.life * 5.0
+            val t1 = V3().cross(f, ref).norm(); val t2 = V3().cross(t1, f)
+            missileFrame.look(f, V3(t1.x * cos(a) + t2.x * sin(a), t1.y * cos(a) + t2.y * sin(a), t1.z * cos(a) + t2.z * sin(a)))
+            M4.model(model, x.toFloat(), y.toFloat(), z.toFloat(), missileFrame, 1f)
+            gl.uniformMatrix4fv(p.u("uModel"), model)
+            drawMesh(gl, p, mm)
+        }
+        gl.bindVertexArray(0)
+    }
+
     fun drawRocks(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, rocks: List<Rock>, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float) {
         if (rocks.isEmpty()) return
         begin(gl, p, vp, s, s.cam, sunDir, sunCol, amb, gnd, 0f, env, enc, 0f)
@@ -582,18 +623,69 @@ class ShipModel {
         gl.bindVertexArray(0)
     }
 
-    /** A pirate battleship: its hull, its turrets turned toward you, and its reactor glowing at the stern. */
+    /**
+     * A pirate battleship in its own paint: its hull, its turrets (each head turned toward you on its base; a destroyed
+     * turret's base left standing) and its reactor dome glowing at the stern.
+     */
     fun drawBattleship(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, bs: Battleship, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float) {
         val k = Combat.BS_SCALE
+        val paint = Combat.BS_PAINTS[bs.paint.coerceIn(0, Combat.BS_PAINTS.size - 1)]
+        // (the hull's texture and the turrets' and reactor's colours are their own brightness: each comes out the paint's colour on average)
+        fun painted(lum: Float = BS_PARTS_LUM) = gl.uniform4f(p.u("uPaint"), paint[0] / lum, paint[1] / lum, paint[2] / lum, paint[3])
         M4.model(model, (bs.pos.x - s.cam.x).toFloat(), (bs.pos.y - s.cam.y).toFloat(), (bs.pos.z - s.cam.z).toFloat(), bs.frame, k)
         begin(gl, p, vp, s, bs.pos, sunDir, sunCol, amb, gnd, 0f, env, enc, if (bs.dying >= 0) 0.2f else 0.8f)
+        painted(BS_HULL_LUM)
         gl.uniformMatrix4fv(p.u("uModel"), model)
         val made = bsMesh
         if (made != null) drawMesh(gl, p, made) else {
             gl.bindVertexArray(bsVao)
             gl.drawElements(Gl.TRIANGLES, bsCount, Gl.UNSIGNED_SHORT, 0)
         }
+        val rm = reactorMesh
         for (w in bs.weak) {
+            if (w.reactor && rm != null) {
+                if (!w.alive) continue
+                // The reactor's dome: its glass glowing, pulsing brighter once its shield is down, flashing when hit
+                val pulse = if (bs.exposed) 1.3f + 0.7f * kotlin.math.sin(s.time * 6.0).toFloat() else 0.9f
+                begin(gl, p, vp, s, w.pos, sunDir, sunCol, amb, gnd, 0f, env, enc, 0f)
+                painted()
+                gl.uniform1f(p.u("uSteady"), pulse)
+                gl.uniform1f(p.u("uFlash"), w.hit)
+                M4.model(model, (w.pos.x - s.cam.x).toFloat(), (w.pos.y - s.cam.y).toFloat(), (w.pos.z - s.cam.z).toFloat(), bs.frame, k)
+                gl.uniformMatrix4fv(p.u("uModel"), model)
+                drawMesh(gl, p, rm)
+                continue
+            }
+            val tb = turretBaseMesh[w.kind.coerceIn(0, 1)]; val th = turretHeadMesh[w.kind.coerceIn(0, 1)]
+            if (!w.reactor && tb != null && th != null) {
+                // Its base, standing out from the hull (a wreck once destroyed), and its head turned toward you
+                val m = w.mount
+                val up = V3(-bs.frame.right.x * m.x + bs.frame.up.x * m.y + bs.frame.fwd.x * m.z,
+                    -bs.frame.right.y * m.x + bs.frame.up.y * m.y + bs.frame.fwd.y * m.z,
+                    -bs.frame.right.z * m.x + bs.frame.up.z * m.y + bs.frame.fwd.z * m.z).norm()
+                val along = V3(bs.frame.fwd.x, bs.frame.fwd.y, bs.frame.fwd.z).add(up, -bs.frame.fwd.dot(up)).norm()
+                mountFrame.look(along, up)
+                val x = (w.pos.x - s.cam.x).toFloat(); val y = (w.pos.y - s.cam.y).toFloat(); val z = (w.pos.z - s.cam.z).toFloat()
+                begin(gl, p, vp, s, w.pos, sunDir, sunCol, amb, gnd, 0f, env, enc, 0f)
+                painted()
+                gl.uniform1f(p.u("uFlash"), if (w.alive) w.hit else 0f)
+                M4.model(model, x, y, z, mountFrame, k)
+                gl.uniformMatrix4fv(p.u("uModel"), model)
+                drawMesh(gl, p, tb)
+                if (!w.alive) continue
+                // (it can lift its guns most of the way up, and dip them a little below level)
+                val to = V3(s.shipPos.x - w.pos.x, s.shipPos.y - w.pos.y, s.shipPos.z - w.pos.z)
+                val l = to.len()
+                val aim = if (l < 1.0) V3(along.x, along.y, along.z) else to.scale(1.0 / l)
+                val el = kotlin.math.asin(aim.dot(up).coerceIn(-1.0, 1.0)).coerceIn(-0.15, 1.25)
+                val flat = V3(aim.x, aim.y, aim.z).add(up, -aim.dot(up))
+                val h = if (flat.len() < 1e-4) along else flat.norm()
+                turretFrame.look(V3(h.x * cos(el) + up.x * sin(el), h.y * cos(el) + up.y * sin(el), h.z * cos(el) + up.z * sin(el)), up)
+                M4.model(model, x, y, z, turretFrame, k)
+                gl.uniformMatrix4fv(p.u("uModel"), model)
+                drawMesh(gl, p, th)
+                continue
+            }
             if (!w.alive) continue
             if (w.reactor) {
                 // The reactor: brighter (and pulsing) once its shield is down
@@ -710,6 +802,8 @@ class ShipModel {
         gl.uniform1f(p.u("uEngine"), glow)
         gl.uniform1f(p.u("uUseTex"), 0f)
         gl.uniform1f(p.u("uSteady"), 0f)
+        gl.uniform4f(p.u("uPaint"), 0f, 0f, 0f, 0f)
+        gl.uniform1f(p.u("uFlash"), 0f)
         gl.uniform1f(p.u("uTime"), (s.time % 1000.0).toFloat())
         gl.uniform1f(p.u("uEnc"), enc)
         gl.activeTexture(Gl.TEXTURE0 + 3); gl.bindTexture(Gl.TEXTURE_CUBE_MAP, env)
@@ -1406,7 +1500,15 @@ class ShipModel {
         val NOZZLES: Array<Array<FloatArray>> = Array(DESIGNS.size) { DESIGNS[it].nozzles }
         /** The made models (assets/models, CC0, Quaternius "Ultimate Spaceships") for each design and pirate. */
         val MODEL_FILES = arrayOf("kestrel", "longreach", "bulwark", "wren", "seraph")
-        val PIRATE_FILES = arrayOf("raider", "marauder")
+        val PIRATE_FILES = arrayOf("raider", "marauder", "corsair", "reaver", "brute")
+        /** The trade station designs: a ring, four arms out to modules, twin rings, and a wheel. */
+        val STATION_FILES = arrayOf("station", "station_spoke", "station_twin", "station_wheel")
+        /** Which design [sys]'s station is (the same every time). */
+        fun stationKind(sys: StarSystem) = Rng(Rng.mix(sys.seed, 0x57A710L)).int(STATION_FILES.size)
+        /** How bright each pirate model's texture is on average (linear), the battleship hull's, and its parts' (for repainting). */
+        val PIRATE_LUM = floatArrayOf(0.162f, 0.12f, 0.133f, 0.074f, 0.118f)
+        const val BS_HULL_LUM = 0.065f
+        const val BS_PARTS_LUM = 0.09f
         /** The most bones a made animal can have (skin.vert's uBones holds 3 rows each). */
         const val MAX_BONES = 48
         /** The hangar's lamps (from above, a little forward), the light all round, and what bounces off the floor. */
@@ -1426,14 +1528,23 @@ class ShipModel {
             arrayOf(floatArrayOf(0f, 1.37f, -6.1f, 0.6f)) + pair(1.7f, 0.88f, -4.6f, 0.55f))
         val PIRATE_NOZZLES: Array<Array<FloatArray>> = arrayOf(
             arrayOf(floatArrayOf(0f, 0.58f, -5.6f, 0.85f)) + pair(2.15f, 0f, -5.4f, 0.55f),
-            pair(1.37f, -0.1f, -5.65f, 0.85f) + pair(5.55f, 0.12f, -5.85f, 0.55f))
+            pair(1.37f, -0.1f, -5.65f, 0.85f) + pair(5.55f, 0.12f, -5.85f, 0.55f),
+            arrayOf(floatArrayOf(0f, -0.05f, -5.95f, 1.0f)) + pair(3.53f, 0.06f, -5.2f, 0.55f),
+            arrayOf(floatArrayOf(0f, 1.2f, -5.45f, 1.0f)) + pair(1.85f, 0.88f, -5.1f, 0.45f),
+            arrayOf(floatArrayOf(0f, 0.18f, -4.05f, 0.8f)) + pair(1.45f, 0.41f, -3.1f, 0.9f) + pair(4.4f, 0.16f, -2.8f, 0.65f))
 
         private fun recolor(d: Design, name: String, paint: FloatArray, accent: FloatArray, glow: FloatArray) = Design(name, "Pirate", "", d.speed, d.agility, d.pulse,
             paint, accent, glow, d.halfW, d.halfH, d.midY, d.square, d.canopy, d.wing, d.engines, d.fin, d.ring)
-        /** Pirate ships: familiar shapes in black and blood red, or gunmetal and hazard yellow. */
+        /**
+         * Pirate ships (their made models are PIRATE_FILES; these built shapes stand in if a model can't be read, and
+         * give their engines' glow): familiar shapes in black and blood red, gunmetal and hazard yellow, and so on.
+         */
         val PIRATES = arrayOf(
             recolor(DESIGNS[0], "Raider", c(0.13f, 0.13f, 0.14f), c(0.8f, 0.1f, 0.07f), c(1f, 0.35f, 0.2f)),
             recolor(DESIGNS[3], "Marauder", c(0.25f, 0.25f, 0.27f), c(0.95f, 0.7f, 0.08f), c(1f, 0.45f, 0.15f)),
+            recolor(DESIGNS[1], "Corsair", c(0.2f, 0.22f, 0.2f), c(0.45f, 0.75f, 0.2f), c(0.6f, 1f, 0.35f)),
+            recolor(DESIGNS[4], "Reaver", c(0.16f, 0.12f, 0.12f), c(0.7f, 0.12f, 0.1f), c(1f, 0.3f, 0.25f)),
+            recolor(DESIGNS[2], "Brute", c(0.28f, 0.24f, 0.2f), c(0.95f, 0.5f, 0.1f), c(1f, 0.55f, 0.2f)),
         )
     }
 }

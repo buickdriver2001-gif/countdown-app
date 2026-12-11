@@ -516,6 +516,27 @@ fun main() {
         val sv = g.save()
         val g7 = Game(FakeGpu(), { it.terrain.dispose() })
         check(g7.load(sv) && g7.combat.stars == 3 && g7.combat.huntT > 0, "being wanted is saved, and the hunt resumes")
+        // The one hunting you has its own name and looks, saved, and still its own when it tracks you down again
+        val bsA = g.combat.battleship
+        if (bsA != null) {
+            check(bsA.look != 0L && g.combat.bsLook == bsA.look && g7.combat.bsLook == bsA.look && bsA.paint in Combat.BS_PAINTS.indices &&
+                bsA.weak.all { it.reactor || it.kind in 0..1 }, "the battleship ${bsA.name} has its own looks (paint ${bsA.paint}), saved")
+            val from2 = g.system
+            val next2 = Galaxy.inReach(g.system, g.jumpRange.toFloat()).firstOrNull { it != g.system && it != Galaxy.CORE && it != nextSys }
+            if (next2 != null) {
+                g.combat.pirates.clear()
+                g.pos.add(V3(g.pos.x - bsA.pos.x, g.pos.y - bsA.pos.y, g.pos.z - bsA.pos.z).norm(), 40000.0)
+                g.input.test = "fuel"; run(0.1)
+                g.startWarp(next2)
+                run(6.0)
+                g.near?.let { nb -> g.pos.add(V3(g.pos.x - nb.pos.x, g.pos.y - nb.pos.y, g.pos.z - nb.pos.z).norm(), 30000.0) }
+                var w2 = 0.0
+                while (g.combat.battleship == null && w2 < 90) { g.step(dt); w2 += dt; g.takeMessages(); g.combat.pirates.clear() }
+                val bsB = g.combat.battleship
+                println("the battleship ${bsA.name} (paint ${bsA.paint}); after the second jump: ${bsB?.name} (paint ${bsB?.paint}), ${w2.toInt()} s")
+                check(g.system != from2 && bsB != null && bsB.look == bsA.look && bsB.name == bsA.name && bsB.paint == bsA.paint, "and it's the same battleship when it tracks you down again (${bsB?.name})")
+            }
+        }
         // Paying it off at a station
         g.combat.reset()
     }
@@ -668,6 +689,31 @@ fun main() {
         check(gb.scene.curtain < 0.01f, "and the screen's light again")
     }
 
+    // Missiles leave smoke that lingers after them, then clears; pirates come in all five designs and their paints;
+    // each system's station is one of the designs, always the same one
+    run {
+        val gm = Game(FakeGpu(), { it.terrain.dispose() })
+        gm.start()
+        fun runM(sec: Double) { var tt = 0.0; while (tt < sec) { gm.step(dt); tt += dt; gm.takeMessages() } }
+        runM(0.5)
+        gm.input.takeOff = true; runM(2.6)
+        gm.input.test = "space"; runM(0.1)
+        gm.combat.pirates.clear()
+        gm.input.missile = true; runM(0.1)
+        check(gm.combat.missiles.size == 1, "a missile away (no lock)")
+        var tm = 0.0; var longest = 0
+        while (gm.combat.missiles.isNotEmpty() && tm < 10) { longest = maxOf(longest, gm.combat.missiles[0].trail.size); gm.step(dt); tm += dt; gm.takeMessages(); gm.combat.pirates.clear() }
+        check(gm.combat.missiles.isEmpty() && gm.combat.smokes.size == 1 && gm.combat.smokes[0].trail.size > 10 && longest == Combat.TRAIL_POINTS, "it burns out, its smoke left behind (${tm.toInt()} s, trail $longest)")
+        runM(Combat.SMOKE_LIFE + 0.2)
+        check(gm.combat.smokes.isEmpty(), "and the smoke clears")
+        gm.input.test = "pirates"; runM(0.1)
+        check(gm.combat.pirates.isNotEmpty() && gm.combat.pirates.all { it.design in 0 until Combat.PIRATE_DESIGNS && it.paint in Combat.PIRATE_PAINTS.indices }, "pirates come in their designs and paints")
+        check(Combat.PIRATE_DESIGNS == ShipModel.PIRATES.size && ShipModel.PIRATE_FILES.size == ShipModel.PIRATES.size && ShipModel.PIRATE_NOZZLES.size == ShipModel.PIRATES.size && ShipModel.PIRATE_LUM.size == ShipModel.PIRATES.size, "every pirate design has its model, engines and paint")
+        val kinds = IntArray(ShipModel.STATION_FILES.size)
+        for (i in 0 until 200) kinds[ShipModel.stationKind(Galaxy.system(i))]++
+        check(kinds.all { it > 20 } && gm.scene.stationKind == ShipModel.stationKind(gm.sys), "stations come in all ${kinds.size} designs (${kinds.joinToString()}), each system's its own")
+    }
+
     // Across the universes: each one's Rift (a black hole in one of its galaxies) leads on to the next, one way, to the
     // Far Shore. The first trip there is flown for real; the rest use the test build's shortcut to the Rift.
     run {
@@ -696,6 +742,9 @@ fun main() {
         check(gr.galaxy == rift0 && Galaxy.isRift && Galaxy.name(Galaxy.CORE) == "The Rift", "cruises to the Rift's galaxy (${t.toInt()} s)")
         gr.input.test = "fuel"; runR(0.1)
         gr.input.course = Galaxy.CORE; runR(0.1)
+        // (from open space past the edge of the system, on the course's side, so the test is about the trip and not a
+        // world or the station in the way)
+        gr.pos.set(gr.courseDir()).scale(gr.scene.bodies.maxOf { it.pos.len() + it.reach } + 60_000.0)
         t = 0.0
         while (t < 300 && gr.system != Galaxy.CORE) {
             if (gr.combat.jammed) gr.combat.reset()
@@ -750,6 +799,9 @@ fun main() {
         check(said.any { it.startsWith("There's no Rift in the last universe") }, "no Rift in the last universe")
         gr.input.test = "fuel"; runR(0.1)
         gr.input.course = Galaxy.CORE; runR(0.1)
+        // (from open space past the edge of the system, on the course's side, so the test is about the trip and not a
+        // world or the station in the way)
+        gr.pos.set(gr.courseDir()).scale(gr.scene.bodies.maxOf { it.pos.len() + it.reach } + 60_000.0)
         t = 0.0
         while (t < 300 && gr.system != Galaxy.CORE) {
             if (gr.combat.jammed) gr.combat.reset()
@@ -757,6 +809,7 @@ fun main() {
             if (!gr.pulsing && gr.canPulse()) gr.input.pulse = true
             gr.step(dt); t += dt; said.addAll(gr.takeMessages())
         }
+        if (gr.system != Galaxy.CORE) println("   far shore core trip: t=${t.toInt()} sys ${gr.system} (core ${Galaxy.CORE}) mode ${gr.mode} course ${gr.course} pulsing ${gr.pulsing} cruising ${gr.cruising} canPulse ${gr.canPulse()} left ${gr.lyText(gr.courseLeft())} fuel ${"%.2f".format(gr.shipFuel)} inAir ${gr.inAir} wanted ${gr.combat.stars} bs ${gr.combat.battleship != null}")
         check(gr.system == Galaxy.CORE && !gr.sys.rift, "the Far Shore's black hole isn't a Rift")
         gr.takeEvents()
         fallIn()

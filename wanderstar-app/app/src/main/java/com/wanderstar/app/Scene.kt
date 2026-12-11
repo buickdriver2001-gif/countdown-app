@@ -86,6 +86,8 @@ class Scene {
     val stationFwd = V3(0.0, 0.0, 1.0)
     val stationUp = V3(0.0, 1.0, 0.0)
     var stationName = ""
+    /** Which design the system's station is (ShipModel.STATION_FILES). */
+    var stationKind = 0
     var deposits: List<Deposit> = emptyList()
 
     /** Flying between the stars: how strongly (0..1), how far along, and which way the course's star is. */

@@ -245,6 +245,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.stationFwd.set(a.x - scene.stationPos.x, a.y - scene.stationPos.y, a.z - scene.stationPos.z).norm()
         scene.stationUp.set(V3().cross(scene.stationFwd, side).norm())
         scene.stationName = Trade.stationName(s.index)
+        // (its design: the same for this system every time)
+        scene.stationKind = ShipModel.stationKind(s)
         deposits.clear(); depBody = null
         scene.deposits = deposits
     }
@@ -2113,6 +2115,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         }
         sb.append("tool ").append(if (toolBuild) 1 else 0).append('\n')
         if (combat.heat > 0.01) sb.append("wanted ").append(combat.heat).append('\n')
+        // (the battleship hunting you, so it's the same one when it finds you again)
+        if (combat.bsLook != 0L) sb.append("bslook ").append(combat.bsLook).append('\n')
         sb.append("suit ").append(hazard).append(' ').append(life).append(' ').append(health).append(' ').append(launchFuel).append('\n')
         sb.append("fuel ").append(shipFuel).append('\n')
         sb.append(localText())
@@ -2247,6 +2251,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             }
             toolBuild = kv["tool"]?.getOrNull(0) == "1"
             combat.heat = (kv["wanted"]?.getOrNull(0)?.toDoubleOrNull() ?: 0.0).coerceIn(0.0, Combat.MAX_STARS + 0.99)
+            combat.bsLook = kv["bslook"]?.getOrNull(0)?.toLongOrNull() ?: 0L
             combat.huntT = if (combat.stars >= Combat.BS_STARS) 40.0 else -1.0
             kv["suit"]?.let { v -> hazard = (v.getOrNull(0)?.toDoubleOrNull() ?: 1.0).coerceIn(0.2, 1.0); life = (v.getOrNull(1)?.toDoubleOrNull() ?: 1.0).coerceIn(0.2, 1.0)
                 health = (v.getOrNull(2)?.toDoubleOrNull() ?: 1.0).coerceIn(0.3, 1.0); launchFuel = (v.getOrNull(3)?.toDoubleOrNull() ?: 1.0).coerceIn(0.0, 1.0) }

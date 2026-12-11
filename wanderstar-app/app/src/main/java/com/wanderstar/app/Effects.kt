@@ -219,23 +219,38 @@ class Effects {
             // (its glow trails back no further than the gun it came from)
             val run = b.pos.dist(b.origin)
             fun bk(len: Double) = kotlin.math.min(len, run)
+            // Each a beam of energy (a white-hot core in its colour, with a soft halo; see fx.frag), its head a hot glow,
+            // and a faint wake behind it. (The head's a little ahead of where it is, so the round glow sits on its tip.)
+            val flick = 0.9f + 0.1f * kotlin.math.sin(s.time * 90.0 + b.origin.x * 0.37).toFloat()
+            val len: Double; val w: Double; val head: Double; val wake: Double
+            val r: Float; val gc: Float; val bc: Float; val k: Float
             when {
-                b.big -> {
-                    // A battleship's heavy bolt: a thick orange slug with a white-hot core
-                    strip(x, y, z, x - dx * bk(140.0), y - dy * bk(140.0), z - dz * bk(140.0), 9.0, 1f, 0.35f, 0.08f, 2.4f)
-                    strip(x, y, z, x - dx * bk(95.0), y - dy * bk(95.0), z - dz * bk(95.0), 3.0, 1f, 0.85f, 0.6f, 4.5f)
-                }
-                b.mine -> {
-                    // Yours: a long green bolt, a bright core and a faint tail
-                    strip(x, y, z, x - dx * bk(28.0), y - dy * bk(28.0), z - dz * bk(28.0), 0.95, 0.25f, 1f, 0.45f, 2.8f)
-                    strip(x, y, z, x - dx * bk(20.0), y - dy * bk(20.0), z - dz * bk(20.0), 0.3, 0.85f, 1f, 0.9f, 6f)
-                    if (run > 18) strip(x - dx * 18, y - dy * 18, z - dz * 18, x - dx * bk(70.0), y - dy * bk(70.0), z - dz * bk(70.0), 0.45, 0.2f, 0.9f, 0.4f, 0.55f)
-                }
-                else -> {
-                    strip(x, y, z, x - dx * bk(26.0), y - dy * bk(26.0), z - dz * bk(26.0), 0.95, 1f, 0.22f, 0.1f, 2.8f)
-                    strip(x, y, z, x - dx * bk(18.0), y - dy * bk(18.0), z - dz * bk(18.0), 0.3, 1f, 0.8f, 0.65f, 6f)
-                    if (run > 16) strip(x - dx * 16, y - dy * 16, z - dz * 16, x - dx * bk(60.0), y - dy * bk(60.0), z - dz * bk(60.0), 0.45, 1f, 0.25f, 0.1f, 0.5f)
-                }
+                // A battleship's heavy bolt: a thick orange slug of plasma
+                b.big -> { len = 150.0; w = 16.0; head = 26.0; wake = 420.0; r = 1f; gc = 0.38f; bc = 0.08f; k = 3.2f }
+                // Yours: green
+                b.mine -> { len = 34.0; w = 1.9; head = 2.6; wake = 110.0; r = 0.25f; gc = 1f; bc = 0.42f; k = 3.4f }
+                // Pirates': red
+                else -> { len = 30.0; w = 1.9; head = 2.6; wake = 90.0; r = 1f; gc = 0.2f; bc = 0.1f; k = 3.4f }
+            }
+            val tip = kotlin.math.min(head * 0.4, run)
+            strip(x + dx * tip, y + dy * tip, z + dz * tip, x - dx * bk(len), y - dy * bk(len), z - dz * bk(len), w, r, gc, bc, -k * flick)
+            puff(x, y, z, head, r * 0.6f + 0.4f, gc * 0.6f + 0.4f, bc * 0.6f + 0.4f, 1.1f * flick, 0f, 0f, GLOW)
+            if (run > len * 0.6) strip(x - dx * len * 0.6, y - dy * len * 0.6, z - dz * len * 0.6, x - dx * bk(wake), y - dy * bk(wake), z - dz * bk(wake), w * 0.35, r, gc, bc, 0.45f)
+        }
+        // The flash at pirates' and turrets' guns as they fire
+        for (p in c.pirates) {
+            if (p.shotAge > 0.09) continue
+            val fl = (1.0 - p.shotAge / 0.09).toFloat()
+            val f = p.frame
+            puff(p.pos.x - cx + f.fwd.x * 6.0, p.pos.y - cy + f.fwd.y * 6.0, p.pos.z - cz + f.fwd.z * 6.0, 5.0, 1f, 0.45f, 0.25f, 2.2f * fl, 0f, 0f, GLOW)
+        }
+        c.battleship?.let { bs ->
+            for (w in bs.weak) {
+                if (w.reactor || !w.alive || w.shotAge > 0.16) continue
+                val fl = (1.0 - w.shotAge / 0.16).toFloat()
+                val mx = w.pos.x - cx + w.shotDir.x * 130.0; val my = w.pos.y - cy + w.shotDir.y * 130.0; val mz = w.pos.z - cz + w.shotDir.z * 130.0
+                puff(mx, my, mz, 70.0, 1f, 0.5f, 0.15f, 2.6f * fl, 0f, 0f, GLOW)
+                strip(mx, my, mz, mx + w.shotDir.x * 160.0 * fl, my + w.shotDir.y * 160.0 * fl, mz + w.shotDir.z * 160.0 * fl, 30.0, 1f, 0.55f, 0.2f, -2.5f * fl)
             }
         }
         // The flash at your cannon's muzzle as it fires
@@ -246,32 +261,32 @@ class Effects {
             strip(x - f.fwd.x * 0.5, y - f.fwd.y * 0.5, z - f.fwd.z * 0.5, x + f.fwd.x * 4.5, y + f.fwd.y * 4.5, z + f.fwd.z * 4.5, 1.1, 0.5f, 1f, 0.6f, 4f * k)
             strip(x - f.right.x * 1.2, y - f.right.y * 1.2, z - f.right.z * 1.2, x + f.right.x * 1.2, y + f.right.y * 1.2, z + f.right.z * 1.2, 0.5, 0.8f, 1f, 0.85f, 3f * k)
             strip(x - f.up.x * 1.0, y - f.up.y * 1.0, z - f.up.z * 1.0, x + f.up.x * 1.0, y + f.up.y * 1.0, z + f.up.z * 1.0, 0.45, 0.8f, 1f, 0.85f, 3f * k)
+            puff(x + f.fwd.x * 1.5, y + f.fwd.y * 1.5, z + f.fwd.z * 1.5, 3.2, 0.55f, 1f, 0.65f, 2.2f * k, 0f, 0f, GLOW)
         }
         for (m in c.missiles) {
             if (quads > MAX - 80) break
             val l = m.vel.len().coerceAtLeast(1.0)
             val dx = m.vel.x / l; val dy = m.vel.y / l; val dz = m.vel.z / l
             val x = m.pos.x - cx; val y = m.pos.y - cy; val z = m.pos.z - cz
-            // The missile's body and its roaring flame
-            val flick = 0.85f + 0.15f * kotlin.math.sin(s.time * 70.0 + m.life * 13).toFloat()
+            // Its rocket motor (the body itself is a model: ShipModel.drawMissiles): a roaring flame from the nozzle at its
+            // tail, white-hot inside, orange round it, flickering, and a hot glow at the nozzle
+            val flick = 0.82f + 0.18f * kotlin.math.sin(s.time * 73.0 + m.life * 13).toFloat()
             // (its flame reaches back no further than where it was launched)
             val mr = m.pos.dist(m.origin)
-            val body = kotlin.math.min(2.2, mr); val fl = kotlin.math.min(11.0, mr); val fc = kotlin.math.min(6.0, mr)
-            strip(x, y, z, x - dx * body, y - dy * body, z - dz * body, 0.45, 1f, 1f, 1f, 3f)
-            if (fl > body) strip(x - dx * body, y - dy * body, z - dz * body, x - dx * fl, y - dy * fl, z - dz * fl, 1.3, 1f, 0.55f, 0.15f, 3f * flick)
-            if (fc > body) strip(x - dx * body, y - dy * body, z - dz * body, x - dx * fc, y - dy * fc, z - dz * fc, 0.5, 1f, 0.95f, 0.8f, 5f * flick)
-            // Its smoke trail, spreading and fading behind it
-            val st = kotlin.math.min(9.0, mr)
-            var px = x - dx * st; var py = y - dy * st; var pz = z - dz * st
-            for ((i, t) in m.trail.withIndex()) {
-                val qx = t.x - cx; val qy = t.y - cy; val qz = t.z - cz
-                val age = i / m.trail.size.toFloat()
-                val w = 1.2 + 4.5 * age
-                val k = (1f - age) * (1f - age)
-                strip(px, py, pz, qx, qy, qz, w, 0.55f, 0.5f, 0.48f, 0.7f * k)
-                if (i < 4) strip(px, py, pz, qx, qy, qz, w * 0.4, 1f, 0.5f, 0.2f, 1.2f * (1f - i / 4f))
-                px = qx; py = qy; pz = qz
+            val nx = x - dx * MISSILE_TAIL; val ny = y - dy * MISSILE_TAIL; val nz = z - dz * MISSILE_TAIL
+            val fl = kotlin.math.min(9.0 * flick, mr); val fc = kotlin.math.min(4.0, mr)
+            if (mr > MISSILE_TAIL) {
+                strip(nx, ny, nz, nx - dx * fl, ny - dy * fl, nz - dz * fl, 1.1, 1f, 0.45f, 0.12f, -2.6f * flick)
+                strip(nx, ny, nz, nx - dx * fc, ny - dy * fc, nz - dz * fc, 0.45, 1f, 0.85f, 0.55f, -4f * flick)
+                puff(nx, ny, nz, 2.4, 1f, 0.7f, 0.4f, 1.6f * flick, 0f, 0f, GLOW)
             }
+            // Its smoke trail: billowing out behind it, thin and hot near the motor, spreading as it cools
+            smokeTrail(m.trail, 0.0, cx, cy, cz, x - dx * (MISSILE_TAIL + 6.0), y - dy * (MISSILE_TAIL + 6.0), z - dz * (MISSILE_TAIL + 6.0))
+        }
+        // Smoke left by missiles that are gone, thinning and spreading
+        for (sm in c.smokes) {
+            val t = sm.trail[0]
+            smokeTrail(sm.trail, sm.age / Combat.SMOKE_LIFE, cx, cy, cz, t.x - cx, t.y - cy, t.z - cz)
         }
         for (p in c.pirates) {
             if (quads > MAX - 40) break
@@ -308,6 +323,41 @@ class Effects {
                 continue
             }
             explosion(bl, x, y, z)
+        }
+    }
+
+    private fun smooth(a: Double, b: Double, x: Double): Double { val k = ((x - a) / (b - a)).coerceIn(0.0, 1.0); return k * k * (3 - 2 * k) }
+
+    /**
+     * A missile's smoke trail along [trail] (newest first, from the camera-relative point (hx, hy, hz) where it starts),
+     * [fade] (0..1) of the way to gone: soft puffs of smoke, small and close together near its start and spreading
+     * wider behind.
+     */
+    private fun smokeTrail(trail: List<V3>, fade: Double, cx: Double, cy: Double, cz: Double, hx: Double, hy: Double, hz: Double) {
+        if (trail.isEmpty()) return
+        val n = trail.size
+        val gone = (1.0 - fade).coerceIn(0.0, 1.0)
+        var px = hx; var py = hy; var pz = hz
+        for (i in 0 until n) {
+            val t = trail[i]
+            val qx = t.x - cx; val qy = t.y - cy; val qz = t.z - cz
+            val seg = sqrt((qx - px) * (qx - px) + (qy - py) * (qy - py) + (qz - pz) * (qz - pz))
+            val age = (i + 0.5) / Combat.TRAIL_POINTS
+            val rad = 1.8 + 7.5 * age + 9.0 * fade
+            // (enough puffs between points that they overlap, but no more than five)
+            val steps = (seg / (rad * 0.8)).toInt().coerceIn(1, 5)
+            for (j in 0 until steps) {
+                val u = (j + 0.5) / steps
+                val sx = px + (qx - px) * u; val sy = py + (qy - py) * u; val sz = pz + (qz - pz) * u
+                val seed = ((i * 4 + j) * 0.618f) % 1f
+                // (thin just behind the motor, thickest a little way back, then thinning as it spreads)
+                // (thinning out as the camera nears it, so flying through smoke doesn't fill the screen with it)
+                val cd = sqrt(sx * sx + sy * sy + sz * sz)
+                if (cd < rad * 0.7) continue
+                val a = (0.38 * smooth(0.0, 0.03, age) * (1.0 - age) * (1.0 - age) * gone * gone * smooth(rad * 0.7, rad * 3.0, cd)).toFloat()
+                puff(sx, sy, sz, rad, 0.7f, 0.7f, 0.69f, a, seed, (age + fade).toFloat().coerceAtMost(1f), SMOKE)
+            }
+            px = qx; py = qy; pz = qz
         }
     }
 
@@ -606,6 +656,8 @@ class Effects {
         /** How many explosion sprites a frame can have, and their kinds (as in puff.frag). */
         const val PUFFS = 2400
         const val FIRE = 0; const val SMOKE = 1; const val RING = 2; const val GLOW = 3
+        /** How far behind a missile's middle its motor's nozzle is (metres; the model's 2.5 m long). */
+        const val MISSILE_TAIL = 1.25
         const val DUST = 220
         const val BOX = 110f
     }

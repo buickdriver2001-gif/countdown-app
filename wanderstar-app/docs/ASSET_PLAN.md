@@ -43,7 +43,7 @@ Done in 0.15.0: recorded one-off sounds through SoundPool (`assets/sfx`, with cr
   - Rift Drive: fitted at a station.
   - 5 rift jumps, each needing a full tank, with stops in "the Between" (dark void, refuel by fuel cab).
   - Arrive at the Far Shore galaxy (new id beyond Universe.COUNT; block ordinary courses to and from it). Ending screen with stats, then free play.
-- Multiplayer: 2 players with buddy commands (follow me, go here, do this). Ask the user first: same Wi-Fi only, or over the internet (needs a free service such as Firebase).
+- Multiplayer: dropped by the user (2026-12-11).
 
 ## Open requests from the user (2026-12-10 and 11): status
 Done:
@@ -60,15 +60,15 @@ Done:
 - 0.25.1: volumetric clouds from every height and on every setting (Smooth 10 steps). The flat map only takes over where the whole cloud layer is thinner than a pixel on screen (a far world), where they look the same and the volumetric ones would only sparkle; fine detail fades with distance too.
 - 0.26.0: real animated animals instead of the built blobs (tools/fbxread.py, tools/convert_creatures.py: skinned meshes and moves baked to bone matrices; skin.vert; Gl.uniform4fv). Four-legged species are cows, horses, zebras, wolves, dogs or cats (walking, running when they bolt, idling when they stop, blended); two-legged "striders" horses, zebras, dogs or cats; hoppers sheep, pigs or llamas (leaping); flyers bats or dragons. Each species tints its animal with its own colours; the built shapes stay as a fallback.
 - 0.27.0: the Far Shore and more universes. Eight universes (Universe.UNIVERSES), each 1.7e17 ly beyond the last (Universe.GAP_LY), with its own name (Universe.TITLES), galaxy positions, galaxy seeds and names; the first is unchanged (same seeds, so old saves are the same place). In each but the last, one galaxy 18 to 45 million ly from galaxy 0 has the Rift at its heart (Universe.rift): a violet black hole ("The Rift" on the maps and its marker), with a warning when you get near. Falling through it crosses into the next universe's first galaxy (one way, as in No Man's Sky: the last universe's progress stays behind; ship, credits, cargo and suit come along) with a card for the new universe. The eighth is the Far Shore, 1.2 quintillion ly from home, with an ending card ("Keep exploring"). Saves keep a "universe" line (older saves load in the first). The UNIVERSE map shows the universe's name, "universe N of 8", the Rift (always marked) and the distance and Rifts left to the Far Shore. Light years read up to quintillions (Units.ly). Test-build command "rift" (straight to the Rift's system). The map and sky caches are keyed per universe (Galaxy.key, the sky by system seed).
-Still to do, in this order:
-1. Multiplayer (online, Firebase, 2 players, buddy commands): needs the database URL and web API key from the user.
-2. More CC0 models: an astronaut for the other player in multiplayer (Kenney Space Kit has astronautA/B); more animals (Quaternius has more animated packs; tools/convert_creatures.py takes any of them).
+- 0.28.0: variety and HD combat. Four station designs from Kenney Space Kit pieces (ring, spoke, twin ring, wheel: tools/compose_kit.py --stations; ShipModel.STATION_FILES, picked per system by ShipModel.stationKind). Five pirate designs (Quaternius Ultimate Spaceships: Insurgent, Executioner, Challenger, Zenith, Bob), each pirate in one of six paints (Combat.PIRATE_PAINTS; ship.frag's uPaint keeps a model's light and shade in a new colour). The battleship's turrets are Kenney's turret_double and turret_single (a base standing on the hull, a head that turns and lifts its guns at you; a destroyed one leaves its base), its reactor a glowing Kenney glass dome set in the stern; each battleship has its own name ("the Iron Maw"), paint (Combat.BS_PAINTS), turret mix and fighters to match, kept while it hunts you (Combat.bsLook, saved as "bslook"). Lasers are energy beams (fx.frag: a negative strength draws a white-hot core, its colour and a soft halo) with a hot glow at the head; flashes at pirates' and turrets' guns; hits flash the turrets and reactor (ship.frag's uFlash). Missiles are a 3D model (Kenney rocket pieces), with a flickering flame, a glow at the nozzle and a billowing smoke trail (soft sprites) that lingers after them (Combat.smokes).
+Still to do:
+1. More CC0 models if wanted: more animals (Quaternius has more animated packs; tools/convert_creatures.py takes any of them).
 
 ## Roadmap after models (in order the user asked)
 1. The Far Shore end goal: done in 0.27.0.
 2. More universes: done in 0.27.0 (one way through each Rift, as above, rather than a map level above the universes).
-3. The 4th dimension. The user's idea, not designed yet. Before building, confirm the interpretation with the user. Proposal: a hidden "fourth dimension" you shift into, with folded space where things are near that are far in 3D (shortcuts), shapes that turn inside out (tesseract-like stations and structures shown as rotating 4D projections), its own colours and sky, and a shift effect on screen.
-4. Multiplayer for 2 players with buddy commands. Still need the user's answer: same Wi-Fi, or internet (with a free service such as Firebase).
+3. The 4th dimension: dropped by the user (2026-12-11).
+4. Multiplayer: dropped by the user (2026-12-11).
 
 ## Local tools
 `tools/` holds copies of the desktop test kit: `kc.sh` (compile core), `shot.sh` + `replay.py` (render views), `GameTest.kt` and others. Restore them to `/tmp/ws` and `/tmp/ws/tools` if `/tmp` was wiped.
