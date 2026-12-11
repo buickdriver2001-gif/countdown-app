@@ -70,6 +70,7 @@ class MainActivity : Activity() {
     private var msgs = 0             // 0 all, 1 important only, 2 off
     private var stickSide = 0        // 0 stick on the left, 1 on the right
     private var btnSize = 1          // 0 small, 1 normal, 2 large
+    private var musicLvl = 0         // 0 on, 1 quiet, 2 off
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -91,6 +92,7 @@ class MainActivity : Activity() {
         msgs = prefs.getInt("msgs", 0).coerceIn(0, 2)
         stickSide = prefs.getInt("stickSide", 0).coerceIn(0, 1)
         btnSize = prefs.getInt("btnSize", 1).coerceIn(0, 2)
+        musicLvl = prefs.getInt("music", 0).coerceIn(0, 2)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         root = FrameLayout(this)
@@ -229,6 +231,7 @@ class MainActivity : Activity() {
     private lateinit var soundRow: LinearLayout
     private lateinit var sideRow: LinearLayout
     private lateinit var sizeRow: LinearLayout
+    private lateinit var musicRow: LinearLayout
 
     private fun buildSettings() = panel { col ->
         col.addView(heading("Settings"))
@@ -273,6 +276,9 @@ class MainActivity : Activity() {
         col.addView(section("SOUND"))
         soundRow = chips(listOf("On", "Off")) { soundOn = it == 0; saveSettings() }
         col.addView(soundRow)
+        col.addView(note("Music: it changes with what you're doing (calm on a world, wide in space, driving in a fight)."))
+        musicRow = chips(listOf("On", "Quiet", "Off")) { musicLvl = it; saveSettings() }
+        col.addView(musicRow)
         col.addView(button("Back") { show(home()) })
         refreshChips()
     }
@@ -440,6 +446,15 @@ class MainActivity : Activity() {
         col.addView(heading(if (shop.docked) Trade.stationName(shop.sys) else "Cargo & missions"))
         col.addView(card("Credits:  ${"%,d".format(shop.credits)}\nCargo hold:  $used of ${shop.capacity} spaces used"))
         col.addView(meter(used / shop.capacity.toFloat(), if (used >= shop.capacity) Color.rgb(255, 120, 90) else Color.rgb(110, 228, 255)))
+        // Wanted: pay the pirate clans off here
+        val bounty = g.bountyCost()
+        if (shop.docked && bounty > 0) {
+            col.addView(card("Wanted: ${"★".repeat(maxOf(1, g.combat.stars))}  the pirate clans are after you" + (if (g.combat.stars >= Combat.BS_STARS) ", and a battleship hunts you from system to system." else ".") +
+                "\nIt wears off if you keep out of fights for a while (faster while docked), or pay it off now."))
+            col.addView(button(if (shop.credits >= bounty) "Clear your record: ${"%,d".format(bounty)} credits" else "Clear your record: ${"%,d".format(bounty)} credits (not enough)", shop.credits >= bounty) {
+                if (g.payBounty()) { toast("Record cleared: no longer wanted"); refresh() } else toast("Not enough credits")
+            })
+        }
         val names = if (shop.docked) listOf("Sell", "Buy", "Missions", "Ships") else listOf("Cargo", "Missions")
         if (stationTab >= names.size) stationTab = 0
         col.addView(tabs(names, stationTab) { stationTab = it; refresh() })
@@ -529,7 +544,7 @@ class MainActivity : Activity() {
     private fun saveSettings() {
         prefs.edit().putInt("quality", quality).putBoolean("invert", invert).putInt("look", lookSpeed).putBoolean("sound", soundOn)
             .putInt("steer", steer).putInt("stick", stick).putBoolean("chase", autoChase).putBoolean("autopilot", autoPilot).putInt("msgs", msgs)
-            .putInt("stickSide", stickSide).putInt("btnSize", btnSize).apply()
+            .putInt("stickSide", stickSide).putInt("btnSize", btnSize).putInt("music", musicLvl).apply()
         applySettings()
         refreshChips()
     }
@@ -546,13 +561,14 @@ class MainActivity : Activity() {
         hud.lookSpeed = when (lookSpeed) { 0 -> 0.6f; 2 -> 1.6f; else -> 1f }
         loop.quality = quality
         sound.on = soundOn
+        sound.music.level = when (musicLvl) { 0 -> 1f; 1 -> 0.45f; else -> 0f }
     }
 
     private fun refreshChips() {
         if (!::qualityRow.isInitialized) return
         mark(qualityRow, quality); mark(invertRow, if (invert) 1 else 0); mark(lookRow, lookSpeed); mark(soundRow, if (soundOn) 0 else 1)
         mark(steerRow, steer); mark(stickRow, stick); mark(pilotRow, if (autoPilot) 0 else 1); mark(chaseRow, if (autoChase) 0 else 1); mark(msgRow, msgs)
-        mark(sideRow, stickSide); mark(sizeRow, btnSize)
+        mark(sideRow, stickSide); mark(sizeRow, btnSize); mark(musicRow, musicLvl)
     }
 
     /** A short buzz (when the phone allows it). */
@@ -798,6 +814,8 @@ class MainActivity : Activity() {
                 "hurt" -> { sound.hit(); buzz(45) }
                 "boom" -> { sound.explode(); buzz(120) }
                 "pirates" -> { sound.alarm(); buzz(80) }
+                "battleship" -> { sound.alarm(); sound.jump(); buzz(300) }
+                "bigboom" -> { sound.explode(); sound.jump(); buzz(500) }
                 "missile" -> { sound.missile(); buzz(40) }
                 "wormhole" -> { sound.jump(); sound.explode(); buzz(300) }
                 "destroyed" -> { sound.explode(); buzz(300) }
@@ -814,6 +832,12 @@ class MainActivity : Activity() {
             sound.jet = if (walking && !paused && g.input.jet && g.fuel > 0) 1f else 0f
             sound.pulse = if (paused) 0f else g.scene.pulse
             sound.beam = if (walking && !paused && g.scene.beam > 0.5f) (if (g.toolBuild) 2 else 1) else 0
+            // The music: a fight, out in space, or on a world
+            sound.music.mood = when {
+                g.combat.pirates.isNotEmpty() || g.combat.battleship != null -> 2
+                (g.mode == Game.Mode.FLY || g.mode == Game.Mode.WARP) && !g.inAir && g.altitude > 20_000 -> 1
+                else -> 0
+            }
             // Keep up: fewer pixels when the phone struggles, more again when it's coping easily
             frames++
             avg = avg * 0.95 + dt * 0.05
@@ -873,6 +897,10 @@ class MainActivity : Activity() {
                 s.onTarget = cb.onTarget
                 s.nav = g.nav
                 s.missile = (cb.missileCd / Combat.MISSILE_COOLDOWN).toFloat()
+                s.wanted = cb.heat.toFloat(); s.hunted = cb.huntT >= 0
+                val bsx = cb.battleship
+                s.bsOn = bsx != null && bsx.dying < 0
+                if (bsx != null) { System.arraycopy(r.bsMark, 0, s.bsm, 0, 5); s.bsTurrets = bsx.turretsLeft; s.bsExposed = bsx.exposed }
                 s.chasing = g.chasing
                 System.arraycopy(r.noseMark, 0, s.nose, 0, 5)
                 s.canPulse = g.canPulse()
@@ -930,6 +958,7 @@ class MainActivity : Activity() {
             "Collecting: on foot, digging with the terrain tool turns up the world's ground (carbon, silica, iron…) and the glowing crystal deposits are worth far more: hold DIG on one to mine it.",
             "Targets: tap a planet's or the station's marker to make it your target (gold). Engage PULSE and the ship steers itself there; the pulse drops out when you arrive. Tap the marker again to clear it. With a course set to another star, the pulse steers for that star.",
             "Pirates: out in space they may come for your cargo (sooner the more you carry). Hold FIRE to shoot your twin cannons; tap MISSILE for a homing missile (it reloads in a few seconds). The ship locks on to the pirate nearest your sight (or tap a pirate to lock it) and, while you leave the stick alone, chases it. A lead ring shows where to aim: when your small gun sight (it swings out as you turn and catches up) sits in the ring, it turns green and your shots go true. Your shield soaks up hits and refills when you stop being hit; the hull under it is mended at stations. Pirates jam the pulse drive and hyperdrive, and keep away from stations. If you're shot down, they take your cargo and you're towed to the station.",
+            "Wanted level: shooting down pirates makes the pirate clans want you (the stars at the top). The more stars, the more often pirates come. At three stars they send a battleship, four kilometres long: it hunts you, launches fighters and follows you to other systems and galaxies. Shoot out four of its turrets to drop its reactor's shield, then destroy the glowing reactor at its stern for a huge bounty. Being wanted wears off if you keep out of fights (faster while docked), or pay it off at a station.",
             "Black holes and other galaxies: every galaxy has a black hole at its heart (on the map). Fly close and its pull drags you in; boost away while you can. Fall through its event horizon and you're stretched out and thrown through a wormhole into another galaxy, chosen at random. Or open the map, switch to UNIVERSE, pick a galaxy and SET COURSE: the cruise carries you across millions of light years in a few minutes. Your progress in each galaxy is kept.",
             "Flying to another star: on the map, tap a star and SET COURSE (up to 200 light years). Out in space, aim at the gold course marker and engage PULSE: after a moment the interstellar cruise takes over and carries you there. Turn away or stop and you'll wait between the stars until you carry on. JUMP is quicker but only reaches as far as your hyperdrive.",
             "Trade stations: every system has one, near where you arrive. Pulse straight at it (or tap its marker to target it) and you'll drop out and dock by yourself; or fly up to it and tap DOCK to sell your cargo, buy goods, take on missions, buy ships and upgrade your hyperdrive. Prices differ from system to system.",

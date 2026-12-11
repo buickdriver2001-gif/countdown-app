@@ -10,7 +10,7 @@ import kotlin.math.sin
  * The ship's and the world's sounds, made as they play (no sound files): the engines' deep thrum (a filtered,
  * slowly throbbing drone with a faint turbine whine over it) rising with thrust, wind when moving through air,
  * the jetpack's hiss, the pulse drive's whine, landing thumps and jump booms, and the fight: laser shots,
- * shield and hull hits, explosions and the pirate alarm.
+ * shield and hull hits, explosions and the pirate alarm. The music ([Music]) plays under it all.
  */
 class Sound {
     @Volatile var engine = 0f
@@ -22,6 +22,8 @@ class Sound {
     /** The terrain tool's beam: 0 off, 1 digging, 2 building (a lower, softer note). */
     @Volatile var beam = 0
     @Volatile var on = true
+    /** The music, mixed in under everything else. */
+    val music = Music(RATE)
     @Volatile private var thump = 0f
     @Volatile private var boom = 0f
 
@@ -183,6 +185,7 @@ class Sound {
                         }
                     }
                 }
+                s += music.next()
                 // Soft limit, then volume
                 val v = (s / (1f + kotlin.math.abs(s))) * vol
                 out[i] = (v * 26000f).toInt().coerceIn(-32767, 32767).toShort()

@@ -348,6 +348,13 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         markInto(stationMark, s, srx, sry, srz)
         if (s.courseOn) markInto(courseMark, s, s.courseDir.x * 1e12, s.courseDir.y * 1e12, s.courseDir.z * 1e12)
         markInto(holeMark, s, -s.cam.x, -s.cam.y, -s.cam.z)
+        val bsh = s.combat?.battleship
+        var brx = 0.0; var bry = 0.0; var brz = 0.0; var bsDist = 0.0
+        if (bsh != null) { brx = bsh.pos.x - s.cam.x; bry = bsh.pos.y - s.cam.y; brz = bsh.pos.z - s.cam.z; bsDist = sqrt(brx * brx + bry * bry + brz * brz); markInto(bsMark, s, brx, bry, brz) }
+        else bsMark[2] = -1f
+        // The battleship: close by, it shares the ship's pass (so pirates and bolts pass behind it properly); far off, its own
+        val bsNear = bsh != null && bsDist < 16000
+        var bsDone = bsh == null || bsNear || !sphereVisible(brx, bry, brz, Combat.BS_HALF_LEN * 1.05)
         val cmb = s.combat
         if (cmb != null) {
             val tmp = FloatArray(5)
@@ -368,6 +375,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             val dist = sqrt(rx * rx + ry * ry + rz * rz)
             if (!starDone && starDist > dist) { drawStarPass(s, aspect, starDist); starDone = true }
             if (!stationDone && sDist > dist) { drawStationPass(s, aspect, sDist); stationDone = true }
+            if (!bsDone && bsDist > dist) { drawBattleshipPass(s, aspect, bsDist); bsDone = true }
             mark(s, b, rx, ry, rz)
             // Keep the patches up to date (the camera, planet-relative), seen or not
             for (k in 0 until 6) {
@@ -407,12 +415,16 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         }
         if (!starDone) drawStarPass(s, aspect, starDist)
         if (!stationDone) drawStationPass(s, aspect, sDist)
+        if (!bsDone) drawBattleshipPass(s, aspect, bsDist)
         if (!shipDone) {
-            M4.perspective(proj, s.fov, aspect, 0.25f, 9000f)
+            // (deeper when a battleship's close, so it shares the pass with the fighters round it)
+            if (bsNear) M4.perspective(proj, s.fov, aspect, 0.5f, (bsDist + Combat.BS_HALF_LEN * 1.1).toFloat().coerceAtLeast(9000f))
+            else M4.perspective(proj, s.fov, aspect, 0.25f, 9000f)
             M4.mul(vp, proj, view)
             gl.depthMask(true)
             gl.clear(Gl.DEPTH_BUFFER_BIT)
             if (stationWithShip) drawShip(s, null, what = STATION)
+            if (bsNear) drawShip(s, s.near, what = BATTLESHIP)
             if (s.shipShown) drawShip(s, s.near)
             drawCombat(s, s.near)
             fx.draw(gl, pFx, vp, s, enc, ship)
@@ -428,6 +440,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     val courseMark = FloatArray(5)
     /** Where a black hole (at the system's middle) is on screen. */
     val holeMark = FloatArray(5)
+    /** The battleship's place on screen (as the other marks; distance -1 when there's none). */
+    val bsMark = FloatArray(5)
     /** Up to four pirates (5 numbers each, as [marks]), the lock's lead point, and where the ship's nose points. */
     val pirateMarks = FloatArray(20)
     val leadMark = FloatArray(5)
@@ -973,8 +987,44 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         drawShip(s, null, what = STATION)
     }
 
+    /** A battleship far off: drawn on its own, with a depth range that fits its four kilometres. */
+    private fun drawBattleshipPass(s: Scene, aspect: Float, dist: Double) {
+        val near = max(1.0, dist - Combat.BS_HALF_LEN * 1.1).toFloat()
+        M4.perspective(proj, s.fov, aspect, near, (dist + Combat.BS_HALF_LEN * 1.1).toFloat())
+        M4.mul(vp, proj, view)
+        gl.depthMask(true)
+        gl.clear(Gl.DEPTH_BUFFER_BIT)
+        drawShip(s, s.near, what = BATTLESHIP)
+        drawReactorShield(s)
+    }
+
+    /** The battleship's reactor shield (while its turrets still stand): a dim bubble that flares when hit. */
+    private fun drawReactorShield(s: Scene) {
+        val bs = s.combat?.battleship ?: return
+        val r = bs.reactor
+        if (bs.exposed || !r.alive || bs.dying >= 0) return
+        val p = pShield
+        gl.useProgram(p.id)
+        gl.uniformMatrix4fv(p.u("uVP"), vp)
+        gl.uniform1f(p.u("uEnc"), enc)
+        gl.uniform1f(p.u("uTime"), (s.time % 1000.0).toFloat())
+        gl.enable(Gl.BLEND); gl.blendFunc(Gl.ONE, Gl.ONE)
+        gl.depthMask(false); gl.disable(Gl.CULL_FACE)
+        gl.bindVertexArray(sphereVao)
+        val f = bs.frame; val k = Combat.REACTOR_R * 1.5
+        gl.uniform3f(p.u("uCenter"), (r.pos.x - s.cam.x).toFloat(), (r.pos.y - s.cam.y).toFloat(), (r.pos.z - s.cam.z).toFloat())
+        gl.uniform3f(p.u("uAx"), (f.right.x * k).toFloat(), (f.right.y * k).toFloat(), (f.right.z * k).toFloat())
+        gl.uniform3f(p.u("uAy"), (f.up.x * k).toFloat(), (f.up.y * k).toFloat(), (f.up.z * k).toFloat())
+        gl.uniform3f(p.u("uAz"), (f.fwd.x * k).toFloat(), (f.fwd.y * k).toFloat(), (f.fwd.z * k).toFloat())
+        gl.uniform3f(p.u("uColor"), 1.6f, 0.5f, 0.3f)
+        gl.uniform1f(p.u("uAmt"), 0.35f + 0.65f * r.hit)
+        gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
+        gl.bindVertexArray(0)
+        gl.depthMask(true); gl.disable(Gl.BLEND); gl.enable(Gl.CULL_FACE)
+    }
+
     private fun drawShip(s: Scene, b: Body?, what: Int = SHIP, pirate: Pirate? = null) {
-        val at = when (what) { GUN, DEPOSITS -> s.cam; STATION -> s.stationPos; PIRATE -> pirate!!.pos; else -> s.shipPos }
+        val at = when (what) { GUN, DEPOSITS -> s.cam; STATION -> s.stationPos; PIRATE -> pirate!!.pos; BATTLESHIP -> s.combat!!.battleship!!.pos; else -> s.shipPos }
         val sunCol = sunAt(s, at, b?.takeIf { it.spec.hasAir && it.altitude(at) < it.spec.airHeight })
         // Light from the sky round the ship (or from nearly nothing, out in space)
         val amb = FloatArray(3); val gnd = FloatArray(3)
@@ -997,6 +1047,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             GUN -> ship.drawGun(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
             STATION -> ship.drawStation(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, skyCube, enc)
             PIRATE -> ship.drawPirate(gl, pShip, vp, s, pirate!!, sunDir, sunCol, amb, gnd, skyCube, enc)
+            BATTLESHIP -> { ship.drawBattleship(gl, pShip, vp, s, s.combat!!.battleship!!, sunDir, sunCol, amb, gnd, skyCube, enc); drawReactorShield(s) }
             DEPOSITS -> if (b != null) ship.drawDeposits(gl, pShip, vp, s, b, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
             else -> ship.draw(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
         }
@@ -1439,5 +1490,6 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         private const val STATION = 2
         private const val DEPOSITS = 3
         private const val PIRATE = 4
+        private const val BATTLESHIP = 5
     }
 }

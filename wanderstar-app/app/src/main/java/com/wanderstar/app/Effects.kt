@@ -101,28 +101,60 @@ class Effects {
     private fun combat(s: Scene, c: Combat) {
         val cx = s.cam.x; val cy = s.cam.y; val cz = s.cam.z
         for (b in c.bolts) {
-            if (quads > MAX - 40) break
+            if (quads > MAX - 60) break
             val l = b.vel.len()
             val dx = b.vel.x / l; val dy = b.vel.y / l; val dz = b.vel.z / l
             val x = b.pos.x - cx; val y = b.pos.y - cy; val z = b.pos.z - cz
-            if (x * x + y * y + z * z > 9e6) continue
-            if (b.mine) {
-                strip(x, y, z, x - dx * 16, y - dy * 16, z - dz * 16, 0.5, 0.25f, 1f, 0.45f, 2.2f)
-                strip(x, y, z, x - dx * 12, y - dy * 12, z - dz * 12, 0.16, 0.8f, 1f, 0.85f, 4f)
-            } else {
-                strip(x, y, z, x - dx * 16, y - dy * 16, z - dz * 16, 0.55, 1f, 0.22f, 0.1f, 2.2f)
-                strip(x, y, z, x - dx * 12, y - dy * 12, z - dz * 12, 0.17, 1f, 0.75f, 0.6f, 4f)
+            if (x * x + y * y + z * z > (if (b.big) 2.5e8 else 4e7)) continue
+            when {
+                b.big -> {
+                    // A battleship's heavy bolt: a thick orange slug with a white-hot core
+                    strip(x, y, z, x - dx * 140, y - dy * 140, z - dz * 140, 9.0, 1f, 0.35f, 0.08f, 2.4f)
+                    strip(x, y, z, x - dx * 95, y - dy * 95, z - dz * 95, 3.0, 1f, 0.85f, 0.6f, 4.5f)
+                }
+                b.mine -> {
+                    // Yours: a long green bolt, a bright core and a faint tail
+                    strip(x, y, z, x - dx * 28, y - dy * 28, z - dz * 28, 0.95, 0.25f, 1f, 0.45f, 2.8f)
+                    strip(x, y, z, x - dx * 20, y - dy * 20, z - dz * 20, 0.3, 0.85f, 1f, 0.9f, 6f)
+                    strip(x - dx * 18, y - dy * 18, z - dz * 18, x - dx * 70, y - dy * 70, z - dz * 70, 0.45, 0.2f, 0.9f, 0.4f, 0.55f)
+                }
+                else -> {
+                    strip(x, y, z, x - dx * 26, y - dy * 26, z - dz * 26, 0.95, 1f, 0.22f, 0.1f, 2.8f)
+                    strip(x, y, z, x - dx * 18, y - dy * 18, z - dz * 18, 0.3, 1f, 0.8f, 0.65f, 6f)
+                    strip(x - dx * 16, y - dy * 16, z - dz * 16, x - dx * 60, y - dy * 60, z - dz * 60, 0.45, 1f, 0.25f, 0.1f, 0.5f)
+                }
             }
         }
+        // The flash at your cannon's muzzle as it fires
+        if (c.shotAge < 0.07 && s.shipShown) {
+            val k = (1.0 - c.shotAge / 0.07).toFloat()
+            val f = s.shipFrame
+            val x = c.shotFrom.x - cx; val y = c.shotFrom.y - cy; val z = c.shotFrom.z - cz
+            strip(x - f.fwd.x * 0.5, y - f.fwd.y * 0.5, z - f.fwd.z * 0.5, x + f.fwd.x * 4.5, y + f.fwd.y * 4.5, z + f.fwd.z * 4.5, 1.1, 0.5f, 1f, 0.6f, 4f * k)
+            strip(x - f.right.x * 1.2, y - f.right.y * 1.2, z - f.right.z * 1.2, x + f.right.x * 1.2, y + f.right.y * 1.2, z + f.right.z * 1.2, 0.5, 0.8f, 1f, 0.85f, 3f * k)
+            strip(x - f.up.x * 1.0, y - f.up.y * 1.0, z - f.up.z * 1.0, x + f.up.x * 1.0, y + f.up.y * 1.0, z + f.up.z * 1.0, 0.45, 0.8f, 1f, 0.85f, 3f * k)
+        }
         for (m in c.missiles) {
-            if (quads > MAX - 40) break
+            if (quads > MAX - 80) break
             val l = m.vel.len().coerceAtLeast(1.0)
             val dx = m.vel.x / l; val dy = m.vel.y / l; val dz = m.vel.z / l
             val x = m.pos.x - cx; val y = m.pos.y - cy; val z = m.pos.z - cz
-            // The missile's body, its flame, and a long fading trail
-            strip(x, y, z, x - dx * 1.6, y - dy * 1.6, z - dz * 1.6, 0.35, 1f, 1f, 1f, 2.5f)
-            strip(x - dx * 1.6, y - dy * 1.6, z - dz * 1.6, x - dx * 7, y - dy * 7, z - dz * 7, 0.7, 1f, 0.6f, 0.2f, 2.5f)
-            strip(x - dx * 5, y - dy * 5, z - dz * 5, x - dx * 45, y - dy * 45, z - dz * 45, 1.2, 0.9f, 0.55f, 0.35f, 0.6f)
+            // The missile's body and its roaring flame
+            val flick = 0.85f + 0.15f * kotlin.math.sin(s.time * 70.0 + m.life * 13).toFloat()
+            strip(x, y, z, x - dx * 2.2, y - dy * 2.2, z - dz * 2.2, 0.45, 1f, 1f, 1f, 3f)
+            strip(x - dx * 2.2, y - dy * 2.2, z - dz * 2.2, x - dx * 11, y - dy * 11, z - dz * 11, 1.3, 1f, 0.55f, 0.15f, 3f * flick)
+            strip(x - dx * 2.2, y - dy * 2.2, z - dz * 2.2, x - dx * 6, y - dy * 6, z - dz * 6, 0.5, 1f, 0.95f, 0.8f, 5f * flick)
+            // Its smoke trail, spreading and fading behind it
+            var px = x - dx * 9; var py = y - dy * 9; var pz = z - dz * 9
+            for ((i, t) in m.trail.withIndex()) {
+                val qx = t.x - cx; val qy = t.y - cy; val qz = t.z - cz
+                val age = i / m.trail.size.toFloat()
+                val w = 1.2 + 4.5 * age
+                val k = (1f - age) * (1f - age)
+                strip(px, py, pz, qx, qy, qz, w, 0.55f, 0.5f, 0.48f, 0.7f * k)
+                if (i < 4) strip(px, py, pz, qx, qy, qz, w * 0.4, 1f, 0.5f, 0.2f, 1.2f * (1f - i / 4f))
+                px = qx; py = qy; pz = qz
+            }
         }
         for (p in c.pirates) {
             if (quads > MAX - 40) break
@@ -137,23 +169,57 @@ class Effects {
                 strip(px, py, pz, px - f.fwd.x * len, py - f.fwd.y * len, pz - f.fwd.z * len, 0.5, d.glow[0], d.glow[1], d.glow[2], 1.8f)
             }
         }
+        val ux = s.camFrame.up.x; val uy = s.camFrame.up.y; val uz = s.camFrame.up.z
+        val rx = s.camFrame.right.x; val ry = s.camFrame.right.y; val rz = s.camFrame.right.z
         for (bl in c.blasts) {
-            if (quads > MAX - 60) break
+            if (quads > MAX - 70) break
             val x = bl.pos.x - cx; val y = bl.pos.y - cy; val z = bl.pos.z - cz
+            if (bl.kind != 0) {
+                // Where a shot struck: a flash and sparks flying off (blue off a shield, orange off a hull)
+                val t = (bl.t / 0.45).coerceIn(0.0, 1.0)
+                val fade = ((1 - t) * (1 - t)).toFloat()
+                val r: Float; val g: Float; val b: Float
+                if (bl.kind == 1) { r = 0.35f; g = 0.85f; b = 1f } else { r = 1f; g = 0.6f; b = 0.2f }
+                val fr = bl.size * (5.0 + 6.0 * t)
+                strip(x - ux * fr * 0.5, y - uy * fr * 0.5, z - uz * fr * 0.5, x + ux * fr * 0.5, y + uy * fr * 0.5, z + uz * fr * 0.5, fr, r, g, b, 3.5f * fade)
+                val sr = Rng((bl.pos.x * 7).toLong() * 31 + (bl.pos.z * 7).toLong())
+                for (k in 0 until 10) {
+                    val sx = sr.range(-1f, 1f).toDouble(); val sy = sr.range(-1f, 1f).toDouble(); val sz = sr.range(-1f, 1f).toDouble()
+                    val sp = bl.size * (14.0 + 18.0 * sr.f()) * t
+                    strip(x + sx * sp, y + sy * sp, z + sz * sp, x + sx * sp * 0.55, y + sy * sp * 0.55, z + sz * sp * 0.55, 0.12 * bl.size + 0.05, r * 0.5f + 0.5f, g * 0.5f + 0.5f, b * 0.5f + 0.5f, 4f * fade)
+                }
+                continue
+            }
             val t = bl.t / (2.2 * bl.size + 0.3)
             val fade = ((1 - t) * (1 - t)).toFloat()
             val r = bl.size * (8.0 + 42.0 * kotlin.math.sqrt(t))
-            // A fireball (crossed strips toward the camera) and sparks flying out
-            val ux = s.camFrame.up.x; val uy = s.camFrame.up.y; val uz = s.camFrame.up.z
-            val rx = s.camFrame.right.x; val ry = s.camFrame.right.y; val rz = s.camFrame.right.z
-            strip(x - ux * r * 0.5, y - uy * r * 0.5, z - uz * r * 0.5, x + ux * r * 0.5, y + uy * r * 0.5, z + uz * r * 0.5, r, 1f, 0.55f, 0.2f, 1.6f * fade)
-            strip(x - rx * r * 0.3, y - ry * r * 0.3, z - rz * r * 0.3, x + rx * r * 0.3, y + ry * r * 0.3, z + rz * r * 0.3, r * 0.6, 1f, 0.85f, 0.6f, 2.2f * fade * fade)
+            // A white flash at the very start
+            if (t < 0.12) {
+                val fk = (1 - t / 0.12).toFloat()
+                val fr = bl.size * 30.0
+                strip(x - ux * fr * 0.5, y - uy * fr * 0.5, z - uz * fr * 0.5, x + ux * fr * 0.5, y + uy * fr * 0.5, z + uz * fr * 0.5, fr, 1f, 0.95f, 0.85f, 4f * fk)
+            }
+            // A fireball (crossed strips toward the camera)
+            strip(x - ux * r * 0.5, y - uy * r * 0.5, z - uz * r * 0.5, x + ux * r * 0.5, y + uy * r * 0.5, z + uz * r * 0.5, r, 1f, 0.5f, 0.15f, 1.9f * fade)
+            strip(x - rx * r * 0.3, y - ry * r * 0.3, z - rz * r * 0.3, x + rx * r * 0.3, y + ry * r * 0.3, z + rz * r * 0.3, r * 0.6, 1f, 0.85f, 0.6f, 2.6f * fade * fade)
             if (bl.size > 0.5) {
+                // A shockwave ring racing outward
+                val sw = bl.size * 110.0 * kotlin.math.sqrt(t)
+                val sk = (1 - t).toFloat().let { it * it * it } * 1.4f
+                val n = 28
+                for (k in 0 until n) {
+                    val a0 = 2 * Math.PI * k / n; val a1 = 2 * Math.PI * (k + 1) / n
+                    val c0 = kotlin.math.cos(a0) * sw; val s0 = kotlin.math.sin(a0) * sw
+                    val c1 = kotlin.math.cos(a1) * sw; val s1 = kotlin.math.sin(a1) * sw
+                    strip(x + rx * c0 + ux * s0, y + ry * c0 + uy * s0, z + rz * c0 + uz * s0, x + rx * c1 + ux * s1, y + ry * c1 + uy * s1, z + rz * c1 + uz * s1,
+                        bl.size * 2.2, 1f, 0.75f, 0.5f, sk)
+                }
+                // And burning debris flying out
                 val sr = Rng(bl.pos.x.toLong() * 31 + bl.pos.z.toLong())
-                for (k in 0 until 14) {
+                for (k in 0 until 18) {
                     val dx = sr.range(-1f, 1f).toDouble(); val dy = sr.range(-1f, 1f).toDouble(); val dz = sr.range(-1f, 1f).toDouble()
-                    val sp = bl.size * (20.0 + 30.0 * sr.f()) * kotlin.math.sqrt(t) * 2
-                    strip(x + dx * sp, y + dy * sp, z + dz * sp, x + dx * sp * 0.8, y + dy * sp * 0.8, z + dz * sp * 0.8, 0.35 * bl.size, 1f, 0.7f, 0.35f, 3f * fade)
+                    val sp = bl.size * (20.0 + 34.0 * sr.f()) * kotlin.math.sqrt(t) * 2
+                    strip(x + dx * sp, y + dy * sp, z + dz * sp, x + dx * sp * 0.75, y + dy * sp * 0.75, z + dz * sp * 0.75, 0.45 * bl.size, 1f, 0.65f, 0.3f, 3.2f * fade)
                 }
             }
         }
@@ -249,7 +315,7 @@ class Effects {
     }
 
     companion object {
-        const val MAX = 700
+        const val MAX = 1600
         const val DUST = 220
         const val BOX = 110f
     }

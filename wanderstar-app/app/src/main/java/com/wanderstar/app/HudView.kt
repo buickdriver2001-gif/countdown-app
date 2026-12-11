@@ -54,6 +54,13 @@ class HudState {
     var shieldHit = 0f
     var hurt = 0f
     var pirates = 0
+    /** Wanted: 0..5 stars (fractions fill in), a battleship tracking you, and the battleship here (its mark, turrets left, reactor open). */
+    var wanted = 0f
+    var hunted = false
+    val bsm = FloatArray(5)
+    var bsOn = false
+    var bsTurrets = 0
+    var bsExposed = false
     val pm = FloatArray(20)
     val pShield = FloatArray(4)
     val pHull = FloatArray(4)
@@ -85,6 +92,7 @@ class HudState {
         shield = o.shield; hull = o.hull; shieldHit = o.shieldHit; hurt = o.hurt; pirates = o.pirates; locked = o.locked; leadOn = o.leadOn; onTarget = o.onTarget
         System.arraycopy(o.pm, 0, pm, 0, 20); System.arraycopy(o.pShield, 0, pShield, 0, 4); System.arraycopy(o.pHull, 0, pHull, 0, 4)
         System.arraycopy(o.lead, 0, lead, 0, 5); System.arraycopy(o.nose, 0, nose, 0, 5)
+        wanted = o.wanted; hunted = o.hunted; System.arraycopy(o.bsm, 0, bsm, 0, 5); bsOn = o.bsOn; bsTurrets = o.bsTurrets; bsExposed = o.bsExposed
         for (i in 0 until count) { names[i] = o.names[i]; mx[i] = o.mx[i]; my[i] = o.my[i]; dist[i] = o.dist[i]; kind[i] = o.kind[i]; ax[i] = o.ax[i]; ay[i] = o.ay[i] }
     }
 }
@@ -492,6 +500,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
             c.drawText(hint, if (stickRight) w - 34 * d - small.measureText(hint) else 34 * d, h - 30 * d, small)
         }
         if (s.mode == Game.Mode.FLY) combatHud(c, s, w, h)
+        if (s.wanted > 0.05f || s.hunted || s.bsOn) wantedHud(c, s, w, h)
 
         // Buttons: hexagons with a lit edge (filled when held)
         for (b in buttons) {
@@ -551,6 +560,56 @@ class HudView(context: Context, private val input: Input, private val actions: (
     private val M_INFO = 0; private val M_TIP = 1; private val M_DANGER = 2; private val M_GOOD = 3
 
     /** Shield and hull bars, pirates' markers and health, the lock and its lead ring, the nose sight, and hit flashes. */
+    /** Top middle: how wanted you are (five stars), and the battleship: its marker, or the warning that one's tracking you. */
+    private fun wantedHud(c: Canvas, s: HudState, w: Float, h: Float) {
+        val cx = w / 2; val y = 26 * d
+        val full = s.wanted.toInt(); val part = s.wanted - full
+        mono.textSize = 9 * d; mono.alpha = 230; mono.color = RED; mono.textAlign = Paint.Align.CENTER
+        c.drawText("WANTED", cx, y - 9 * d, mono)
+        for (k in 0 until Combat.MAX_STARS) {
+            val sx = cx + (k - 2) * 19 * d
+            star(sx, y + 4 * d, 7.5f * d)
+            if (k < full) { fill.color = Color.rgb(255, 90, 70); c.drawPath(path, fill) }
+            else if (k == full && part > 0.02f) { fill.color = Color.argb((60 + 150 * part).toInt(), 255, 90, 70); c.drawPath(path, fill) }
+            line.alpha = 170; line.color = Color.rgb(255, 140, 120); line.strokeWidth = 1.2f * d; c.drawPath(path, line)
+            line.color = Color.WHITE; line.strokeWidth = 1.6f * d
+        }
+        val note = when {
+            s.bsOn && s.bsExposed -> "BATTLESHIP: REACTOR SHIELD DOWN, HIT ITS CORE"
+            s.bsOn -> "BATTLESHIP: ${s.bsTurrets} TURRETS LEFT"
+            s.hunted -> "A BATTLESHIP IS TRACKING YOU"
+            else -> ""
+        }
+        if (note.isNotEmpty()) c.drawText(note, cx, y + 24 * d, mono)
+        mono.textAlign = Paint.Align.LEFT; mono.color = Color.rgb(200, 240, 255)
+        // The battleship itself: a big red frame round it, or an arrow at the edge
+        if (s.bsOn && s.mode == Game.Mode.FLY) {
+            val x = s.bsm[0] * w; val yy = s.bsm[1] * h
+            val km = s.bsm[2] / 1000f
+            if (x.isNaN() || x < 0 || x > w || yy < 0 || yy > h) { accent.color = RED; edgeArrow(c, w, h, s.bsm[3], s.bsm[4], "BATTLESHIP"); accent.color = CYAN }
+            else {
+                accent.color = RED; accent.alpha = 230
+                brackets(c, x, yy, 26 * d)
+                accent.color = CYAN
+                mono.textSize = 9.5f * d; mono.color = RED; mono.alpha = 240
+                c.drawText("BATTLESHIP · ${if (km >= 10) "${km.toInt()} KM" else "%.1f KM".format(km)}", x + 32 * d, yy - 18 * d, mono)
+                mono.color = Color.rgb(200, 240, 255)
+            }
+        }
+    }
+
+    /** A five-pointed star round (x, y) into [path]. */
+    private fun star(x: Float, y: Float, r: Float) {
+        path.reset()
+        for (k in 0 until 10) {
+            val a = -Math.PI / 2 + k * Math.PI / 5
+            val rr = if (k % 2 == 0) r else r * 0.45f
+            val px = x + (kotlin.math.cos(a) * rr).toFloat(); val py = y + (kotlin.math.sin(a) * rr).toFloat()
+            if (k == 0) path.moveTo(px, py) else path.lineTo(px, py)
+        }
+        path.close()
+    }
+
     private fun combatHud(c: Canvas, s: HudState, w: Float, h: Float) {
         // Your shield and hull, above the readout
         val bw = 150 * d; val bx = w / 2 - bw / 2; val by = h - 58 * d

@@ -5,9 +5,16 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
+/** Something that can be locked on to and shot: a pirate, or a battleship's turret or reactor. */
+interface Target {
+    val pos: V3
+    val vel: V3
+    val alive: Boolean
+}
+
 /** A pirate ship: where it is, its shield and hull, and what it's up to (an attack run, or breaking away). */
-class Pirate(val pos: V3, val frame: Frame, var speed: Double, val design: Int) {
-    val vel = V3()
+class Pirate(override val pos: V3, val frame: Frame, var speed: Double, val design: Int) : Target {
+    override val vel = V3()
     var shield = Combat.PIRATE_SHIELD
     var hull = Combat.PIRATE_HULL
     var fireT = 1.5
@@ -17,22 +24,64 @@ class Pirate(val pos: V3, val frame: Frame, var speed: Double, val design: Int) 
     var side = 1.0
     /** Its shield bubble's glow when hit (fades). */
     var shieldHit = 0f
-    val alive get() = hull > 0
+    override val alive get() = hull > 0
+}
+
+/** One of a battleship's weak points: a turret on its deck, or (once enough turrets are gone) the reactor at its stern. */
+class WeakPoint(val local: V3, val reactor: Boolean) : Target {
+    override val pos = V3()
+    override val vel = V3()
+    var hp = if (reactor) Combat.REACTOR_HP else Combat.TURRET_HP
+    var fireT = 3.0
+    /** Glow when hit (fades). */
+    var hit = 0f
+    override val alive get() = hp > 0
+}
+
+/**
+ * A pirate battleship: kilometres long, slow, bristling with turrets, launching fighters from its hangar. It hunts
+ * you while you're wanted, following you from system to system. Knock out enough turrets and its reactor's shield
+ * fails; destroy the reactor and the whole ship goes up.
+ */
+class Battleship(val pos: V3, val frame: Frame) {
+    val vel = V3()
+    var speed = 0.0
+    val weak = ArrayList<WeakPoint>()
+    var launchT = 12.0
+    /** Seconds it's been too far from you (then it jumps after you). */
+    var farT = 0.0
+    /** Counting up once its reactor's gone (it breaks up for a few seconds before it blows). */
+    var dying = -1.0
+    /** Its warp-in flash (fades). */
+    var arrive = 1f
+    val reactor get() = weak.last()
+    val turretsLeft get() = weak.count { !it.reactor && it.alive }
+    /** The reactor's shield is down once enough turrets are destroyed. */
+    val exposed get() = turretsLeft <= Combat.TURRETS - Combat.TURRETS_TO_EXPOSE
+    init {
+        for (t in Combat.TURRET_SPOTS) weak.add(WeakPoint(V3(t[0], t[1], t[2]), false))
+        weak.add(WeakPoint(V3(0.0, 0.0, -Combat.BS_HALF_LEN * 0.97), true))
+    }
+    /** Where a point given in the ship's own frame (metres) is now. */
+    fun world(l: V3, out: V3): V3 = out.set(pos).add(frame.right, -l.x).add(frame.up, l.y).add(frame.fwd, l.z)
 }
 
 /** A laser bolt in flight. */
-class Bolt(val pos: V3, val vel: V3, var life: Double, val mine: Boolean) {
+class Bolt(val pos: V3, val vel: V3, var life: Double, val mine: Boolean, val damage: Double = Combat.PIRATE_DAMAGE, val big: Boolean = false) {
     val last = V3(pos.x, pos.y, pos.z)
 }
 
 /** A homing missile: it speeds up, turns after its target, and bursts close to it. */
-class Missile(val pos: V3, val vel: V3, val target: Pirate?) {
+class Missile(val pos: V3, val vel: V3, val target: Target?) {
     var life = 7.0
     val last = V3(pos.x, pos.y, pos.z)
+    /** Where it's been lately (a smoke trail): positions, newest first. */
+    val trail = ArrayList<V3>()
+    var trailT = 0.0
 }
 
-/** An explosion (grows and fades over a couple of seconds). */
-class Blast(val pos: V3, val size: Double) { var t = 0.0 }
+/** An explosion (grows and fades over a couple of seconds); or, [kind] 1/2, a burst of sparks where a shot hit a shield/hull. */
+class Blast(val pos: V3, val size: Double, val kind: Int = 0) { var t = 0.0 }
 
 /**
  * Pirates, lasers and shields. Pirates turn up now and then out in space (sooner, and more of them, when
@@ -54,7 +103,7 @@ class Combat(private val g: Game) {
     var shieldHit = 0f; private set
     var hurt = 0f; private set
     /** The pirate locked on to, and where to aim to hit it (valid when [leadOn]). */
-    var lock: Pirate? = null; private set
+    var lock: Target? = null; private set
     val lead = V3()
     var leadOn = false; private set
     /** Sight in the lead ring: shots go true. */
@@ -62,18 +111,51 @@ class Combat(private val g: Game) {
     private var sinceHit = 99.0
     private var fireT = 0.0
     private var leftGun = true
-    private var spawnT = 90.0
+    private var spawnT = FIRST_SPAWN
     private var lostT = 0.0
     private val rng = Rng(System.nanoTime())
+    /** The battleship hunting you (null: none here). */
+    var battleship: Battleship? = null; private set
+    /** How wanted you are by the pirate clans: 0..5 stars (fractions fill in). */
+    var heat = 0.0
+    val stars get() = heat.toInt().coerceIn(0, MAX_STARS)
+    /** Seconds until a battleship that's tracking you arrives (below 0: none on its way). */
+    var huntT = -1.0
+    private var bsCool = 0.0
+    /** Your last shot: where from (for the muzzle flash) and how long ago. */
+    val shotFrom = V3(); var shotAge = 9.0; private set
+    private val tmp = V3()
 
-    val active get() = pirates.isNotEmpty()
-    /** Pirates near enough to jam the pulse drive. */
-    val jammed get() = pirates.any { it.pos.dist(g.pos) < JAM }
+    val active get() = pirates.isNotEmpty() || battleship != null
+    /** Pirates near enough to jam the pulse drive (a battleship's reach is wider). */
+    val jammed get() = pirates.any { it.pos.dist(g.pos) < JAM } || (battleship?.let { it.dying < 0 && it.pos.dist(g.pos) < BS_JAM } ?: false)
 
     fun reset() {
         pirates.clear(); bolts.clear(); blasts.clear(); missiles.clear(); missileCd = 0.0
         shield = SHIELD; hull = HULL; shieldHit = 0f; hurt = 0f; lock = null; leadOn = false; onTarget = false
-        spawnT = 90.0
+        spawnT = FIRST_SPAWN; battleship = null; heat = 0.0; huntT = -1.0; bsCool = 0.0
+    }
+
+    /** Leaving this system (a jump, a cruise, a wormhole): anyone hunting you follows if you're wanted enough. */
+    fun leftSystem() {
+        val hunted = battleship != null || stars >= BS_STARS
+        pirates.clear(); bolts.clear(); missiles.clear(); lock = null; leadOn = false; onTarget = false
+        battleship = null
+        if (hunted) huntT = HUNT_DELAY + rng.d() * 20
+        spawnT = min(spawnT, FIRST_SPAWN)
+    }
+
+    /** Your record cleared (paid off at a station). */
+    fun clearRecord() { heat = 0.0; huntT = -1.0 }
+
+    private fun addHeat(h: Double) {
+        val before = stars
+        heat = min(MAX_STARS + 0.99, heat + h)
+        if (stars > before) g.combatSay("Wanted: ${"★".repeat(stars)}" + when {
+            stars >= BS_STARS && before < BS_STARS -> "  the pirate clans have sent a battleship after you"
+            stars >= 2 && before < 2 -> "  pirates will come more often"
+            else -> ""
+        })
     }
 
     /** At a station: everything mended. */
@@ -95,12 +177,26 @@ class Combat(private val g: Game) {
         stepBolts(dt)
         stepMissiles(dt)
         missileCd = max(0.0, missileCd - dt)
-        if (!flying) { if (pirates.isNotEmpty()) { pirates.clear(); lock = null }; leadOn = false; return }
+        shotAge += dt
+        // Being wanted wears off while no one's chasing you (not while a battleship's tracking you, unless you're docked; faster docked)
+        if (pirates.isEmpty() && battleship == null && heat > 0 && (huntT < 0 || !flying)) {
+            heat = max(0.0, heat - dt / (if (!flying) HEAT_FADE_DOCKED else HEAT_FADE))
+            if (heat < BS_STARS) huntT = -1.0
+        }
+        bsCool = max(0.0, bsCool - dt)
+        if (!flying) { if (pirates.isNotEmpty()) { pirates.clear(); lock = null }; battleship = null; leadOn = false; return }
 
-        // Pirates turning up
+        // A battleship: tracking you here from another system, or sent once you're wanted enough
+        if (battleship == null && inSpace && !safe && !g.isPulsingFar()) {
+            if (huntT >= 0) { huntT -= dt; if (huntT < 0) spawnBattleship(true) }
+            else if (stars >= BS_STARS && bsCool <= 0) spawnBattleship(false)
+        }
+        battleship?.let { stepBattleship(it, dt, inSpace) }
+
+        // Pirates turning up (more often the more wanted you are, and the more you carry)
         if (pirates.isEmpty()) {
             if (inSpace && !safe && !g.isPulsingFar()) {
-                spawnT -= dt * (1.0 + min(3.0, cargoWorth / 1500.0))
+                spawnT -= dt * (1.0 + min(3.0, cargoWorth / 1500.0)) * (1.0 + stars * 0.6)
                 if (spawnT <= 0) spawn(cargoWorth)
             }
         } else if (!inSpace) {
@@ -110,7 +206,7 @@ class Combat(private val g: Game) {
             // Lost them?
             val near = pirates.minOf { it.pos.dist(g.pos) }
             lostT = if (near > LOSE) lostT + dt else 0.0
-            if (lostT > 12.0) { pirates.clear(); lock = null; g.combatSay("You lost the pirates"); spawnT = 120.0 + rng.d() * 120 }
+            if (lostT > 12.0) { pirates.clear(); lock = null; g.combatSay("You lost the pirates"); spawnT = SPAWN_GAP + rng.d() * SPAWN_GAP }
         }
         for (p in pirates) fly(p, dt, safe)
         targeting()
@@ -120,7 +216,7 @@ class Combat(private val g: Game) {
 
     /** Pirates arrive: one to three, more the more you carry. */
     fun spawn(worth: Int) {
-        val n = (1 + (if (worth > 800) 1 else 0) + (if (worth > 3000) 1 else 0) + (if (rng.d() < 0.25) 1 else 0)).coerceAtMost(3)
+        val n = (1 + (if (worth > 800) 1 else 0) + (if (worth > 3000) 1 else 0) + (if (rng.d() < 0.25) 1 else 0) + stars / 2).coerceAtMost(5)
         val f = g.frame
         for (k in 0 until n) {
             val p = V3(g.pos.x, g.pos.y, g.pos.z).add(f.fwd, -2400.0 + rng.d() * 600).add(f.right, (rng.d() - 0.5) * 1800).add(f.up, (rng.d() - 0.5) * 900)
@@ -128,7 +224,7 @@ class Combat(private val g: Game) {
             fr.look(V3(g.pos.x - p.x, g.pos.y - p.y, g.pos.z - p.z).norm(), f.up)
             pirates.add(Pirate(p, fr, 450.0, rng.int(PIRATE_DESIGNS)).also { it.fireT = 2.0 + rng.d() * 2; it.side = if (rng.d() < 0.5) -1.0 else 1.0 })
         }
-        spawnT = 150.0 + rng.d() * 150
+        spawnT = SPAWN_GAP + rng.d() * SPAWN_GAP
         lostT = 0.0
         g.combatSay(if (n == 1) "Pirate closing in! Hold FIRE to shoot back" else "$n pirates closing in! Hold FIRE to shoot back")
         g.combatEvent("pirates")
@@ -188,12 +284,19 @@ class Combat(private val g: Game) {
 
     private fun targeting() {
         var l = lock
-        if (l != null && (!l.alive || l !in pirates || l.pos.dist(g.pos) > 4000)) l = null
+        if (l != null && (!l.alive || !lockable(l) || l.pos.dist(g.pos) > (if (l is WeakPoint) 13000.0 else 4000.0))) l = null
         if (l == null) {
             var best = 0.55
             for (p in pirates) {
                 val a = angleTo(p.pos)
                 if (a < best && p.pos.dist(g.pos) < 2600) { best = a; l = p }
+            }
+            battleship?.let { bs ->
+                for (w in bs.weak) {
+                    if (!lockable(w)) continue
+                    val a = angleTo(w.pos)
+                    if (a < best * 0.6 && w.pos.dist(g.pos) < 11000) { best = a / 0.6; l = w }
+                }
             }
         }
         lock = l
@@ -208,6 +311,13 @@ class Combat(private val g: Game) {
     /** Locks on to [p] (picked by tapping its marker). */
     fun pick(p: Pirate) { if (p in pirates) lock = p }
 
+    /** Can [t] be locked on to now? (A pirate still here; a turret still standing; the reactor once its shield's down.) */
+    private fun lockable(t: Target): Boolean = when (t) {
+        is Pirate -> t in pirates
+        is WeakPoint -> battleship?.let { bs -> bs.dying < 0 && t in bs.weak && t.alive && (!t.reactor || bs.exposed) } ?: false
+        else -> false
+    }
+
     /** Fires a missile (at the lock, if there is one), if one's ready. */
     fun launch() {
         if (missileCd > 0) { g.combatSay("Missile reloading: ${missileCd.toInt() + 1} s"); return }
@@ -216,6 +326,7 @@ class Combat(private val g: Game) {
         missiles.add(Missile(from, V3(g.vel.x, g.vel.y, g.vel.z).add(f.fwd, 120.0), lock))
         missileCd = MISSILE_COOLDOWN
         g.combatEvent("missile")
+        g.combatShake(0.3)
         if (lock == null) g.combatSay("Missile away (no lock: it flies straight)")
     }
 
@@ -227,7 +338,7 @@ class Combat(private val g: Game) {
             m.life -= dt
             val sp = m.vel.len()
             var dir = V3(m.vel.x / sp, m.vel.y / sp, m.vel.z / sp)
-            val tg = m.target?.takeIf { it.alive && it in pirates }
+            val tg = m.target?.takeIf { it.alive && lockable(it) }
             if (tg != null) {
                 val aim = leadPoint(m.pos, V3(), tg.pos, tg.vel, max(sp, 400.0)) ?: tg.pos
                 val want = V3(aim.x - m.pos.x, aim.y - m.pos.y, aim.z - m.pos.z).norm()
@@ -238,6 +349,22 @@ class Combat(private val g: Game) {
             val nsp = min(MISSILE_SPEED, sp + 700.0 * dt)
             m.vel.set(dir).scale(nsp)
             m.pos.add(m.vel, dt)
+            // Its smoke trail
+            m.trailT -= dt
+            if (m.trailT <= 0) { m.trailT = 0.03; m.trail.add(0, V3(m.pos.x, m.pos.y, m.pos.z)); if (m.trail.size > 26) m.trail.removeAt(m.trail.size - 1) }
+            // A battleship's turret or reactor
+            val bs = battleship
+            if (bs != null && bs.dying < 0) {
+                val w = bs.weak.firstOrNull { it.alive && segHits(m.last, m.pos, it.pos, if (it.reactor) REACTOR_R else TURRET_R) }
+                if (w != null) {
+                    it.remove()
+                    blasts.add(Blast(V3(m.pos.x, m.pos.y, m.pos.z), 1.4))
+                    g.combatEvent("boom")
+                    damageWeak(bs, w, MISSILE_DAMAGE * 1.6)
+                    continue
+                }
+                if (insideHull(bs, m.pos, 0.0)) { it.remove(); blasts.add(Blast(V3(m.pos.x, m.pos.y, m.pos.z), 1.0)); g.combatEvent("boom"); continue }
+            }
             // Bursts beside any pirate it passes close to
             val hit = pirates.firstOrNull { it.alive && segHits(m.last, m.pos, it.pos, 10.0) }
             if (hit != null) {
@@ -268,8 +395,10 @@ class Combat(private val g: Game) {
         val from = V3(g.pos.x, g.pos.y, g.pos.z).add(f.right, side * 1.9).add(f.up, -0.25).add(f.fwd, 2.5)
         // Lined up on the lead ring: the shot goes true
         val dir = if (onTarget) V3(lead.x - from.x, lead.y - from.y, lead.z - from.z).norm() else V3(f.fwd.x, f.fwd.y, f.fwd.z)
-        bolts.add(Bolt(from, V3(g.vel.x, g.vel.y, g.vel.z).add(dir, MY_BOLT), 1.15, true))
+        bolts.add(Bolt(from, V3(g.vel.x, g.vel.y, g.vel.z).add(dir, MY_BOLT), if (battleship != null) 6.0 else 1.15, true, MY_DAMAGE))
+        shotFrom.set(from); shotAge = 0.0
         fireT = 1.0 / FIRE_RATE
+        g.combatShake(0.1)
         g.combatEvent("laser")
     }
 
@@ -285,34 +414,203 @@ class Combat(private val g: Game) {
             if (b.life <= 0) { it.remove(); continue }
             if (b.mine) {
                 val hit = pirates.firstOrNull { it.alive && segHits(b.last, b.pos, it.pos, PIRATE_R) }
-                if (hit != null) { it.remove(); damagePirate(hit, MY_DAMAGE, b.pos) }
-            } else if (g.mode == Game.Mode.FLY && segHits(b.last, b.pos, g.pos, MY_R)) {
-                it.remove(); damageMe(PIRATE_DAMAGE)
+                if (hit != null) { it.remove(); damagePirate(hit, b.damage, b.pos); continue }
+                val bs = battleship
+                if (bs != null && bs.dying < 0) {
+                    val w = bs.weak.firstOrNull { it.alive && segHits(b.last, b.pos, it.pos, if (it.reactor) REACTOR_R else TURRET_R) }
+                    if (w != null) { it.remove(); damageWeak(bs, w, b.damage, b.pos); continue }
+                    // Anywhere else on the hull: sparks, no harm done
+                    if (insideHull(bs, b.pos, 0.0)) { it.remove(); blasts.add(Blast(V3(b.pos.x, b.pos.y, b.pos.z), 0.35, 2)); continue }
+                }
+            } else if (g.mode == Game.Mode.FLY && segHits(b.last, b.pos, g.pos, if (b.big) MY_R * 2.5 else MY_R)) {
+                it.remove(); damageMe(b.damage)
             }
         }
     }
 
     private fun damagePirate(p: Pirate, dmg: Double, at: V3) {
         if (dmg > 0) {
-            if (p.shield > 0) { p.shield -= dmg; p.shieldHit = 1f; g.combatEvent("shieldhit") }
-            else { p.hull -= dmg; blasts.add(Blast(V3(at.x, at.y, at.z), 0.25)); g.combatEvent("hit") }
+            if (p.shield > 0) { p.shield -= dmg; p.shieldHit = 1f; blasts.add(Blast(V3(at.x, at.y, at.z), 0.3, 1)); g.combatEvent("shieldhit") }
+            else { p.hull -= dmg; blasts.add(Blast(V3(at.x, at.y, at.z), 0.3, 2)); blasts.add(Blast(V3(at.x, at.y, at.z), 0.2)); g.combatEvent("hit") }
         }
         if (!p.alive) {
             pirates.remove(p)
             if (lock === p) lock = null
             blasts.add(Blast(V3(p.pos.x, p.pos.y, p.pos.z), 1.0))
             g.combatEvent("boom")
+            g.combatShake(max(0.15, 0.6 - p.pos.dist(g.pos) / 2500))
             g.pirateDown(rng)
+            addHeat(HEAT_PER_KILL)
+        }
+    }
+
+    // ---- The battleship ----
+
+    private fun spawnBattleship(tracked: Boolean) {
+        val f = g.frame
+        // Out ahead of you and off to one side, broadside on
+        val side = if (rng.d() < 0.5) -1.0 else 1.0
+        val at = V3(g.pos.x, g.pos.y, g.pos.z).add(f.fwd, 19000.0).add(f.right, side * 9000.0).add(f.up, (rng.d() - 0.3) * 5000)
+        // Keep it out of planets' way
+        for (b in g.scene.bodies) {
+            val d = at.dist(b.pos)
+            if (d < b.R + b.spec.airHeight + 12000) at.add(V3(at.x - b.pos.x, at.y - b.pos.y, at.z - b.pos.z).norm(), b.R + b.spec.airHeight + 12000 - d)
+        }
+        val fr = Frame()
+        fr.look(V3(g.pos.x - at.x, g.pos.y - at.y, g.pos.z - at.z).norm(), f.up)
+        val bs = Battleship(at, fr)
+        battleship = bs
+        huntT = -1.0
+        stepWeak(bs)
+        blasts.add(Blast(V3(at.x, at.y, at.z), 22.0))
+        g.combatSay(if (tracked) "The pirate battleship tracked you here! Destroy its turrets, then its reactor" else "A PIRATE BATTLESHIP has dropped out of hyperspace! Destroy its turrets, then its reactor")
+        g.combatEvent("battleship")
+    }
+
+    /** Puts a battleship here as it is (for pictures and tests). */
+    internal fun placeBattleship(bs: Battleship) { battleship = bs; stepWeak(bs) }
+
+    private fun stepWeak(bs: Battleship) {
+        for (w in bs.weak) { bs.world(w.local, w.pos); w.vel.set(bs.vel); w.hit = max(0f, w.hit - 0.03f) }
+    }
+
+    private fun stepBattleship(bs: Battleship, dt: Double, inSpace: Boolean) {
+        bs.arrive = max(0f, bs.arrive - dt.toFloat() * 0.6f)
+        if (bs.dying >= 0) {
+            // Breaking up: blasts all along the hull, then one enormous one
+            bs.dying += dt
+            if (rng.d() < dt * 9) {
+                val l = V3((rng.d() - 0.5) * BS_HALF_W * 1.6, (rng.d() - 0.5) * BS_HALF_H * 1.4, (rng.d() - 0.5) * BS_HALF_LEN * 1.8)
+                blasts.add(Blast(bs.world(l, V3()), 5.0 + rng.d() * 7))
+                if (rng.d() < 0.4) g.combatEvent("boom")
+                g.combatShake(max(0.1, 0.5 - bs.pos.dist(g.pos) / 30000))
+            }
+            if (bs.dying > 4.5) {
+                blasts.add(Blast(V3(bs.pos.x, bs.pos.y, bs.pos.z), 60.0))
+                g.combatEvent("bigboom")
+                g.combatShake(max(0.4, 1.6 - bs.pos.dist(g.pos) / 20000))
+                battleship = null
+                bsCool = 240.0
+            }
+            return
+        }
+        // (it waits out in space while you're in a planet's air, then comes looking again)
+        if (!inSpace) { battleship = null; bsCool = 60.0; if (stars >= BS_STARS) huntT = HUNT_DELAY; return }
+        val to = V3(g.pos.x - bs.pos.x, g.pos.y - bs.pos.y, g.pos.z - bs.pos.z)
+        val dist = to.len()
+        // Hunting: too far off for too long and it jumps after you
+        bs.farT = if (dist > BS_FAR) bs.farT + dt else 0.0
+        if (bs.farT > 14.0) {
+            val f = g.frame
+            bs.pos.set(g.pos).add(f.fwd, 17000.0).add(f.right, 8000.0)
+            bs.frame.look(V3(g.pos.x - bs.pos.x, g.pos.y - bs.pos.y, g.pos.z - bs.pos.z).norm(), f.up)
+            bs.farT = 0.0; bs.arrive = 1f
+            blasts.add(Blast(V3(bs.pos.x, bs.pos.y, bs.pos.z), 22.0))
+            g.combatSay("The battleship jumped after you!")
+            g.combatEvent("battleship")
+            stepWeak(bs)
+            return
+        }
+        // Turn slowly broadside-on toward you and close to its fighting range
+        val want = to.norm()
+        val ang = acos(bs.frame.fwd.dot(want).coerceIn(-1.0, 1.0))
+        val k = min(1.0, BS_TURN * dt / max(ang, 1e-6))
+        val nf = V3(bs.frame.fwd.x + (want.x - bs.frame.fwd.x) * k, bs.frame.fwd.y + (want.y - bs.frame.fwd.y) * k, bs.frame.fwd.z + (want.z - bs.frame.fwd.z) * k).norm()
+        bs.frame.look(nf, bs.frame.up)
+        val targetSpeed = if (dist > BS_RANGE) BS_SPEED else 0.0
+        bs.speed += (targetSpeed - bs.speed) * min(1.0, dt * 0.25)
+        bs.vel.set(bs.frame.fwd).scale(bs.speed)
+        bs.pos.add(bs.vel, dt)
+        stepWeak(bs)
+        // Its turrets fire heavy bolts at you when in reach
+        if (g.mode == Game.Mode.FLY) for (w in bs.weak) {
+            if (w.reactor || !w.alive) continue
+            w.fireT -= dt
+            val d = w.pos.dist(g.pos)
+            if (w.fireT <= 0 && d < TURRET_REACH) {
+                val aim = leadPoint(w.pos, w.vel, g.pos, g.vel, TURRET_BOLT) ?: g.pos
+                val err = 0.03
+                val dir = V3(aim.x - w.pos.x + (rng.d() - 0.5) * d * err, aim.y - w.pos.y + (rng.d() - 0.5) * d * err, aim.z - w.pos.z + (rng.d() - 0.5) * d * err).norm()
+                bolts.add(Bolt(V3(w.pos.x, w.pos.y, w.pos.z).add(dir, 120.0), V3(w.vel.x, w.vel.y, w.vel.z).add(dir, TURRET_BOLT), d / TURRET_BOLT + 1.0, false, TURRET_DAMAGE, true))
+                g.combatEvent("enemylaser")
+                w.fireT = 1.6 + rng.d() * 2.2
+            }
+        }
+        // Fighters from its hangar
+        bs.launchT -= dt
+        if (bs.launchT <= 0 && pirates.size < 4 && dist < 30000) {
+            bs.launchT = BS_LAUNCH
+            for (k2 in 0 until 2) {
+                val from = bs.world(V3((k2 - 0.5) * 250.0, -BS_HALF_H * 1.05, BS_HALF_LEN * 0.56), V3())
+                val fr = Frame(); fr.look(V3(g.pos.x - from.x, g.pos.y - from.y, g.pos.z - from.z).norm(), bs.frame.up)
+                pirates.add(Pirate(from, fr, 500.0, rng.int(PIRATE_DESIGNS)).also { it.fireT = 3.0 + rng.d() * 2; it.side = if (k2 == 0) -1.0 else 1.0 })
+            }
+            lostT = 0.0
+            g.combatSay("The battleship launched fighters")
+        }
+        // Don't fly into it
+        if (g.mode == Game.Mode.FLY && insideHull(bs, g.pos, 25.0)) pushOut(bs)
+    }
+
+    /** Is [p] inside the battleship's hull (a box round it), grown by [pad] metres? */
+    private fun insideHull(bs: Battleship, p: V3, pad: Double): Boolean {
+        val dx = p.x - bs.pos.x; val dy = p.y - bs.pos.y; val dz = p.z - bs.pos.z
+        val f = bs.frame
+        return kotlin.math.abs(dx * f.right.x + dy * f.right.y + dz * f.right.z) < BS_HALF_W + pad &&
+            kotlin.math.abs(dx * f.up.x + dy * f.up.y + dz * f.up.z) < BS_HALF_H + pad &&
+            kotlin.math.abs(dx * f.fwd.x + dy * f.fwd.y + dz * f.fwd.z) < BS_HALF_LEN + pad
+    }
+
+    /** Puts you back outside the hull, the shortest way, with a scrape. */
+    private fun pushOut(bs: Battleship) {
+        val dx = g.pos.x - bs.pos.x; val dy = g.pos.y - bs.pos.y; val dz = g.pos.z - bs.pos.z
+        val f = bs.frame
+        val lx = dx * f.right.x + dy * f.right.y + dz * f.right.z
+        val ly = dx * f.up.x + dy * f.up.y + dz * f.up.z
+        val lz = dx * f.fwd.x + dy * f.fwd.y + dz * f.fwd.z
+        val ox = BS_HALF_W + 26 - kotlin.math.abs(lx); val oy = BS_HALF_H + 26 - kotlin.math.abs(ly); val oz = BS_HALF_LEN + 26 - kotlin.math.abs(lz)
+        when {
+            ox <= oy && ox <= oz -> g.pos.add(f.right, ox * kotlin.math.sign(lx))
+            oy <= oz -> g.pos.add(f.up, oy * kotlin.math.sign(ly))
+            else -> g.pos.add(f.fwd, oz * kotlin.math.sign(lz))
+        }
+        g.combatEvent("scrape")
+    }
+
+    private fun damageWeak(bs: Battleship, w: WeakPoint, dmg: Double, at: V3 = w.pos) {
+        if (w.reactor && !bs.exposed) {
+            // Its shield turns the shot
+            w.hit = 1f; blasts.add(Blast(V3(at.x, at.y, at.z), 0.5, 1)); g.combatEvent("shieldhit")
+            return
+        }
+        w.hp -= dmg; w.hit = 1f
+        blasts.add(Blast(V3(at.x, at.y, at.z), 0.4, 2))
+        g.combatEvent("hit")
+        if (w.alive) return
+        if (lock === w) lock = null
+        if (w.reactor) {
+            bs.dying = 0.0
+            blasts.add(Blast(V3(w.pos.x, w.pos.y, w.pos.z), 6.0))
+            g.combatEvent("bigboom")
+            heat = 0.0; huntT = -1.0
+            pirates.clear()
+            g.battleshipDown()
+        } else {
+            blasts.add(Blast(V3(w.pos.x, w.pos.y, w.pos.z), 2.2))
+            g.combatEvent("boom")
+            g.turretDown(bs.turretsLeft, bs.exposed)
+            addHeat(HEAT_PER_TURRET)
         }
     }
 
     private fun damageMe(dmg: Double) {
         sinceHit = 0.0
-        if (shield > 0) { shield = max(0.0, shield - dmg); shieldHit = 1f; g.combatEvent("shieldhit") }
-        else { hull -= dmg; hurt = 1f; g.combatEvent("hurt") }
+        if (shield > 0) { shield = max(0.0, shield - dmg); shieldHit = 1f; g.combatEvent("shieldhit"); g.combatShake(0.25 + dmg * 0.02) }
+        else { hull -= dmg; hurt = 1f; g.combatEvent("hurt"); g.combatShake(0.55 + dmg * 0.03) }
         if (hull <= 0) {
             blasts.add(Blast(V3(g.pos.x, g.pos.y, g.pos.z), 1.3))
             pirates.clear(); lock = null; bolts.clear()
+            battleship = null; heat = 0.0; huntT = -1.0; bsCool = 120.0
             g.combatEvent("boom")
             g.destroyed()
             shield = SHIELD; hull = HULL
@@ -321,7 +619,7 @@ class Combat(private val g: Game) {
 
     private fun stepBlasts(dt: Double) {
         val it = blasts.iterator()
-        while (it.hasNext()) { val b = it.next(); b.t += dt; if (b.t > 2.2 * b.size + 0.3) it.remove() }
+        while (it.hasNext()) { val b = it.next(); b.t += dt; if (b.t > (if (b.kind == 0) 2.2 * b.size + 0.3 else 0.45)) it.remove() }
     }
 
     companion object {
@@ -350,6 +648,45 @@ class Combat(private val g: Game) {
         const val MISSILE_SPEED = 1100.0
         const val MISSILE_TURN = 2.6
         const val MISSILE_DAMAGE = 55.0
+
+        /** Pirates: the first lot comes sooner, then every [SPAWN_GAP]..2x seconds (less when you're wanted). */
+        const val FIRST_SPAWN = 50.0
+        const val SPAWN_GAP = 75.0
+        /** The wanted level: up to five stars; a pirate kill and a turret add this much; it fades a star every so many seconds. */
+        const val MAX_STARS = 5
+        const val HEAT_PER_KILL = 0.55
+        const val HEAT_PER_TURRET = 0.2
+        const val HEAT_FADE = 75.0
+        const val HEAT_FADE_DOCKED = 25.0
+        /** Wanted this much and a battleship hunts you; a tracking one turns up this long after you arrive somewhere new. */
+        const val BS_STARS = 3
+        const val HUNT_DELAY = 25.0
+        /** The battleship: half its size (metres; it's 10 km long, as big as a small world), speed, turn rate, the range it fights from, how far off it starts hunting. */
+        const val BS_HALF_LEN = 5000.0
+        const val BS_HALF_W = 1000.0
+        const val BS_HALF_H = 675.0
+        const val BS_SCALE = 100f
+        const val BS_SPEED = 220.0
+        const val BS_TURN = 0.04
+        const val BS_RANGE = 6500.0
+        const val BS_FAR = 45000.0
+        const val BS_JAM = 13000.0
+        const val BS_LAUNCH = 32.0
+        /** Its turrets (on its deck and sides, in its own frame, metres) and how many must go to drop the reactor's shield. */
+        const val TURRETS = 8
+        const val TURRETS_TO_EXPOSE = 4
+        val TURRET_SPOTS = arrayOf(
+            doubleArrayOf(550.0, 750.0, 3250.0), doubleArrayOf(-550.0, 750.0, 3250.0),
+            doubleArrayOf(600.0, 750.0, 1500.0), doubleArrayOf(-600.0, 750.0, 1500.0),
+            doubleArrayOf(650.0, 750.0, -250.0), doubleArrayOf(-650.0, 750.0, -250.0),
+            doubleArrayOf(1075.0, 0.0, 750.0), doubleArrayOf(-1075.0, 0.0, 750.0))
+        const val TURRET_HP = 90.0
+        const val REACTOR_HP = 420.0
+        const val TURRET_R = 120.0
+        const val REACTOR_R = 275.0
+        const val TURRET_REACH = 9000.0
+        const val TURRET_BOLT = 1500.0
+        const val TURRET_DAMAGE = 11.0
 
         /** Where to aim from [from] (moving [fv]) at a bolt speed [s] to hit something at [at] moving [tv]; null if it can't. */
         fun leadPoint(from: V3, fv: V3, at: V3, tv: V3, s: Double): V3? {

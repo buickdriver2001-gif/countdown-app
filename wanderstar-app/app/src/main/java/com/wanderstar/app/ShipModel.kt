@@ -46,6 +46,10 @@ class ShipModel {
     private var gearVao = 0; private var gearCount = 0
     private var gunVao = 0; private var gunCount = 0
     private var stationVao = 0; private var stationCount = 0
+    private var bsVao = 0; private var bsCount = 0
+    private var turretVao = 0; private var turretCount = 0
+    private var coreVao = 0; private var coreCount = 0
+    private val turretFrame = Frame()
     private val pirateVao = IntArray(PIRATES.size); private val pirateCount = IntArray(PIRATES.size)
     private val crystalVao = IntArray(Trade.RES.size); private val crystalCount = IntArray(Trade.RES.size)
     private val thing = Frame()
@@ -91,6 +95,14 @@ class ShipModel {
                 buildStation(st)
                 val (sv, si) = st.finish()
                 stationVao = upload(gl, sv, si); stationCount = si.size
+            }
+            part == ships + 3 -> {
+                val b = Builder(); buildBattleship(b)
+                val (v, i) = b.finish(); bsVao = upload(gl, v, i); bsCount = i.size
+                val t = Builder(); buildTurret(t)
+                val (tv, ti) = t.finish(); turretVao = upload(gl, tv, ti); turretCount = ti.size
+                val c = Builder(); ellipsoid(c, 0f, 0f, 0f, 2.75f, 2.75f, 2.75f, 14, 24, Mat(floatArrayOf(1f, 0.32f, 0.12f), 0f, 0.4f, 1f), false)
+                val (cv, ci) = c.finish(); coreVao = upload(gl, cv, ci); coreCount = ci.size
             }
             else -> {
                 for ((k, r) in Trade.RES.withIndex()) {
@@ -188,6 +200,39 @@ class ShipModel {
         gl.uniformMatrix4fv(p.u("uModel"), model)
         gl.bindVertexArray(stationVao)
         gl.drawElements(Gl.TRIANGLES, stationCount, Gl.UNSIGNED_SHORT, 0)
+        gl.bindVertexArray(0)
+    }
+
+    /** A pirate battleship: its hull, its turrets turned toward you, and its reactor glowing at the stern. */
+    fun drawBattleship(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, bs: Battleship, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float) {
+        val k = Combat.BS_SCALE
+        M4.model(model, (bs.pos.x - s.cam.x).toFloat(), (bs.pos.y - s.cam.y).toFloat(), (bs.pos.z - s.cam.z).toFloat(), bs.frame, k)
+        begin(gl, p, vp, s, bs.pos, sunDir, sunCol, amb, gnd, 0f, env, enc, if (bs.dying >= 0) 0.2f else 0.8f)
+        gl.uniformMatrix4fv(p.u("uModel"), model)
+        gl.bindVertexArray(bsVao)
+        gl.drawElements(Gl.TRIANGLES, bsCount, Gl.UNSIGNED_SHORT, 0)
+        for (w in bs.weak) {
+            if (!w.alive) continue
+            if (w.reactor) {
+                // The reactor: brighter (and pulsing) once its shield is down
+                val pulse = if (bs.exposed) 0.8f + 0.6f * kotlin.math.sin(s.time * 6.0).toFloat() else 0.5f
+                begin(gl, p, vp, s, w.pos, sunDir, sunCol, amb, gnd, 0f, env, enc, pulse + w.hit)
+                M4.model(model, (w.pos.x - s.cam.x).toFloat(), (w.pos.y - s.cam.y).toFloat(), (w.pos.z - s.cam.z).toFloat(), bs.frame, k)
+                gl.uniformMatrix4fv(p.u("uModel"), model)
+                gl.bindVertexArray(coreVao)
+                gl.drawElements(Gl.TRIANGLES, coreCount, Gl.UNSIGNED_SHORT, 0)
+                continue
+            }
+            // A turret, swung round to face you
+            val to = V3(s.shipPos.x - w.pos.x, s.shipPos.y - w.pos.y, s.shipPos.z - w.pos.z)
+            if (to.len() < 1.0) continue
+            turretFrame.look(to.norm(), bs.frame.up)
+            M4.model(model, (w.pos.x - s.cam.x).toFloat(), (w.pos.y - s.cam.y).toFloat(), (w.pos.z - s.cam.z).toFloat(), turretFrame, k)
+            if (w.hit > 0.01f) begin(gl, p, vp, s, w.pos, sunDir, sunCol, amb, gnd, 0f, env, enc, 0.8f + w.hit * 3f)
+            gl.uniformMatrix4fv(p.u("uModel"), model)
+            gl.bindVertexArray(turretVao)
+            gl.drawElements(Gl.TRIANGLES, turretCount, Gl.UNSIGNED_SHORT, 0)
+        }
         gl.bindVertexArray(0)
     }
 
@@ -594,6 +639,62 @@ class ShipModel {
     }
 
     /** A trade station about 150 m across: a long hub with a lit docking ring at its bay (+z), a turning habitat ring, solar wings. */
+    /** The pirate battleship, 100 units long (drawn 40 times bigger: four kilometres). Nose toward +z. */
+    private fun buildBattleship(b: Builder) {
+        val hull = Mat(lin(floatArrayOf(0.2f, 0.21f, 0.23f)), 0.75f, 0.5f)
+        val plate = Mat(lin(floatArrayOf(0.33f, 0.33f, 0.35f)), 0.6f, 0.45f)
+        val red = Mat(lin(floatArrayOf(0.62f, 0.07f, 0.05f)), 0.3f, 0.45f)
+        val window = Mat(floatArrayOf(1f, 0.55f, 0.25f), 0f, 0.4f, 0.9f)
+        val engine = Mat(floatArrayOf(1f, 0.35f, 0.12f), 0f, 0.4f, 1f)
+        val dark = Mat(lin(floatArrayOf(0.06f, 0.06f, 0.07f)), 0.8f, 0.5f)
+        // The hull: a long armoured wedge
+        loft(b, floatArrayOf(-50f, 8.5f, -42f, 10f, 18f, 10f, 38f, 6f, 50f, 1.4f),
+            floatArrayOf(-50f, 6f, -40f, 6.75f, 24f, 6f, 44f, 3f, 50f, 1f),
+            floatArrayOf(-50f, 0f, 50f, 0f), 3.2f, 48, 28, dark) { p ->
+            val z = p[2]; val y = p[1]; val x = p[0]
+            when {
+                abs(z - 30f) < 1.3f || abs(z + 18f) < 1.3f -> red
+                abs(y) < 1.2f && abs(x) > 8f && (((z + 50f) * 0.9f).toInt() % 3 == 0) -> window
+                y > 4.5f && ((x * 0.5f).toInt() + (z * 0.25f).toInt()) % 2 == 0 -> plate
+                else -> hull
+            }
+        }
+        // The command tower near the stern, its bridge windows and an antenna
+        box(b, 0f, 9.5f, -30f, 3.2f, 3f, 6.5f, plate)
+        box(b, 0f, 13.3f, -33f, 2.4f, 1.1f, 3.4f, hull)
+        box(b, 0f, 13.4f, -29.4f, 2.1f, 0.35f, 0.25f, window)
+        cylinder(b, 0f, 14f, -35f, 0f, 21f, -35f, 0.25f, plate)
+        ellipsoid(b, 0f, 21.2f, -35f, 0.45f, 0.45f, 0.45f, 6, 10, Mat(floatArrayOf(1f, 0.1f, 0.08f), 0f, 0.4f, 1f), false)
+        // Armour ridges along the deck and sides
+        for (sd in intArrayOf(1, -1)) {
+            box(b, sd * 7.6f, 6.6f, 5f, 0.7f, 0.5f, 30f, plate)
+            box(b, sd * 10.2f, -2.2f, -5f, 0.6f, 1.6f, 34f, plate)
+            box(b, sd * 10.1f, 2.4f, -12f, 0.5f, 0.8f, 22f, red)
+        }
+        // Engines at the stern, glowing
+        for (e in arrayOf(floatArrayOf(6.2f, -1f), floatArrayOf(-6.2f, -1f), floatArrayOf(0f, 3.6f))) {
+            cylinder(b, e[0], e[1], -48f, e[0], e[1], -55f, 2.9f, hull)
+            ellipsoid(b, e[0], e[1], -55.2f, 2.4f, 2.4f, 0.6f, 8, 16, engine, false)
+        }
+        // The hangar under the bow
+        box(b, 0f, -5.4f, 28f, 4.2f, 0.7f, 7f, dark)
+        box(b, 0f, -6.05f, 28f, 3.6f, 0.12f, 6.2f, Mat(floatArrayOf(1f, 0.7f, 0.35f), 0f, 0.4f, 0.8f))
+        // Running lights along the sides
+        for (i in 0 until 10) for (sd in intArrayOf(1, -1)) box(b, sd * 10.65f, 0.5f, -40f + i * 8.5f, 0.15f, 0.15f, 0.4f, Mat(if (sd > 0) floatArrayOf(0.2f, 1f, 0.3f) else floatArrayOf(1f, 0.15f, 0.1f), 0f, 0.4f, 1f))
+    }
+
+    /** A battleship's turret (same scale as the ship): a domed mount with twin barrels toward +z. */
+    private fun buildTurret(b: Builder) {
+        val hull = Mat(lin(floatArrayOf(0.28f, 0.28f, 0.3f)), 0.7f, 0.45f)
+        val red = Mat(lin(floatArrayOf(0.6f, 0.08f, 0.05f)), 0.3f, 0.45f)
+        cylinder(b, 0f, -0.9f, 0f, 0f, -0.3f, 0f, 1.2f, hull)
+        ellipsoid(b, 0f, -0.3f, 0f, 1.05f, 0.85f, 1.05f, 8, 16, red, true)
+        for (sd in intArrayOf(1, -1)) {
+            cylinder(b, sd * 0.38f, 0.05f, 0.4f, sd * 0.38f, 0.05f, 2.9f, 0.17f, hull)
+            ellipsoid(b, sd * 0.38f, 0.05f, 2.95f, 0.16f, 0.16f, 0.1f, 4, 8, Mat(floatArrayOf(1f, 0.4f, 0.15f), 0f, 0.4f, 1f), false)
+        }
+    }
+
     private fun buildStation(b: Builder) {
         val hull = Mat(lin(floatArrayOf(0.78f, 0.79f, 0.8f)), 0.35f, 0.4f)
         val hullDark = Mat(lin(floatArrayOf(0.32f, 0.34f, 0.37f)), 0.6f, 0.45f)

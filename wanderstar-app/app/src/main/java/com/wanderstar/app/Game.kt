@@ -523,7 +523,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                     input.boost -> 900.0 * sh.speed
                     input.brake -> 20.0
                     // Chasing: keep a few hundred metres behind the pirate
-                    chasing && lk != null -> (lk.speed + (lk.pos.dist(pos) - 320.0) * 0.9).coerceIn(60.0, 700.0 * sh.speed)
+                    chasing && lk != null -> (lk.vel.len() + (lk.pos.dist(pos) - (if (lk is WeakPoint) 2000.0 else 320.0)) * 0.9).coerceIn(60.0, 700.0 * sh.speed)
                     else -> 160.0 * sh.speed
                 }
                 accel = (if (speed > 1000 * sh.speed) 6000.0 else 220.0) * sh.speed
@@ -996,6 +996,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     var kills = 0; private set
 
     internal fun combatSay(m: String) = say(m)
+    /** A jolt to the camera from the fight (firing, hits, explosions nearby). */
+    internal fun combatShake(a: Double) { shake = max(shake, a) }
     internal fun combatEvent(e: String) = event(e)
     internal fun isPulsingFar() = cruising
 
@@ -1016,6 +1018,36 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         }
         say("Pirate destroyed: +$cr cr" + (if (got > 0) ", +$got ${Trade.RES[res].name}" else ""))
         event("reward")
+    }
+
+    /** A battleship's turret knocked out ([left] still firing; [exposed]: its reactor's shield is down). */
+    internal fun turretDown(left: Int, exposed: Boolean) {
+        synchronized(lock) { creditsN += TURRET_REWARD }
+        val firstExposed = exposed && left == Combat.TURRETS - Combat.TURRETS_TO_EXPOSE
+        say(if (firstExposed) "Turret destroyed: +$TURRET_REWARD cr. The reactor's shield is down! Hit the glowing core at its stern"
+            else "Turret destroyed: +$TURRET_REWARD cr ($left left)")
+        event("reward")
+    }
+
+    /** The battleship's reactor destroyed: the ship breaks up, a huge bounty is yours, and the clans back off. */
+    internal fun battleshipDown() {
+        kills++
+        synchronized(lock) { creditsN += BATTLESHIP_REWARD }
+        say("BATTLESHIP DESTROYED: +${"%,d".format(BATTLESHIP_REWARD)} cr. The pirate clans have stopped hunting you")
+        event("reward")
+    }
+
+    /** What clearing your wanted record costs at a station now (0: nothing to clear). */
+    fun bountyCost(): Int = if (combat.heat < 0.5) 0 else BOUNTY_PER_STAR * maxOf(1, combat.stars)
+
+    /** Pays off your record at the station: no longer wanted. */
+    fun payBounty(): Boolean = synchronized(lock) {
+        val c = bountyCost()
+        if (mode != Mode.DOCKED || c == 0 || creditsN < c) return false
+        creditsN -= c
+        combat.clearRecord()
+        say("Your record's clean: the pirate clans have stopped hunting you")
+        true
     }
 
     /** Shot down: the pirates take your cargo, and you wake up docked at the station, ship mended. */
@@ -1106,6 +1138,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
 
     /** At the edge of the new system (in another galaxy, if that was the course), still pulsing, facing in. */
     private fun arriveByCruise() {
+        combat.leftSystem()
         val dir = courseDir()
         val toGalaxy = galaxyCourse
         val to: Int
@@ -1174,6 +1207,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         wormhole = true; wormholeTo = g
         mode = Mode.WARP; t = 0.0; warpTarget = -1; warpLoaded = false; warpBoom = false
         pulsing = false; cruising = false
+        combat.leftSystem()
         event("wormhole")
         say("Torn through the event horizon...")
     }
@@ -1259,6 +1293,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         cruising = false; cruiseCharge = 0.0
         mode = Mode.WARP; t = 0.0; warpTarget = target; warpLoaded = false; warpBoom = false
         pulsing = false
+        combat.leftSystem()
         say("Hyperdrive: jumping to ${Galaxy.name(target)}")
     }
 
@@ -1391,6 +1426,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             sb.append("range ").append(rangeLevel).append('\n')
         }
         sb.append("tool ").append(if (toolBuild) 1 else 0).append('\n')
+        if (combat.heat > 0.01) sb.append("wanted ").append(combat.heat).append('\n')
         sb.append(localText())
         // Your progress in the other galaxies you've been to
         for ((g, t) in elsewhere) sb.append("elsewhere ").append(g).append(' ').append(java.util.Base64.getEncoder().encodeToString(t.toByteArray())).append('\n')
@@ -1502,6 +1538,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 rangeLevel = (kv["range"]?.getOrNull(0)?.toIntOrNull() ?: 0).coerceIn(0, Trade.RANGE.size - 1)
             }
             toolBuild = kv["tool"]?.getOrNull(0) == "1"
+            combat.heat = (kv["wanted"]?.getOrNull(0)?.toDoubleOrNull() ?: 0.0).coerceIn(0.0, Combat.MAX_STARS + 0.99)
+            combat.huntT = if (combat.stars >= Combat.BS_STARS) 40.0 else -1.0
             galaxyCourse = kv["gcourse"]?.getOrNull(0)?.toIntOrNull()?.takeIf { it in 0 until Universe.COUNT && it != gx } ?: -1
             cruise = if (galaxyCourse >= 0) (kv["gcourse"]?.getOrNull(1)?.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 0.99) else 0.0
             cruising = false
@@ -1548,6 +1586,9 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         const val NAV_STATION = 1000
         /** The black hole (at a galaxy's heart) as a target. */
         const val NAV_HOLE = 2000
+        const val TURRET_REWARD = 350
+        const val BATTLESHIP_REWARD = 12000
+        const val BOUNTY_PER_STAR = 700
         /** Inside this many event-horizon radii a black hole's grip is too strong for the pulse drive. */
         const val HOLE_GRIP = 3.0
         /** Pulsing toward the station, the ship drops out and docks by itself inside this range (m). */
