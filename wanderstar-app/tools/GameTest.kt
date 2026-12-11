@@ -714,6 +714,17 @@ fun main() {
         check(kinds.all { it > 20 } && gm.scene.stationKind == ShipModel.stationKind(gm.sys), "stations come in all ${kinds.size} designs (${kinds.joinToString()}), each system's its own")
     }
 
+    // Every plant kind has its made model (and a stand-in), and every world's plants are kinds that exist
+    run {
+        val assets = "/home/claude/countdown-app/wanderstar-app/app/src/main/assets/"
+        val missing = (0 until FloraModel.COUNT).filter { k -> FloraModel.made(k) { java.io.File(assets + it).takeIf { f -> f.exists() }?.readBytes() }.let { it == null || it.second.isEmpty() } }
+        val noStandIn = (0 until FloraModel.COUNT).filter { FloraModel.build(it).finish().second.isEmpty() }
+        check(missing.isEmpty() && noStandIn.isEmpty(), "every plant kind has a made model and a stand-in (missing $missing, no stand-in $noStandIn)")
+        var bad = 0
+        for (i in 0 until 60) for (p in Galaxy.system(i).planets) FloraModel.floraOf(p)?.let { f -> if ((f.trees + f.shrubs).any { it !in 0 until FloraModel.COUNT || FloraModel.isFar(it) }) bad++ }
+        check(bad == 0, "worlds only grow kinds that exist")
+    }
+
     // Across the universes: each one's Rift (a black hole in one of its galaxies) leads on to the next, one way, to the
     // Far Shore. The first trip there is flown for real; the rest use the test build's shortcut to the Rift.
     run {

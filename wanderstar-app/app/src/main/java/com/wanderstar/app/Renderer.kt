@@ -1050,11 +1050,11 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         for (k in 0 until FloraModel.COUNT) {
             val n = f.counts[k]
             if (n == 0 || f.buffer(k) == 0) continue
-            gl.uniform1f(farLoc, when (k) {
-                FloraModel.TREE, FloraModel.PINE -> 1e6f
-                FloraModel.GRASS -> (42.0 * Foliage.reach).toFloat()
-                FloraModel.BUSH -> (150.0 * Foliage.reach).toFloat()
-                FloraModel.ROCK -> 220f
+            gl.uniform1f(farLoc, when {
+                FloraModel.hasFar(k) -> 1e6f
+                k == FloraModel.GRASS -> (42.0 * Foliage.reach).toFloat()
+                FloraModel.isShrub(k) -> (150.0 * Foliage.reach).toFloat()
+                k == FloraModel.ROCK -> 220f
                 else -> Foliage.TREE_REACH.toFloat()
             })
             gl.bindVertexArray(floraVao[k])
@@ -1500,7 +1500,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             for (k in 0 until FloraModel.COUNT) {
                 if (k == FloraModel.GRASS) continue
                 // (close round you on foot, trees far off can't reach the map)
-                if (R < 50 && (k == FloraModel.TREE_FAR || k == FloraModel.PINE_FAR)) continue
+                if (R < 50 && FloraModel.isFar(k)) continue
                 val n = fo.counts[k]
                 if (n == 0 || fo.buffer(k) == 0) continue
                 gl.bindVertexArray(floraVao[k])

@@ -159,7 +159,7 @@ class Foliage(private val body: Body) {
                 val vary = (0.82 + 0.36 * Trade.hash01(spec.seed + key * 13 + 5)).toFloat()
                 // Trees far off use their simpler shapes
                 val far = (ex * ex + ey * ey + ez * ez) > NEAR_TREES * NEAR_TREES
-                val k = when (kind) { FloraModel.TREE -> if (far) FloraModel.TREE_FAR else kind; FloraModel.PINE -> if (far) FloraModel.PINE_FAR else kind; else -> kind }
+                val k = if (far) FloraModel.farOf(kind) else kind
                 // (sunk a little, so nothing floats on a slope)
                 add(k, px - dx * 0.15 * scale, py - dy * 0.15 * scale, pz - dz * 0.15 * scale, dx, dy, dz, scale, turn, tints[kind], vary)
             }

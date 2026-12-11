@@ -18,14 +18,27 @@ object FloraModel {
     const val PINE = 2; const val PINE_FAR = 3
     const val FUNGUS = 4; const val SPIRE = 5; const val CACTUS = 6
     const val BUSH = 7; const val GRASS = 8; const val ROCK = 9
-    const val COUNT = 10
+    const val BIRCH = 10; const val BIRCH_FAR = 11; const val SNOWPINE = 12; const val SNOWPINE_FAR = 13
+    const val PALM = 14; const val DEAD = 15; const val FLOWERS = 16; const val BERRIES = 17
+    const val COUNT = 18
+
+    /** The simpler shape a tree kind uses far off (itself if it has none). */
+    fun farOf(kind: Int) = when (kind) { TREE -> TREE_FAR; PINE -> PINE_FAR; BIRCH -> BIRCH_FAR; SNOWPINE -> SNOWPINE_FAR; else -> kind }
+    /** A far shape (only drawn far off). */
+    fun isFar(kind: Int) = kind == TREE_FAR || kind == PINE_FAR || kind == BIRCH_FAR || kind == SNOWPINE_FAR
+    /** Trees with far shapes (drawn near only; their far shapes take over). */
+    fun hasFar(kind: Int) = kind == TREE || kind == PINE || kind == BIRCH || kind == SNOWPINE
+    /** Small plants, seen about as far as bushes. */
+    fun isShrub(kind: Int) = kind == BUSH || kind == FLOWERS || kind == BERRIES
 
     private fun m(c: Float, tint: Float, sway: Float, glow: Float = 0f) = ShipModel.Mat(floatArrayOf(c, c, c), tint, sway, glow)
     private fun m(r: Float, g: Float, b: Float, tint: Float, sway: Float, glow: Float = 0f) = ShipModel.Mat(floatArrayOf(r, g, b), tint, sway, glow)
 
     /** The kinds that have a made (CC0) model: assets/models/flora_<name>.wsf (see tools/convert_flora.py). */
     private val MADE = mapOf(TREE to "tree", TREE_FAR to "tree_far", PINE to "pine", PINE_FAR to "pine_far",
-        BUSH to "bush", ROCK to "rock", CACTUS to "cactus", FUNGUS to "fungus", SPIRE to "spire", GRASS to "grass")
+        BUSH to "bush", ROCK to "rock", CACTUS to "cactus", FUNGUS to "fungus", SPIRE to "spire", GRASS to "grass",
+        BIRCH to "birch", BIRCH_FAR to "birch_far", SNOWPINE to "snowpine", SNOWPINE_FAR to "snowpine_far",
+        PALM to "palm", DEAD to "dead", FLOWERS to "flowers", BERRIES to "berries")
 
     /**
      * A kind's made model, ready to upload as [build]'s would be (12 floats a vertex, then indices); null if it hasn't
@@ -61,6 +74,12 @@ object FloraModel {
             BUSH -> bush(b)
             GRASS -> grass(b)
             ROCK -> rock(b)
+            // (the newer kinds' stand-ins, if their models can't be read)
+            BIRCH, PALM, DEAD -> tree(b, 8, 12, 5)
+            BIRCH_FAR -> tree(b, 4, 6, 3)
+            SNOWPINE -> pine(b, 10, 5)
+            SNOWPINE_FAR -> pine(b, 6, 3)
+            FLOWERS, BERRIES -> bush(b)
         }
         return b
     }
@@ -207,12 +226,13 @@ object FloraModel {
         val roll = Rng(spec.seed xor 0x51A7L).d()
         if (spec.moon || !spec.hasAir) return null
         return when (spec.kind) {
-            Kind.LUSH -> Flora(if (roll < 0.5) intArrayOf(TREE, TREE, PINE) else intArrayOf(TREE, PINE, PINE), intArrayOf(BUSH, BUSH, ROCK), true, 0.75f)
-            Kind.OCEAN -> if (roll < 0.8) Flora(intArrayOf(TREE), intArrayOf(BUSH, ROCK), true, 0.45f) else null
-            Kind.TOXIC -> if (roll < 0.75) Flora(intArrayOf(FUNGUS, FUNGUS, TREE), intArrayOf(BUSH, ROCK), true, 0.5f) else null
-            Kind.EXOTIC -> if (roll < 0.75) Flora(intArrayOf(SPIRE, SPIRE, FUNGUS), intArrayOf(BUSH, ROCK), false, 0.4f) else null
-            Kind.FROZEN -> if (roll < 0.55) Flora(intArrayOf(PINE), intArrayOf(ROCK), false, 0.3f) else null
-            Kind.DESERT -> if (roll < 0.6) Flora(intArrayOf(CACTUS), intArrayOf(BUSH, ROCK, ROCK), false, 0.18f) else null
+            Kind.LUSH -> Flora(if (roll < 0.5) intArrayOf(TREE, TREE, PINE, BIRCH) else intArrayOf(TREE, PINE, PINE, BIRCH),
+                intArrayOf(BUSH, BUSH, FLOWERS, BERRIES, ROCK), true, 0.75f)
+            Kind.OCEAN -> if (roll < 0.8) Flora(intArrayOf(TREE, PALM, PALM), intArrayOf(BUSH, FLOWERS, ROCK), true, 0.45f) else null
+            Kind.TOXIC -> if (roll < 0.75) Flora(intArrayOf(FUNGUS, FUNGUS, TREE, DEAD), intArrayOf(BUSH, ROCK), true, 0.5f) else null
+            Kind.EXOTIC -> if (roll < 0.75) Flora(intArrayOf(SPIRE, SPIRE, FUNGUS), intArrayOf(BUSH, FLOWERS, ROCK), false, 0.4f) else null
+            Kind.FROZEN -> if (roll < 0.55) Flora(intArrayOf(SNOWPINE), intArrayOf(ROCK), false, 0.3f) else null
+            Kind.DESERT -> if (roll < 0.6) Flora(intArrayOf(CACTUS, CACTUS, DEAD), intArrayOf(BUSH, ROCK, ROCK), false, 0.18f) else null
             else -> null
         }
     }
@@ -222,13 +242,13 @@ object FloraModel {
         val r = Rng(spec.seed xor (kind * 7919L + 3))
         fun pick(vararg c: FloatArray) = c[r.int(c.size)].let { floatArrayOf(it[0] * it[0], it[1] * it[1], it[2] * it[2]) }
         return when (kind) {
-            TREE, TREE_FAR, BUSH, GRASS -> when (spec.kind) {
+            TREE, TREE_FAR, BUSH, GRASS, BIRCH, BIRCH_FAR, PALM, FLOWERS, BERRIES -> when (spec.kind) {
                 Kind.TOXIC -> pick(floatArrayOf(0.55f, 0.6f, 0.15f), floatArrayOf(0.45f, 0.25f, 0.5f))
                 Kind.EXOTIC -> pick(floatArrayOf(0.25f, 0.55f, 0.75f), floatArrayOf(0.75f, 0.35f, 0.6f))
                 Kind.DESERT -> pick(floatArrayOf(0.55f, 0.5f, 0.3f))
                 else -> floatArrayOf(spec.low[0] * 0.75f + 0.02f, spec.low[1] * 0.85f + 0.03f, spec.low[2] * 0.7f + 0.01f)
             }
-            PINE, PINE_FAR -> if (spec.kind == Kind.FROZEN) pick(floatArrayOf(0.62f, 0.7f, 0.68f)) else pick(floatArrayOf(0.22f, 0.36f, 0.24f), floatArrayOf(0.25f, 0.33f, 0.2f))
+            PINE, PINE_FAR, SNOWPINE, SNOWPINE_FAR -> if (spec.kind == Kind.FROZEN) pick(floatArrayOf(0.62f, 0.7f, 0.68f)) else pick(floatArrayOf(0.22f, 0.36f, 0.24f), floatArrayOf(0.25f, 0.33f, 0.2f))
             FUNGUS -> pick(floatArrayOf(0.85f, 0.35f, 0.75f), floatArrayOf(0.95f, 0.6f, 0.2f), floatArrayOf(0.3f, 0.85f, 0.6f))
             SPIRE -> pick(floatArrayOf(0.4f, 0.75f, 1f), floatArrayOf(0.95f, 0.55f, 0.9f), floatArrayOf(0.6f, 1f, 0.75f))
             CACTUS -> pick(floatArrayOf(0.4f, 0.55f, 0.3f), floatArrayOf(0.5f, 0.55f, 0.35f))

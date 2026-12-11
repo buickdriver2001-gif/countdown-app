@@ -34,6 +34,15 @@ EXTRA = {
     "fungus": ("mushroom", "mushroom.obj", 5.0, 0.2, (1.0, 1.0)),
 }
 KINDS["spire"] = ("PalmTree_2", 6.2, 0.3, 0.0, (1.0, 1.0))
+# More variety: birches, snowy pines (with far versions), palms, dead trees, flowers and berry bushes
+KINDS["birch"] = ("BirchTree_1", 8.0, 0.3, 0.0, (1.0, 1.0))
+KINDS["birch_far"] = ("BirchTree_1", 8.0, 0.3, 1.05, (1.0, 1.0))
+KINDS["snowpine"] = ("PineTree_Snow_2", 9.4, 0.3, 0.0, (1.0, 1.0))
+KINDS["snowpine_far"] = ("PineTree_Snow_2", 9.4, 0.3, 1.15, (1.0, 1.0))
+KINDS["palm"] = ("PalmTree_3", 7.2, 0.3, 0.0, (1.0, 1.0))
+KINDS["dead"] = ("CommonTree_Dead_3", 6.0, 0.3, 0.0, (1.0, 1.0))
+KINDS["flowers"] = ("Flowers", 0.7, 0.05, 0.04, (1.0, 1.0))
+KINDS["berries"] = ("BushBerries_1", 1.3, 0.1, 0.1, (1.0, 1.0))
 # (grass is from the nature pack, like the rest)
 KINDS["grass"] = ("Grass", 0.75, 0.03, 0.08, (1.8, 1.0))   # (simplified: there are many of them)
 LEAF = {"Green", "DarkGreen"}

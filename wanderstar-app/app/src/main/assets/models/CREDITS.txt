@@ -23,7 +23,8 @@ Plants and rocks (flora_*.wsf), converted with tools/convert_flora.py (leaves an
 trees are the near ones simplified):
   Quaternius (quaternius.com), "Ultimate Nature Pack" (Jun 2019), CC0: tree = CommonTree_2, pine = PineTree_2,
   bush = Bush_1, rock = Rock_2, cactus = Cactus_2, grass = Grass (simplified), spire = PalmTree_2 (exotic worlds'
-  glowing palms)
+  glowing palms), birch = BirchTree_1, snowpine = PineTree_Snow_2, palm = PalmTree_3, dead = CommonTree_Dead_3,
+  flowers = Flowers, berries = BushBerries_1 (the last two simplified)
   fungus (toxic worlds' giant mushrooms) = "LowPoly Mushroom" by Aredon, CC0, via
   https://opengameart.org/content/lowpoly-mushroom-1
 
