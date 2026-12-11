@@ -52,6 +52,9 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     private lateinit var pTerrainSh: Prog
     private lateinit var pFoliageSh: Prog
     private lateinit var pShipSh: Prog
+    /** Animals with bones: lit like ships, and their shadows. */
+    private lateinit var pSkin: Prog
+    private lateinit var pSkinSh: Prog
 
     // ---- High-end extras (set from the graphics setting) ----
     /** Size of the sun's shadow map in texels (0: no real shadows). */
@@ -163,6 +166,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                 pPost = program("quad.vert", "post.frag")
                 pFinal = program("quad.vert", "final.frag")
                 pShip = program("ship.vert", "ship.frag")
+                pSkin = program("skin.vert", "ship.frag")
                 pFx = program("fx.vert", "fx.frag")
                 pPuff = program("puff.vert", "puff.frag")
                 pFoliage = program("foliage.vert", "foliage.frag")
@@ -174,6 +178,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                 pTerrainSh = program("terrain.vert", "depth.frag")
                 pFoliageSh = program("foliage.vert", "depth.frag")
                 pShipSh = program("ship.vert", "depth.frag")
+                pSkinSh = program("skin.vert", "depth.frag")
             }
             3 -> {
                 if (initSub == 0) {
@@ -1376,7 +1381,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             ROCKS -> ship.drawRocks(gl, pShip, vp, s, s.rocks.filter { sphereVisible(it.pos.x - s.cam.x, it.pos.y - s.cam.y, it.pos.z - s.cam.z, it.r * 1.2) }, sunDir, sunCol, amb, gnd, skyCube, enc)
             BATTLESHIP -> { ship.drawBattleship(gl, pShip, vp, s, s.combat!!.battleship!!, sunDir, sunCol, amb, gnd, skyCube, enc); drawReactorShield(s) }
             DEPOSITS -> if (b != null) ship.drawDeposits(gl, pShip, vp, s, b, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
-            CREATURES -> { val fa = b?.fauna; if (b != null && fa != null) ship.drawCreatures(gl, pShip, vp, s, b, fa, sunDir, sunCol, amb, gnd, skyCube, enc) { x, y, z, r -> sphereVisible(x, y, z, r) } }
+            CREATURES -> { val fa = b?.fauna; if (b != null && fa != null) ship.drawCreatures(gl, pShip, pSkin, vp, s, b, fa, sunDir, sunCol, amb, gnd, skyCube, enc) { x, y, z, r -> sphereVisible(x, y, z, r) } }
             else -> ship.draw(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
         }
     }
@@ -1397,7 +1402,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.activeTexture(Gl.TEXTURE0 + 6); gl.bindTexture(Gl.TEXTURE_2D, if (shadowOn) shadowTex else noShadowTex)
         gl.activeTexture(Gl.TEXTURE0 + 7); gl.bindTexture(Gl.TEXTURE_CUBE_MAP, if (envAirOn) envAir else skyCube)
         gl.activeTexture(Gl.TEXTURE0)
-        for (p in arrayOf(pTerrain, pFoliage, pShip)) {
+        for (p in arrayOf(pTerrain, pFoliage, pShip, pSkin)) {
             gl.useProgram(p.id)
             gl.uniform1i(p.u("uShadow"), 6)
             gl.uniform1i(p.u("uEnvAir"), 7)
@@ -1502,7 +1507,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         }
         gl.bindVertexArray(0)
         // Animals
-        b.fauna?.let { fa -> val none = FloatArray(3); ship.drawCreatures(gl, pShipSh, m, s, b, fa, L, none, none, none, skyCube, enc) { _, _, _, _ -> true } }
+        b.fauna?.let { fa -> val none = FloatArray(3); ship.drawCreatures(gl, pShipSh, pSkinSh, m, s, b, fa, L, none, none, none, skyCube, enc) { _, _, _, _ -> true } }
         // The ship
         if (s.shipShown && s.near === b && (s.shipNearGround || s.onFoot)) {
             val none = FloatArray(3)

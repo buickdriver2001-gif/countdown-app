@@ -28,6 +28,8 @@ interface Gl {
     fun uniform4f(l: Int, a: Float, b: Float, c: Float, d: Float)
     fun uniformMatrix3fv(l: Int, m: FloatArray)
     fun uniformMatrix4fv(l: Int, m: FloatArray)
+    /** Sets [count] vec4s of a uniform array from [v]. */
+    fun uniform4fv(l: Int, count: Int, v: FloatArray)
 
     fun genBuffer(): Int
     fun bindBuffer(target: Int, id: Int)

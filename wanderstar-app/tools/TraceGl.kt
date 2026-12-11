@@ -59,6 +59,7 @@ class TraceGl(path: String) : Gl {
     override fun uniform4f(l: Int, a: Float, b: Float, c: Float, d: Float) { if (muted) return; op(15); i(l); f(a); f(b); f(c); f(d) }
     override fun uniformMatrix3fv(l: Int, m: FloatArray) { if (muted) return; op(16); i(l); for (k in 0 until 9) f(m[k]) }
     override fun uniformMatrix4fv(l: Int, m: FloatArray) { if (muted) return; op(17); i(l); for (k in 0 until 16) f(m[k]) }
+    override fun uniform4fv(l: Int, count: Int, v: FloatArray) { if (muted) return; op(18); i(l); i(count); for (k in 0 until count * 4) f(v[k]) }
 
     override fun genBuffer(): Int { val k = id(); op(20); i(k); return k }
     override fun bindBuffer(target: Int, id: Int) { op(21); i(target); i(id) }

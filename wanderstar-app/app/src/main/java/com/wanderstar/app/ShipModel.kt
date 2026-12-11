@@ -367,12 +367,135 @@ class ShipModel {
     private val cf = Frame()
 
     /** A world's animals near the camera: each body part posed for its walk, graze, hop or flight. */
-    fun drawCreatures(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, b: Body, fauna: Fauna, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float, visible: (Double, Double, Double, Double) -> Boolean) {
+    /** A move of a made animal: per frame, per bone, a 3x4 matrix (rows). */
+    class Clip(val frames: Int, val fps: Float, val mats: FloatArray)
+    /** A made animal on the graphics card: its skinned mesh, how many bones, and its moves by name. */
+    class Animal(val vao: Int, val count: Int, val bones: Int, val clips: Map<String, Clip>)
+    private val animals = HashMap<String, Animal?>()
+
+    /** A made animal, loaded the first time it's wanted (null if it's missing or bad: then its built shape is drawn). */
+    private fun animal(gl: Gl, name: String): Animal? {
+        if (animals.containsKey(name)) return animals[name]
+        val a = try { loadAnimal(gl, name) } catch (_: Exception) { null }
+        animals[name] = a
+        return a
+    }
+
+    private fun loadAnimal(gl: Gl, name: String): Animal? {
+        val bytes = loadAsset("models/creature_$name.wsc") ?: return null
+        val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        if (bb.get().toInt() != 'W'.code || bb.get().toInt() != 'S'.code || bb.get().toInt() != 'C'.code || bb.get().toInt() != '1'.code) return null
+        val nv = bb.int; val ni = bb.int; val nb = bb.int; val nc = bb.int
+        if (nv <= 0 || nv >= 32768 || ni <= 0 || ni % 3 != 0 || nb <= 0 || nb > MAX_BONES || nc <= 0 || nc > 8) return null
+        if (bb.remaining() < nv.toLong() * 80 + ni.toLong() * 2) return null
+        val v = ByteBuffer.allocateDirect(nv * 80).order(ByteOrder.nativeOrder())
+        for (i in 0 until nv * 20) {
+            val x = bb.float
+            // (bone numbers must be bones it has)
+            if (i % 20 in 12..15 && (x < 0f || x >= nb)) return null
+            v.putFloat(x)
+        }
+        v.flip()
+        val idx = ShortArray(ni) { bb.short }
+        for (k in idx) if ((k.toInt() and 0xffff) >= nv) return null
+        if (ni % 2 == 1) bb.short
+        val clips = HashMap<String, Clip>()
+        repeat(nc) {
+            val nm = ByteArray(16); bb.get(nm)
+            val clipName = String(nm, Charsets.US_ASCII).trimEnd('\u0000')
+            val frames = bb.int; val fps = bb.float
+            if (frames <= 1 || frames > 400 || !(fps > 0f && fps < 120f)) return null
+            if (bb.remaining() < frames.toLong() * nb * 48) return null
+            val mats = FloatArray(frames * nb * 12) { bb.float }
+            clips[clipName] = Clip(frames, fps, mats)
+        }
+        val vao = gl.genVertexArray()
+        gl.bindVertexArray(vao)
+        val vb = gl.genBuffer(); gl.bindBuffer(Gl.ARRAY_BUFFER, vb)
+        gl.bufferData(Gl.ARRAY_BUFFER, v.limit(), v, Gl.STATIC_DRAW)
+        val st = 80
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, Gl.FLOAT, false, st, 0)
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, Gl.FLOAT, false, st, 12)
+        gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, Gl.FLOAT, false, st, 24)
+        gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, Gl.FLOAT, false, st, 36)
+        gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, Gl.FLOAT, false, st, 48)
+        gl.enableVertexAttribArray(6); gl.vertexAttribPointer(6, 4, Gl.FLOAT, false, st, 64)
+        val ib = gl.genBuffer(); gl.bindBuffer(Gl.ELEMENT_ARRAY_BUFFER, ib)
+        val ibuf = ByteBuffer.allocateDirect(ni * 2).order(ByteOrder.nativeOrder())
+        ibuf.asShortBuffer().put(idx)
+        ibuf.limit(ni * 2)
+        gl.bufferData(Gl.ELEMENT_ARRAY_BUFFER, ni * 2, ibuf, Gl.STATIC_DRAW)
+        gl.bindVertexArray(0)
+        return Animal(vao, ni, nb, clips)
+    }
+
+    private val pose = FloatArray(MAX_BONES * 12)
+    private val pose2 = FloatArray(MAX_BONES * 12)
+
+    /** A move's bones at [t] seconds into it (looping, between frames blended). */
+    private fun sample(cl: Clip, nb: Int, t: Double, out: FloatArray) {
+        val len = cl.frames / cl.fps.toDouble()
+        var x = t % len; if (x < 0) x += len
+        val f = x * cl.fps
+        val i0 = f.toInt().coerceIn(0, cl.frames - 1); val i1 = (i0 + 1) % cl.frames
+        val fr = (f - i0).toFloat().coerceIn(0f, 1f)
+        val n = nb * 12; val a = i0 * n; val b = i1 * n
+        val m = cl.mats
+        for (j in 0 until n) out[j] = m[a + j] + (m[b + j] - m[a + j]) * fr
+    }
+
+    fun drawCreatures(gl: Gl, p: Renderer.Prog, ps: Renderer.Prog, vp: FloatArray, s: Scene, b: Body, fauna: Fauna, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float, visible: (Double, Double, Double, Double) -> Boolean) {
         if (fauna.near.isEmpty()) return
+        // The made animals, moved by their bones
+        var shapes = false
+        begin(gl, ps, vp, s, s.cam, sunDir, sunCol, amb, gnd, 1f, env, enc, 0f)
+        val sm = ps.u("uModel"); val sb = ps.u("uBones"); val stl = ps.u("uTint"); val sta = ps.u("uTintAmt")
+        for (c in fauna.near) {
+            val sp = c.species
+            val an = if (sp.model.isEmpty()) null else animal(gl, sp.model)
+            if (an == null) { shapes = true; continue }
+            val wx = b.pos.x + c.pos.x - s.cam.x; val wy = b.pos.y + c.pos.y - s.cam.y; val wz = b.pos.z + c.pos.z - s.cam.z
+            // (scaled from a body length of 1, or a wingspan of 1 for flyers)
+            val k = sp.size * when (sp.plan) { Fauna.FLYER -> 2.2; Fauna.HOPPER -> 1.4; else -> 1.8 }
+            if (wx * wx + wy * wy + wz * wz > 240.0 * 240.0 || !visible(wx, wy, wz, k + 1)) continue
+            val nb = an.bones
+            // Its moves: flying; or standing (idling) blended into walking, running when it bolts, or hopping
+            if (sp.flyer) {
+                val fly = an.clips["fly"] ?: an.clips.values.first()
+                sample(fly, nb, c.animT, pose)
+            } else {
+                val idle = an.clips["idle"]
+                val go = (if (sp.plan == Fauna.HOPPER) an.clips["hop"] else if (c.fleeing > 0) an.clips["run"] ?: an.clips["walk"] else an.clips["walk"]) ?: idle
+                val goT = when { go === an.clips["run"] -> c.animT * 0.45; go === an.clips["hop"] -> c.animT * 0.8; else -> c.animT }
+                val idleT = s.time + (c.hashCode() and 1023) * 0.017
+                val w = c.move.toFloat().coerceIn(0f, 1f)
+                if (idle != null) sample(idle, nb, idleT, pose) else if (go != null) sample(go, nb, goT, pose)
+                if (go != null && idle != null && w > 0.01f) {
+                    sample(go, nb, goT, pose2)
+                    for (j in 0 until nb * 12) pose[j] += (pose2[j] - pose[j]) * w
+                }
+            }
+            gl.uniform4fv(sb, nb * 3, pose)
+            // The species' own colouring over the animal's
+            val ca = sp.colA
+            val mx = max(ca[0], max(ca[1], ca[2])).coerceAtLeast(0.05f)
+            gl.uniform3f(stl, ca[0] / mx, ca[1] / mx, ca[2] / mx)
+            gl.uniform1f(sta, 0.5f)
+            val up = V3(c.pos.x, c.pos.y, c.pos.z).norm()
+            cf.look(c.heading, up)
+            M4.model(model, wx.toFloat(), wy.toFloat(), wz.toFloat(), cf, k.toFloat())
+            gl.uniformMatrix4fv(sm, model)
+            gl.bindVertexArray(an.vao)
+            gl.drawElements(Gl.TRIANGLES, an.count, Gl.UNSIGNED_SHORT, 0)
+        }
+        gl.bindVertexArray(0)
+        if (!shapes) return
+        // Any without a made animal: built from shapes, each part posed
         begin(gl, p, vp, s, s.cam, sunDir, sunCol, amb, gnd, 1f, env, enc, 0f)
         val mloc = p.u("uModel")
         for (c in fauna.near) {
             val sp = c.species
+            if (sp.model.isNotEmpty() && animal(gl, sp.model) != null) continue
             if (!sp.uploaded) {
                 val parts = fauna.build(sp)
                 for (k in 0 until Fauna.PARTS) {
@@ -1284,6 +1407,8 @@ class ShipModel {
         /** The made models (assets/models, CC0, Quaternius "Ultimate Spaceships") for each design and pirate. */
         val MODEL_FILES = arrayOf("kestrel", "longreach", "bulwark", "wren", "seraph")
         val PIRATE_FILES = arrayOf("raider", "marauder")
+        /** The most bones a made animal can have (skin.vert's uBones holds 3 rows each). */
+        const val MAX_BONES = 48
         /** The hangar's lamps (from above, a little forward), the light all round, and what bounces off the floor. */
         val HANGAR_LIGHT_DIR = V3(0.25, 0.9, 0.35).norm()
         val HANGAR_LIGHT = floatArrayOf(2.4f, 2.3f, 2.1f)

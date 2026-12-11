@@ -15,4 +15,10 @@ trees are the near ones simplified):
   Quaternius (quaternius.com), "Ultimate Nature Pack" (Jun 2019), CC0: tree = CommonTree_2, pine = PineTree_2,
   bush = Bush_1, rock = Rock_2, cactus = Cactus_2
 
+Animals (creature_*.wsc: the skinned mesh and its moves baked to bone matrices), converted from the animated FBX
+files with tools/convert_creatures.py (each species tints its animal with its own colours):
+  Quaternius (quaternius.com), all CC0, via OpenGameArt:
+  "Farm Animals" (cow, horse, zebra, sheep, pig, llama), "Animated Animales Low Poly" / Animal Pack Vol.2
+  (wolf, dog, cat), "Animated Monster Pack" (bat, dragon)
+
 Ships converted with tools/convert_obj.py: OBJ to .wsm (scaled, nose +z), textures shrunk to 512 px JPG.

@@ -19,6 +19,8 @@ class Species(val index: Int, val name: String, val plan: Int, val size: Float, 
               val headR: Float, val tailLen: Float, val horns: Boolean, val seed: Long) {
     val flyer get() = plan == Fauna.FLYER
     val legs get() = when (plan) { Fauna.QUAD -> 4; Fauna.FLYER -> 2; else -> 2 }
+    /** The made animal it's drawn as (assets/models/creature_<model>.wsc; if that's missing, its own built shape). */
+    var model = ""
     /** Its meshes on the graphics card (vertex array and index count per part; 0 until uploaded). */
     val vao = IntArray(Fauna.PARTS); val count = IntArray(Fauna.PARTS)
     var uploaded = false
@@ -33,6 +35,10 @@ class Creature(val species: Species, val pos: V3, val heading: V3) {
     /** Height above the ground (flyers). */
     var lift = 0.0
     var turn = 0.0
+    /** Its moves: how far through walking (or hopping, flying) it is, in seconds of the move, and how much it's going
+     *  (0 standing, 1 on the move: they blend across). */
+    var animT = 0.0
+    var move = 0.0
 }
 
 /**
@@ -53,6 +59,15 @@ class Fauna(private val body: Body) {
         }
         val list = ArrayList<Species>()
         for (i in 0 until n) list.add(make(i, Rng(Rng.mix(sp.seed, 0x5BEC1E5L + i * 977L))))
+        // Which animal each is drawn as: from its own seed (so nothing else about it changes), a different one for each
+        // species on the world where there are enough
+        val used = HashSet<String>()
+        for (s in list) {
+            val pool = when (s.plan) { QUAD -> QUAD_MODELS; BIPED -> BIPED_MODELS; HOPPER -> HOPPER_MODELS; else -> FLYER_MODELS }
+            val start = Rng(Rng.mix(s.seed, 0x40DE1)).int(pool.size)
+            val pick = (0 until pool.size).map { pool[(start + it) % pool.size] }.firstOrNull { it !in used } ?: pool[start]
+            s.model = pick; used.add(pick)
+        }
         species = list
     }
 
@@ -217,6 +232,10 @@ class Fauna(private val body: Body) {
             val d = R + h + c.lift
             c.pos.set(dir).scale(if (s.flyer) max(d, ground + 15) else d)
             c.phase += (if (s.flyer) 6.0 else c.speed / (0.5 * s.size + 0.2)) * dt
+            // Its moves: quicker the faster it goes (and back to standing, blended, when it stops)
+            val going = if (s.flyer || c.speed > 0.05) 1.0 else 0.0
+            c.move += (going - c.move) * min(1.0, dt * 4)
+            c.animT += dt * (if (s.flyer) 1.0 else (c.speed / max(0.1, s.speed * 0.4)).coerceIn(0.6, 2.6))
         }
     }
 
@@ -239,6 +258,11 @@ class Fauna(private val body: Body) {
 
     companion object {
         const val QUAD = 0; const val BIPED = 1; const val HOPPER = 2; const val FLYER = 3
+        /** The made animals each body plan can be (see tools/convert_creatures.py). */
+        val QUAD_MODELS = arrayOf("cow", "horse", "zebra", "wolf", "dog", "cat")
+        val BIPED_MODELS = arrayOf("horse", "zebra", "dog", "cat")
+        val HOPPER_MODELS = arrayOf("sheep", "pig", "llama")
+        val FLYER_MODELS = arrayOf("bat", "dragon")
         const val BODY = 0; const val HEAD = 1; const val LEG = 2; const val TAIL = 3; const val WING = 4
         const val PARTS = 5
         const val CELL = 70.0

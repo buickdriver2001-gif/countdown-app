@@ -28,6 +28,7 @@ class AndroidGl : Gl {
     override fun uniform4f(l: Int, a: Float, b: Float, c: Float, d: Float) = GLES30.glUniform4f(l, a, b, c, d)
     override fun uniformMatrix3fv(l: Int, m: FloatArray) = GLES30.glUniformMatrix3fv(l, 1, false, m, 0)
     override fun uniformMatrix4fv(l: Int, m: FloatArray) = GLES30.glUniformMatrix4fv(l, 1, false, m, 0)
+    override fun uniform4fv(l: Int, count: Int, v: FloatArray) = GLES30.glUniform4fv(l, count, v, 0)
 
     override fun genBuffer(): Int { GLES30.glGenBuffers(1, one, 0); return one[0] }
     override fun bindBuffer(target: Int, id: Int) = GLES30.glBindBuffer(target, id)

@@ -136,6 +136,8 @@ while pos < len(data):
         l = ri(); m = (ctypes.c_float * 9)(*[rf() for _ in range(9)]); gl.glUniformMatrix3fv(locs[l], 1, 0, m)
     elif o == 17:
         l = ri(); m = (ctypes.c_float * 16)(*[rf() for _ in range(16)]); gl.glUniformMatrix4fv(locs[l], 1, 0, m)
+    elif o == 18:
+        l = ri(); cnt = ri(); m = (ctypes.c_float * (cnt * 4))(*[rf() for _ in range(cnt * 4)]); gl.glUniform4fv(locs[l], cnt, m)
     elif o == 20:
         k = ri(); bufs[k] = gen(gl.glGenBuffers)
     elif o == 21:

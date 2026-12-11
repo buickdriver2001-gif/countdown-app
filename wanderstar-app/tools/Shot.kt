@@ -348,11 +348,13 @@ fun setUp(v: String, s: Scene, b: Body) {
             val up = V3(rel.x, rel.y, rel.z).norm()
             val fw = V3(s.camFrame.fwd.x, s.camFrame.fwd.y, s.camFrame.fwd.z).add(up, -s.camFrame.fwd.dot(up)).norm()
             val rt = V3().cross(fw, up)
-            println("species: " + f.species.joinToString { "${it.name} (${it.plan}, ${"%.1f".format(it.size)} m)" })
+            println("species: " + f.species.joinToString { "${it.name} (${it.plan}, ${"%.1f".format(it.size)} m, ${it.model})" })
             for ((k, sp) in f.species.withIndex()) for (m in 0 until 2) {
                 val p0 = V3(rel.x, rel.y, rel.z).add(fw, 9.0 + k * 4.5 + m * 2.0).add(rt, (k - 1.5) * 4.0 + m * 1.6)
                 val c = Creature(sp, p0, V3(rt.x, rt.y, rt.z).add(fw, 0.3 * m).norm())
                 c.speed = if (m == 0) sp.speed * 0.4 else 0.0; c.phase = k * 1.7 + m
+                // (the walker mid-stride, the other standing)
+                c.move = if (m == 0 || sp.flyer) 1.0 else 0.0; c.animT = k * 0.37 + 0.25
                 f.near.add(c)
             }
             // settle them on the ground (no time passing)
