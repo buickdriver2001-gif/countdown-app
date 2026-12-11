@@ -138,11 +138,11 @@ class FuelCab {
         const val SIDE = 24.0
         const val RISE = 2.0
         /** The hose's ends in model space (x is port, y up, z forward): on the cab's port side, on your starboard side. */
-        val NOZZLE = doubleArrayOf(4.9, 0.9, 0.6)
+        val NOZZLE = doubleArrayOf(6.1, 0.2, 0.8)
         val PORT = doubleArrayOf(-1.2, 0.25, -1.0)
 
         /** The cab's engine exhausts (model space), pointing back along -z. */
-        val ENGINES = arrayOf(doubleArrayOf(1.7, 0.3, -10.3), doubleArrayOf(-1.7, 0.3, -10.3))
+        val ENGINES = arrayOf(doubleArrayOf(4.0, -0.4, -10.0), doubleArrayOf(-4.0, -0.4, -10.0))
 
         /**
          * A point [u] (0 at the cab .. 1 at its head) along the hose from [a] (the cab's nozzle) toward [b] (your

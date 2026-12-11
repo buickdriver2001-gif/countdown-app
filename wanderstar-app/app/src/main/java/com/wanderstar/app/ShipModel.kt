@@ -62,6 +62,8 @@ class ShipModel {
     private var missileMesh: Mesh? = null
     /** The handheld mining tool (Quaternius Sci-Fi Essentials Kit pistol). */
     private var toolMesh: Mesh? = null
+    /** The fuel cab (Kenney Space Kit cargo craft, in cab yellow). */
+    private var cabMesh: Mesh? = null
     /** Mineral deposits ([mineral][one of three]: Kenney's crystal rocks in its colour) and asteroids (Kenney rocks). */
     private val crystalMesh = Array(Trade.RES.size) { arrayOfNulls<Mesh>(3) }
     private val asteroidMesh = arrayOfNulls<Mesh>(3)
@@ -227,6 +229,7 @@ class ShipModel {
                 reactorMesh = loadMesh(gl, "bs_reactor")
                 missileMesh = loadMesh(gl, "missile")
                 toolMesh = loadMesh(gl, "tool")
+                cabMesh = loadMesh(gl, "cab")
                 for (k in 0 until 3) asteroidMesh[k] = loadMesh(gl, "asteroid_" + "abc"[k])
                 val t = Builder(); buildTurret(t)
                 val (tv, ti) = t.finish(); turretVao = upload(gl, tv, ti); turretCount = ti.size
@@ -750,8 +753,11 @@ class ShipModel {
         val blink = 0.75f + 0.25f * kotlin.math.sin(s.time * 3.0).toFloat()
         begin(gl, p, vp, s, cab.pos, sunDir, sunCol, amb, gnd, 0f, env, enc, blink)
         gl.uniformMatrix4fv(p.u("uModel"), model)
-        gl.bindVertexArray(cabVao)
-        gl.drawElements(Gl.TRIANGLES, cabCount, Gl.UNSIGNED_SHORT, 0)
+        val cm = cabMesh
+        if (cm != null) drawMesh(gl, p, cm) else {
+            gl.bindVertexArray(cabVao)
+            gl.drawElements(Gl.TRIANGLES, cabCount, Gl.UNSIGNED_SHORT, 0)
+        }
         if (cab.hose > 0.002) {
             val a = cab.nozzle(V3()); val b = cab.port(s.shipPos, s.shipFrame, V3())
             val down = V3(-s.shipFrame.up.x, -s.shipFrame.up.y, -s.shipFrame.up.z)

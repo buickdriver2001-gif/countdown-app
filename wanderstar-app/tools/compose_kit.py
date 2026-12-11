@@ -5,7 +5,7 @@ pieces' materials, with a plain white texture.
 
 usage: compose_kit.py spacekit_2.0.zip modular_scifi.zip out_dir
        compose_kit.py --stations spacekit_2.0.zip out_dir     (only the other station designs)
-       compose_kit.py --nature spacekit_2.0.zip out_dir       (only the crystal deposits and asteroids)
+       compose_kit.py --nature spacekit_2.0.zip out_dir       (only the crystal deposits, asteroids and the fuel cab)
        compose_kit.py --battleship spacekit_2.0.zip out_dir   (only the battleship's turrets, reactor and the missile)
 """
 import sys, struct, zipfile, math
@@ -304,6 +304,24 @@ def nature_parts(kit, out_dir):
     m.add(kit, P('rock_largeB'), Ry(0.9) @ Rx(math.pi) @ S(2.0, 1.7, 2.0), stone)
     m.write(out_dir + '/asteroid_c')
 
+def fuel_cab(kit, out_dir):
+    """The fuel cab (cab.wsm): Kenney's craft_cargoB, its two long side hulls the tanks, 20 m long, nose +z, x port, in
+    cab yellow with dark trim; the openings at the front of its side hulls lit as headlamps, those at the back as its
+    engines (FuelCab.ENGINES). Its middle about the origin (y from -3.2)."""
+    P = lambda n: 'Models/OBJ format/%s.obj' % n
+    dark = (0.08, 0.08, 0.09)
+    paint = lambda mat, kd, ke: {'metalDark': ((0.98, 0.76, 0.1), 0.25, 0.35, 0.0), 'metal': ((0.8, 0.81, 0.83), 0.7, 0.3, 0.0),
+                                 'metalRed': ((0.14, 0.14, 0.15), 0.6, 0.4, 0.0)}.get(mat, (dark, 0.5, 0.5, 0.0))
+    m = Mesh(); m.add(kit, P('craft_cargoB'), T(0, -3.2, 0) @ S(8.0), paint)
+    dk = tuple(c ** 2.2 for c in dark)
+    for i, v in enumerate(m.v):
+        if max(abs(v[6] - dk[0]), abs(v[7] - dk[1]), abs(v[8] - dk[2])) > 1e-6: continue
+        if abs(v[0]) > 2.5 and v[2] > 7.5:
+            m.v[i] = (*v[:6], 1.0, 0.85, 0.55, 0.0, 0.4, 0.5, v[12], v[13])     # headlamps
+        elif abs(v[0]) > 2.5 and v[2] < -7.5:
+            m.v[i] = (*v[:6], 1.0, 0.45, 0.15, 0.0, 0.4, 0.45, v[12], v[13])    # engines
+    m.write(out_dir + '/cab')
+
 # The pirate battleship's parts, in its own units (1 = 100 m; its hull is 100 long), painted to go with its red hull
 BS_PAINT = {'metal': ((0.52, 0.47, 0.42), 0.55, 0.42, 0.0), 'metalDark': ((0.22, 0.2, 0.2), 0.6, 0.45, 0.0),
             'metalRed': ((0.62, 0.1, 0.07), 0.3, 0.45, 0.0), 'dark': ((0.07, 0.07, 0.08), 0.35, 0.6, 0.0)}
@@ -342,6 +360,7 @@ def battleship_parts(kit, out_dir):
 if __name__ == '__main__':
     if sys.argv[1] == '--nature':
         nature_parts(zipfile.ZipFile(sys.argv[2]), sys.argv[3])
+        fuel_cab(zipfile.ZipFile(sys.argv[2]), sys.argv[3])
         sys.exit(0)
     if sys.argv[1] == '--stations':
         station_variants(zipfile.ZipFile(sys.argv[2]), sys.argv[3])
