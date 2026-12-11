@@ -160,6 +160,13 @@ fun setUp(v: String, s: Scene, b: Body) {
             s.fov = 1.0f
             s.engine = 0.6f
             s.gear = 0f
+            // (BEHIND: straight behind and a little above, as in flight; ENGINE: how hard the engines are going)
+            if (System.getenv("BEHIND") != null) {
+                s.shipFrame.look(fwd, V3().cross(side, fwd))
+                s.cam.set(s.shipPos).add(s.shipFrame.fwd, -15.0).add(s.shipFrame.up, 2.6)
+                s.camFrame.look(V3(s.shipFrame.fwd.x, s.shipFrame.fwd.y, s.shipFrame.fwd.z).add(s.shipFrame.up, -0.05).norm(), s.shipFrame.up)
+            }
+            System.getenv("ENGINE")?.let { s.engine = it.toFloat() }
         }
         "hangar" -> {
             setUp("landed", s, b)
@@ -404,6 +411,8 @@ fun setUp(v: String, s: Scene, b: Body) {
             setUp("ground", s, b)
             s.onFoot = true
             val f = Fauna(b); b.fauna = f
+            // (MODELS: draw the species as these animals, to look at them)
+            System.getenv("MODELS")?.split(',')?.let { ms -> for ((k, sp) in f.species.withIndex()) if (k < ms.size) sp.model = ms[k] }
             val rel = V3(s.cam.x - b.pos.x, s.cam.y - b.pos.y, s.cam.z - b.pos.z)
             val up = V3(rel.x, rel.y, rel.z).norm()
             val fw = V3(s.camFrame.fwd.x, s.camFrame.fwd.y, s.camFrame.fwd.z).add(up, -s.camFrame.fwd.dot(up)).norm()

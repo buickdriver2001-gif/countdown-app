@@ -61,8 +61,8 @@ object Trade {
     fun stationName(sys: Int) = "${Galaxy.system(sys).name} Station"
 
     /** Price of each ship (by [ShipModel.DESIGNS] order) and how much each can carry. */
-    val SHIP_PRICE = intArrayOf(0, 14000, 9000, 3500, 32000)
-    val CARGO = intArrayOf(60, 90, 260, 110, 70)
+    val SHIP_PRICE = intArrayOf(0, 14000, 9000, 3500, 32000, 150000)
+    val CARGO = intArrayOf(60, 90, 260, 110, 70, 45)
 
     /** Hyperdrive reach (light years) at each level, and the price of each. */
     val RANGE = floatArrayOf(60f, 90f, 130f, 180f)

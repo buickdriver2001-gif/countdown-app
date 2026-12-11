@@ -714,6 +714,54 @@ fun main() {
         check(kinds.all { it > 20 } && gm.scene.stationKind == ShipModel.stationKind(gm.sys), "stations come in all ${kinds.size} designs (${kinds.joinToString()}), each system's its own")
     }
 
+    // The Comet: bought for its price, it pulses past 100,000 mph, and still drops out in time before a world's air
+    run {
+        val gc = Game(FakeGpu(), { it.terrain.dispose() })
+        gc.start()
+        fun runC(sec: Double) { var tt = 0.0; while (tt < sec) { gc.step(dt); tt += dt; gc.takeMessages(); gc.combat.pirates.clear() } }
+        runC(0.5)
+        val comet = ShipModel.DESIGNS.indexOfFirst { it.name == "Comet" }
+        check(comet >= 0 && Trade.SHIP_PRICE.size == ShipModel.DESIGNS.size && Trade.CARGO.size == ShipModel.DESIGNS.size &&
+            ShipModel.MODEL_FILES.size == ShipModel.DESIGNS.size && ShipModel.MODEL_NOZZLES.size == ShipModel.DESIGNS.size, "the Comet is for sale, with its price, hold, model and engines")
+        check(gc.buyShip(comet) != null && !gc.owns(comet), "it's sold only at stations (and dearly: ${Trade.SHIP_PRICE[comet]} cr)")
+        // (owned, as if bought)
+        val owning = gc.save().lines().map { if (it.startsWith("owned ")) "owned " + (0 until ShipModel.DESIGNS.size).joinToString(",") { if (it == 0 || it == comet) "1" else "0" } else it }.joinToString("\n")
+        check(gc.load(owning) && gc.owns(comet), "(owning the Comet)")
+        gc.input.ship = comet; runC(0.2)
+        check(gc.design == comet, "and flies it")
+        gc.input.takeOff = true; runC(2.6)
+        gc.input.test = "space"; runC(0.1)
+        gc.input.test = "fuel"; runC(0.1)
+        // (out in open space, heading away from everything)
+        gc.pos.set(gc.pos).norm().scale(gc.scene.bodies.maxOf { it.pos.len() + it.reach } + 400_000.0)
+        gc.frame.look(V3(gc.pos.x, gc.pos.y, gc.pos.z).norm(), gc.frame.up)
+        gc.input.pulse = true; runC(0.1)
+        var top = 0.0
+        var tc = 0.0
+        while (tc < 12) { gc.frame.look(V3(gc.pos.x, gc.pos.y, gc.pos.z).norm(), gc.frame.up); gc.step(dt); tc += dt; gc.takeMessages(); top = maxOf(top, gc.speed) }
+        println("the Comet's top pulse speed: ${"%,.0f".format(top * 2.236936)} mph (${"%,.0f".format(top)} m/s)")
+        check(gc.pulsing && top >= 100_000 / 2.236936, "the Comet pulses past 100,000 mph")
+        // Now at a world: it drops out with room to slow down, and never meets the air at pulse speed
+        val w = gc.scene.bodies.filter { it.spec.hasAir }.minByOrNull { it.pos.dist(gc.pos) }
+        if (w != null) {
+            val away = V3(gc.pos.x - w.pos.x, gc.pos.y - w.pos.y, gc.pos.z - w.pos.z).norm()
+            gc.pos.set(w.pos).add(away, w.R + w.spec.airHeight + 600_000.0)
+            gc.frame.look(V3(w.pos.x - gc.pos.x, w.pos.y - gc.pos.y, w.pos.z - gc.pos.z).norm(), gc.frame.up)
+            if (!gc.pulsing) { gc.input.pulse = true; runC(0.1) }
+            var hot = 0.0; var tw = 0.0; var dropped = false
+            var shown = -1
+            while (tw < 40) {
+                gc.frame.look(V3(w.pos.x - gc.pos.x, w.pos.y - gc.pos.y, w.pos.z - gc.pos.z).norm(), gc.frame.up)
+                gc.step(dt); tw += dt
+                gc.takeMessages()
+                if (!gc.pulsing && shown < 0) { shown = 0; println("     dropped out ${"%.0f".format(w.altitude(gc.pos) - w.spec.airHeight)} m from the air at ${"%.0f".format(gc.speed)} m/s") }
+                if (!gc.pulsing) dropped = true
+                if (w.altitude(gc.pos) < w.spec.airHeight) { hot = gc.speed; break }
+            }
+            check(dropped && hot < 2000.0, "it drops out of the pulse in time before ${w.spec.name}'s air (meets it at ${"%.0f".format(hot)} m/s)")
+        }
+    }
+
     // Every plant kind has its made model (and a stand-in), and every world's plants are kinds that exist
     run {
         val assets = "/home/claude/countdown-app/wanderstar-app/app/src/main/assets/"

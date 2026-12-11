@@ -562,8 +562,9 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             else say(if (combat.jammed) "Pulse drive jammed: pirates nearby" else if (mode == Mode.FLY) "Get clear of the planet to pulse" else "")
         }
         if (pulsing) {
-            // Drop out of the pulse before running into a planet's air (one on the way ahead, or any very close)
-            val ahead = speed * 1.6 + 4000
+            // Drop out of the pulse before running into a planet's air (one on the way ahead, or any very close), far
+            // enough ahead to slow down in time (the fastest ships need more than 1.6 s of their speed to stop)
+            val ahead = pulseAhead(sh)
             // (checked along where the autopilot is taking you, when it's steering round a world)
             val ahd = autoDir ?: frame.fwd
             for (o in scene.bodies) {
@@ -620,7 +621,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (pulsing && !hole) {
             val along = -(pos.x * frame.fwd.x + pos.y * frame.fwd.y + pos.z * frame.fwd.z)
             val side2 = toStar * toStar - along * along
-            val ahead = speed * 1.6 + 4000
+            val ahead = pulseAhead(sh)
             val gap = toStar - starR * 1.35
             if ((along > 0 && side2 < (starR * 1.35 + ahead * 0.5) * (starR * 1.35 + ahead * 0.5) && gap < ahead) || gap < 3000) {
                 pulsing = false; say("Pulse drive disengaged: the star is ahead")
@@ -2213,6 +2214,16 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         galaxy = 0
         readLocal("", -1)
         galaxiesSeen.add(0)
+    }
+
+    /**
+     * How far ahead the pulse drive looks for worlds and stars to drop out before: 1.6 s at this speed, or what it takes
+     * to slow down from it (out of the pulse the engines brake at 6000 x 1.4 m/s² for each of [sh]'s speed), with room
+     * to spare, whichever's further.
+     */
+    private fun pulseAhead(sh: ShipModel.Design): Double {
+        val stop = speed * speed / (2.0 * 6000.0 * 1.4 * sh.speed)
+        return max(speed * 1.6, stop * 1.25) + 4000
     }
 
     /** Carries on from [text] (from [save]); false if it can't be read (then start a new game). */

@@ -1537,10 +1537,20 @@ class ShipModel {
                 floatArrayOf(),
                 arrayOf(floatArrayOf(0f, 0.1f, 0.65f, 4.6f)),
                 floatArrayOf(), ring = true),
+            // (its built stand-in has the Kestrel's shape)
+            Design("Comet", "Racer", "A racer built round a huge pulse drive: over 100,000 mph between worlds. It carries little and costs a fortune.", 1.45f, 1.1f, 2.8f,
+                c(0.93f, 0.94f, 0.96f), c(0.1f, 0.42f, 1f), c(0.45f, 0.78f, 1f),
+                floatArrayOf(-5.6f, 0.75f, -4.2f, 1.05f, -1.5f, 1.3f, 1.0f, 1.22f, 3.0f, 0.95f, 4.8f, 0.5f, 6.2f, 0.06f),
+                floatArrayOf(-5.6f, 0.5f, -4.2f, 0.66f, -1.5f, 0.86f, 1.0f, 0.88f, 3.0f, 0.7f, 4.8f, 0.36f, 6.2f, 0.05f),
+                floatArrayOf(-5.6f, 0.12f, -3.0f, 0.05f, 1.0f, 0.02f, 4.0f, -0.08f, 6.2f, -0.18f), 2.8f,
+                floatArrayOf(0.62f, 2.1f, 0.62f, 0.5f, 1.9f),
+                floatArrayOf(0.9f, 4.6f, 3.9f, 1.3f, 1.6f, 3.1f, 0.26f, 0.42f),
+                arrayOf(floatArrayOf(1.35f, 0.02f, 0.6f, 5.6f), floatArrayOf(-1.35f, 0.02f, 0.6f, 5.6f)),
+                floatArrayOf(0.55f, 0.38f, 1.25f, 2.3f, -2.6f)),
         )
         val NOZZLES: Array<Array<FloatArray>> = Array(DESIGNS.size) { DESIGNS[it].nozzles }
         /** The made models (assets/models, CC0, Quaternius "Ultimate Spaceships") for each design and pirate. */
-        val MODEL_FILES = arrayOf("kestrel", "longreach", "bulwark", "wren", "seraph")
+        val MODEL_FILES = arrayOf("kestrel", "longreach", "bulwark", "wren", "seraph", "comet")
         val PIRATE_FILES = arrayOf("raider", "marauder", "corsair", "reaver", "brute")
         /** The trade station designs: a ring, four arms out to modules, twin rings, and a wheel. */
         val STATION_FILES = arrayOf("station", "station_spoke", "station_twin", "station_wheel")
@@ -1566,7 +1576,8 @@ class ShipModel {
             arrayOf(floatArrayOf(0f, -0.16f, -7.1f, 0.7f)) + pair(1.72f, -0.03f, -4.7f, 0.6f),
             arrayOf(floatArrayOf(0f, 0.59f, -4.9f, 0.75f)) + pair(1.94f, 0.17f, -4.25f, 0.8f),
             arrayOf(floatArrayOf(0f, 0.41f, -4.85f, 0.8f)),
-            arrayOf(floatArrayOf(0f, 1.37f, -6.1f, 0.6f)) + pair(1.7f, 0.88f, -4.6f, 0.55f))
+            arrayOf(floatArrayOf(0f, 1.37f, -6.1f, 0.6f)) + pair(1.7f, 0.88f, -4.6f, 0.55f),
+            pair(2.05f, 1.1f, -5.3f, 0.7f))
         val PIRATE_NOZZLES: Array<Array<FloatArray>> = arrayOf(
             arrayOf(floatArrayOf(0f, 0.58f, -5.6f, 0.85f)) + pair(2.15f, 0f, -5.4f, 0.55f),
             pair(1.37f, -0.1f, -5.65f, 0.85f) + pair(5.55f, 0.12f, -5.85f, 0.55f),
