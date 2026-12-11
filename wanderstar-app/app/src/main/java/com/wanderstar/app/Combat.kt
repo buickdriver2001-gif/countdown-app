@@ -647,6 +647,9 @@ class Combat(private val g: Game) {
         }
     }
 
+    /** Only the explosions move on (the slow motion while you die). */
+    internal fun stepBlastsOnly(dt: Double) = stepBlasts(dt)
+
     private fun stepBlasts(dt: Double) {
         val it = blasts.iterator()
         while (it.hasNext()) { val b = it.next(); b.t += dt; if (b.t > blastLife(b)) it.remove() }

@@ -230,6 +230,8 @@ fun setUp(v: String, s: Scene, b: Body) {
             val at = (System.getenv("AT") ?: "160").toDouble()
             c.blasts.add(Blast(V3(s.shipPos.x, s.shipPos.y, s.shipPos.z).add(f.fwd, at).add(f.right, at * 0.15).add(f.up, at * 0.12), size).also { it.t = (System.getenv("T") ?: "0.5").toDouble() })
             s.combat = c
+            // (DEATH: how far into dying, 0..1: the colour drained away)
+            s.death = (System.getenv("DEATH") ?: "0").toFloat()
         }
         "fight" -> {
             setUp("ship", s, b)

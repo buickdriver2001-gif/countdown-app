@@ -196,6 +196,18 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private var dugSaidT = 0.0
     private var dockT = 0.0
     private var dockDur = 2.5
+    /** Dying: seconds into it (-1 when not), how (0: your ship destroyed, 1: blacked out on foot), where, and the view. */
+    private var deathT = -1.0
+    private var deathKind = 0
+    private val deathAt = V3()
+    private val deathFrame = Frame()
+    private var deathAng = 0.0
+    private var deathR = 30.0
+    val dying get() = deathT >= 0
+    /** The death screen: how far it's come in (0..1), its title, and the line under it. */
+    val deathShown: Float get() = if (deathT < 0) 0f else smooth(deathT / 1.1).toFloat()
+    val deathTitle get() = if (deathKind == 0) "SHIP DESTROYED" else "BLACKED OUT"
+    val deathLine get() = if (deathKind == 0) "The pirates took everything in your hold" else "Half of what you carried is lost"
     /** Going into the hangar once docked: 0..0.5 on into the bay as the screen goes dark, 0.5..1 inside as it lightens. */
     private var hangarT = 0.0
     /** Leaving the hangar: 0..1 as the screen goes dark (from as dark as it already was), -1 when not. */
@@ -260,6 +272,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         hazard = 1.0; life = 1.0; health = 1.0; launchFuel = 1.0; shipFuel = 1.0; warned = 0
         cab = null; scene.cab = null; dryWarned = false
         hangarT = 0.0; leaveT = -1.0; curtainOut = 0.0; scene.hangar = false; scene.curtain = 0f
+        deathT = -1.0; scene.death = 0f
         synchronized(lock) {
             creditsN = 250; cargo.fill(0); owned.fill(false); owned[0] = true; rangeLevel = 0; round = 0
             missions.clear(); mined.clear()
@@ -339,6 +352,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
 
     fun step(dtIn: Double) {
         val dt = min(dtIn, 0.05)
+        if (deathT >= 0) { deathStep(dt); return }
         scene.time += dt
         input.takeLook(look)
         val nv = input.nav
@@ -418,7 +432,11 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.gun = mode == Mode.WALK
         if (mode != Mode.WALK) scene.beam = 0f
         scene.gunBuild = toolBuild
-        // Clear one-off buttons that didn't apply
+        clearOneOffs()
+    }
+
+    /** Clears one-off buttons that didn't apply. */
+    private fun clearOneOffs() {
         input.pulse = false; input.land = false; input.takeOff = false; input.exit = false; input.board = false; input.swap = false; input.scan = false
         input.cab = false; input.refuel = false; input.superPulse = false
         input.dock = false; input.undock = false
@@ -1226,6 +1244,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             "weather" -> { weatherShift += Weather.SPELL; weatherBase = 0f; scene.weatherAmt = 0f; say("The weather changes") }
             "dry" -> { shipFuel = 0.0; dryWarned = false; if (mode == Mode.FLY) runDry() else say("Tank emptied") }
             "fuel" -> { shipFuel = 1.0; say("Tank filled") }
+            "faint" -> if (mode == Mode.WALK) { health = 0.0; hazard = 0.0 } else say("Get out of the ship first")
+            "shotdown" -> if (mode == Mode.FLY) destroyed() else say("Take off first")
             "space" -> if (mode != Mode.FLY) say("Take off first") else {
                 val b = near ?: scene.bodies.first()
                 val up = V3(pos.x - b.pos.x, pos.y - b.pos.y, pos.z - b.pos.z).norm()
@@ -1277,14 +1297,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             val low = minOf(hazard, life)
             if (low < 0.25 && warned < 1) { warned = 1; say(if (hazard < life) "Hazard protection low: get back to your ship" else "Life support low: get back to your ship") }
             if (health < 0.4 && warned < 2) { warned = 2; say("Your suit's failing: you're taking damage!") }
-            if (health <= 0) {
-                // Out cold: you come round at your ship, having lost half of what you carried
-                synchronized(lock) { for (i in cargo.indices) cargo[i] /= 2 }
-                mode = Mode.LANDED; orbitYaw = 3.0; orbitPitch = 0.3
-                health = 0.5; hazard = 0.5; life = 0.5; warned = 0
-                flashT = 0.6
-                say("You blacked out and came round back at your ship. Half your cargo was lost")
-                event("destroyed")
+            if (health <= 0 && deathT < 0) {
+                // Out cold: you slump to the ground (see deathStep), and come round at your ship
+                deathT = 0.0; deathKind = 1; deathAt.set(walkPos)
+                event("blackout")
             }
         } else {
             hazardName = ""
@@ -1575,19 +1591,86 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         true
     }
 
-    /** Shot down: the pirates take your cargo, and you wake up docked at the station, ship mended. */
+    /** Shot down: the ship blows apart, the world slows, the colour drains away (see [deathStep]); then you're towed in. */
     internal fun destroyed() {
-        synchronized(lock) { cargo.fill(0) }
+        if (deathT >= 0) return
+        deathT = 0.0; deathKind = 0
+        deathAt.set(pos); deathFrame.set(frame)
         pulsing = false; cruising = false; cruiseCharge = 0.0
+        speed = 0.0; vel.set(0.0, 0.0, 0.0)
+        // (the camera starts where it is, then draws back and circles the wreck)
+        val rel = V3(scene.cam.x - pos.x, scene.cam.y - pos.y, scene.cam.z - pos.z)
+        deathR = rel.len().coerceIn(12.0, 60.0)
+        deathAng = kotlin.math.atan2(rel.dot(frame.right), -rel.dot(frame.fwd))
+        combat.blasts.add(Blast(V3(pos.x, pos.y, pos.z), 2.4))
+        event("destroyed")
+    }
+
+    /**
+     * Dying, GTA-style (in our own words): time slows to a crawl, the colour drains out of everything, the title
+     * comes up; the screen goes dark, and you come round (docked at the station, or by your ship).
+     */
+    private fun deathStep(dt: Double) {
+        deathT += dt
+        input.takeLook(look)
+        clearOneOffs(); input.missile = false
+        // Slow motion: the world sinks to a fifth of its speed
+        val slow = dt * (1.0 - 0.8 * smooth(deathT / 0.6))
+        scene.time += slow
+        combat.stepBlastsOnly(slow)
+        val e = smooth(deathT / 3.5)
+        if (deathKind == 0) {
+            // Drawing back from the wreck and circling it, looking on
+            val f = deathFrame
+            deathAng += slow * 0.35
+            val r = deathR + (65.0 - deathR) * e
+            val dir = V3(-f.fwd.x * cos(deathAng) + f.right.x * sin(deathAng), -f.fwd.y * cos(deathAng) + f.right.y * sin(deathAng), -f.fwd.z * cos(deathAng) + f.right.z * sin(deathAng))
+            scene.cam.set(deathAt).add(dir, r).add(f.up, 6.0 + 10.0 * e)
+            scene.camFrame.look(V3(deathAt.x - scene.cam.x, deathAt.y - scene.cam.y, deathAt.z - scene.cam.z).norm(), f.up)
+            scene.shipShown = false
+        } else {
+            // Slumping to the ground: the view sinks, tips over and drops
+            val b = nearest(deathAt)
+            val up = V3(deathAt.x - b.pos.x, deathAt.y - b.pos.y, deathAt.z - b.pos.z).norm()
+            val k = smooth(deathT / 1.6)
+            scene.cam.set(deathAt).add(up, 1.7 - 1.35 * k)
+            val right = V3().cross(walkFwd, up).norm()
+            val f = rotateAbout(walkFwd, right, walkPitch - 0.9 * k)
+            scene.camFrame.look(f, up)
+            scene.camFrame.roll(1.1 * k)
+            scene.gun = false; scene.beam = 0f
+        }
+        scene.engine = 0f
+        scene.death = smooth(deathT / 1.1).toFloat()
+        scene.curtain = smooth((deathT - (DEATH_TIME - 1.0)) / 1.0).toFloat()
+        if (deathT >= DEATH_TIME) {
+            deathT = -1.0
+            scene.death = 0f
+            if (deathKind == 0) towedIn() else cameRound()
+        }
+    }
+
+    /** After being shot down: towed to the station and mended; you come round in its hangar, your cargo gone. */
+    private fun towedIn() {
+        synchronized(lock) { cargo.fill(0) }
         val sp = scene.stationPos; val sf = scene.stationFwd
         pos.set(sp).add(sf, BAY)
         frame.look(V3(-sf.x, -sf.y, -sf.z), scene.stationUp)
         speed = 0.0; vel.set(0.0, 0.0, 0.0)
         mode = Mode.DOCKED; dockT = 1.0
-        hangarT = 1.0; leaveT = -1.0; hangarAng = 0.0; scene.hangar = true; scene.curtain = 0f
-        flashT = 0.6
-        event("destroyed")
+        // (in the dark, half way into the hangar: it lightens there, and the station's screen comes up)
+        hangarT = 0.5; leaveT = -1.0; hangarAng = 0.0; scene.hangar = true; scene.curtain = 1f
+        scene.shipShown = true
         say("Your ship was shot down. The pirates took your cargo; you've been towed to ${scene.stationName} and repaired")
+    }
+
+    /** After blacking out on foot: you come round by your ship, having lost half of what you carried. */
+    private fun cameRound() {
+        synchronized(lock) { for (i in cargo.indices) cargo[i] /= 2 }
+        mode = Mode.LANDED; orbitYaw = 3.0; orbitPitch = 0.3
+        health = 0.5; hazard = 0.5; life = 0.5; warned = 0
+        curtainOut = 1.0; scene.curtain = 1f
+        say("You blacked out and came round back at your ship. Half your cargo was lost")
     }
 
     // ---- Flying between the stars ----
@@ -2205,6 +2288,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         const val BAY = 130.0
         /** Going into the hangar (seconds), how far on into the bay the ship glides as the screen goes dark (metres),
          *  going dark to leave, lightening outside, and how fast the camera drifts round the ship inside. */
+        /** How long dying takes, from the blast (or blackout) to coming round (seconds). */
+        const val DEATH_TIME = 5.2
         const val HANGAR_IN = 1.6
         const val HANGAR_GLIDE = 25.0
         const val LEAVE_TIME = 0.45

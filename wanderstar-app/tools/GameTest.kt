@@ -360,7 +360,8 @@ fun main() {
         tn += dt
         if (tn > 5) { tn = 0.0; val sp = g.scene.stationPos; val to = V3(sp.x - g.pos.x, sp.y - g.pos.y, sp.z - g.pos.z).norm(); trail.add("t=${t.toInt()} d ${g.pos.dist(sp).toInt()} pulsing ${g.pulsing} canPulse ${g.canPulse()} nav ${g.nav} facing ${"%.2f".format(g.frame.fwd.dot(to))} speed ${g.speed.toInt()} pirates ${g.combat.pirates.size} inAir ${g.inAir}") }
     }
-    run(8.0) { }
+    // (pirates are random: one turning up on the last stretch jams the drive, as it should; clear it as above)
+    run(8.0) { if (g.combat.jammed) g.combat.reset() }
     if (!(flew && g.mode == Game.Mode.DOCKED && g.pos.dist(g.scene.stationPos) < 200)) for (l in trail) println("   $l")
     g.combat.heat = heatBefore
     check(flew && g.mode == Game.Mode.DOCKED && g.pos.dist(g.scene.stationPos) < 200, "the pulse autopilot takes you to the station and docks (${g.pos.dist(g.scene.stationPos).toInt()} m, ${g.mode})")
@@ -636,6 +637,36 @@ fun main() {
     g.input.freeLook = false; run(3.0)
     val behind = g.scene.camFrame.fwd.dot(g.frame.fwd)
     check(behind > 0.85, "the chase camera swings back behind the ship (${"%.2f".format(behind)})")
+    // Shot down: slow motion and the colour drained, the title; then towed in to the station's hangar, the hold emptied
+    g.takeEvents()
+    g.input.test = "shotdown"; run(1.5)
+    check(g.dying && g.deathTitle == "SHIP DESTROYED" && g.deathShown > 0.9 && g.scene.death > 0.9 && !g.scene.shipShown && g.takeEvents().contains("destroyed"), "shot down: the death screen")
+    run(4.5)
+    check(!g.dying && g.mode == Game.Mode.DOCKED && g.cargoUsed == 0 && g.scene.death == 0f, "then towed in to the station")
+    run(1.0)
+    check(g.scene.hangar && g.scene.curtain < 0.01f && g.takeEvents().contains("inside"), "coming round in its hangar")
+    g.input.undock = true; run(1.0)
+    check(g.mode == Game.Mode.FLY, "and off again")
+    // Blacking out on foot (a new game, out by the ship): the view slumps, the colour drains, the title; then you
+    // come round by your ship
+    run {
+        val gb = Game(FakeGpu(), { it.terrain.dispose() })
+        gb.start()
+        fun runB(sec: Double) { var tt = 0.0; while (tt < sec) { gb.step(dt); tt += dt; gb.takeMessages() } }
+        runB(0.5)
+        gb.input.exit = true; runB(0.3)
+        check(gb.mode == Game.Mode.WALK, "out on foot, for blacking out")
+        gb.input.my = 1f; runB(2.0); gb.input.my = 0f
+        val walkAt = V3(gb.walkPos.x, gb.walkPos.y, gb.walkPos.z)
+        gb.takeEvents()
+        gb.input.test = "faint"; runB(1.5)
+        check(gb.dying && gb.deathTitle == "BLACKED OUT" && gb.scene.death > 0.9 && gb.takeEvents().contains("blackout"), "blacking out on foot: the death screen")
+        check(gb.scene.cam.dist(walkAt) < 1.5, "the view slumps to the ground where you fell")
+        runB(4.5)
+        check(!gb.dying && gb.mode == Game.Mode.LANDED && gb.health > 0.4 && gb.scene.death == 0f, "then you come round by your ship")
+        runB(1.0)
+        check(gb.scene.curtain < 0.01f, "and the screen's light again")
+    }
 
     println(if (problems == 0) "ALL GOOD" else "PROBLEMS: $problems")
     println("systems in reach of home: ${Galaxy.inReach(Galaxy.home).size}")

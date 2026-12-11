@@ -12,6 +12,7 @@ uniform float uCruise;      // 0..1 crossing to another star: a coloured warp tu
 uniform float uSuper;       // 0..1 in a super pulse: all of it, wilder
 uniform float uFlash;       // white-out for a hyperspace jump
 uniform float uCurtain;     // fade to black (going into or out of the station's hangar)
+uniform float uDeath;       // dying: the colour drains away, the edges darken
 uniform float uTime;
 uniform vec2 uRes;
 uniform float uAA;          // smooth jagged edges (1) or not (0)
@@ -105,9 +106,13 @@ void main() {
         c += vec3(0.65, 0.5, 1.0) * uSuper * smoothstep(0.15, 0.7, r) * pow(0.5 + 0.5 * sin(r * 30.0 - uTime * 14.0), 12.0) * 0.6;
     }
     c = aces(c);
+    // Dying: drained of colour (a cold grey with a faint warmth left in the brights), the edges closing in
+    float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c = mix(c, vec3(lum) * vec3(1.04, 0.98, 0.94), uDeath * 0.88);
+    c = mix(c, c * c * (3.0 - 2.0 * c), uDeath * 0.35);
     // Vignette
     vec2 q = uv - 0.5;
-    c *= 1.0 - dot(q, q) * 0.55;
+    c *= 1.0 - dot(q, q) * (0.55 + 1.3 * uDeath);
     c = pow(c, vec3(1.0 / 2.2));
     c *= 1.0 - uCurtain;
     c = mix(c, vec3(1.0), uFlash);

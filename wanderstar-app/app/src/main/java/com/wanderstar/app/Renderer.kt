@@ -1505,6 +1505,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.uniform1f(pFinal.u("uSuper"), s.superPulse)
         gl.uniform1f(pFinal.u("uFlash"), s.flash)
         gl.uniform1f(pFinal.u("uCurtain"), s.curtain)
+        gl.uniform1f(pFinal.u("uDeath"), s.death)
         gl.uniform1f(pFinal.u("uTime"), (s.time % 1000.0).toFloat())
         gl.uniform2f(pFinal.u("uRes"), width.toFloat(), height.toFloat())
         gl.uniform1f(pFinal.u("uAA"), if (smoothEdges) 1f else 0f)

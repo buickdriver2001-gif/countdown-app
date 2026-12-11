@@ -72,6 +72,8 @@ class Scene {
     var hangarAng = 0.0
     /** 0..1: the screen fading to black, going into or out of the hangar. */
     var curtain = 0f
+    /** 0..1: dying, the colour drained out of everything. */
+    var death = 0f
     var heat = 0f           // flames of coming down into air too fast
     var warp = 0f           // the hyperspace tunnel, 0..1
     val vel = V3()          // camera's velocity (for the dust streaks)

@@ -907,7 +907,8 @@ class MainActivity : Activity() {
                 "cabhook", "cabfill" -> { if (!sound.sample("hose", 0.8f)) sound.land(); buzz(30) }
                 "missile" -> { sound.missile(); buzz(40) }
                 "wormhole" -> { sound.jump(); sound.explode(); buzz(300) }
-                "destroyed" -> { sound.explode(); buzz(300) }
+                "destroyed" -> { if (!sound.sample("bigboom", 1f)) sound.explode(); buzz(400) }
+                "blackout" -> { sound.hit(); buzz(250) }
                 "mine" -> buzz(6)
                 "collect" -> { sound.sample("collect", 0.6f); buzz(30) }
                 "reward" -> { sound.sample("reward", 0.7f); buzz(60) }
@@ -917,12 +918,14 @@ class MainActivity : Activity() {
             }
             // What you hear
             val walking = g.mode == Game.Mode.WALK
-            sound.hum = if (walking || paused) 0f else 1f
-            sound.engine = if (paused) 0f else g.scene.engine + g.scene.boost * 0.3f
+            // (dying: the ship's sounds and the wind fall silent)
+            val quiet = paused || g.dying
+            sound.hum = if (walking || quiet) 0f else 1f
+            sound.engine = if (quiet) 0f else g.scene.engine + g.scene.boost * 0.3f
             val gale = if (g.scene.weatherBody != null) g.scene.weatherAmt * when (g.scene.weather) { Weather.STORM, Weather.BLIZZARD, Weather.DUST -> 0.55f; Weather.RAIN, Weather.ACID -> 0.25f; else -> 0f } else 0f
-            sound.wind = if (paused) 0f else if (walking) (if (g.inAir) 0.12f + gale else 0f) else if (g.inAir) maxOf(gale, (g.speed / 320.0).toFloat().coerceIn(0f, 1f)) else 0f
-            sound.jet = if (walking && !paused && g.input.jet && g.fuel > 0) 1f else 0f
-            sound.pulse = if (paused) 0f else g.scene.pulse
+            sound.wind = if (quiet) 0f else if (walking) (if (g.inAir) 0.12f + gale else 0f) else if (g.inAir) maxOf(gale, (g.speed / 320.0).toFloat().coerceIn(0f, 1f)) else 0f
+            sound.jet = if (walking && !quiet && g.input.jet && g.fuel > 0) 1f else 0f
+            sound.pulse = if (quiet) 0f else g.scene.pulse
             sound.beam = if (walking && !paused && g.scene.beam > 0.5f) (if (g.toolBuild) 2 else 1) else 0
             // The music: a fight, out in space, or on a world
             sound.music.mood = when {
@@ -955,6 +958,7 @@ class MainActivity : Activity() {
             synchronized(s) {
                 s.mode = g.mode
                 s.freeLook = g.input.freeLook
+                s.deathShown = g.deathShown; s.deathTitle = g.deathTitle; s.deathLine = g.deathLine
                 s.systemName = g.sys.name
                 val b = g.near
                 val close = b != null && b.altitude(if (g.mode == Game.Mode.WALK) g.walkPos else g.pos) < b.R * 1.5

@@ -19,6 +19,10 @@ class HudState {
     var mode = Game.Mode.LANDED
     /** The flying camera's on free look. */
     var freeLook = false
+    /** Dying: how far the death screen's come in (0: not dying), its title and the line under it. */
+    var deathShown = 0f
+    var deathTitle = ""
+    var deathLine = ""
     var systemName = ""
     var planetName = ""
     var planetKind = ""
@@ -95,7 +99,7 @@ class HudState {
     val kind = arrayOfNulls<String>(16)
 
     fun copyFrom(o: HudState) {
-        mode = o.mode; freeLook = o.freeLook; systemName = o.systemName; planetName = o.planetName; planetKind = o.planetKind; weather = o.weather
+        mode = o.mode; freeLook = o.freeLook; deathShown = o.deathShown; deathTitle = o.deathTitle; deathLine = o.deathLine; systemName = o.systemName; planetName = o.planetName; planetKind = o.planetKind; weather = o.weather
         speed = o.speed; altitude = o.altitude; inAir = o.inAir; canLand = o.canLand; canPulse = o.canPulse
         canDock = o.canDock; courseOn = o.courseOn; courseName = o.courseName; courseLy = o.courseLy; courseEta = o.courseEta; cruise = o.cruise; courseProgress = o.courseProgress
         System.arraycopy(o.cMark, 0, cMark, 0, 5); credits = o.credits; cargoUsed = o.cargoUsed; cargoCap = o.cargoCap; goal = o.goal
@@ -215,7 +219,8 @@ class HudView(context: Context, private val input: Input, private val actions: (
     private fun layoutButtons() {
         val s = shown
         val want = ArrayList<Btn>()
-        when (s.mode) {
+        // (dying: no buttons at all, and any held let go)
+        if (s.deathShown > 0f) {} else when (s.mode) {
             Game.Mode.FLY -> {
                 want.add(Btn("fire", "FIRE", true))
                 want.add(Btn("missile", "MISSILE", false))
@@ -243,8 +248,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
             }
             else -> {}
         }
-        want.add(Btn("map", "MAP", false))
-        want.add(Btn("pause", "MENU", false))
+        if (s.deathShown <= 0f) { want.add(Btn("map", "MAP", false)); want.add(Btn("pause", "MENU", false)) }
         val sig = want.joinToString { it.id + it.label }
         if (sig == layoutSig) return
         layoutSig = sig
@@ -390,6 +394,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
         if (hidden) { postInvalidateOnAnimation(); return }
         val s = shown
         val w = width.toFloat(); val h = height.toFloat()
+        if (s.deathShown > 0.001f) { deathScreen(c, s, w, h); postInvalidateOnAnimation(); return }
         // Planet markers (and, out in space, arrows at the edge toward those off screen): targeting brackets
         // (none when docked: inside the hangar there's nothing out there to see)
         val markCount = if (s.mode == Game.Mode.DOCKED) 0 else s.count
@@ -568,6 +573,33 @@ class HudView(context: Context, private val input: Input, private val actions: (
             fill.color = Color.argb(200, 120, 200, 255); c.drawRoundRect(RectF(jx - bw / 2, jy, jx - bw / 2 + bw * s.fuel.toFloat(), jy + 5 * d), 3 * d, 3 * d, fill)
         }
         postInvalidateOnAnimation()
+    }
+
+    private val deathBig = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER; typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); letterSpacing = 0.14f
+        setShadowLayer(10 * d, 0f, 0f, Color.argb(200, 0, 0, 0))
+    }
+    private val deathSmall = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); letterSpacing = 0.08f
+        setShadowLayer(4 * d, 0f, 0f, Color.argb(200, 0, 0, 0))
+    }
+
+    /** Dying: nothing but a dark band across the middle, the title settling into it, and a line underneath. */
+    private fun deathScreen(c: Canvas, s: HudState, w: Float, h: Float) {
+        val a = s.deathShown
+        val cy = h * 0.46f
+        fill.color = Color.argb((150 * a).toInt(), 0, 0, 0)
+        c.drawRect(0f, cy - 44 * d, w, cy + 40 * d, fill)
+        // (the title arrives a moment later, settling from a little larger)
+        val t = ((a - 0.25f) / 0.75f).coerceIn(0f, 1f)
+        if (t > 0f) {
+            deathBig.textSize = 40 * d * (1.12f - 0.12f * t) * kotlin.math.min(1f, w / (520 * d))
+            deathBig.color = Color.argb((255 * t).toInt(), 205, 32, 28)
+            c.drawText(s.deathTitle, w / 2, cy + 6 * d, deathBig)
+            deathSmall.textSize = 13 * d
+            deathSmall.color = Color.argb((225 * t).toInt(), 225, 225, 225)
+            c.drawText(s.deathLine, w / 2, cy + 30 * d, deathSmall)
+        }
     }
 
     private fun edgeArrow(c: Canvas, w: Float, h: Float, dx: Float, dy: Float, name: String) {
