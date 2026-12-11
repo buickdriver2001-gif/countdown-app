@@ -267,7 +267,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         title.textSize = 20 * d
         val dist = Galaxy.distance(here, s)
         mono.alpha = 210; mono.textSize = 10 * d
-        c.drawText((if (s == Galaxy.CORE) "BLACK HOLE · HORIZON ${(Galaxy.holeRadius / 1000).toInt()} KM" else Galaxy.STAR_NAMES[Galaxy.starKind(s)].uppercase()) + "  ·  ${if (s == here) "YOU ARE HERE" else "${dist.toInt()} LIGHT YEARS"}" +
+        c.drawText((if (s == Galaxy.CORE) "BLACK HOLE · HORIZON ${(Galaxy.holeRadius / 1000).toInt()} KM" else sys.starLabel.uppercase()) + "  ·  ${if (s == here) "YOU ARE HERE" else "${dist.toInt()} LIGHT YEARS"}" +
             (if (s in visited) "  ·  VISITED" else "") + (if (s in goals) "  ·  MISSION" else ""), r.left + 16 * d, y, mono)
         y += 20 * d
         // Its worlds (moons set in)

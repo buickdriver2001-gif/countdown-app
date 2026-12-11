@@ -44,6 +44,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     private val floraVao = IntArray(FloraModel.COUNT); private val floraCount = IntArray(FloraModel.COUNT)
     private lateinit var pFx: Prog
     // The world drawn as the sun sees it (only depth), for shadows
+    private lateinit var pNebula: Prog
+    private lateinit var pGiant: Prog
     private lateinit var pTerrainSh: Prog
     private lateinit var pFoliageSh: Prog
     private lateinit var pShipSh: Prog
@@ -153,6 +155,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                 pShield = program("shield.vert", "shield.frag")
                 pStar = program("sphere.vert", "star.frag")
                 pDisk = program("disk.vert", "disk.frag")
+                pNebula = program("sphere.vert", "nebula.frag")
+                pGiant = program("sphere.vert", "giant.frag")
                 pTerrainSh = program("terrain.vert", "depth.frag")
                 pFoliageSh = program("foliage.vert", "depth.frag")
                 pShipSh = program("ship.vert", "depth.frag")
@@ -354,6 +358,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         } else { fogDensity = 0f; weatherDark = 0f }
 
         drawBackground(s, aspect, inAir, sunCam)
+        drawNebula(s, aspect)
 
         // Planets, farthest first
         val order = s.bodies.sortedByDescending { it.pos.dist(s.cam) }
@@ -371,6 +376,11 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         if (bsh != null) { brx = bsh.pos.x - s.cam.x; bry = bsh.pos.y - s.cam.y; brz = bsh.pos.z - s.cam.z; bsDist = sqrt(brx * brx + bry * bry + brz * brz); markInto(bsMark, s, brx, bry, brz) }
         else bsMark[2] = -1f
         // The battleship: close by, it shares the ship's pass (so pirates and bolts pass behind it properly); far off, its own
+        val gsp = sys.giant
+        var grx = 0.0; var gry = 0.0; var grz = 0.0; var gDist = 0.0
+        if (gsp != null) { grx = gsp.x - s.cam.x; gry = gsp.y - s.cam.y; grz = gsp.z - s.cam.z; gDist = sqrt(grx * grx + gry * gry + grz * grz); markInto(giantMark, s, grx, gry, grz) }
+        else giantMark[2] = -1f
+        var giantDone = gsp == null || !sphereVisible(grx, gry, grz, gsp.radius * 2.4)
         val bsNear = bsh != null && bsDist < 16000
         var bsDone = bsh == null || bsNear || !sphereVisible(brx, bry, brz, Combat.BS_HALF_LEN * 1.05)
         val cmb = s.combat
@@ -394,6 +404,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             if (!starDone && starDist > dist) { drawStarPass(s, aspect, starDist); starDone = true }
             if (!stationDone && sDist > dist) { drawStationPass(s, aspect, sDist); stationDone = true }
             if (!bsDone && bsDist > dist) { drawBattleshipPass(s, aspect, bsDist); bsDone = true }
+            if (!giantDone && gDist > dist) { drawGiantPass(s, aspect, gDist); giantDone = true }
             mark(s, b, rx, ry, rz)
             // Keep the patches up to date (the camera, planet-relative), seen or not
             for (k in 0 until 6) {
@@ -433,6 +444,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         }
         if (!starDone) drawStarPass(s, aspect, starDist)
         if (!stationDone) drawStationPass(s, aspect, sDist)
+        if (!giantDone) drawGiantPass(s, aspect, gDist)
         if (!bsDone) drawBattleshipPass(s, aspect, bsDist)
         if (!shipDone) {
             // (deeper when a battleship's close, so it shares the pass with the fighters round it)
@@ -443,6 +455,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             gl.clear(Gl.DEPTH_BUFFER_BIT)
             if (stationWithShip) drawShip(s, null, what = STATION)
             if (bsNear) drawShip(s, s.near, what = BATTLESHIP)
+            if (s.rocks.isNotEmpty()) drawShip(s, null, what = ROCKS)
             if (s.shipShown) drawShip(s, s.near)
             drawCombat(s, s.near)
             fx.draw(gl, pFx, vp, s, enc, ship)
@@ -460,6 +473,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     val holeMark = FloatArray(5)
     /** The battleship's place on screen (as the other marks; distance -1 when there's none). */
     val bsMark = FloatArray(5)
+    /** The gas giant's place on screen (as the other marks). */
+    val giantMark = FloatArray(5)
     /** Up to four pirates (5 numbers each, as [marks]), the lock's lead point, and where the ship's nose points. */
     val pirateMarks = FloatArray(20)
     val leadMark = FloatArray(5)
@@ -1024,6 +1039,93 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         drawShip(s, null, what = STATION)
     }
 
+    /** The system's vast dust cloud, if it has one: glowing gas over the stars (drawn before the worlds, which stand in front of it). */
+    private fun drawNebula(s: Scene, aspect: Float) {
+        val nb = s.system?.nebula ?: return
+        val cx = nb.x - s.cam.x; val cy = nb.y - s.cam.y; val cz = nb.z - s.cam.z
+        val dist = sqrt(cx * cx + cy * cy + cz * cz)
+        M4.perspective(proj, s.fov, aspect, 100f, (dist + nb.radius * 1.2).toFloat())
+        M4.mul(vp, proj, view)
+        gl.disable(Gl.DEPTH_TEST); gl.depthMask(false)
+        gl.enable(Gl.BLEND); gl.blendFunc(Gl.ONE, Gl.ONE_MINUS_SRC_ALPHA)
+        gl.enable(Gl.CULL_FACE); gl.cullFace(Gl.FRONT)
+        val p = pNebula
+        gl.useProgram(p.id)
+        gl.uniformMatrix4fv(p.u("uVP"), vp)
+        gl.uniform1f(p.u("uScale"), nb.radius.toFloat())
+        gl.uniform3f(p.u("uCenter"), cx.toFloat(), cy.toFloat(), cz.toFloat())
+        gl.uniform1f(p.u("uRadius"), nb.radius.toFloat())
+        gl.uniform3f(p.u("uColA"), nb.colA[0], nb.colA[1], nb.colA[2])
+        gl.uniform3f(p.u("uColB"), nb.colB[0], nb.colB[1], nb.colB[2])
+        gl.uniform1f(p.u("uSeed"), nb.seed)
+        gl.uniform1f(p.u("uBright"), 1.5f)
+        gl.uniform1f(p.u("uEnc"), enc)
+        gl.activeTexture(Gl.TEXTURE0 + 2); gl.bindTexture(Gl.TEXTURE_CUBE_MAP, noiseCube)
+        gl.uniform1i(p.u("uNoiseCube"), 2)
+        gl.activeTexture(Gl.TEXTURE0)
+        gl.bindVertexArray(sphereVao)
+        gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
+        gl.bindVertexArray(0)
+        gl.cullFace(Gl.BACK); gl.disable(Gl.BLEND); gl.depthMask(true)
+    }
+
+    /** The system's gas giant, if it has one, and its rings: its own pass with a depth range that fits it. */
+    private fun drawGiantPass(s: Scene, aspect: Float, dist: Double) {
+        val gs = s.system?.giant ?: return
+        val reach = gs.radius * (if (gs.rings) 2.4 else 1.05)
+        M4.perspective(proj, s.fov, aspect, max(1.0, dist - reach).toFloat(), (dist + reach).toFloat())
+        M4.mul(vp, proj, view)
+        gl.depthMask(true); gl.clear(Gl.DEPTH_BUFFER_BIT)
+        gl.enable(Gl.DEPTH_TEST); gl.depthFunc(Gl.LEQUAL)
+        gl.enable(Gl.CULL_FACE); gl.cullFace(Gl.BACK); gl.disable(Gl.BLEND)
+        val cx = (gs.x - s.cam.x).toFloat(); val cy = (gs.y - s.cam.y).toFloat(); val cz = (gs.z - s.cam.z).toFloat()
+        val gl0 = sqrt(gs.x * gs.x + gs.y * gs.y + gs.z * gs.z)
+        val sx = (-gs.x / gl0).toFloat(); val sy = (-gs.y / gl0).toFloat(); val sz = (-gs.z / gl0).toFloat()
+        val c = s.system!!.starColor
+        val p = pGiant
+        gl.useProgram(p.id)
+        gl.uniformMatrix4fv(p.u("uVP"), vp)
+        gl.uniform1f(p.u("uScale"), gs.radius.toFloat())
+        gl.uniform3f(p.u("uCenter"), cx, cy, cz)
+        gl.uniform3f(p.u("uColA"), gs.colA[0], gs.colA[1], gs.colA[2])
+        gl.uniform3f(p.u("uColB"), gs.colB[0], gs.colB[1], gs.colB[2])
+        gl.uniform3f(p.u("uSunDir"), sx, sy, sz)
+        gl.uniform3f(p.u("uSunCol"), c[0] * SUN, c[1] * SUN, c[2] * SUN)
+        gl.uniform1f(p.u("uSeed"), gs.seed)
+        gl.uniform1f(p.u("uTime"), (s.time % 100000.0).toFloat())
+        gl.uniform1f(p.u("uEnc"), enc)
+        gl.activeTexture(Gl.TEXTURE0 + 2); gl.bindTexture(Gl.TEXTURE_CUBE_MAP, noiseCube)
+        gl.uniform1i(p.u("uNoiseCube"), 2)
+        gl.activeTexture(Gl.TEXTURE0)
+        gl.bindVertexArray(sphereVao)
+        gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
+        if (gs.rings) {
+            gl.disable(Gl.CULL_FACE)
+            gl.enable(Gl.BLEND); gl.blendFunc(Gl.ONE, Gl.ONE_MINUS_SRC_ALPHA)
+            gl.depthMask(false)
+            gl.useProgram(pRing.id)
+            gl.uniformMatrix4fv(pRing.u("uVP"), vp)
+            gl.uniform3f(pRing.u("uCenter"), cx, cy, cz)
+            val ax = V3(0.18, 1.0, 0.1).norm()
+            val u = V3().cross(ax, V3(0.0, 0.0, 1.0)).norm()
+            val v = V3().cross(u, ax).norm()
+            gl.uniformMatrix3fv(pRing.u("uBasis"), floatArrayOf(u.x.toFloat(), u.y.toFloat(), u.z.toFloat(), ax.x.toFloat(), ax.y.toFloat(), ax.z.toFloat(), v.x.toFloat(), v.y.toFloat(), v.z.toFloat()))
+            gl.uniform1f(pRing.u("uOut"), (gs.radius * 2.3).toFloat())
+            gl.uniform1f(pRing.u("uIn"), (gs.radius * 1.35).toFloat())
+            gl.uniform1f(pRing.u("uPR"), gs.radius.toFloat())
+            gl.uniform3f(pRing.u("uSunDir"), sx, sy, sz)
+            gl.uniform3f(pRing.u("uSunCol"), c[0] * SUN, c[1] * SUN, c[2] * SUN)
+            gl.uniform3f(pRing.u("uRingCol"), gs.colA[0], gs.colA[1], gs.colA[2])
+            gl.uniform1f(pRing.u("uSeed"), gs.seed * 0.37f)
+            gl.uniform1f(pRing.u("uEnc"), enc)
+            gl.bindVertexArray(ringVao)
+            gl.drawElements(Gl.TRIANGLES, ringCount, Gl.UNSIGNED_SHORT, 0)
+            gl.depthMask(true); gl.disable(Gl.BLEND)
+        }
+        gl.bindVertexArray(0)
+        gl.enable(Gl.CULL_FACE)
+    }
+
     /** A battleship far off: drawn on its own, with a depth range that fits its four kilometres. */
     private fun drawBattleshipPass(s: Scene, aspect: Float, dist: Double) {
         val near = max(1.0, dist - Combat.BS_HALF_LEN * 1.1).toFloat()
@@ -1061,7 +1163,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     }
 
     private fun drawShip(s: Scene, b: Body?, what: Int = SHIP, pirate: Pirate? = null) {
-        val at = when (what) { GUN, DEPOSITS -> s.cam; STATION -> s.stationPos; PIRATE -> pirate!!.pos; BATTLESHIP -> s.combat!!.battleship!!.pos; else -> s.shipPos }
+        val at = when (what) { GUN, DEPOSITS, ROCKS -> s.cam; STATION -> s.stationPos; PIRATE -> pirate!!.pos; BATTLESHIP -> s.combat!!.battleship!!.pos; else -> s.shipPos }
         val sunCol = sunAt(s, at, b?.takeIf { it.spec.hasAir && it.altitude(at) < it.spec.airHeight })
         // Light from the sky round the ship (or from nearly nothing, out in space)
         val amb = FloatArray(3); val gnd = FloatArray(3)
@@ -1084,6 +1186,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             GUN -> ship.drawGun(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
             STATION -> ship.drawStation(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, skyCube, enc)
             PIRATE -> ship.drawPirate(gl, pShip, vp, s, pirate!!, sunDir, sunCol, amb, gnd, skyCube, enc)
+            ROCKS -> ship.drawRocks(gl, pShip, vp, s, s.rocks.filter { sphereVisible(it.pos.x - s.cam.x, it.pos.y - s.cam.y, it.pos.z - s.cam.z, it.r * 1.2) }, sunDir, sunCol, amb, gnd, skyCube, enc)
             BATTLESHIP -> { ship.drawBattleship(gl, pShip, vp, s, s.combat!!.battleship!!, sunDir, sunCol, amb, gnd, skyCube, enc); drawReactorShield(s) }
             DEPOSITS -> if (b != null) ship.drawDeposits(gl, pShip, vp, s, b, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
             else -> ship.draw(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
@@ -1529,5 +1632,6 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         private const val DEPOSITS = 3
         private const val PIRATE = 4
         private const val BATTLESHIP = 5
+        private const val ROCKS = 6
     }
 }

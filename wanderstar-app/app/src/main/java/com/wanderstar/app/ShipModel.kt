@@ -49,6 +49,8 @@ class ShipModel {
     private var bsVao = 0; private var bsCount = 0
     private var turretVao = 0; private var turretCount = 0
     private var coreVao = 0; private var coreCount = 0
+    private var rockVao = 0; private var rockCount = 0
+    private val rockFrame = Frame()
     private val turretFrame = Frame()
     private val pirateVao = IntArray(PIRATES.size); private val pirateCount = IntArray(PIRATES.size)
     private val crystalVao = IntArray(Trade.RES.size); private val crystalCount = IntArray(Trade.RES.size)
@@ -103,6 +105,8 @@ class ShipModel {
                 val (tv, ti) = t.finish(); turretVao = upload(gl, tv, ti); turretCount = ti.size
                 val c = Builder(); ellipsoid(c, 0f, 0f, 0f, 2.75f, 2.75f, 2.75f, 14, 24, Mat(floatArrayOf(1f, 0.32f, 0.12f), 0f, 0.4f, 1f), false)
                 val (cv, ci) = c.finish(); coreVao = upload(gl, cv, ci); coreCount = ci.size
+                val rb = Builder(); buildRock(rb)
+                val (rv, ri) = rb.finish(); rockVao = upload(gl, rv, ri); rockCount = ri.size
             }
             else -> {
                 for ((k, r) in Trade.RES.withIndex()) {
@@ -200,6 +204,25 @@ class ShipModel {
         gl.uniformMatrix4fv(p.u("uModel"), model)
         gl.bindVertexArray(stationVao)
         gl.drawElements(Gl.TRIANGLES, stationCount, Gl.UNSIGNED_SHORT, 0)
+        gl.bindVertexArray(0)
+    }
+
+    /** The asteroid field's rocks near the camera, each tumbling slowly. */
+    fun drawRocks(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, rocks: List<Rock>, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float) {
+        if (rocks.isEmpty()) return
+        begin(gl, p, vp, s, s.cam, sunDir, sunCol, amb, gnd, 0f, env, enc, 0f)
+        gl.bindVertexArray(rockVao)
+        for (rk in rocks) {
+            val a = rk.phase + rk.spin * s.time
+            val ax = rk.axis
+            val ref = if (kotlin.math.abs(ax.y) < 0.9) V3(0.0, 1.0, 0.0) else V3(1.0, 0.0, 0.0)
+            val t1 = V3().cross(ax, ref).norm(); val t2 = V3().cross(ax, t1)
+            val f = V3(t1.x * kotlin.math.cos(a) + t2.x * kotlin.math.sin(a), t1.y * kotlin.math.cos(a) + t2.y * kotlin.math.sin(a), t1.z * kotlin.math.cos(a) + t2.z * kotlin.math.sin(a))
+            rockFrame.look(f, ax)
+            M4.model(model, (rk.pos.x - s.cam.x).toFloat(), (rk.pos.y - s.cam.y).toFloat(), (rk.pos.z - s.cam.z).toFloat(), rockFrame, rk.r.toFloat())
+            gl.uniformMatrix4fv(p.u("uModel"), model)
+            gl.drawElements(Gl.TRIANGLES, rockCount, Gl.UNSIGNED_SHORT, 0)
+        }
         gl.bindVertexArray(0)
     }
 
@@ -681,6 +704,21 @@ class ShipModel {
         box(b, 0f, -6.05f, 28f, 3.6f, 0.12f, 6.2f, Mat(floatArrayOf(1f, 0.7f, 0.35f), 0f, 0.4f, 0.8f))
         // Running lights along the sides
         for (i in 0 until 10) for (sd in intArrayOf(1, -1)) box(b, sd * 10.65f, 0.5f, -40f + i * 8.5f, 0.15f, 0.15f, 0.4f, Mat(if (sd > 0) floatArrayOf(0.2f, 1f, 0.3f) else floatArrayOf(1f, 0.15f, 0.1f), 0f, 0.4f, 1f))
+    }
+
+    /** A lumpy, cratered rock about one unit across. */
+    private fun buildRock(b: Builder) {
+        val n = Noise(0x0A57E01DL)
+        val nu = 18; val nv = 30
+        val dark = Mat(lin(floatArrayOf(0.36f, 0.33f, 0.3f)), 0.05f, 0.9f)
+        val pale = Mat(lin(floatArrayOf(0.5f, 0.46f, 0.41f)), 0.05f, 0.85f)
+        b.grid(nu + 1, nv, true, false, { i, j, out ->
+            val th = PI.toFloat() * i / nu
+            val ph = 2 * PI.toFloat() * j / nv
+            val x = sin(th) * sin(ph); val y = cos(th); val z = sin(th) * cos(ph)
+            val k = 1f + 0.28f * n.fbm(x * 1.4f, y * 1.4f, z * 1.4f, 4f) + 0.07f * n.fbm(x * 5f + 3f, y * 5f, z * 5f, 3f)
+            out[0] = x * k * 1.1f; out[1] = y * k * 0.8f; out[2] = z * k
+        }) { p, _ -> if (n.fbm(p[0] * 3f, p[1] * 3f, p[2] * 3f, 2f) > 0.1f) pale else dark }
     }
 
     /** A battleship's turret (same scale as the ship): a domed mount with twin barrels toward +z. */

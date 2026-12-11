@@ -415,6 +415,9 @@ class Combat(private val g: Game) {
             if (b.mine) {
                 val hit = pirates.firstOrNull { it.alive && segHits(b.last, b.pos, it.pos, PIRATE_R) }
                 if (hit != null) { it.remove(); damagePirate(hit, b.damage, b.pos); continue }
+                // Rocks in an asteroid field: sparks
+                val rk = g.asteroids.near.firstOrNull { segHits(b.last, b.pos, it.pos, it.r * 0.95) }
+                if (rk != null) { it.remove(); blasts.add(Blast(V3(b.pos.x, b.pos.y, b.pos.z), 0.4, 2)); continue }
                 val bs = battleship
                 if (bs != null && bs.dying < 0) {
                     val w = bs.weak.firstOrNull { it.alive && segHits(b.last, b.pos, it.pos, if (it.reactor) REACTOR_R else TURRET_R) }

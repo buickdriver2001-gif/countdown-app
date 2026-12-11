@@ -481,6 +481,17 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 val onPath = along > 0 && side2 < (o.airTop + ahead * 0.5) * (o.airTop + ahead * 0.5)
                 if ((onPath && gap < ahead) || gap < 1500) { pulsing = false; say("Pulse drive disengaged: ${o.spec.name} ahead"); break }
             }
+            // (and before a gas giant)
+            sys.giant?.let { gs ->
+                val rx = gs.x - pos.x; val ry = gs.y - pos.y; val rz = gs.z - pos.z
+                val d = sqrt(rx * rx + ry * ry + rz * rz)
+                val along = rx * frame.fwd.x + ry * frame.fwd.y + rz * frame.fwd.z
+                val side2 = d * d - along * along
+                val r = gs.radius * 1.25
+                if (pulsing && ((along > 0 && side2 < (r + ahead * 0.5) * (r + ahead * 0.5) && d - gs.radius < ahead + gs.radius * 0.25) || d - gs.radius < 9000)) {
+                    pulsing = false; say("Pulse drive disengaged: ${gs.name} ahead")
+                }
+            }
         }
         if (pulsing && combat.jammed) { pulsing = false; say("Pirates pulled you out of the pulse!") }
         // The star: the pulse drive drops out before it, and nothing flies into it (a black hole pulls instead)
@@ -488,6 +499,31 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val toStar = pos.len()
         val hole = sys.starKind == Galaxy.STAR_HOLE
         if (hole) holePull(dt)
+        // The asteroid field: rocks round you to steer clear of
+        asteroids.update(sys, pos)
+        scene.rocks = asteroids.near
+        if (asteroids.inside && !inBelt) tip("belt", "An asteroid field: steer clear of the rocks (your guns chip sparks off them)")
+        inBelt = asteroids.inside
+        for (rk in asteroids.near) {
+            val dx = pos.x - rk.pos.x; val dy = pos.y - rk.pos.y; val dz = pos.z - rk.pos.z
+            val d = sqrt(dx * dx + dy * dy + dz * dz)
+            if (d > rk.r + 400) break
+            if (d < rk.r * 0.92 + 7) {
+                pos.set(rk.pos).add(V3(dx / d, dy / d, dz / d), rk.r * 0.92 + 7.5)
+                if (speed > 60) { shake = max(shake, 0.7); event("scrape") }
+                speed *= 0.4; pulsing = false
+            }
+        }
+        // A gas giant has no ground: its crushing winds throw you back out
+        sys.giant?.let { gs ->
+            val rx = pos.x - gs.x; val ry = pos.y - gs.y; val rz = pos.z - gs.z
+            val d = sqrt(rx * rx + ry * ry + rz * rz)
+            if (d < gs.radius * 1.004) {
+                pos.set(gs.x, gs.y, gs.z).add(V3(rx / d, ry / d, rz / d), gs.radius * 1.006)
+                speed *= 0.3; shake = max(shake, 0.9); pulsing = false
+                say("${gs.name}'s crushing winds throw you back: there's no ground on a gas giant")
+            }
+        }
         if (pulsing && !hole) {
             val along = -(pos.x * frame.fwd.x + pos.y * frame.fwd.y + pos.z * frame.fwd.z)
             val side2 = toStar * toStar - along * along
@@ -950,19 +986,22 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private fun navPos(): V3? = when {
         nav == NAV_STATION -> scene.stationPos
         nav == NAV_HOLE -> V3(0.0, 0.0, 0.0)
+        nav == NAV_GIANT -> sys.giant?.let { V3(it.x, it.y, it.z) }
         nav in scene.bodies.indices -> scene.bodies[nav].pos
         else -> null
     }
     fun navName(): String = when {
         nav == NAV_STATION -> scene.stationName
         nav == NAV_HOLE -> "the black hole"
+        nav == NAV_GIANT -> sys.giant?.name ?: ""
         nav in scene.bodies.indices -> scene.bodies[nav].spec.name
         else -> ""
     }
 
     private fun pickNav(code: Int) {
         if (code < 0 || code == nav) { if (nav >= 0) say("Target cleared"); nav = -1; return }
-        if (code != NAV_STATION && code != NAV_HOLE && code !in scene.bodies.indices) return
+        if (code != NAV_STATION && code != NAV_HOLE && code != NAV_GIANT && code !in scene.bodies.indices) return
+        if (code == NAV_GIANT && sys.giant == null) return
         if (code == NAV_HOLE && sys.starKind != Galaxy.STAR_HOLE) return
         nav = code
         say("Target: ${navName()}" + (if (mode == Mode.FLY) "  ·  engage PULSE and the ship flies you there" else ""))
@@ -1023,6 +1062,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             }
         }
     }
+
+    /** The asteroid field's rocks near you. */
+    val asteroids = Asteroids()
+    private var inBelt = false
 
     private val wrng = Rng(System.nanoTime())
     private var thunderT = -1.0
@@ -1643,6 +1686,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         const val NAV_STATION = 1000
         /** The black hole (at a galaxy's heart) as a target. */
         const val NAV_HOLE = 2000
+        const val NAV_GIANT = 3000
         const val TURRET_REWARD = 350
         const val BATTLESHIP_REWARD = 12000
         const val BOUNTY_PER_STAR = 700

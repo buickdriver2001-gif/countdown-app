@@ -92,6 +92,8 @@ class Scene {
     var weatherAmt = 0f
     var lightning = 0f
     val boltAt = V3()
+    /** The asteroid field's rocks near the camera (empty: none). */
+    var rocks: List<Rock> = emptyList()
     val courseDir = V3(0.0, 0.0, 1.0)
 
     /** Pirates, bolts and blasts (the game's own; read on the drawing thread). */

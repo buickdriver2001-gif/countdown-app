@@ -226,21 +226,40 @@ enum class Kind(val label: String) {
 enum class Liquid { NONE, WATER, ICE, LAVA, ACID }
 
 /** One star system: its star and its planets (with their moons), all made from the system's seed. */
+/** A gas giant: a huge banded world with no ground to land on (where, how big, its two colours, rings). */
+class GiantSpec(val x: Double, val y: Double, val z: Double, val radius: Double, val colA: FloatArray, val colB: FloatArray, val seed: Float, val rings: Boolean, val name: String)
+
+/** An asteroid field: a ring of tumbling rocks round the star (its radius, half its width and height). */
+class BeltSpec(val radius: Double, val halfWidth: Double, val halfHeight: Double, val seed: Long)
+
+/** A vast cloud of glowing dust drifting through the system: its middle, its size, its two colours. */
+class NebulaSpec(val x: Double, val y: Double, val z: Double, val radius: Double, val colA: FloatArray, val colB: FloatArray, val seed: Float)
+
 class StarSystem(val index: Int) {
     /** The galaxy it's in. */
     val galaxy = Galaxy.index
     val seed = Galaxy.seedOf(index)
     val name = Galaxy.name(index)
-    val starColor: FloatArray = Galaxy.starColor(index)
     val starKind = Galaxy.starKind(index)
+    /** Some stars are dwarfs (from their own random draw, so nothing else about the system changes): 0 no, 1 a white dwarf, 2 a brown dwarf. */
+    val dwarf: Int = if (starKind == Galaxy.STAR_HOLE) 0 else Rng(Rng.mix(seed, 0xD3A7F)).let { r ->
+        when { starKind == Galaxy.STAR_WHITE && r.chance(0.35f) -> 1; starKind == Galaxy.STAR_RED && r.chance(0.4f) -> 2; r.chance(0.04f) -> 1; else -> 0 } }
+    val starColor: FloatArray = when (dwarf) { 1 -> floatArrayOf(0.82f, 0.9f, 1.25f); 2 -> floatArrayOf(0.62f, 0.32f, 0.2f); else -> Galaxy.starColor(index) }
+    /** What to call the star on the map. */
+    val starLabel get() = when (dwarf) { 1 -> "White dwarf"; 2 -> "Brown dwarf"; else -> Galaxy.STAR_NAMES[starKind] }
     val starRadius: Double
     val planets: List<PlanetSpec>
+    /** The extras some systems have: a gas giant, an asteroid field, a vast dust cloud (null: none). */
+    val giant: GiantSpec?
+    val belt: BeltSpec?
+    val nebula: NebulaSpec?
 
     init {
         val r = Rng(seed)
         val count = 2 + r.int(5)
         starRadius = if (starKind == Galaxy.STAR_HOLE) Galaxy.holeRadius
-            else 60000.0 * (when (starKind) { Galaxy.STAR_RED -> 0.62; Galaxy.STAR_ORANGE -> 0.85; Galaxy.STAR_BLUE -> 1.55; Galaxy.STAR_WHITE -> 1.15; else -> 1.0 })
+            else 60000.0 * (when (dwarf) { 1 -> 0.3; 2 -> 0.42; else -> 1.0 }) *
+                (when (starKind) { Galaxy.STAR_RED -> 0.62; Galaxy.STAR_ORANGE -> 0.85; Galaxy.STAR_BLUE -> 1.55; Galaxy.STAR_WHITE -> 1.15; else -> 1.0 })
         val list = ArrayList<PlanetSpec>()
         // Planets on near-circular paths spaced out from the star, all roughly in one plane
         var orbit = 160_000.0 + r.d() * 60_000.0
@@ -267,6 +286,33 @@ class StarSystem(val index: Int) {
             orbit += 70_000.0 + r.d() * 110_000.0 + spec.radius * 4
         }
         planets = list
+        // The extras, from their own random draws (the worlds above stay as they always were)
+        val e = Rng(Rng.mix(seed, 0x6A5E7))
+        giant = if (e.chance(0.4f)) {
+            val go = orbit + 160_000.0 + e.d() * 180_000.0
+            val ga = e.d() * 2 * PI
+            val gx = cos(ga) * go; val gz = sin(ga) * go
+            val warm = e.chance(0.6f)
+            val h = e.f()
+            val a = FloatArray(3); val b = FloatArray(3)
+            if (warm) { PlanetSpec.hsv(0.04f + h * 0.09f, 0.35f + e.f() * 0.3f, 0.85f, a); PlanetSpec.hsv(0.02f + h * 0.08f, 0.55f + e.f() * 0.3f, 0.55f, b) }
+            else { PlanetSpec.hsv(0.5f + h * 0.15f, 0.25f + e.f() * 0.3f, 0.85f, a); PlanetSpec.hsv(0.55f + h * 0.12f, 0.45f + e.f() * 0.3f, 0.6f, b) }
+            GiantSpec(gx, gx * tiltX + gz * tiltZ, gz, 38_000.0 + e.d() * 30_000.0, a, b, e.f() * 100f, e.chance(0.55f), "$name Major")
+        } else null
+        belt = if (starKind != Galaxy.STAR_HOLE && e.chance(0.4f)) {
+            // Between two of the worlds' orbits (or just past the last)
+            val inner = list.filter { !it.moon }.map { kotlin.math.sqrt(it.x * it.x + it.z * it.z) }.sorted()
+            val k = e.int(inner.size)
+            val r0 = if (k + 1 < inner.size) (inner[k] + inner[k + 1]) / 2 else inner[k] + 90_000.0
+            BeltSpec(r0, 9_000.0 + e.d() * 9_000.0, 2_500.0 + e.d() * 1_500.0, Rng.mix(seed, 0xBE17))
+        } else null
+        nebula = if (e.chance(0.12f)) {
+            val na = e.d() * 2 * PI; val nd = 150_000.0 + e.d() * 400_000.0
+            val h = e.f()
+            val a = FloatArray(3); val b = FloatArray(3)
+            PlanetSpec.hsv(h, 0.85f, 1f, a); PlanetSpec.hsv(h + 0.06f + e.f() * 0.12f, 0.8f, 0.95f, b)
+            NebulaSpec(cos(na) * nd, (e.d() - 0.5) * 60_000.0, sin(na) * nd, 260_000.0 + e.d() * 300_000.0, a, b, e.f() * 100f)
+        } else null
     }
 
     companion object {
