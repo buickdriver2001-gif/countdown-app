@@ -17,6 +17,8 @@ import kotlin.math.min
 /** A copy of what the screen shows, taken on the drawing thread each frame and read by the HUD. */
 class HudState {
     var mode = Game.Mode.LANDED
+    /** The flying camera's on free look. */
+    var freeLook = false
     var systemName = ""
     var planetName = ""
     var planetKind = ""
@@ -93,7 +95,7 @@ class HudState {
     val kind = arrayOfNulls<String>(16)
 
     fun copyFrom(o: HudState) {
-        mode = o.mode; systemName = o.systemName; planetName = o.planetName; planetKind = o.planetKind; weather = o.weather
+        mode = o.mode; freeLook = o.freeLook; systemName = o.systemName; planetName = o.planetName; planetKind = o.planetKind; weather = o.weather
         speed = o.speed; altitude = o.altitude; inAir = o.inAir; canLand = o.canLand; canPulse = o.canPulse
         canDock = o.canDock; courseOn = o.courseOn; courseName = o.courseName; courseLy = o.courseLy; courseEta = o.courseEta; cruise = o.cruise; courseProgress = o.courseProgress
         System.arraycopy(o.cMark, 0, cMark, 0, 5); credits = o.credits; cargoUsed = o.cargoUsed; cargoCap = o.cargoCap; goal = o.goal
@@ -225,6 +227,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 if (s.canLand) want.add(Btn("land", "LAND", false))
                 if (s.canDock) want.add(Btn("dock", "DOCK", false))
                 if (s.cabCall) want.add(Btn("cab", "FUEL\nCAB", false))
+                want.add(Btn("cam", if (s.freeLook) "FREE\nLOOK" else "CAM", false))
             }
             Game.Mode.DOCKED -> { want.add(Btn("station", "STATION", false)); want.add(Btn("undock", "UNDOCK", false)) }
             Game.Mode.LANDED -> {
@@ -263,19 +266,19 @@ class HudView(context: Context, private val input: Input, private val actions: (
         // Each button has its spot (one for flying, one on foot and so on, sharing places); the main action first
         val taken = HashSet<Int>()
         for (b in buttons) {
-            if (b.id == "map" || b.id == "pause") continue
+            if (b.id in TOP) continue
             var k = SPOT_OF[b.id] ?: 5
             while (k in taken && k < SPOTS - 1) k++
             taken.add(k)
             val p = spotPos("s$k", w, h)
             b.x = p[0]; b.y = p[1]; b.r = if (k == 0) r * 1.12f else r * 0.92f
         }
-        for (id in listOf("map", "pause")) buttons.firstOrNull { it.id == id }?.let { val p = spotPos(id, w, h); it.x = p[0]; it.y = p[1]; it.r = 19 * d }
+        for (id in TOP) buttons.firstOrNull { it.id == id }?.let { val p = spotPos(id, w, h); it.x = p[0]; it.y = p[1]; it.r = 19 * d }
     }
 
     /** Where a spot is: where you put it, or its usual place (both mirrored if the stick's on the right). */
     private fun spotPos(key: String, w: Float, h: Float): FloatArray {
-        val top = key == "map" || key == "pause"
+        val top = key in TOP
         val r = if (top) 19 * d else 33 * d * buttonScale * (if (key == "s0") 1.12f else 0.92f)
         val c = custom[key]
         var x: Float; var y: Float
@@ -283,6 +286,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
         else when (key) {
             "map" -> { x = w - 78 * d; y = 30 * d }
             "pause" -> { x = w - 30 * d; y = 30 * d }
+            "cam" -> { x = w - 126 * d; y = 30 * d }
             else -> { val sp = DEFAULT_SPOTS[key.removePrefix("s").toIntOrNull()?.coerceIn(0, SPOTS - 1) ?: 0]; x = w - sp[0] * d; y = h - sp[1] * d }
         }
         if (stickRight && !top) x = w - x
@@ -318,7 +322,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
         c.drawText("STICK AREA", sx, h - 90 * d + 4 * d, small); small.textAlign = Paint.Align.LEFT
         for (key in EDIT_SPOTS) {
             val p = spotPos(key, w, h)
-            val top = key == "map" || key == "pause"
+            val top = key in TOP
             val r = if (top) 19 * d else 33 * d * buttonScale * (if (key == "s0") 1.12f else 0.92f)
             hexagon(p[0], p[1], r)
             val drag = key == dragSpot
@@ -367,7 +371,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 val pi = e.findPointerIndex(dragId); if (pi < 0) return
                 var x = e.getX(pi) + dragDx; val y = e.getY(pi) + dragDy
                 // (kept as if the stick were on the left, so swapping sides mirrors it too)
-                if (stickRight && key != "map" && key != "pause") x = w - x
+                if (stickRight && key !in TOP) x = w - x
                 custom[key] = floatArrayOf((x / w).coerceIn(0f, 1f), (y / h).coerceIn(0f, 1f))
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
@@ -535,7 +539,8 @@ class HudView(context: Context, private val input: Input, private val actions: (
         for (b in buttons) {
             val down = held.values.contains(b)
             hexagon(b.x, b.y, b.r)
-            fill.color = if (down) Color.argb(160, 60, 170, 230) else Color.argb(80, 4, 14, 28)
+            // (CAM lit while it's on free look)
+            fill.color = if (down) Color.argb(160, 60, 170, 230) else if (b.id == "cam" && s.freeLook) Color.argb(120, 40, 130, 190) else Color.argb(80, 4, 14, 28)
             c.drawPath(path, fill)
             accent.alpha = if (down) 255 else 170
             c.drawPath(path, accent)
@@ -897,10 +902,12 @@ class HudView(context: Context, private val input: Input, private val actions: (
             "brake" to 3, "swap" to 3,
             "pulse" to 4, "land" to 4, "board" to 4,
             "dock" to 5, "scan" to 5, "cab" to 5, "superpulse" to 5, "refuel" to 2, "lock" to 6)
-        private val EDIT_SPOTS = listOf("s0", "s1", "s2", "s3", "s4", "s5", "s6", "map", "pause")
+        private val EDIT_SPOTS = listOf("s0", "s1", "s2", "s3", "s4", "s5", "s6", "map", "pause", "cam")
+        /** The small buttons along the top. */
+        private val TOP = listOf("map", "pause", "cam")
         /** What the arranging screen calls each spot. */
         private val SPOT_NAMES = mapOf(
             "s0" to "FIRE\nDIG", "s1" to "MISSILE\nJETPACK", "s2" to "BOOST\nRUN\nREFUEL", "s3" to "BRAKE\nSWITCH",
-            "s4" to "PULSE\nLAND\nBOARD", "s5" to "DOCK\nSCAN\nFUEL CAB\nSUPER PULSE", "s6" to "LOCK", "map" to "MAP", "pause" to "MENU")
+            "s4" to "PULSE\nLAND\nBOARD", "s5" to "DOCK\nSCAN\nFUEL CAB\nSUPER PULSE", "s6" to "LOCK", "map" to "MAP", "pause" to "MENU", "cam" to "CAM")
     }
 }

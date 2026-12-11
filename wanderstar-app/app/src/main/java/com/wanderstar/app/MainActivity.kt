@@ -68,6 +68,8 @@ class MainActivity : Activity() {
     private var stick = 1            // 0 small .. 2 large
     private var autoChase = true
     private var autoPilot = true
+    /** The flying camera: free look (true) or the chase camera. */
+    private var freeLook = false
     private var msgs = 0             // 0 all, 1 important only, 2 off
     private var units = 0            // 0 imperial (mph, feet, miles), 1 metric (m/s, metres, km)
     private var stickSide = 0        // 0 stick on the left, 1 on the right
@@ -91,6 +93,7 @@ class MainActivity : Activity() {
         stick = prefs.getInt("stick", 1).coerceIn(0, 2)
         autoChase = prefs.getBoolean("chase", true)
         autoPilot = prefs.getBoolean("autopilot", true)
+        freeLook = prefs.getBoolean("freeLook", false)
         msgs = prefs.getInt("msgs", 0).coerceIn(0, 2)
         // (imperial in the United States and the few others that use it, metric everywhere else, until chosen)
         units = prefs.getInt("units", if (java.util.Locale.getDefault().country in setOf("US", "LR", "MM")) 0 else 1).coerceIn(0, 1)
@@ -154,6 +157,12 @@ class MainActivity : Activity() {
             "station" -> openStation()
             "map" -> openMap()
             "pause" -> pauseGame()
+            "cam" -> {
+                freeLook = !freeLook
+                inp.freeLook = freeLook
+                prefs.edit().putBoolean("freeLook", freeLook).apply()
+                hud.message(if (freeLook) "Free look: drag to look around, and the view stays where you leave it" else "Chase camera: the view swings back behind the ship")
+            }
             else -> when {
                 id.startsWith("nav:") -> inp.nav = id.substring(4).toIntOrNull() ?: -1
                 id.startsWith("lock:") -> inp.lockPick = id.substring(5).toIntOrNull() ?: -1
@@ -593,6 +602,7 @@ class MainActivity : Activity() {
         loop.input.steer = when (steer) { 0 -> 0.7f; 2 -> 1.35f; else -> 1f }
         loop.input.autoChase = autoChase
         loop.input.autoPilot = autoPilot
+        loop.input.freeLook = freeLook
         hud.lookSpeed = when (lookSpeed) { 0 -> 0.6f; 2 -> 1.6f; else -> 1f }
         loop.quality = quality
         sound.on = soundOn
@@ -944,6 +954,7 @@ class MainActivity : Activity() {
             val s = hud.state
             synchronized(s) {
                 s.mode = g.mode
+                s.freeLook = g.input.freeLook
                 s.systemName = g.sys.name
                 val b = g.near
                 val close = b != null && b.altitude(if (g.mode == Game.Mode.WALK) g.walkPos else g.pos) < b.R * 1.5
@@ -1105,7 +1116,7 @@ class MainActivity : Activity() {
 
         private val HOW = listOf(
             "Wanderstar is a galaxy of ${"%,d".format(Galaxy.COUNT)} star systems, every planet and moon a whole world you can fly down to, land on and walk around. Each is made fresh from the galaxy's seed: oceans, deserts, frozen wastes, lava worlds, toxic swamps and stranger places.",
-            "Flying: drag the left side of the screen to steer (a stick appears under your thumb). Hold BOOST to go faster and BRAKE to slow down. Drag the right side to look round the ship.",
+            "Flying: drag the left side of the screen to steer (a stick appears under your thumb). Hold BOOST to go faster and BRAKE to slow down. Drag the right side to look round the ship: the view swings back behind it when you let go, or tap CAM (top right) for free look, where it stays wherever you leave it.",
             "Landing: fly low (under about 300 m) and not too fast, and LAND appears. The ship sets itself down. GET OUT to walk; TAKE OFF to lift off again.",
             "On foot: the left side walks, the right side looks. Hold JETPACK to fly up for a moment (it refills on the ground) and RUN to go faster. Walk back to the ship and tap BOARD.",
             "Terrain tool: on foot, hold DIG to blast a hole where you're looking, or tap SWITCH TO BUILD and hold BUILD to heap ground up. It never runs out. It won't work right next to your ship.",

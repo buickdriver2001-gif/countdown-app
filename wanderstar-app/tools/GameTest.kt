@@ -625,6 +625,17 @@ fun main() {
     g.input.dock = true; run(8.0)
     check(g.mode == Game.Mode.DOCKED && g.shipFuel >= 0.999 && cr2 - g.credits == Game.FUEL_PRICE.toInt(), "docking fills the tank (-${cr2 - g.credits} cr)")
     g.input.undock = true; run(1.0)
+    // The camera: on free look the view stays where you drag it; on the chase camera it swings back behind the ship
+    check(g.mode == Game.Mode.FLY, "flying, for the camera")
+    check(g.scene.camFrame.fwd.dot(g.frame.fwd) > 0.9, "after undocking, the camera's behind the ship")
+    g.input.freeLook = true
+    g.input.addLook(-260f, 0f); run(0.1)
+    run(2.5)
+    val sideOn = g.scene.camFrame.fwd.dot(g.frame.fwd)
+    check(sideOn < 0.5, "free look stays where you leave it (facing ${"%.2f".format(sideOn)} along the ship)")
+    g.input.freeLook = false; run(3.0)
+    val behind = g.scene.camFrame.fwd.dot(g.frame.fwd)
+    check(behind > 0.85, "the chase camera swings back behind the ship (${"%.2f".format(behind)})")
 
     println(if (problems == 0) "ALL GOOD" else "PROBLEMS: $problems")
     println("systems in reach of home: ${Galaxy.inReach(Galaxy.home).size}")

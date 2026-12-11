@@ -56,6 +56,8 @@ class Input {
     @Volatile var steer = 1f
     @Volatile var autoChase = true
     @Volatile var autoPilot = true
+    /** The camera when flying: free look (it stays where you drag it) rather than the chase camera (it swings back behind). */
+    @Volatile var freeLook = false
     /** A star system to fly to (set from the map; -2 clears the course). */
     @Volatile var course = -1
     /** Dock at the station / leave it. */
@@ -1035,6 +1037,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 leaveT = -1.0; hangarT = 0.0; curtainOut = 1.0
                 pos.set(bay)
                 frame.look(V3(sf.x, sf.y, sf.z), frame.up)
+                // (turned right round: the camera starts behind the ship, while the screen's still dark)
+                snapCamera()
                 mode = Mode.FLY; speed = 70.0; vel.set(frame.fwd).scale(70.0)
                 say("Undocked from ${scene.stationName}")
             }
@@ -1698,8 +1702,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val edge = scene.bodies.maxOf { it.pos.len() + it.reach } + 60_000
         pos.set(dir).scale(-edge)
         frame.look(dir, if (abs(dir.y) < 0.9) V3(0.0, 1.0, 0.0) else V3(1.0, 0.0, 0.0))
-        camOff.set(0.0, 4.5, -17.0)
-        orbitYaw = 0.0; orbitPitch = 0.0
+        snapCamera()
         speed = PULSE_SPEED * 0.5; vel.set(frame.fwd).scale(speed)
         pulsing = true; pulseFar = true
         course = -1; galaxyCourse = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0
@@ -1890,12 +1893,18 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         pos.set(pick.pos).add(d, pick.R * 4.5 + 9000)
         val toP = V3(pick.pos.x - pos.x, pick.pos.y - pos.y, pick.pos.z - pos.z).norm()
         frame.look(toP, V3(0.0, 1.0, 0.0))
-        camOff.set(0.0, 4.5, -17.0)
-        orbitYaw = 0.0; orbitPitch = 0.0
+        snapCamera()
         gear = 0.0
     }
 
     // ---- Camera ----
+
+    /** Puts the chase camera straight behind the ship as it faces now (after it's been turned in one go). */
+    private fun snapCamera() {
+        camOff.set(0.0, 4.5, -17.0)
+        orbitYaw = 0.0; orbitPitch = 0.0
+        lagFwd.set(frame.fwd); lagUp.set(frame.up)
+    }
 
     private fun camera(b: Body, dt: Double) {
         val cam = scene.cam
@@ -1911,16 +1920,28 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             return
         }
         // Orbit with a drag: round the ship while landed, a free look while flying (it springs back)
+        // (free look, flying: it stays where you leave it, and can look further up and down. The limits never jump the
+        // view: back on the chase camera, it eases in from wherever it was)
+        val free = input.freeLook && mode == Mode.FLY
         orbitYaw -= look[0] * 0.006
-        orbitPitch = clampD(orbitPitch + look[1] * 0.006, -0.7, 1.2)
-        if (mode == Mode.FLY && !input.looking) { orbitYaw *= exp(-2.5 * dt); orbitPitch *= exp(-2.5 * dt) }
+        orbitPitch = clampD(orbitPitch + look[1] * 0.006, if (free) -1.35 else min(-0.7, orbitPitch), if (free) 1.35 else max(1.2, orbitPitch))
+        if (mode == Mode.FLY && !input.looking && !free) { orbitYaw *= exp(-2.5 * dt); orbitPitch *= exp(-2.5 * dt) }
         val planetUp = V3(pos.x - b.pos.x, pos.y - b.pos.y, pos.z - b.pos.z).norm()
         val dist = when (mode) { Mode.LANDED, Mode.LANDING -> 19.0; else -> 17.0 + 5.0 * pulseAmt + min(6.0, speed / 120.0) }
         val height = when (mode) { Mode.LANDED, Mode.LANDING -> 3.5; else -> 4.2 }
         // Behind and above, turned by the orbit
         // The camera's own frame trails the ship's when flying
         val kl = 1 - exp(-(if (mode == Mode.FLY) 4.5 else 14.0) * dt)
-        lagFwd.set(lagFwd.x + (frame.fwd.x - lagFwd.x) * kl, lagFwd.y + (frame.fwd.y - lagFwd.y) * kl, lagFwd.z + (frame.fwd.z - lagFwd.z) * kl).norm()
+        // (turned about the axis between them, so even facing right round the other way it swings back, never sticks)
+        val turn = V3().cross(lagFwd, frame.fwd)
+        val ang = kotlin.math.atan2(turn.len(), lagFwd.dot(frame.fwd))
+        if (ang > 1e-6) {
+            val ax = if (turn.len() > 1e-6) turn.norm() else V3(lagUp.x, lagUp.y, lagUp.z)
+            val a = ang * kl
+            val c = cos(a); val sn = sin(a); val d = ax.dot(lagFwd)
+            val cx = ax.y * lagFwd.z - ax.z * lagFwd.y; val cy = ax.z * lagFwd.x - ax.x * lagFwd.z; val cz = ax.x * lagFwd.y - ax.y * lagFwd.x
+            lagFwd.set(lagFwd.x * c + cx * sn + ax.x * d * (1 - c), lagFwd.y * c + cy * sn + ax.y * d * (1 - c), lagFwd.z * c + cz * sn + ax.z * d * (1 - c)).norm()
+        }
         lagUp.set(lagUp.x + (frame.up.x - lagUp.x) * kl, lagUp.y + (frame.up.y - lagUp.y) * kl, lagUp.z + (frame.up.z - lagUp.z) * kl).norm()
         if (lagFwd.len() < 0.5 || abs(lagFwd.dot(lagUp)) > 0.98) { lagFwd.set(frame.fwd); lagUp.set(frame.up) }
         lag.look(lagFwd, lagUp)
