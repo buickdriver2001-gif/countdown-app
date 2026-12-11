@@ -21,6 +21,7 @@ uniform vec3 uAmb;
 uniform vec3 uNight;
 uniform sampler2D uDetail;
 uniform float uTime;
+uniform float uPixAng;      // how wide a pixel of this picture is (radians): far off, finer detail than that fades
 out vec4 frag;
 
 float hg(float c, float g) {
@@ -35,8 +36,9 @@ float noise3(vec3 q, vec3 w, int ch) {
     return ch == 0 ? a.b * w.x + b.b * w.y + c.b * w.z : a.a * w.x + b.a * w.y + c.a * w.z;
 }
 
-// How thick the cloud is at planet-relative point p (0..1); with [detail] false, only its overall shape (for light)
-float density(vec3 p, bool detail) {
+// How thick the cloud is at planet-relative point p (0..1); with [detail] false, only its overall shape (for light).
+// [fp]: how wide a pixel is there (metres): detail much finer than that averages out instead of sparkling.
+float density(vec3 p, bool detail, float fp) {
     float r = length(p);
     float h = (r - uRin) / (uRout - uRin);
     if (h <= 0.0 || h >= 1.0) return 0.0;
@@ -52,12 +54,14 @@ float density(vec3 p, bool detail) {
     vec3 pr = uCloudRot * p;
     vec3 w = abs(dir); w /= (w.x + w.y + w.z);
     float span = uRout - uRin;
-    float n1 = noise3(pr / (span * 0.9), w, 0);
-    float n2 = noise3(pr / (span * 0.28) + vec3(0.0, uTime * 0.002, 0.0), w, 1);
+    float k1 = 1.0 - smoothstep(0.12, 0.45, fp / (span * 0.9));
+    float k2 = 1.0 - smoothstep(0.12, 0.45, fp / (span * 0.28));
+    float n1 = k1 > 0.0 ? mix(0.5, noise3(pr / (span * 0.9), w, 0), k1) : 0.5;
+    float n2 = k2 > 0.0 ? mix(0.5, noise3(pr / (span * 0.28) + vec3(0.0, uTime * 0.002, 0.0), w, 1), k2) : 0.5;
     float wear = (1.0 - n1) * 0.55 + (1.0 - n2) * 0.25 * (1.0 - 0.5 * h);
     d = clamp((d - wear * 0.6) / (1.0 - wear * 0.45), 0.0, 1.0);
-    // (firm edges and solid cores, rather than a haze)
-    return smoothstep(0.02, 0.3, d);
+    // (firm edges and solid cores, rather than a haze; softer far off, where a pixel spans a cloud's edge)
+    return mix(smoothstep(0.02, 0.3, d), d, smoothstep(0.15, 0.8, fp / span));
 }
 
 void main() {
@@ -108,14 +112,15 @@ void main() {
         float ds = max(s1 - s, 1.0);
         float t = s < la ? a0 + s : b0 + (s - la);
         vec3 p = ro + rd * t;
-        float dn = density(p, true);
+        float fp = t * uPixAng;
+        float dn = density(p, true, fp);
         if (dn <= 0.002) continue;
         // Light from the sun: how much cloud lies toward it
         float od = 0.0;
         for (int j = 0; j < 6; j++) {
             if (j >= uLightSteps) break;
             vec3 q = p + uSunDir * lstep * (float(j) + 0.5) * (1.0 + float(j) * 0.6);
-            od += density(q, false) * lstep * (1.0 + float(j) * 0.6);
+            od += density(q, false, fp) * lstep * (1.0 + float(j) * 0.6);
         }
         od *= ext;
         float sunLit = exp(-od) + 0.3 * exp(-od * 0.25);       // straight through, plus light scattered on the way

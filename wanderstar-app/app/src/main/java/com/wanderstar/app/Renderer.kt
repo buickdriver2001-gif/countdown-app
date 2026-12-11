@@ -888,13 +888,16 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     private fun drawClouds(s: Scene, b: Body, rx: Double, ry: Double, rz: Double, m: FloatArray, amb: FloatArray) {
         val sp = b.spec
         if (sp.cloudCover <= 0.01f) return
-        // Volumetric clouds near them; from far off (where they'd only look flat anyway) the flat layers, faded across
+        // Volumetric clouds wherever their depth could show: everywhere the cloud layer is a couple of pixels thick or
+        // more on screen. Only where the whole layer's thinner than a pixel (a world far off: they'd look the same, and
+        // a few blocky pixels per cloud would only sparkle) the flat cloud map takes over, faded across
         var vol = 0f
         if (m === vp && cloudSteps > 0 && cloudsOk) {
             val span = cloudSpan(b)
             val top = b.R + sp.cloudHeight + span * 0.65
-            val above = sqrt(rx * rx + ry * ry + rz * rz) - top
-            vol = 1f - smoothF((span * 12).toFloat(), (span * 20).toFloat(), above.toFloat())
+            val off = max(0.0, sqrt(rx * rx + ry * ry + rz * rz) - top)
+            val pixel = off * s.fov / max(1, cloudH)
+            vol = 1f - smoothF(0.45f, 0.9f, (pixel / span).toFloat())
             if (vol > 0.001f) drawVolClouds(s, b, rx, ry, rz, amb, vol)
         }
         if (vol > 0.999f) return
@@ -973,6 +976,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.uniform3f(p.u("uAmb"), amb[0], amb[1], amb[2])
         gl.uniform3f(p.u("uNight"), 0.01f, 0.012f, 0.02f)
         gl.uniform1f(p.u("uTime"), (s.time % 10000.0).toFloat())
+        gl.uniform1f(p.u("uPixAng"), s.fov / cloudH)
         gl.bindVertexArray(sphereVao)
         gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
         // Laid over the scene
