@@ -896,6 +896,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
 
     /** Pirates and the shield bubbles (yours and theirs) that flare when hit. */
     private fun drawCombat(s: Scene, b: Body?) {
+        s.cab?.let { if (it.shown && it.pos.dist(s.cam) < 8800) drawShip(s, b, what = CAB) }
         val c = s.combat ?: return
         for (pr in c.pirates) if (pr.pos.dist(s.cam) < 8500) drawShip(s, b, what = PIRATE, pirate = pr)
         val bubbles = ArrayList<Triple<V3, Frame, Float>>()
@@ -1170,7 +1171,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     }
 
     private fun drawShip(s: Scene, b: Body?, what: Int = SHIP, pirate: Pirate? = null) {
-        val at = when (what) { GUN, DEPOSITS, ROCKS, CREATURES -> s.cam; STATION -> s.stationPos; PIRATE -> pirate!!.pos; BATTLESHIP -> s.combat!!.battleship!!.pos; else -> s.shipPos }
+        val at = when (what) { GUN, DEPOSITS, ROCKS, CREATURES -> s.cam; STATION -> s.stationPos; PIRATE -> pirate!!.pos; BATTLESHIP -> s.combat!!.battleship!!.pos; CAB -> s.cab!!.pos; else -> s.shipPos }
         val sunCol = sunAt(s, at, b?.takeIf { it.spec.hasAir && it.altitude(at) < it.spec.airHeight })
         // Light from the sky round the ship (or from nearly nothing, out in space)
         val amb = FloatArray(3); val gnd = FloatArray(3)
@@ -1193,6 +1194,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             GUN -> ship.drawGun(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
             STATION -> ship.drawStation(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, skyCube, enc)
             PIRATE -> ship.drawPirate(gl, pShip, vp, s, pirate!!, sunDir, sunCol, amb, gnd, skyCube, enc)
+            CAB -> ship.drawCab(gl, pShip, vp, s, s.cab!!, sunDir, sunCol, amb, gnd, skyCube, enc)
             ROCKS -> ship.drawRocks(gl, pShip, vp, s, s.rocks.filter { sphereVisible(it.pos.x - s.cam.x, it.pos.y - s.cam.y, it.pos.z - s.cam.z, it.r * 1.2) }, sunDir, sunCol, amb, gnd, skyCube, enc)
             BATTLESHIP -> { ship.drawBattleship(gl, pShip, vp, s, s.combat!!.battleship!!, sunDir, sunCol, amb, gnd, skyCube, enc); drawReactorShield(s) }
             DEPOSITS -> if (b != null) ship.drawDeposits(gl, pShip, vp, s, b, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
@@ -1644,5 +1646,6 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         private const val BATTLESHIP = 5
         private const val ROCKS = 6
         private const val CREATURES = 7
+        private const val CAB = 8
     }
 }

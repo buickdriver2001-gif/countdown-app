@@ -140,6 +140,8 @@ class MainActivity : Activity() {
             "missile" -> inp.missile = true
             "lock" -> inp.lockBtn = true
             "scan" -> inp.scan = true
+            "cab" -> inp.cab = true
+            "refuel" -> inp.refuel = true
             "dock" -> inp.dock = true
             "undock" -> inp.undock = true
             "station" -> openStation()
@@ -167,6 +169,7 @@ class MainActivity : Activity() {
         map.galaxiesSeen = loop.game?.galaxiesSeen?.toSet() ?: setOf(0)
         map.galaxyCourse = loop.game?.galaxyCourse ?: -1
         map.cruiseSeconds = { ly -> loop.game?.cruiseSeconds(ly) ?: 10.0 }
+        map.cruiseFuel = { ly -> loop.game?.cruiseFuel(ly) ?: 0.0 }
         map.open(sys, seen, reason.isEmpty(), reason)
         map.visibility = View.VISIBLE
         hud.hidden = true
@@ -534,11 +537,12 @@ class MainActivity : Activity() {
     /** The test build's tools: set things up at once to try them out. Each one closes the menu and carries on. */
     private fun buildTest() = panel { col ->
         col.addView(heading("Test tools"))
-        col.addView(note("Only in the test build. Pirates and battleships need you out in space (away from the station)."))
+        col.addView(note("Only in the test build. Pirates, battleships and fuel cabs need you out in space (away from the station). To try the fuel cab: Fly out to space, then Empty the fuel tank."))
         for ((label, cmd) in listOf(
             "Pirates attack now" to "pirates", "Wanted +1 star" to "star", "Battleship now (3 stars)" to "battleship",
             "Clear wanted level" to "clear", "+10,000 credits" to "credits", "Repair ship" to "repair",
-            "Next weather" to "weather", "Fly out to space" to "space")) {
+            "Next weather" to "weather", "Fly out to space" to "space",
+            "Empty the fuel tank" to "dry", "Fill the fuel tank" to "fuel")) {
             col.addView(button(label) { loop.input.test = cmd; resume() })
         }
         col.addView(button("Back") { show(home()) })
@@ -653,6 +657,22 @@ class MainActivity : Activity() {
                 it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             }
         } catch (_: Exception) {}
+    }
+
+    /** Out of fuel in space: offer a fuel cab (it can also be called later with the FUEL CAB button). */
+    private fun offerCab() {
+        val g = loop.game ?: return
+        // (whether one can be called was worked out on the game's thread, for the HUD)
+        val callable = synchronized(hud.state) { hud.state.cabCall }
+        if (isFinishing || atMenu || shown != null || !callable) return
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Out of fuel")
+            .setMessage("Your tank's dry. A fuel cab can be alongside in about a minute and a half and fill you right up.\n\n" +
+                "Price: ${"%,d".format(Game.CAB_PRICE)} cr, paid when the hose connects (you have ${"%,d".format(g.credits)} cr).\n\n" +
+                "You can also call one later with the FUEL CAB button.")
+            .setPositiveButton("Call a fuel cab") { _, _ -> loop.input.cab = true }
+            .setNegativeButton("Not now", null)
+            .create().apply { setCanceledOnTouchOutside(false); show() }
     }
 
     private fun confirm(title: String, message: String, yes: String, action: () -> Unit) {
@@ -837,6 +857,10 @@ class MainActivity : Activity() {
                 "bigboom" -> { sound.explode(); sound.jump(); buzz(500) }
                 "thunder" -> { sound.jump(); buzz(60) }
                 "scan" -> { sound.shieldHit(); buzz(30) }
+                "outoffuel" -> { sound.alarm(); buzz(80); runOnUiThread { offerCab() } }
+                "cabcall" -> buzz(20)
+                "cabdrop", "cabjump" -> { sound.jump(); buzz(40) }
+                "cabhook", "cabfill" -> { sound.land(); buzz(30) }
                 "missile" -> { sound.missile(); buzz(40) }
                 "wormhole" -> { sound.jump(); sound.explode(); buzz(300) }
                 "destroyed" -> { sound.explode(); buzz(300) }
@@ -928,6 +952,11 @@ class MainActivity : Activity() {
                 s.lockOn = cb.lock != null
                 s.hazard = g.hazard.toFloat(); s.life = g.life.toFloat(); s.health = g.health.toFloat(); s.hazardName = g.hazardName
                 s.launchFuel = g.launchFuel.toFloat(); s.scanCd = (g.scanCd / Game.SCAN_COOLDOWN).toFloat()
+                s.shipFuel = g.shipFuel.toFloat()
+                val cabNow = g.cab
+                s.cabCall = cabNow == null && g.shipFuel < 0.1 && g.cabOk().isEmpty()
+                s.cabPhase = if (cabNow == null || cabNow.phase == FuelCab.Phase.GONE) -1 else cabNow.phase.ordinal
+                s.cabEta = cabNow?.eta?.toFloat() ?: 0f; s.cabFill = cabNow?.fill?.toFloat() ?: 0f
                 val bsx = cb.battleship
                 s.bsOn = bsx != null && bsx.dying < 0
                 if (bsx != null) { System.arraycopy(r.bsMark, 0, s.bsm, 0, 5); s.bsTurrets = bsx.turretsLeft; s.bsExposed = bsx.exposed }
@@ -1000,6 +1029,16 @@ class MainActivity : Activity() {
                         n++
                     }
                 }
+                // The fuel cab, coming in
+                val cb2 = g.cab
+                if (g.mode == Game.Mode.FLY && n < 16 && cb2 != null && cb2.shown && cb2.phase == FuelCab.Phase.INBOUND) {
+                    val tmp = FloatArray(5)
+                    r.project(cb2.pos.x - g.scene.cam.x, cb2.pos.y - g.scene.cam.y, cb2.pos.z - g.scene.cam.z, tmp)
+                    s.code[n] = -1
+                    s.names[n] = "Fuel cab"; s.kind[n] = "Alongside in %d:%02d".format(cb2.eta.toInt() / 60, cb2.eta.toInt() % 60)
+                    s.mx[n] = tmp[0]; s.my[n] = tmp[1]; s.dist[n] = tmp[2]; s.ax[n] = tmp[3]; s.ay[n] = tmp[4]
+                    n++
+                }
                 // The trade station, out in space
                 if (g.mode == Game.Mode.FLY && n < 16 && g.scene.stationName.isNotEmpty()) {
                     val m = r.stationMark
@@ -1026,9 +1065,11 @@ class MainActivity : Activity() {
             "Collecting: on foot, digging with the terrain tool turns up the world's ground (carbon, silica, iron…) and the glowing crystal deposits are worth far more: hold DIG on one to mine it.",
             "Targets: tap a planet's or the station's marker to make it your target (gold). Engage PULSE and the ship steers itself there; the pulse drops out when you arrive. Tap the marker again to clear it. With a course set to another star, the pulse steers for that star.",
             "Pirates: out in space they may come for your cargo (sooner the more you carry). Hold FIRE to shoot your twin cannons; tap MISSILE for a homing missile (it reloads in a few seconds). The ship locks on to the pirate nearest your sight (or tap a pirate to lock it) and, while you leave the stick alone, chases it. A lead ring shows where to aim: when your small gun sight (it swings out as you turn and catches up) sits in the ring, it turns green and your shots go true. Your shield soaks up hits and refills when you stop being hit; the hull under it is mended at stations. Pirates jam the pulse drive and hyperdrive, and keep away from stations. If you're shot down, they take your cargo and you're towed to the station.",
+            "Fuel: the pulse drive, the boost, cruising between the stars and hyperdrive jumps (a fifth of a tank each) burn your ship's fuel. The map shows what a trip takes. Docking at a station fills the tank at its price; landed, REFUEL turns 5 of something you've mined into a quarter of a tank.",
+            "Fuel cab: run dry out in space and you can call a fuel cab (450 cr). It drops out of hyperspace a few kilometres off, comes alongside in about a minute and a half, runs a hose across and fills you up in half a minute: hold still while it does.",
             "Creatures: worlds with air have animals of their own (grazers, runners, hoppers, flyers) that wander, graze and run from you. Walk up to a new kind, or SCAN and tap its marker, to discover it for credits.",
             "Scanner: on foot, tap SCAN to send out a pulse that marks the crystals and animals round you for a while.",
-            "Survival: out on foot your suit's hazard protection wears down on hot, cold, toxic and radioactive worlds (much faster in storms), and life support slowly runs down everywhere. Both recharge aboard your ship. Run out and you'll black out, waking at your ship with half your cargo gone. Taking off uses launch fuel: it refuels from three of any crystal you carry (or for free at a station).",
+            "Survival: out on foot your suit's hazard protection wears down on hot, cold, toxic and radioactive worlds (much faster in storms), and life support slowly runs down everywhere. Both recharge aboard your ship. Run out and you'll black out, waking at your ship with half your cargo gone. Taking off uses launch fuel: it refuels itself from three of anything you've mined (or for free at a station).",
             "Wanted level: shooting down pirates makes the pirate clans want you (the stars at the top). The more stars, the more often pirates come. At three stars they send a battleship, four kilometres long: it hunts you, launches fighters and follows you to other systems and galaxies. Shoot out four of its turrets to drop its reactor's shield, then destroy the glowing reactor at its stern for a huge bounty. Being wanted wears off if you keep out of fights (faster while docked), or pay it off at a station.",
             "Out in the systems: some stars are dwarfs (small white ones, dim brown ones). Many systems have a gas giant far out (no ground to land on: tap its marker to fly there), some an asteroid field to weave through, and now and then a vast glowing dust cloud fills much of a system.",
             "Black holes and other galaxies: every galaxy has a black hole at its heart (on the map). Fly close and its pull drags you in; boost away while you can. Fall through its event horizon and you're stretched out and thrown through a wormhole into another galaxy, chosen at random. Or open the map, switch to UNIVERSE, pick a galaxy and SET COURSE: the cruise carries you across millions of light years in a few minutes. Your progress in each galaxy is kept.",

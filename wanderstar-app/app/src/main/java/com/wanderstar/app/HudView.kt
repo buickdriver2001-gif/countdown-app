@@ -65,6 +65,8 @@ class HudState {
     var lockOn = false
     /** Survival: hazard protection, life support, health (0..1), what's wearing you down, launch fuel; the scanner's recharge (0 ready .. 1). */
     var hazard = 1f; var life = 1f; var health = 1f; var hazardName = ""; var launchFuel = 1f; var scanCd = 0f
+    /** The ship's tank (0..1); a fuel cab can be called; the cab's state (-1 none, else [FuelCab.Phase] ordinal), seconds till it's alongside, how full the fill. */
+    var shipFuel = 1f; var cabCall = false; var cabPhase = -1; var cabEta = 0f; var cabFill = 0f
     val pm = FloatArray(20)
     val pShield = FloatArray(4)
     val pHull = FloatArray(4)
@@ -98,6 +100,7 @@ class HudState {
         System.arraycopy(o.lead, 0, lead, 0, 5); System.arraycopy(o.nose, 0, nose, 0, 5)
         wanted = o.wanted; hunted = o.hunted; System.arraycopy(o.bsm, 0, bsm, 0, 5); bsOn = o.bsOn; bsTurrets = o.bsTurrets; bsExposed = o.bsExposed; lockOn = o.lockOn
         hazard = o.hazard; life = o.life; health = o.health; hazardName = o.hazardName; launchFuel = o.launchFuel; scanCd = o.scanCd
+        shipFuel = o.shipFuel; cabCall = o.cabCall; cabPhase = o.cabPhase; cabEta = o.cabEta; cabFill = o.cabFill
         for (i in 0 until count) { names[i] = o.names[i]; mx[i] = o.mx[i]; my[i] = o.my[i]; dist[i] = o.dist[i]; kind[i] = o.kind[i]; ax[i] = o.ax[i]; ay[i] = o.ay[i] }
     }
 }
@@ -211,9 +214,13 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 if (s.canPulse || s.pulsing) want.add(Btn("pulse", if (s.pulsing) "STOP\nPULSE" else "PULSE", false))
                 if (s.canLand) want.add(Btn("land", "LAND", false))
                 if (s.canDock) want.add(Btn("dock", "DOCK", false))
+                if (s.cabCall) want.add(Btn("cab", "FUEL\nCAB", false))
             }
             Game.Mode.DOCKED -> { want.add(Btn("station", "STATION", false)); want.add(Btn("undock", "UNDOCK", false)) }
-            Game.Mode.LANDED -> { want.add(Btn("takeoff", "TAKE\nOFF", false)); want.add(Btn("exit", "GET\nOUT", false)) }
+            Game.Mode.LANDED -> {
+                want.add(Btn("takeoff", "TAKE\nOFF", false)); want.add(Btn("exit", "GET\nOUT", false))
+                if (s.shipFuel < 0.97f) want.add(Btn("refuel", "REFUEL", false))
+            }
             Game.Mode.WALK -> {
                 want.add(Btn("fire", if (s.toolBuild) "BUILD" else "DIG", true))
                 want.add(Btn("jet", "JETPACK", true)); want.add(Btn("run", "RUN", true))
@@ -617,7 +624,11 @@ class HudView(context: Context, private val input: Input, private val actions: (
             mono.textAlign = Paint.Align.RIGHT; c.drawText(name, bx - 6 * d, y + 5 * d, mono); mono.textAlign = Paint.Align.LEFT
             y -= 11 * d
         }
-        if (s.mode == Game.Mode.LANDED) { bar(s.launchFuel, Color.argb(230, 255, 190, 90), "LAUNCH FUEL"); return }
+        if (s.mode == Game.Mode.LANDED) {
+            bar(s.shipFuel, if (s.shipFuel < 0.15f) RED else Color.argb(230, 255, 214, 90), "FUEL")
+            bar(s.launchFuel, Color.argb(230, 255, 190, 90), "LAUNCH FUEL")
+            return
+        }
         bar(s.life, Color.argb(230, 120, 230, 160), "LIFE SUPPORT")
         bar(s.hazard, Color.argb(230, 110, 200, 255), if (s.hazardName.isEmpty()) "HAZARD PROTECTION" else s.hazardName.uppercase())
         if (s.health < 0.999f) bar(s.health, Color.argb(230, 255, 120, 110), "HEALTH")
@@ -644,8 +655,23 @@ class HudView(context: Context, private val input: Input, private val actions: (
             mono.textSize = 8.5f * d; mono.alpha = 210
             mono.textAlign = Paint.Align.RIGHT; c.drawText(name, bx - 6 * d, y + 5 * d, mono); mono.textAlign = Paint.Align.LEFT
         }
+        bar(by - 18 * d, s.shipFuel, if (s.shipFuel < 0.15f) RED else Color.argb(230, 255, 214, 90), if (s.shipFuel <= 0f) "FUEL · EMPTY" else "FUEL")
         bar(by - 9 * d, s.shield, Color.argb(230, 100, 210, 255), "SHIELD")
         bar(by, s.hull, if (s.hull < 0.3f) RED else Color.argb(230, 255, 170, 80), "HULL")
+        // The fuel cab: on its way, alongside and filling, or done
+        if (s.cabPhase >= 0) {
+            val line = when (s.cabPhase) {
+                0 -> "FUEL CAB · JUMPING IN"
+                1 -> "FUEL CAB · ALONGSIDE IN %d:%02d".format(s.cabEta.toInt() / 60, s.cabEta.toInt() % 60)
+                2 -> "FUEL CAB · CONNECTING · HOLD STILL"
+                3 -> "REFUELLING · ${(s.cabFill * 100).toInt()}% · HOLD STILL"
+                4 -> "FUEL CAB · STOWING THE HOSE"
+                else -> "FUEL CAB · LEAVING · SAFE TRAVELS"
+            }
+            mono.textSize = 10 * d; mono.alpha = 240; mono.color = Color.rgb(255, 214, 90)
+            mono.textAlign = Paint.Align.CENTER; c.drawText(line, w / 2, by - 28 * d, mono); mono.textAlign = Paint.Align.LEFT
+            mono.color = Color.rgb(200, 240, 255)
+        }
         // Pirates: red brackets with their shield and hull under them; arrows at the edge for those off screen
         for (k in 0 until min(s.pirates, 4)) {
             val o = k * 5
@@ -847,11 +873,11 @@ class HudView(context: Context, private val input: Input, private val actions: (
             "boost" to 2, "run" to 2,
             "brake" to 3, "swap" to 3,
             "pulse" to 4, "land" to 4, "board" to 4,
-            "dock" to 5, "scan" to 5, "lock" to 6)
+            "dock" to 5, "scan" to 5, "cab" to 5, "refuel" to 2, "lock" to 6)
         private val EDIT_SPOTS = listOf("s0", "s1", "s2", "s3", "s4", "s5", "s6", "map", "pause")
         /** What the arranging screen calls each spot. */
         private val SPOT_NAMES = mapOf(
-            "s0" to "FIRE\nDIG", "s1" to "MISSILE\nJETPACK", "s2" to "BOOST\nRUN", "s3" to "BRAKE\nSWITCH",
-            "s4" to "PULSE\nLAND\nBOARD", "s5" to "DOCK\nSCAN", "s6" to "LOCK", "map" to "MAP", "pause" to "MENU")
+            "s0" to "FIRE\nDIG", "s1" to "MISSILE\nJETPACK", "s2" to "BOOST\nRUN\nREFUEL", "s3" to "BRAKE\nSWITCH",
+            "s4" to "PULSE\nLAND\nBOARD", "s5" to "DOCK\nSCAN\nFUEL CAB", "s6" to "LOCK", "map" to "MAP", "pause" to "MENU")
     }
 }

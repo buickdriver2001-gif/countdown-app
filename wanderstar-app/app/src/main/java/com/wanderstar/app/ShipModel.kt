@@ -50,6 +50,9 @@ class ShipModel {
     private var turretVao = 0; private var turretCount = 0
     private var coreVao = 0; private var coreCount = 0
     private var rockVao = 0; private var rockCount = 0
+    private var cabVao = 0; private var cabCount = 0
+    private var hoseVao = 0; private var hoseCount = 0
+    private var hoseEndVao = 0; private var hoseEndCount = 0
     private val rockFrame = Frame()
     private val turretFrame = Frame()
     private val pirateVao = IntArray(PIRATES.size); private val pirateCount = IntArray(PIRATES.size)
@@ -107,6 +110,13 @@ class ShipModel {
                 val (cv, ci) = c.finish(); coreVao = upload(gl, cv, ci); coreCount = ci.size
                 val rb = Builder(); buildRock(rb)
                 val (rv, ri) = rb.finish(); rockVao = upload(gl, rv, ri); rockCount = ri.size
+                val cb = Builder(); buildCab(cb)
+                val (cv2, ci2) = cb.finish(); cabVao = upload(gl, cv2, ci2); cabCount = ci2.size
+                // The hose: a unit tube (radius 1, 0..1 along z), stretched piece by piece along its sagging line
+                val hb = Builder(); cylinder(hb, 0f, 0f, 0f, 0f, 0f, 1f, 1f, Mat(lin(floatArrayOf(0.12f, 0.12f, 0.13f)), 0.1f, 0.75f, -1f))
+                val (hv, hi) = hb.finish(); hoseVao = upload(gl, hv, hi); hoseCount = hi.size
+                val he = Builder(); cylinder(he, 0f, 0f, 0f, 0f, 0f, 1f, 1f, Mat(floatArrayOf(1f, 0.72f, 0.25f), 0f, 0.4f, 1f))
+                val (ev, ei) = he.finish(); hoseEndVao = upload(gl, ev, ei); hoseEndCount = ei.size
             }
             else -> {
                 for ((k, r) in Trade.RES.withIndex()) {
@@ -333,6 +343,57 @@ class ShipModel {
             gl.drawElements(Gl.TRIANGLES, turretCount, Gl.UNSIGNED_SHORT, 0)
         }
         gl.bindVertexArray(0)
+    }
+
+    /** The fuel cab, and its hose when it's run out to your ship (with fuel pulsing along it as it fills). */
+    fun drawCab(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, cab: FuelCab, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float) {
+        if (cabVao == 0) return
+        M4.model(model, (cab.pos.x - s.cam.x).toFloat(), (cab.pos.y - s.cam.y).toFloat(), (cab.pos.z - s.cam.z).toFloat(), cab.frame, 1f)
+        // Its roof sign and lights blink gently
+        val blink = 0.75f + 0.25f * kotlin.math.sin(s.time * 3.0).toFloat()
+        begin(gl, p, vp, s, cab.pos, sunDir, sunCol, amb, gnd, 0f, env, enc, blink)
+        gl.uniformMatrix4fv(p.u("uModel"), model)
+        gl.bindVertexArray(cabVao)
+        gl.drawElements(Gl.TRIANGLES, cabCount, Gl.UNSIGNED_SHORT, 0)
+        if (cab.hose > 0.002) {
+            val a = cab.nozzle(V3()); val b = cab.port(s.shipPos, s.shipFrame, V3())
+            val down = V3(-s.shipFrame.up.x, -s.shipFrame.up.y, -s.shipFrame.up.z)
+            val n = 14
+            val pts = Array(n + 1) { FuelCab.hosePoint(a, b, down, cab.hose, it / n.toDouble(), V3()) }
+            gl.bindVertexArray(hoseVao)
+            for (i in 0 until n) { segment(pts[i], pts[i + 1], 0.16, s); gl.uniformMatrix4fv(p.u("uModel"), model); gl.drawElements(Gl.TRIANGLES, hoseCount, Gl.UNSIGNED_SHORT, 0) }
+            // The coupling at its head, and pulses of fuel running along it while it fills
+            gl.bindVertexArray(hoseEndVao)
+            val tip = pts[n]; val back = pts[n - 1]
+            val dir = V3(tip.x - back.x, tip.y - back.y, tip.z - back.z).norm()
+            segment(V3(tip.x - dir.x * 0.5, tip.y - dir.y * 0.5, tip.z - dir.z * 0.5), tip, 0.28, s)
+            gl.uniformMatrix4fv(p.u("uModel"), model); gl.drawElements(Gl.TRIANGLES, hoseEndCount, Gl.UNSIGNED_SHORT, 0)
+            if (cab.phase == FuelCab.Phase.FILLING) {
+                for (k in 0 until 3) {
+                    val u = ((s.time * 0.7 + k / 3.0) % 1.0)
+                    val c0 = FuelCab.hosePoint(a, b, down, 1.0, u, V3()); val c1 = FuelCab.hosePoint(a, b, down, 1.0, kotlin.math.min(1.0, u + 0.035), V3())
+                    segment(c0, c1, 0.2, s)
+                    gl.uniformMatrix4fv(p.u("uModel"), model); gl.drawElements(Gl.TRIANGLES, hoseEndCount, Gl.UNSIGNED_SHORT, 0)
+                }
+            }
+        }
+        gl.bindVertexArray(0)
+    }
+
+    /** [model] made to stretch the unit tube from a to b (absolute), [r] thick. */
+    private fun segment(a: V3, b: V3, r: Double, s: Scene) {
+        val dx = b.x - a.x; val dy = b.y - a.y; val dz = b.z - a.z
+        val l = sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(1e-4)
+        val ax = dx / l; val ay = dy / l; val az = dz / l
+        var ux = -az; var uy = 0.0; var uz = ax
+        if (abs(ux) + abs(uz) < 1e-4) { ux = 1.0; uy = 0.0; uz = 0.0 }
+        val ul = sqrt(ux * ux + uy * uy + uz * uz); ux /= ul; uy /= ul; uz /= ul
+        val vx = ay * uz - az * uy; val vy = az * ux - ax * uz; val vz = ax * uy - ay * ux
+        model[0] = (ux * r).toFloat(); model[1] = (uy * r).toFloat(); model[2] = (uz * r).toFloat(); model[3] = 0f
+        model[4] = (vx * r).toFloat(); model[5] = (vy * r).toFloat(); model[6] = (vz * r).toFloat(); model[7] = 0f
+        // (a touch longer, so the pieces overlap at the joins)
+        model[8] = (dx * 1.06).toFloat(); model[9] = (dy * 1.06).toFloat(); model[10] = (dz * 1.06).toFloat(); model[11] = 0f
+        model[12] = (a.x - s.cam.x - dx * 0.03).toFloat(); model[13] = (a.y - s.cam.y - dy * 0.03).toFloat(); model[14] = (a.z - s.cam.z - dz * 0.03).toFloat(); model[15] = 1f
     }
 
     /** Crystal deposits near the walker (each shrinking as it's mined). */
@@ -780,6 +841,56 @@ class ShipModel {
         box(b, 0f, -6.05f, 28f, 3.6f, 0.12f, 6.2f, Mat(floatArrayOf(1f, 0.7f, 0.35f), 0f, 0.4f, 0.8f))
         // Running lights along the sides
         for (i in 0 until 10) for (sd in intArrayOf(1, -1)) box(b, sd * 10.65f, 0.5f, -40f + i * 8.5f, 0.15f, 0.15f, 0.4f, Mat(if (sd > 0) floatArrayOf(0.2f, 1f, 0.3f) else floatArrayOf(1f, 0.15f, 0.1f), 0f, 0.4f, 1f))
+    }
+
+    /**
+     * The fuel cab: a stubby tanker about 21 m long in cab yellow, a black-and-white chequered band along its cockpit,
+     * a glowing sign on its roof, two big silver tanks slung either side, twin engines, and the hose boom on its port side.
+     */
+    private fun buildCab(b: Builder) {
+        val yellow = Mat(lin(floatArrayOf(0.98f, 0.76f, 0.1f)), 0.25f, 0.35f)
+        val dark = Mat(lin(floatArrayOf(0.09f, 0.09f, 0.1f)), 0.7f, 0.45f)
+        val white = Mat(lin(floatArrayOf(0.92f, 0.92f, 0.9f)), 0.1f, 0.4f)
+        val steel = Mat(lin(floatArrayOf(0.72f, 0.74f, 0.77f)), 0.9f, 0.25f)
+        val glass = Mat(lin(floatArrayOf(0.05f, 0.09f, 0.14f)), 0.9f, 0.08f, 0.12f)
+        val sign = Mat(floatArrayOf(1f, 0.86f, 0.45f), 0f, 0.4f, 1f)
+        val engine = Mat(floatArrayOf(1f, 0.5f, 0.18f), 0f, 0.4f, 1f)
+        val amber = Mat(floatArrayOf(1f, 0.6f, 0.12f), 0f, 0.4f, 1f)
+        // The cockpit up front, its windscreen, and the roof sign
+        box(b, 0f, 0.1f, 7.4f, 2.25f, 1.7f, 3.0f, yellow)
+        ellipsoid(b, 0f, 0.75f, 9.45f, 1.75f, 0.8f, 1.25f, 10, 18, glass, false)
+        box(b, 0f, 1.95f, 6.9f, 0.35f, 0.3f, 0.35f, dark)
+        box(b, 0f, 2.45f, 6.9f, 1.25f, 0.34f, 0.5f, sign)
+        // The chequered band down each side of the cockpit
+        for (sd in intArrayOf(1, -1)) for (i in 0 until 7) for (row in 0..1) {
+            val m = if ((i + row) % 2 == 0) dark else white
+            box(b, sd * 2.28f, -0.55f + row * 0.5f, 4.9f + i * 0.72f, 0.06f, 0.24f, 0.35f, m)
+        }
+        // The spine back to the engines
+        box(b, 0f, -0.1f, -1.3f, 1.45f, 1.25f, 7.6f, dark)
+        box(b, 0f, 1.25f, -1.3f, 1.1f, 0.2f, 6.8f, yellow)
+        // The tanks: one each side, with yellow bands and rounded ends
+        for (sd in intArrayOf(1, -1)) {
+            val x = sd * 2.85f
+            cylinder(b, x, 0.1f, -7.2f, x, 0.1f, 4.4f, 1.6f, steel)
+            ellipsoid(b, x, 0.1f, 4.4f, 1.6f, 1.6f, 1.05f, 10, 18, steel, false)
+            ellipsoid(b, x, 0.1f, -7.2f, 1.6f, 1.6f, 1.05f, 10, 18, steel, false)
+            for (z in floatArrayOf(-4.6f, -0.4f, 2.6f)) cylinder(b, x, 0.1f, z - 0.3f, x, 0.1f, z + 0.3f, 1.66f, yellow)
+            // struts to the spine
+            box(b, sd * 1.6f, 0.1f, -3.5f, 0.5f, 0.3f, 0.5f, dark); box(b, sd * 1.6f, 0.1f, 2.0f, 0.5f, 0.3f, 0.5f, dark)
+            // running lights: red to port, green to starboard
+            ellipsoid(b, sd * 4.42f, 0.1f, 3.9f, 0.16f, 0.16f, 0.16f, 5, 8, Mat(if (sd > 0) floatArrayOf(1f, 0.12f, 0.08f) else floatArrayOf(0.15f, 1f, 0.3f), 0f, 0.4f, 1f), false)
+            ellipsoid(b, x, 1.75f, -6.6f, 0.18f, 0.18f, 0.18f, 5, 8, amber, false)
+        }
+        // The engines
+        for (sd in intArrayOf(1, -1)) {
+            cylinder(b, sd * 1.7f, 0.3f, -7.5f, sd * 1.7f, 0.3f, -10.1f, 0.85f, dark)
+            ellipsoid(b, sd * 1.7f, 0.3f, -10.15f, 0.68f, 0.68f, 0.16f, 6, 12, engine, false)
+        }
+        // The hose boom on the port side, with its glowing coupling
+        cylinder(b, 2.4f, 1.6f, 0.6f, 4.6f, 1.0f, 0.6f, 0.26f, dark)
+        box(b, 3.0f, 1.75f, 0.6f, 0.6f, 0.4f, 0.55f, yellow)
+        ellipsoid(b, 4.9f, 0.9f, 0.6f, 0.34f, 0.34f, 0.34f, 6, 10, amber, false)
     }
 
     /** A lumpy, cratered rock about one unit across. */

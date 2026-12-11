@@ -45,6 +45,8 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     var galaxyCourse = -1
     /** Seconds of cruising for a number of light years (the game's own sum). */
     var cruiseSeconds: (Double) -> Double = { 10.0 }
+    /** How much of a tank cruising so many light years burns. */
+    var cruiseFuel: (Double) -> Double = { 0.0 }
     private var selected = -1
     private var gSelected = -1
     private var ux = 0f; private var uz = 0f; private var uScale = 0f
@@ -297,7 +299,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             c.drawText(whyNot.uppercase(), r.left + 16 * d, jumpRect.top - 8 * d, mono)
         } else if (courseOk && s != course) {
             mono.alpha = 170; mono.textSize = 9 * d
-            c.drawText("OR CRUISE THERE: ABOUT ${timeText(cruiseSeconds(dist.toDouble()))}", r.left + 16 * d, jumpRect.top - 8 * d, mono)
+            c.drawText("OR CRUISE THERE: ABOUT ${timeText(cruiseSeconds(dist.toDouble()))} · ${(cruiseFuel(dist.toDouble()) * 100).toInt()}% FUEL", r.left + 16 * d, jumpRect.top - 8 * d, mono)
         }
     }
 
@@ -412,7 +414,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         c.drawText("${Universe.shape(g)}", r.left + 16 * d, y, body); y += 17 * d
         c.drawText("About ${"%,d".format(Universe.stars(g))} star systems", r.left + 16 * d, y, body); y += 17 * d
         c.drawText("Black hole at its heart: ${Universe.holeKm(g)} km horizon", r.left + 16 * d, y, body); y += 17 * d
-        if (g != galaxy) c.drawText("Cruise there: about ${timeText(cruiseSeconds(mly * 1e6)).lowercase()}", r.left + 16 * d, y, body)
+        if (g != galaxy) c.drawText("Cruise there: about ${timeText(cruiseSeconds(mly * 1e6)).lowercase()} · ${(cruiseFuel(mly * 1e6) * 100).toInt()}% of a tank", r.left + 16 * d, y, body)
         courseRect.set(r.left + 16 * d, r.bottom - 52 * d, r.right - 16 * d, r.bottom - 16 * d)
         if (g != galaxy) button(c, courseRect, if (g == galaxyCourse) "CLEAR COURSE" else "SET COURSE", true, gold = true)
     }

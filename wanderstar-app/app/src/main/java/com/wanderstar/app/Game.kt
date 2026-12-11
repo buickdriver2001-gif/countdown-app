@@ -16,6 +16,9 @@ class Input {
     @Volatile var lockBtn = false
     /** The SCAN button was tapped (on foot). */
     @Volatile var scan = false
+    /** Call a fuel cab; top up the ship's tank from crystals you carry (landed). */
+    @Volatile var cab = false
+    @Volatile var refuel = false
     /** The test build's shortcuts (see [Game.testCommand]); null when there's none. */
     @Volatile var test: String? = null
     @Volatile var mx = 0f            // left stick, -1..1 (right +)
@@ -238,9 +241,11 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     fun start() {
         combat.reset(); kills = 0
         Galaxy.load(0); galaxy = 0; elsewhere.clear(); galaxiesSeen.clear(); galaxiesSeen.add(0)
-        discovered.clear(); visited.clear()
+        discovered.clear(); visited.clear(); foundFauna.clear()
         terraform.clear()
         course = -1; galaxyCourse = -1; cruise = 0.0; cruising = false
+        hazard = 1.0; life = 1.0; health = 1.0; launchFuel = 1.0; shipFuel = 1.0; warned = 0
+        cab = null; scene.cab = null; dryWarned = false
         synchronized(lock) {
             creditsN = 250; cargo.fill(0); owned.fill(false); owned[0] = true; rangeLevel = 0; round = 0
             missions.clear(); mined.clear()
@@ -360,7 +365,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val flying = mode == Mode.FLY
         val inSpace = flying && scene.bodies.all { it.altitude(pos) > it.spec.airHeight + 500 }
         if (input.missile) { input.missile = false; if (flying) combat.launch() }
-        combat.step(dt, flying, inSpace, flying && input.fire, if (flying) cargoWorth() else 0, pos.dist(scene.stationPos) < 3500)
+        cabStep(dt)
+        combat.step(dt, flying, inSpace, flying && input.fire, if (flying) cargoWorth() else 0, pos.dist(scene.stationPos) < 3500 || cab != null)
         if (mode == Mode.DOCKED) combat.repair()
         scene.combat = combat
         // First time in a planet's air (or low over an airless one): it's discovered
@@ -388,6 +394,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.gunBuild = toolBuild
         // Clear one-off buttons that didn't apply
         input.pulse = false; input.land = false; input.takeOff = false; input.exit = false; input.board = false; input.swap = false; input.scan = false
+        input.cab = false; input.refuel = false
         input.dock = false; input.undock = false
     }
 
@@ -423,7 +430,9 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         combat.jammed -> "Pirates are jamming the hyperdrive"
         mode != Mode.FLY -> "Take off first"
         pulsing -> "Stop the pulse drive first"
+        cab?.holding == true -> "Wait for the fuel cab to finish"
         !canWarp() -> "Fly out of the planet's air first"
+        shipFuel < WARP_COST -> "Not enough fuel for a jump: it takes ${(WARP_COST * 100).toInt()}% of a tank"
         else -> ""
     }
 
@@ -431,7 +440,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val up = V3(pos.x - b.pos.x, pos.y - b.pos.y, pos.z - b.pos.z).norm()
         val lowish = b.altitude(pos) < b.spec.airHeight * 2.5 + 1500
         // Steering: the stick pitches and turns; near a planet the ship banks into turns and levels itself
-        val mx = input.mx.toDouble(); val my = input.my.toDouble()
+        val holdStill = cab?.holding == true
+        val mx = if (holdStill) 0.0 else input.mx.toDouble(); val my = if (holdStill) 0.0 else input.my.toDouble()
         val sh = ship
         val agility = (if (pulsing) 0.35 else 1.0) * sh.agility * input.steer
         frame.pitch(my * 1.15 * agility * dt)
@@ -475,6 +485,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         // Pulse drive
         if (input.pulse) {
             if (pulsing) { pulsing = false; say("Pulse drive off") }
+            else if (holdStill) say("Hold still: the fuel cab's hose is connected")
+            else if (shipFuel <= 0) say("No fuel for the pulse drive" + (if (cabOk().isEmpty()) ": tap FUEL CAB to call one" else ""))
             else if (canPulse()) { pulsing = true; pulseFar = pos.dist(scene.stationPos) > AUTO_DOCK; say("Pulse drive engaged") }
             else say(if (combat.jammed) "Pulse drive jammed: pirates nearby" else if (mode == Mode.FLY) "Get clear of the planet to pulse" else "")
         }
@@ -557,18 +569,28 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             if (canLand()) startLanding(b) else if (altitude >= 300) say("Fly lower to land") else say("Slow down to land")
         }
 
+        // Fuel: the pulse drive burns it (faster when cruising between the stars), and so does the boost
+        val boosting = input.boost && shipFuel > 0 && !holdStill
+        val burn = when { cruising -> CRUISE_BURN; pulsing -> PULSE_BURN; boosting -> BOOST_BURN; else -> 0.0 }
+        if (burn > 0 && shipFuel > 0) {
+            shipFuel = max(0.0, shipFuel - burn * dt * fuelThrift())
+            if (shipFuel <= 0) runDry()
+        }
+        if (shipFuel > 0.05) dryWarned = false
+
         // Speed
         val target: Double; val accel: Double
         when {
+            holdStill -> { target = 0.0; accel = 400.0 }
             pulsing -> { target = PULSE_SPEED * sh.pulse; accel = 9000.0 * sh.pulse }
             inAir -> {
-                target = when { input.boost -> 330.0 * sh.speed; input.brake -> if (altitude < 500) 0.0 else 30.0; else -> 95.0 * sh.speed }
+                target = when { boosting -> 330.0 * sh.speed; input.brake -> if (altitude < 500) 0.0 else 30.0; else -> 95.0 * sh.speed }
                 accel = (if (speed > 360 * sh.speed) 220.0 else 90.0) * sh.speed
             }
             else -> {
                 val lk = combat.lock
                 target = when {
-                    input.boost -> 900.0 * sh.speed
+                    boosting -> 900.0 * sh.speed
                     input.brake -> 20.0
                     // Chasing: keep a few hundred metres behind the pirate
                     chasing && lk != null -> (lk.vel.len() + (lk.pos.dist(pos) - (if (lk is WeakPoint) 2000.0 else 320.0)) * 0.9).coerceIn(60.0, 700.0 * sh.speed)
@@ -623,7 +645,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             if (spaceT > 12) tip("map", "Open the MAP to jump to another star")
         }
         scene.engine = (0.25 + 0.75 * min(1.0, speed / 330.0)).toFloat()
-        scene.boost = (if (input.boost) 1f else 0f)
+        scene.boost = (if (boosting) 1f else 0f)
         scene.vel.set(vel)
     }
 
@@ -656,6 +678,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private fun landed(b: Body, dt: Double) {
         scene.engine = 0f; scene.boost = 0f; scene.vel.set(0.0, 0.0, 0.0)
         vel.set(0.0, 0.0, 0.0); speed = 0.0
+        if (input.refuel) refuelFromCargo()
         if (input.takeOff && launchOk()) {
             mode = Mode.TAKEOFF; t = 0.0
             from.set(pos)
@@ -924,7 +947,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             val f = V3(dockFwd.x + (-sf.x - dockFwd.x) * k, dockFwd.y + (-sf.y - dockFwd.y) * k, dockFwd.z + (-sf.z - dockFwd.z) * k)
             if (f.len() > 0.1) frame.look(f.norm(), frame.up)
             scene.engine = (0.4 * (1 - k)).toFloat()
-            if (dockT >= 1.0) { event("dock"); handIn() }
+            if (dockT >= 1.0) { event("dock"); handIn(); stationRefuel() }
         } else {
             pos.set(bay)
             scene.engine = 0f
@@ -1062,6 +1085,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             "credits" -> { synchronized(lock) { creditsN += 10_000 }; say("+10,000 credits") }
             "repair" -> { combat.repair(); say("Ship repaired") }
             "weather" -> { weatherShift += Weather.SPELL; scene.weatherAmt = 0f; say("The weather changes") }
+            "dry" -> { shipFuel = 0.0; dryWarned = false; if (mode == Mode.FLY) runDry() else say("Tank emptied") }
+            "fuel" -> { shipFuel = 1.0; say("Tank filled") }
             "space" -> if (mode != Mode.FLY) say("Take off first") else {
                 val b = near ?: scene.bodies.first()
                 val up = V3(pos.x - b.pos.x, pos.y - b.pos.y, pos.z - b.pos.z).norm()
@@ -1130,7 +1155,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         }
     }
 
-    /** Taking off burns launch fuel: refuelled from your cargo (three of any crystal) when it runs low. */
+    /** Taking off burns launch fuel: refuelled from your cargo (three of whatever you have most of) when it runs low. */
     private fun launchOk(): Boolean {
         if (launchFuel >= LAUNCH_COST) { launchFuel -= LAUNCH_COST; return true }
         synchronized(lock) {
@@ -1149,6 +1174,109 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         // (never stranded: with nothing to pay with, the thrusters scrape together enough to go)
         say("Launch thrusters nearly dry: mine crystals to refuel them")
         return true
+    }
+
+    // ---- Ship fuel, and the fuel cab ----
+    /** The ship's tank (0..1): the pulse drive, the boost, cruising between the stars and hyperdrive jumps burn it. */
+    var shipFuel = 1.0; private set
+    /** The fuel cab coming, alongside or leaving (null: none). */
+    var cab: FuelCab? = null; private set
+    private var dryWarned = false
+    private var cabFrom = 0.0
+
+    /** Bigger, heavier ships burn a little more. */
+    private fun fuelThrift() = when (design) { 2 -> 1.15; 3 -> 0.9; else -> 1.0 }
+
+    /** The tank's run dry: the pulse and the cruise stop; out in space, the offer of a fuel cab. */
+    private fun runDry() {
+        if (pulsing) pulsing = false
+        if (cruising) { cruising = false; cruiseCharge = 0.0 }
+        if (!dryWarned) {
+            dryWarned = true
+            say("Out of fuel! The engines still move you slowly, but the pulse drive, boost and hyperdrive need fuel")
+            event("outoffuel")
+        }
+    }
+
+    /** What a fuel cab costs to call (a fill-up is included). */
+    val cabPrice get() = CAB_PRICE
+
+    /** Why a fuel cab can't be called now ("" if it can). */
+    fun cabOk(): String = when {
+        cab != null -> "A fuel cab's already on its way"
+        mode != Mode.FLY -> "Fuel cabs come out to ships in space"
+        inAir || scene.bodies.any { it.altitude(pos) < it.spec.airHeight + 3000 } -> "Fly up out of the air: fuel cabs come out to ships in space"
+        pos.dist(scene.stationPos) < CAB_NEAR_STATION -> "The station's close: dock there to refuel"
+        combat.pirates.isNotEmpty() || combat.battleship != null -> "A fuel cab won't fly into a fight: lose the pirates first"
+        shipFuel > 0.6 -> "Your tank's more than half full"
+        else -> ""
+    }
+
+    /** Calls a fuel cab (it charges when the hose connects). */
+    private fun callCab() {
+        val why = cabOk()
+        if (why.isNotEmpty()) { say(why); return }
+        cab = FuelCab()
+        say("Fuel cab on its way: it'll be alongside in about ${FuelCab.ARRIVE.toInt()} seconds")
+        event("cabcall")
+    }
+
+    private fun cabStep(dt: Double) {
+        if (input.cab) callCab()
+        val c = cab
+        if (c == null) { scene.cab = null; return }
+        // Gone back (you landed, docked, jumped or were shot down): no charge unless it had already started filling
+        if (mode != Mode.FLY && c.phase != FuelCab.Phase.LEAVING && c.phase != FuelCab.Phase.GONE) {
+            cab = null; scene.cab = null
+            if (c.phase == FuelCab.Phase.CALLED || c.phase == FuelCab.Phase.INBOUND) say("The fuel cab turned back")
+            return
+        }
+        when (c.step(dt, pos, frame)) {
+            "drop" -> { say("The fuel cab's dropped out of hyperspace: it's on its way in"); event("cabdrop") }
+            "alongside" -> { say("The fuel cab's alongside: hold still while it connects"); event("cabhook") }
+            "connected" -> {
+                cabFrom = shipFuel
+                val paid: Int
+                synchronized(lock) { paid = min(creditsN, CAB_PRICE); creditsN -= paid }
+                say(if (paid >= CAB_PRICE) "Hose connected: filling up (-$paid cr)" else "Hose connected: filling up. The driver took what you had (-$paid cr)")
+                event("cabfill")
+            }
+            "full" -> { shipFuel = 1.0; say("Tank full: the hose is coming back in") }
+            "stowed" -> { say("All done: you're free to fly. Safe travels!"); event("reward") }
+            "jump" -> event("cabjump")
+            "gone" -> cab = null
+        }
+        if (c.phase == FuelCab.Phase.FILLING) shipFuel = cabFrom + (1 - cabFrom) * c.fill
+        scene.cab = cab
+    }
+
+    /** Docked: the station fills your tank (at its price; as much as you can pay for). */
+    private fun stationRefuel() {
+        if (shipFuel >= 0.995) return
+        synchronized(lock) {
+            val want = 1.0 - shipFuel
+            val cost = kotlin.math.ceil(want * FUEL_PRICE).toInt()
+            val pay = min(creditsN, cost)
+            if (pay <= 0) { say("No credits to refuel with"); return }
+            shipFuel = if (pay >= cost) 1.0 else shipFuel + pay / FUEL_PRICE
+            creditsN -= pay
+            say("Refuelled to ${(shipFuel * 100).toInt()}% (-$pay cr)")
+        }
+    }
+
+    /** Landed: tops up the tank from what you've mined (a quarter of a tank from 5 of one thing: dug minerals first, crystals if that's all you have). */
+    private fun refuelFromCargo() {
+        if (shipFuel >= 0.995) { say("Your tank's full"); return }
+        synchronized(lock) {
+            val minerals = cargo.indices.filter { !Trade.RES[it].crystal && cargo[it] >= REFUEL_UNITS }
+            val crystals = cargo.indices.filter { Trade.RES[it].crystal && cargo[it] >= REFUEL_UNITS }
+            val k = minerals.maxByOrNull { cargo[it] } ?: crystals.maxByOrNull { cargo[it] } ?: -1
+            if (k < 0) { say("Refuelling takes $REFUEL_UNITS of something you've mined: dig some ground or mine crystals first"); return }
+            cargo[k] -= REFUEL_UNITS
+            shipFuel = min(1.0, shipFuel + REFUEL_AMOUNT)
+            say("Refuelled with $REFUEL_UNITS ${Trade.RES[k].name}: tank ${(shipFuel * 100).toInt()}%")
+        }
+        event("collect")
     }
 
     // ---- The scanner: a pulse that shows the crystals and animals round you for a while ----
@@ -1344,6 +1472,16 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** Seconds of cruising for [ly] light years: longer for farther, but never more than a few minutes. */
     fun cruiseSeconds(ly: Double) = 10.0 + 22.0 * kotlin.math.log10(1.0 + ly / 5.0)
 
+    /** How much of a tank cruising [ly] light years burns. */
+    fun cruiseFuel(ly: Double) = cruiseSeconds(ly) * CRUISE_BURN * fuelThrift()
+
+    /** A note on the fuel a cruise of [ly] needs, against what's in the tank. */
+    private fun fuelNote(ly: Double): String {
+        val need = cruiseFuel(ly)
+        return if (need > shipFuel + 0.005) " It takes about ${(need * 100).toInt()}% of a tank and you have ${(shipFuel * 100).toInt()}%: refuel first, or call a fuel cab if you run dry"
+        else " It takes about ${(need * 100).toInt()}% of a tank"
+    }
+
     /** Seconds of cruising for the whole course (or to system [to]). */
     fun cruiseTime(to: Int = course) = if (to == course) cruiseSeconds(courseLy()) else cruiseSeconds(Galaxy.distance(system, to).toDouble())
 
@@ -1405,13 +1543,13 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (to <= -1000) { setGalaxyCourse(-1000 - to); return }
         if (to < 0 || to == system) { if (courseOn) say("Course cleared"); course = -1; galaxyCourse = -1; cruise = 0.0; cruising = false; return }
         if (to != course || galaxyCourse >= 0) { course = to; galaxyCourse = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0 }
-        say("Course set for ${Galaxy.name(to)}: get out of the air, aim at the marker and engage PULSE")
+        say("Course set for ${Galaxy.name(to)}: get out of the air, aim at the marker and engage PULSE." + fuelNote(Galaxy.distance(system, to).toDouble()))
     }
 
     private fun setGalaxyCourse(g: Int) {
         if (g !in 0 until Universe.COUNT || g == galaxy) return
         if (g != galaxyCourse) { galaxyCourse = g; course = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0 }
-        say("Course set for ${Universe.name(g)}, ${lyText(courseLy())} away: get out of the air, aim at the marker and PULSE")
+        say("Course set for ${Universe.name(g)}, ${lyText(courseLy())} away: get out of the air, aim at the marker and PULSE." + fuelNote(courseLy()))
     }
 
     /** Light years, readably ("34 light years", "2.6 million light years"). */
@@ -1529,6 +1667,9 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
 
     fun startWarp(target: Int) {
         if (!canWarp() || target == system || Galaxy.distance(system, target) > jumpRange) return
+        if (cab?.holding == true) { say("Wait for the fuel cab to finish"); return }
+        if (shipFuel < WARP_COST) { say("Not enough fuel for a jump: it takes ${(WARP_COST * 100).toInt()}% of a tank"); return }
+        shipFuel -= WARP_COST
         if (target == course) { course = -1; cruise = 0.0 }
         cruising = false; cruiseCharge = 0.0
         mode = Mode.WARP; t = 0.0; warpTarget = target; warpLoaded = false; warpBoom = false
@@ -1668,6 +1809,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         sb.append("tool ").append(if (toolBuild) 1 else 0).append('\n')
         if (combat.heat > 0.01) sb.append("wanted ").append(combat.heat).append('\n')
         sb.append("suit ").append(hazard).append(' ').append(life).append(' ').append(health).append(' ').append(launchFuel).append('\n')
+        sb.append("fuel ").append(shipFuel).append('\n')
         sb.append(localText())
         // Your progress in the other galaxies you've been to
         for ((g, t) in elsewhere) sb.append("elsewhere ").append(g).append(' ').append(java.util.Base64.getEncoder().encodeToString(t.toByteArray())).append('\n')
@@ -1786,6 +1928,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             combat.huntT = if (combat.stars >= Combat.BS_STARS) 40.0 else -1.0
             kv["suit"]?.let { v -> hazard = (v.getOrNull(0)?.toDoubleOrNull() ?: 1.0).coerceIn(0.2, 1.0); life = (v.getOrNull(1)?.toDoubleOrNull() ?: 1.0).coerceIn(0.2, 1.0)
                 health = (v.getOrNull(2)?.toDoubleOrNull() ?: 1.0).coerceIn(0.3, 1.0); launchFuel = (v.getOrNull(3)?.toDoubleOrNull() ?: 1.0).coerceIn(0.0, 1.0) }
+            shipFuel = (kv["fuel"]?.getOrNull(0)?.toDoubleOrNull() ?: 1.0).coerceIn(0.0, 1.0)
+            cab = null; scene.cab = null; dryWarned = shipFuel <= 0
             galaxyCourse = kv["gcourse"]?.getOrNull(0)?.toIntOrNull()?.takeIf { it in 0 until Universe.COUNT && it != gx } ?: -1
             cruise = if (galaxyCourse >= 0) (kv["gcourse"]?.getOrNull(1)?.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 0.99) else 0.0
             cruising = false
@@ -1835,6 +1979,18 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         const val NAV_GIANT = 3000
         /** Marker codes for scanned animals: this plus the species' number (tapping one analyses it). */
         const val NAV_FAUNA = 5000
+        /** Fuel burnt a second: pulsing, cruising between the stars, boosting; a hyperdrive jump's share of a tank. */
+        const val PULSE_BURN = 1.0 / 300
+        const val CRUISE_BURN = 1.0 / 260
+        const val BOOST_BURN = 1.0 / 700
+        const val WARP_COST = 0.2
+        /** A full tank at a station; a fuel cab (with the fill); crystals for a top-up when landed and how much it gives. */
+        const val FUEL_PRICE = 300.0
+        const val CAB_PRICE = 450
+        const val REFUEL_UNITS = 5
+        const val REFUEL_AMOUNT = 0.25
+        /** Closer than this to the station, you're told to dock instead of calling a cab. */
+        const val CAB_NEAR_STATION = 12000.0
         const val LAUNCH_COST = 0.34
         const val SCAN_COOLDOWN = 8.0
         const val SCAN_SHOWS = 25.0

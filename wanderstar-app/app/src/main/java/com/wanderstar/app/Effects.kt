@@ -40,6 +40,7 @@ class Effects {
         if (s.warp > 0.01f) tunnel(s)
         if (s.gun && s.beam > 0.01f) beam(s)
         s.combat?.let { combat(s, it) }
+        s.cab?.let { cabFx(s, it) }
         if (quads == 0) return
         buf.flip()
         gl.useProgram(p.id)
@@ -96,6 +97,45 @@ class Effects {
             strip(px, py, pz, ex, ey, ez, 0.42 * wide, gc[0], gc[1], gc[2], k * 1.4f)
             strip(px, py, pz, px - f.fwd.x * len * 0.55, py - f.fwd.y * len * 0.55, pz - f.fwd.z * len * 0.55, 0.2 * wide,
                 0.6f + 0.4f * gc[0], 0.6f + 0.4f * gc[1], 0.6f + 0.4f * gc[2], k * 3f)
+        }
+    }
+
+    /** The fuel cab's engines, and the flash and streak as it drops out of hyperspace or jumps away. */
+    private fun cabFx(s: Scene, c: FuelCab) {
+        val cx = s.cam.x; val cy = s.cam.y; val cz = s.cam.z
+        if (c.shown) {
+            val f = c.frame
+            val len = 1.5 + 9.0 * c.thrust
+            val flick = 0.9f + 0.1f * kotlin.math.sin(s.time * 37.0).toFloat()
+            for (e in FuelCab.ENGINES) {
+                val px = c.pos.x - cx - f.right.x * e[0] + f.up.x * e[1] + f.fwd.x * e[2]
+                val py = c.pos.y - cy - f.right.y * e[0] + f.up.y * e[1] + f.fwd.y * e[2]
+                val pz = c.pos.z - cz - f.right.z * e[0] + f.up.z * e[1] + f.fwd.z * e[2]
+                val k = (0.5f + 2.2f * c.thrust.toFloat()) * flick
+                strip(px, py, pz, px - f.fwd.x * len, py - f.fwd.y * len, pz - f.fwd.z * len, 0.7, 1f, 0.55f, 0.2f, k * 1.3f)
+                strip(px, py, pz, px - f.fwd.x * len * 0.5, py - f.fwd.y * len * 0.5, pz - f.fwd.z * len * 0.5, 0.3, 1f, 0.85f, 0.6f, k * 2.6f)
+            }
+        }
+        // Hyperspace: a burst of light and a long streak along its way, big enough to catch the eye kilometres off
+        val age = c.flashAge
+        if (age < 1.4) {
+            val k = (1.0 - age / 1.4).let { it * it }.toFloat()
+            val x = c.flashAt.x - cx; val y = c.flashAt.y - cy; val z = c.flashAt.z - cz
+            val d = sqrt(x * x + y * y + z * z)
+            val size = 40.0 + d * 0.04
+            val dr = c.flashDir
+            strip(x - dr.x * size * 14, y - dr.y * size * 14, z - dr.z * size * 14, x + dr.x * size, y + dr.y * size, z + dr.z * size, size * 0.5, 0.55f, 0.75f, 1f, 5f * k)
+            // a soft white core, a long blue flare across the view, and a fainter cross-flare
+            val r = s.camFrame.right; val u = s.camFrame.up
+            for (a in 0 until 6) {
+                // a round, soft core: six crossing strips
+                val ang = Math.PI * a / 6
+                val ca = kotlin.math.cos(ang); val sa = kotlin.math.sin(ang)
+                val ox = (r.x * ca + u.x * sa) * size * 0.9; val oy = (r.y * ca + u.y * sa) * size * 0.9; val oz = (r.z * ca + u.z * sa) * size * 0.9
+                strip(x - ox, y - oy, z - oz, x + ox, y + oy, z + oz, size * 0.35, 0.9f, 0.95f, 1f, 1.4f * k)
+            }
+            strip(x - r.x * size * 5, y - r.y * size * 5, z - r.z * size * 5, x + r.x * size * 5, y + r.y * size * 5, z + r.z * size * 5, size * 0.12, 0.45f, 0.7f, 1f, 4f * k)
+            strip(x - u.x * size * 1.2, y - u.y * size * 1.2, z - u.z * size * 1.2, x + u.x * size * 1.2, y + u.y * size * 1.2, z + u.z * size * 1.2, size * 0.08, 0.6f, 0.8f, 1f, 2f * k)
         }
     }
 

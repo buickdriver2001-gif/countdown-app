@@ -96,6 +96,8 @@ class Scene {
     val boltAt = V3()
     /** The asteroid field's rocks near the camera (empty: none). */
     var rocks: List<Rock> = emptyList()
+    /** The fuel cab, when one's about. */
+    var cab: FuelCab? = null
     /** The scanner's pulse: seconds since it went out (large: none), and from where. */
     var scanAge = 99f
     val scanCentre = V3()
