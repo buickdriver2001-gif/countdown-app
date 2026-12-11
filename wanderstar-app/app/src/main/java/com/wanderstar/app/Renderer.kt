@@ -347,7 +347,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         // The air the camera is in decides how bright things look
         val inAir = s.near?.takeIf { it.spec.hasAir && it.altitude(s.cam) < it.spec.airHeight * 1.05 }
         val sunCam = sunAt(s, s.cam, inAir)
-        exposure = lerpF(exposure, targetExposure(s, inAir), 0.08f)
+        exposure = lerpF(exposure, if (s.hangar) HANGAR_EXPOSURE else targetExposure(s, inAir), 0.08f)
         // The weather's fog and gloom where you are
         val wb = s.weatherBody
         if (wb != null && s.weatherAmt > 0.001f) {
@@ -363,6 +363,12 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             weatherDark = Weather.DARK[s.weather] * s.weatherAmt
         } else { fogDensity = 0f; weatherDark = 0f }
 
+        if (s.hangar && ship.hasHangar) {
+            drawHangar(s, aspect, sunCam)
+            gl.invalidateDepth()
+            post(s)
+            return
+        }
         drawBackground(s, aspect, inAir, sunCam)
         drawNebula(s, aspect)
 
@@ -472,6 +478,33 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     }
 
     private fun mark(s: Scene, b: Body, rx: Double, ry: Double, rz: Double) = markInto(marks.getOrPut(b) { FloatArray(5) }, s, rx, ry, rz)
+
+    private val hangarCam = V3()
+    private val hangarFrame = Frame()
+
+    /**
+     * Docked: inside the station's hangar. The camera drifts slowly from one front quarter of the parked ship to the
+     * other (never out past the open front), far enough back to see all of it.
+     */
+    private fun drawHangar(s: Scene, aspect: Float, sunCam: FloatArray) {
+        val len = ship.shipLength().toDouble().coerceIn(6.0, 30.0)
+        val th = 1.05 * sin(s.hangarAng)
+        val r = len * 0.95 + 7.0
+        val cx = (sin(th) * r).coerceIn(-HANGAR_HALF_W, HANGAR_HALF_W)
+        val cz = (HANGAR_SHIP_Z + cos(th) * r).coerceIn(-HANGAR_BACK, HANGAR_FRONT)
+        val cy = 3.0 + len * 0.1
+        hangarCam.set(cx, cy, cz)
+        val ax = 0.0; val ay = 2.0 + len * 0.04; val az = HANGAR_SHIP_Z
+        hangarFrame.look(V3(ax - cx, ay - cy, az - cz).norm(), V3(0.0, 1.0, 0.0))
+        M4.view(view, hangarFrame.right, hangarFrame.up, hangarFrame.fwd)
+        // (space, beyond the open front)
+        drawBackground(s, aspect, null, sunCam)
+        M4.perspective(proj, s.fov, aspect, 0.2f, 400f)
+        M4.mul(vp, proj, view)
+        gl.depthMask(true)
+        gl.clear(Gl.DEPTH_BUFFER_BIT)
+        ship.drawHangar(gl, pShip, vp, s, hangarCam, HANGAR_SHIP_Z, skyCube, enc)
+    }
 
     /** Where the station, and the star you've set course for, are on screen (as [marks]). */
     val stationMark = FloatArray(5)
@@ -1445,6 +1478,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.uniform1f(pFinal.u("uCruise"), s.cruise)
         gl.uniform1f(pFinal.u("uSuper"), s.superPulse)
         gl.uniform1f(pFinal.u("uFlash"), s.flash)
+        gl.uniform1f(pFinal.u("uCurtain"), s.curtain)
         gl.uniform1f(pFinal.u("uTime"), (s.time % 1000.0).toFloat())
         gl.uniform2f(pFinal.u("uRes"), width.toFloat(), height.toFloat())
         gl.uniform1f(pFinal.u("uAA"), if (smoothEdges) 1f else 0f)
@@ -1634,6 +1668,12 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         const val STARS = 5000
         const val BLOOM = 5
         const val UPLOADS_PER_FRAME = 10
+        /** The hangar (see ShipModel.drawHangar): where the ship stands, how far the camera may go, and its exposure. */
+        const val HANGAR_SHIP_Z = -1.0
+        const val HANGAR_HALF_W = 17.0
+        const val HANGAR_BACK = 12.5
+        const val HANGAR_FRONT = 13.5
+        const val HANGAR_EXPOSURE = 0.5f
         /** Size of each face of the sky's reflection map. */
         const val ENV_AIR = 48
         // Which way each face of a cube map looks, and its up (the usual layout: +x, -x, +y, -y, +z, -z)

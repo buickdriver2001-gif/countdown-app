@@ -194,6 +194,15 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private var dugSaidT = 0.0
     private var dockT = 0.0
     private var dockDur = 2.5
+    /** Going into the hangar once docked: 0..0.5 on into the bay as the screen goes dark, 0.5..1 inside as it lightens. */
+    private var hangarT = 0.0
+    /** Leaving the hangar: 0..1 as the screen goes dark (from as dark as it already was), -1 when not. */
+    private var leaveT = -1.0
+    private var leaveFrom = 0.0
+    /** Fading back in after undocking (1 .. 0). */
+    private var curtainOut = 0.0
+    /** Where the camera's drifted to round the ship in the hangar. */
+    private var hangarAng = 0.0
     private val dockFrom = V3()
     private val dockFwd = V3()
 
@@ -248,6 +257,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         course = -1; galaxyCourse = -1; cruise = 0.0; cruising = false
         hazard = 1.0; life = 1.0; health = 1.0; launchFuel = 1.0; shipFuel = 1.0; warned = 0
         cab = null; scene.cab = null; dryWarned = false
+        hangarT = 0.0; leaveT = -1.0; curtainOut = 0.0; scene.hangar = false; scene.curtain = 0f
         synchronized(lock) {
             creditsN = 250; cargo.fill(0); owned.fill(false); owned[0] = true; rangeLevel = 0; round = 0
             missions.clear(); mined.clear()
@@ -362,6 +372,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             Mode.WALK -> walk(b, dt)
             Mode.WARP -> warp(dt)
             Mode.DOCKED -> docked(dt)
+        }
+        if (mode != Mode.DOCKED) {
+            // (out of the hangar: the screen lightens again after undocking)
+            scene.hangar = false
+            curtainOut = max(0.0, curtainOut - dt / CURTAIN_OUT)
+            scene.curtain = smooth(curtainOut).toFloat()
         }
         // Pirates, lasers, shields
         val flying = mode == Mode.FLY
@@ -984,6 +1000,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** Starts easing in to the station's bay from wherever the ship is ([dist] metres away). */
     private fun beginDock(dist: Double) {
         mode = Mode.DOCKED; dockT = 0.0
+        hangarT = 0.0; leaveT = -1.0; hangarAng = 0.0
         dockFrom.set(pos); dockFwd.set(frame.fwd)
         dockDur = 2.5 + max(0.0, dist - DOCK_RANGE) / 2200.0
         pulsing = false; cruising = false
@@ -1001,17 +1018,45 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             val f = V3(dockFwd.x + (-sf.x - dockFwd.x) * k, dockFwd.y + (-sf.y - dockFwd.y) * k, dockFwd.z + (-sf.z - dockFwd.z) * k)
             if (f.len() > 0.1) frame.look(f.norm(), frame.up)
             scene.engine = (0.4 * (1 - k)).toFloat()
-            if (dockT >= 1.0) { event("dock"); handIn(); stationRefuel() }
+            if (dockT >= 1.0) { event("dock"); handIn(); stationRefuel(); hangarT = 0.0 }
         } else {
-            pos.set(bay)
-            scene.engine = 0f
+            // On into the bay as the screen goes dark; then parked inside (out here, the ship waits at the bay)
+            val g = if (hangarT < 0.5 && leaveT < 0) smooth(hangarT / 0.5) else 0.0
+            pos.set(bay).add(sf, -HANGAR_GLIDE * g)
+            scene.engine = if (g > 0) 0.12f else 0f
+            hangarView(dt)
         }
         speed = 0.0; vel.set(0.0, 0.0, 0.0)
-        if (input.undock && dockT >= 1.0) {
-            frame.look(V3(sf.x, sf.y, sf.z), frame.up)
-            mode = Mode.FLY; speed = 70.0; vel.set(frame.fwd).scale(70.0)
-            say("Undocked from ${scene.stationName}")
+        // Undocking: the screen goes dark, then you're outside the bay, flying clear
+        if (input.undock && dockT >= 1.0 && leaveT < 0) { leaveT = 0.0; leaveFrom = scene.curtain.toDouble() }
+        if (leaveT >= 0) {
+            leaveT = min(1.0, leaveT + dt / LEAVE_TIME)
+            if (leaveT >= 1.0) {
+                leaveT = -1.0; hangarT = 0.0; curtainOut = 1.0
+                pos.set(bay)
+                frame.look(V3(sf.x, sf.y, sf.z), frame.up)
+                mode = Mode.FLY; speed = 70.0; vel.set(frame.fwd).scale(70.0)
+                say("Undocked from ${scene.stationName}")
+            }
         }
+    }
+
+    /** The hangar's look: the camera drifting round the ship, the way in finishing ("inside" once it has), the fades. */
+    private fun hangarView(dt: Double) {
+        hangarAng += dt * HANGAR_DRIFT
+        scene.hangarAng = hangarAng
+        if (hangarT < 1.0 && leaveT < 0) {
+            hangarT = min(1.0, hangarT + dt / HANGAR_IN)
+            if (hangarT >= 1.0) event("inside")
+        }
+        scene.hangar = hangarT >= 0.5
+        val c = if (hangarT < 0.5) smooth(hangarT / 0.5) else 1.0 - smooth((hangarT - 0.5) / 0.5)
+        scene.curtain = (if (leaveT >= 0) leaveFrom + (1.0 - leaveFrom) * smooth(leaveT) else c).toFloat()
+    }
+
+    /** Paused at the station's screen: only the view inside the hangar moves on. */
+    fun pausedView(dt: Double) {
+        if (mode == Mode.DOCKED && dockT >= 1.0) hangarView(dt)
     }
 
     // ---- The station's screens (called from the screen thread) ----
@@ -1535,6 +1580,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         frame.look(V3(-sf.x, -sf.y, -sf.z), scene.stationUp)
         speed = 0.0; vel.set(0.0, 0.0, 0.0)
         mode = Mode.DOCKED; dockT = 1.0
+        hangarT = 1.0; leaveT = -1.0; hangarAng = 0.0; scene.hangar = true; scene.curtain = 0f
         flashT = 0.6
         event("destroyed")
         say("Your ship was shot down. The pirates took your cargo; you've been towed to ${scene.stationName} and repaired")
@@ -2136,6 +2182,13 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         const val STATION_R = 95.0
         const val DOCK_RANGE = 1200.0
         const val BAY = 130.0
+        /** Going into the hangar (seconds), how far on into the bay the ship glides as the screen goes dark (metres),
+         *  going dark to leave, lightening outside, and how fast the camera drifts round the ship inside. */
+        const val HANGAR_IN = 1.6
+        const val HANGAR_GLIDE = 25.0
+        const val LEAVE_TIME = 0.45
+        const val CURTAIN_OUT = 0.6
+        const val HANGAR_DRIFT = 0.05
         /** Crystal deposits: grid cell (metres), cells searched each way, and how many cells have one. */
         const val DEP_CELL = 40.0
         const val DEP_SPAN = 6

@@ -46,14 +46,19 @@ class ShipModel {
 
     /** A decoded picture: width, height, and ARGB pixels. */
     class Image(val w: Int, val h: Int, val argb: IntArray)
-    /** A made (downloaded, CC0) model, uploaded: its vertex array, index count and painted texture. */
-    class Mesh(val vao: Int, val count: Int, val tex: Int)
+    /** A made (downloaded, CC0) model, uploaded: its vertex array, index count, painted texture and bounds (model space). */
+    class Mesh(val vao: Int, val count: Int, val tex: Int, val lo: FloatArray = FloatArray(3), val hi: FloatArray = FloatArray(3))
     /** Reads an asset by name (null if it isn't there), and decodes a JPG/PNG: set by whoever made the renderer. */
     var loadAsset: (String) -> ByteArray? = { null }
     var decodeImage: (ByteArray) -> Image? = { null }
     private val shipMesh = arrayOfNulls<Mesh>(DESIGNS.size)
     private val pirateMesh = arrayOfNulls<Mesh>(PIRATES.size)
     private var bsMesh: Mesh? = null
+    private var stationMesh: Mesh? = null
+    /** Inside the station: the hangar a docked ship sits in (floor at y = 0, open toward +z). */
+    private var hangarMesh: Mesh? = null
+    /** Whether there's a hangar to show when docked. */
+    val hasHangar get() = hangarMesh != null
 
     /** Loads models/[name].wsm and its texture models/[name].jpg; null (and the made-up model is used) if either's missing or bad. */
     private fun loadMesh(gl: Gl, name: String): Mesh? {
@@ -64,13 +69,13 @@ class ShipModel {
             if (bb.get().toInt() != 'W'.code || bb.get().toInt() != 'S'.code || bb.get().toInt() != 'M'.code || bb.get().toInt() != '1'.code) return null
             val nv = bb.int; val ni = bb.int
             if (nv <= 0 || ni <= 0 || nv > 65535 || 12 + 24 + nv.toLong() * 56 + ni.toLong() * 2 > bytes.size) return null
-            repeat(6) { bb.float }
+            val lo = FloatArray(3) { bb.float }; val hi = FloatArray(3) { bb.float }
             val v = ByteBuffer.allocateDirect(nv * 56).order(ByteOrder.nativeOrder())
             for (i in 0 until nv * 14) v.putFloat(bb.float)
             v.flip()
             val idx = ShortArray(ni) { bb.short }
             for (k in idx) if ((k.toInt() and 0xffff) >= nv) return null
-            Mesh(uploadTextured(gl, v, idx), ni, uploadTexture(gl, img))
+            Mesh(uploadTextured(gl, v, idx), ni, uploadTexture(gl, img), lo, hi)
         } catch (_: Exception) { null }
     }
 
@@ -189,6 +194,8 @@ class ShipModel {
                 buildStation(st)
                 val (sv, si) = st.finish()
                 stationVao = upload(gl, sv, si); stationCount = si.size
+                stationMesh = loadMesh(gl, "station")
+                hangarMesh = loadMesh(gl, "hangar")
             }
             part == ships + 3 -> {
                 val b = Builder(); buildBattleship(b)
@@ -308,8 +315,52 @@ class ShipModel {
         M4.model(model, (s.stationPos.x - s.cam.x).toFloat(), (s.stationPos.y - s.cam.y).toFloat(), (s.stationPos.z - s.cam.z).toFloat(), thing, 1f)
         begin(gl, p, vp, s, s.stationPos, sunDir, sunCol, amb, gnd, 0f, env, enc, 1f)
         gl.uniformMatrix4fv(p.u("uModel"), model)
-        gl.bindVertexArray(stationVao)
-        gl.drawElements(Gl.TRIANGLES, stationCount, Gl.UNSIGNED_SHORT, 0)
+        // (its lit windows and bay shine steadily: no engines or blinking lights)
+        gl.uniform1f(p.u("uSteady"), 1f)
+        val made = stationMesh
+        if (made != null) drawMesh(gl, p, made) else {
+            gl.bindVertexArray(stationVao)
+            gl.drawElements(Gl.TRIANGLES, stationCount, Gl.UNSIGNED_SHORT, 0)
+        }
+        gl.bindVertexArray(0)
+    }
+
+    /** How long the ship being flown is, nose to tail (metres). */
+    fun shipLength(): Float {
+        val k = design.coerceIn(0, DESIGNS.size - 1)
+        val m = shipMesh[k]
+        return if (m != null) m.hi[2] - m.lo[2] else DESIGNS[k].nose - DESIGNS[k].tail
+    }
+
+    private val level = Frame().apply { look(V3(0.0, 0.0, 1.0), V3(0.0, 1.0, 0.0)) }
+
+    /**
+     * Docked: the station's hangar, seen from [cam] (hangar space: floor at y = 0, open toward +z), lit by its own
+     * lamps, with the ship parked on the pad at [shipZ], legs down, nose toward the way out.
+     */
+    fun drawHangar(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, cam: V3, shipZ: Double, env: Int, enc: Float) {
+        val room = hangarMesh ?: return
+        // (lamps overhead: the reflections are of the room's light, not the stars; no sun shadows in here)
+        begin(gl, p, vp, s, s.shipPos, HANGAR_LIGHT_DIR, HANGAR_LIGHT, HANGAR_AMB, HANGAR_GND, 1f, env, enc, 0f)
+        gl.uniform3f(p.u("uUp"), 0f, 1f, 0f)
+        gl.uniform1f(p.u("uShadowOn"), 0f)
+        gl.uniform1f(p.u("uEnvAirOn"), 0f)
+        gl.uniform1f(p.u("uSteady"), 1f)
+        M4.model(model, (-cam.x).toFloat(), (-cam.y).toFloat(), (-cam.z).toFloat(), level, 1f)
+        gl.uniformMatrix4fv(p.u("uModel"), model)
+        drawMesh(gl, p, room)
+        gl.uniform1f(p.u("uSteady"), 0f)
+        // The ship, standing on its legs on the pad (as it stands on the ground)
+        M4.model(model, (-cam.x).toFloat(), (HANGAR_PAD_TOP + legHeight + 0.05 - cam.y).toFloat(), (shipZ - cam.z).toFloat(), level, 1f)
+        gl.uniformMatrix4fv(p.u("uModel"), model)
+        val k = design.coerceIn(0, DESIGNS.size - 1)
+        val made = shipMesh[k]
+        if (made != null) drawMesh(gl, p, made) else {
+            gl.bindVertexArray(vao[k])
+            gl.drawElements(Gl.TRIANGLES, count[k], Gl.UNSIGNED_SHORT, 0)
+        }
+        gl.bindVertexArray(gearVao)
+        gl.drawElements(Gl.TRIANGLES, gearCount, Gl.UNSIGNED_SHORT, 0)
         gl.bindVertexArray(0)
     }
 
@@ -535,6 +586,7 @@ class ShipModel {
         gl.uniform1f(p.u("uInAir"), inAir)
         gl.uniform1f(p.u("uEngine"), glow)
         gl.uniform1f(p.u("uUseTex"), 0f)
+        gl.uniform1f(p.u("uSteady"), 0f)
         gl.uniform1f(p.u("uTime"), (s.time % 1000.0).toFloat())
         gl.uniform1f(p.u("uEnc"), enc)
         gl.activeTexture(Gl.TEXTURE0 + 3); gl.bindTexture(Gl.TEXTURE_CUBE_MAP, env)
@@ -1232,6 +1284,13 @@ class ShipModel {
         /** The made models (assets/models, CC0, Quaternius "Ultimate Spaceships") for each design and pirate. */
         val MODEL_FILES = arrayOf("kestrel", "longreach", "bulwark", "wren", "seraph")
         val PIRATE_FILES = arrayOf("raider", "marauder")
+        /** The hangar's lamps (from above, a little forward), the light all round, and what bounces off the floor. */
+        val HANGAR_LIGHT_DIR = V3(0.25, 0.9, 0.35).norm()
+        val HANGAR_LIGHT = floatArrayOf(2.4f, 2.3f, 2.1f)
+        val HANGAR_AMB = floatArrayOf(0.34f, 0.37f, 0.42f)
+        val HANGAR_GND = floatArrayOf(0.16f, 0.15f, 0.14f)
+        /** Height of the landing pad's top (the hangar's floor is at 0). */
+        const val HANGAR_PAD_TOP = 0.125
         private fun pair(x: Float, y: Float, z: Float, r: Float) = arrayOf(floatArrayOf(x, y, z, r), floatArrayOf(-x, y, z, r))
         /** Where the made models' engines are (x, y, z, radius; model space, read off their geometry). */
         val MODEL_NOZZLES: Array<Array<FloatArray>> = arrayOf(

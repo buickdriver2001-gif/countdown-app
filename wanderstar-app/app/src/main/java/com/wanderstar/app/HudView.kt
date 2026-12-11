@@ -387,7 +387,9 @@ class HudView(context: Context, private val input: Input, private val actions: (
         val s = shown
         val w = width.toFloat(); val h = height.toFloat()
         // Planet markers (and, out in space, arrows at the edge toward those off screen): targeting brackets
-        for (i in 0 until s.count) {
+        // (none when docked: inside the hangar there's nothing out there to see)
+        val markCount = if (s.mode == Game.Mode.DOCKED) 0 else s.count
+        for (i in 0 until markCount) {
             val x = s.mx[i] * w; val y = s.my[i] * h
             if (x.isNaN() || x < 0 || x > w || y < 0 || y > h) {
                 // (off screen: an arrow at the edge out in space, and on foot for your ship after a scan)

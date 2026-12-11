@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Builds Wanderstar's station (exterior) out of Kenney's CC0 Space Kit pieces, and its hangar (interior) out of
+Quaternius's CC0 Ultimate Modular Sci-Fi pieces, into .wsm meshes (see convert_obj.py) coloured per vertex from the
+pieces' materials, with a plain white texture.
+
+usage: compose_kit.py spacekit_2.0.zip modular_scifi.zip out_dir
+"""
+import sys, struct, zipfile, math
+import numpy as np
+from PIL import Image
+
+def load_obj(z, path):
+    """(triangles as [(pos, normal, material)...] per corner, material colours) from an OBJ (and its MTL) in a zip."""
+    txt = z.read(path).decode('utf-8', 'replace').split('\n')
+    mtl_name = None
+    for l in txt:
+        if l.startswith('mtllib'): mtl_name = l.split(None, 1)[1].strip()
+    mats = {}
+    if mtl_name:
+        base = path.rsplit('/', 1)[0] + '/' + mtl_name
+        try:
+            cur = None
+            for l in z.read(base).decode().split('\n'):
+                p = l.split()
+                if not p: continue
+                if p[0] == 'newmtl': cur = p[1]; mats[cur] = {'kd': (1, 1, 1), 'ke': (0, 0, 0)}
+                elif p[0] == 'Kd' and cur: mats[cur]['kd'] = tuple(map(float, p[1:4]))
+                elif p[0] == 'Ke' and cur: mats[cur]['ke'] = tuple(map(float, p[1:4]))
+        except KeyError: pass
+    V, N, tris, mat = [], [], [], None
+    for l in txt:
+        p = l.split()
+        if not p: continue
+        if p[0] == 'v': V.append(tuple(map(float, p[1:4])))
+        elif p[0] == 'vn': N.append(tuple(map(float, p[1:4])))
+        elif p[0] == 'usemtl': mat = p[1]
+        elif p[0] == 'f':
+            c = []
+            for t in p[1:]:
+                ix = t.split('/')
+                vi = int(ix[0]); ni = int(ix[2]) if len(ix) > 2 and ix[2] else 0
+                c.append((V[vi - 1 if vi > 0 else len(V) + vi], N[ni - 1 if ni > 0 else len(N) + ni] if ni else None))
+            for k in range(1, len(c) - 1): tris.append((c[0], c[k], c[k + 1], mat))
+    return tris, mats
+
+class Mesh:
+    def __init__(self): self.v = []
+    def add(self, z, path, M, style=lambda mat, kd, ke: (kd, 0.35, 0.5, 0.0)):
+        """Adds a piece, through 4x4 matrix M (any scale), coloured by style(material, Kd, Ke) -> (rgb, metal, rough, glow)."""
+        tris, mats = load_obj(z, path)
+        A = M[:3, :3]; t = M[:3, 3]; Ninv = np.linalg.inv(A).T
+        flip = np.linalg.det(A) < 0
+        for (a, b, c, m) in tris:
+            pts = [A @ np.array(p) + t for p, _ in (a, b, c)]
+            fn = np.cross(pts[1] - pts[0], pts[2] - pts[0])
+            if np.linalg.norm(fn) < 1e-12: continue
+            if flip: pts = [pts[0], pts[2], pts[1]]; corners = [a, c, b]; fn = -fn
+            else: corners = [a, b, c]
+            mm = mats.get(m, {'kd': (1, 1, 1), 'ke': (0, 0, 0)})
+            rgb, metal, rough, glow = style(m or '', mm['kd'], mm['ke'])
+            lin = tuple(x ** 2.2 for x in rgb) if glow <= 0 else rgb
+            for p, (_, n) in zip(pts, corners):
+                nn = Ninv @ np.array(n) if n is not None else fn
+                l = np.linalg.norm(nn) or 1
+                self.v.append((*p, *(nn / l), *lin, metal, rough, glow, 0.0, 0.0))
+    def write(self, out):
+        # share identical vertices
+        idx, uniq, keymap = [], [], {}
+        for v in self.v:
+            k = tuple(round(x, 4) for x in v)
+            if k not in keymap:
+                if len(uniq) >= 65535: raise SystemExit('%s: too many vertices' % out)
+                keymap[k] = len(uniq); uniq.append(v)
+            idx.append(keymap[k])
+        bmin = [min(v[i] for v in uniq) for i in range(3)]; bmax = [max(v[i] for v in uniq) for i in range(3)]
+        with open(out + '.wsm', 'wb') as f:
+            f.write(b'WSM1'); f.write(struct.pack('<ii', len(uniq), len(idx))); f.write(struct.pack('<6f', *bmin, *bmax))
+            for v in uniq: f.write(struct.pack('<14f', *v))
+            f.write(struct.pack('<%dH' % len(idx), *idx))
+            if len(idx) % 2: f.write(b'\0\0')
+        Image.new('RGB', (4, 4), (255, 255, 255)).save(out + '.jpg', quality=95)
+        print('%s: %d vertices, %d triangles, bounds %s %s' % (out, len(uniq), len(idx) // 3, [round(x, 1) for x in bmin], [round(x, 1) for x in bmax]))
+
+def T(x, y, z):
+    M = np.eye(4); M[:3, 3] = (x, y, z); return M
+def S(sx, sy=None, sz=None):
+    M = np.eye(4); M[0, 0] = sx; M[1, 1] = sy if sy is not None else sx; M[2, 2] = sz if sz is not None else sx; return M
+def Rx(a):
+    c, s = math.cos(a), math.sin(a); M = np.eye(4); M[1, 1] = c; M[1, 2] = -s; M[2, 1] = s; M[2, 2] = c; return M
+def Ry(a):
+    c, s = math.cos(a), math.sin(a); M = np.eye(4); M[0, 0] = c; M[0, 2] = s; M[2, 0] = -s; M[2, 2] = c; return M
+def Rz(a):
+    c, s = math.cos(a), math.sin(a); M = np.eye(4); M[0, 0] = c; M[0, 1] = -s; M[1, 0] = s; M[1, 1] = c; return M
+
+def frame(X, Y, Z, c):
+    """4x4 with columns X, Y, Z (the piece's own axes, in the result) and origin c."""
+    M = np.eye(4); M[:3, 0] = X; M[:3, 1] = Y; M[:3, 2] = Z; M[:3, 3] = c; return M
+
+def station(kit, out):
+    """The trade station, ~160 m across: a long hexagonal hub (its docking bay a glowing gateway at the front, +z), a
+    habitat ring round it on four spokes, dishes on the ring, a glass dome at the back. x is port, y up."""
+    P = lambda n: 'Models/OBJ format/%s.obj' % n
+    m = Mesh()
+    hull = lambda mat, kd, ke: ({'metal': (0.86, 0.88, 0.92), 'metalDark': (0.55, 0.58, 0.64), 'metalRed': (0.98, 0.55, 0.12),
+                                 'dark': (0.2, 0.22, 0.26)}.get(mat, kd), 0.45 if mat != 'dark' else 0.6, 0.4, 0.0)
+    # The hub: two hexagonal drums back to back along z
+    m.add(kit, P('hangar_roundB'), Rx(math.pi / 2) @ S(22), hull)
+    m.add(kit, P('hangar_roundB'), Rx(-math.pi / 2) @ S(22), hull)
+    # The docking bay: two gateways (one turned over) making a ring at the front, lit blue
+    bay = lambda mat, kd, ke: ((0.35, 0.8, 1.0), 0.0, 0.4, 0.6) if mat == 'dark' else hull(mat, kd, ke)
+    m.add(kit, P('gate_complex'), T(0, 0, 44) @ S(26), bay)
+    m.add(kit, P('gate_complex'), T(0, 0, 44) @ Rz(math.pi) @ S(26), bay)
+    # The habitat ring: pipe sections round a circle (its dark windows lit warm), with collars at every other joint
+    R, n = 70.0, 20
+    win = lambda mat, kd, ke: ((1.0, 0.72, 0.38), 0.0, 0.4, 0.28) if mat == 'dark' else hull(mat, kd, ke)
+    for i in range(n):
+        th = 2 * math.pi * i / n
+        c = np.array([R * math.cos(th), R * math.sin(th), -5.0])
+        Z = np.array([-math.sin(th), math.cos(th), 0.0]); Y = np.array([math.cos(th), math.sin(th), 0.0]); X = np.cross(Y, Z)
+        L = 2 * math.pi * R / n * 1.04
+        m.add(kit, P('pipe_straight'), frame(X, Y, Z, c) @ S(24, 24, L) @ T(0, -0.3, 0), win)
+        if i % 2 == 0:
+            th2 = th + math.pi / n
+            c2 = np.array([R * math.cos(th2), R * math.sin(th2), -5.0])
+            Z2 = np.array([-math.sin(th2), math.cos(th2), 0.0]); Y2 = np.array([math.cos(th2), math.sin(th2), 0.0]); X2 = np.cross(Y2, Z2)
+            m.add(kit, P('pipe_ring'), frame(X2, Y2, Z2, c2) @ S(27, 27, 9) @ T(0, -0.3, 0), hull)
+    # Four spokes out to the ring
+    for k in range(4):
+        th = math.pi / 4 + k * math.pi / 2
+        Zs = np.array([math.cos(th), math.sin(th), 0.0]); Ys = np.array([0.0, 0.0, 1.0]); Xs = np.cross(Ys, Zs)
+        m.add(kit, P('pipe_straight'), frame(Xs, Ys, Zs, Zs * 47 + np.array([0, 0, -5.0])) @ S(9, 9, 36) @ T(0, -0.3, 0), hull)
+    # Dishes on the ring, facing out
+    for th in (math.pi / 2, 3 * math.pi / 2, 0.0, math.pi):
+        Y = np.array([math.cos(th), math.sin(th), 0.0]); Z = np.array([0.0, 0.0, 1.0]); X = np.cross(Y, Z)
+        m.add(kit, P('satelliteDish_large'), frame(X, Y, Z, Y * (R + 7) + np.array([0, 0, -5.0])) @ S(11), hull)
+    # The glass dome at the back
+    dome = lambda mat, kd, ke: ((0.35, 0.75, 1.0), 0.0, 0.3, 0.55) if mat in ('dark', '_defaultMat') else hull(mat, kd, ke)
+    m.add(kit, P('hangar_roundGlass'), T(0, 0, -39.6) @ Rx(-math.pi / 2) @ S(16), dome)
+    m.write(out)
+
+def hangar(mod, out):
+    """The station's hangar, where a docked ship sits: 40 m by 30 m, 11 m high, a lit landing pad in the middle, windowed
+    walls, vents and lights overhead, crates, consoles and pods round the edges. Floor at y = 0, open toward +z."""
+    P = lambda n: 'Ultimate Modular Sci-Fi - Feb 2021/OBJ/%s.obj' % n
+    m = Mesh()
+    K = 2.5
+    def style(mat, kd, ke):
+        lin = tuple(min(1.0, c * 1.6) for c in kd)            # (the kit's colours are linear)
+        rgb = tuple(c ** (1 / 2.2) for c in lin)
+        if mat == 'Light': return ((0.75, 0.9, 1.0), 0.0, 0.4, 1.0)
+        if mat == 'Glass': return ((0.25, 0.5, 0.8), 0.0, 0.2, 0.35)
+        if mat in ('Accent', 'DarkAccent'): return (tuple(c ** (1 / 2.2) for c in (min(1, kd[0] * 2.2), min(1, kd[1] * 2.2), min(1, kd[2] * 2.2))), 0.3, 0.45, 0.0)
+        return (rgb, 0.55 if mat in ('Main', 'DarkGrey') else 0.2, 0.5, 0.0)
+    pad = lambda mat, kd, ke: ((1.0, 0.5, 0.12), 0.0, 0.4, 0.3) if mat in ('Accent', 'Light') else style(mat, kd, ke)
+    # Floor: 4 by 3 tiles of 10 m, the middle two a landing pad
+    for i in range(4):
+        for j in range(3):
+            x = -15 + i * 10; zc = -10 + j * 10
+            centre = i in (1, 2) and j == 1
+            m.add(mod, P('FloorTile_Basic2' if centre else 'FloorTile_Basic'), T(x, 0, zc) @ S(2 * K, K, 2 * K), pad if centre else style)
+            # Roof overhead, facing down
+            roof = ['RoofTile_Plate', 'RoofTile_OrangeVent', 'RoofTile_Details'][(i + j) % 3]
+            m.add(mod, P(roof), T(x, 4.43 * K, zc) @ Rx(math.pi) @ S(2 * K, K, 2 * K), style)
+    # Walls: the back (4 of 10 m), the two sides (3 each)
+    back = ['Wall_1', 'LongWindow_Wall_SideA', 'LongWindow_Wall_SideA', 'Wall_3']
+    for i, w in enumerate(back):
+        m.add(mod, P(w), T(-15 + i * 10, 0, -15) @ S(K), style)
+    for side in (-1, 1):
+        for j, w in enumerate(['Wall_1', 'Window_Wall_SideA', 'Wall_3']):
+            m.add(mod, P(w), T(side * 20, 0, -10 + j * 10) @ Ry(-side * math.pi / 2) @ S(K), style)
+    # Columns at the joints
+    for x in (-20, -10, 0, 10, 20):
+        m.add(mod, P('Column_1'), T(x, 0, -15) @ S(K), style)
+    for side in (-1, 1):
+        for zc in (-5, 5, 15):
+            m.add(mod, P('Column_2'), T(side * 20, 0, zc) @ S(K), style)
+    # Things about the edges
+    # (the kit's crates are very detailed, so only one)
+    props = [('Props_Crate', -15.5, -12.2, 0.3), ('Props_Shelf_Tall', 7, -13.6, 0.0), ('Props_Shelf_Tall', 13, -13.6, 0.0),
+             ('Props_Shelf', -10, -13.6, 0.0), ('Props_Computer', -4, -13.4, 0.0), ('Props_Computer', -1.8, -13.4, 0.0),
+             ('Props_ComputerSmall', 2, -13.4, 0.0), ('Props_Pod', 16.5, 8, -math.pi / 2), ('Props_Capsule', -17.5, 8, 0.0),
+             ('Props_Capsule', -17.5, 11, 0.0), ('Props_Vessel_Tall', -17.6, 1, 0.0), ('Props_Vessel_Tall', -17.6, -1.5, 0.0)]
+    for n, x, zc, a in props:
+        m.add(mod, P(n), T(x, 0.2, zc) @ Ry(a) @ S(K * 0.9), style)
+    # The open front, where ships come in: posts at the corners, and a glowing guide strip across the floor
+    for side in (-1, 1):
+        m.add(mod, P('Column_2'), T(side * 20, 0, 15) @ S(K), style)
+    edge = lambda mat, kd, ke: ((0.3, 0.75, 1.0), 0.0, 0.4, 0.5)
+    for x in range(-15, 20, 10):
+        m.add(mod, P('Details_Plate_Long'), T(x, 0.25, 14.2) @ Rx(-math.pi / 2) @ S(9, 4, 4), edge)
+    m.write(out)
+
+if __name__ == '__main__':
+    kit = zipfile.ZipFile(sys.argv[1])
+    station(kit, sys.argv[3] + '/station')
+    hangar(zipfile.ZipFile(sys.argv[2]), sys.argv[3] + '/hangar')

@@ -67,6 +67,11 @@ class Scene {
     // Effects
     var pulse = 0f          // pulse drive, 0..1
     var flash = 0f          // white-out of a hyperspace jump
+    /** Docked inside the station: its hangar is drawn instead of space, the camera drifting round the parked ship as this turns. */
+    var hangar = false
+    var hangarAng = 0.0
+    /** 0..1: the screen fading to black, going into or out of the hangar. */
+    var curtain = 0f
     var heat = 0f           // flames of coming down into air too fast
     var warp = 0f           // the hyperspace tunnel, 0..1
     val vel = V3()          // camera's velocity (for the dust streaks)

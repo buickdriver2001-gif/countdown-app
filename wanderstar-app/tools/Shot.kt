@@ -163,6 +163,13 @@ fun setUp(v: String, s: Scene, b: Body) {
             s.camFrame.look(V3(at.x - s.cam.x, at.y - s.cam.y, at.z - s.cam.z).norm(), up)
             s.fov = 0.78f
         }
+        "inside" -> {
+            // Docked, inside the station's hangar (ANG: where the camera's drifted to)
+            setUp("space", s, b)
+            s.hangar = true
+            s.hangarAng = (System.getenv("ANG") ?: "0").toDouble()
+            s.time = 20.0
+        }
         "station" -> {
             setUp("space", s, b)
             val up = V3(0.0, 1.0, 0.0)
@@ -171,7 +178,8 @@ fun setUp(v: String, s: Scene, b: Body) {
             s.stationPos.set(s.cam).add(toB, 400.0)
             s.stationFwd.set(V3(-toB.x, -toB.y, -toB.z).add(side, 0.9).norm())
             s.stationUp.set(V3().cross(s.stationFwd, side).norm())
-            s.cam.set(s.stationPos).add(s.stationFwd, 300.0).add(side, -150.0).add(up, 70.0)
+            val back = (System.getenv("FAR") ?: "1").toDouble()
+            s.cam.set(s.stationPos).add(s.stationFwd, 300.0 * back).add(side, -150.0 * back).add(up, 70.0 * back)
             s.camFrame.look(V3(s.stationPos.x - s.cam.x, s.stationPos.y - s.cam.y, s.stationPos.z - s.cam.z).norm(), up)
             s.shipShown = false
             s.time = 20.0

@@ -14,7 +14,8 @@ Formats in these OGA mirrors: OBJ+MTL (static) and FBX/Blend (animated). No glTF
 | Pack (file) | Use in game |
 |---|---|
 | `ultimate_spaceships_-_may_2021.zip` (11 ships, OBJ + per-colour PNG textures) | Player ship designs (5), pirate designs (2-3), traffic later. Textured: bake each triangle's colour from the texture at its UV centroid into vertex colours. |
-| `ultimate_modular_sci-fi_-_feb_2021.zip` (91 OBJ pieces) | Station interior (later), crashed-ship/outpost points of interest. |
+| `ultimate_modular_sci-fi_-_feb_2021.zip` (91 OBJ pieces) | The station's hangar (done, 0.20.0); crashed-ship/outpost points of interest later. |
+| `spacekit_2.0.zip` (Kenney, CC0) | The station's exterior (done, 0.20.0); astronauts, rovers, rocks later. |
 | `animated_mech_pack_-_march_2021.zip`, `Animated Robot - Oct 2018.zip` | Sentinels (later). |
 | `Animal Pack Vol.2`, `Farm Animals`, `Animated Fish Pack`, `Animated Monster Pack`, `cute_animated_monsters_-_aug_2020.zip` | Creatures. OBJ is static. Animation is FBX only. |
 | `universal_animation_librarystandard.zip` (Godot .glb: humanoid + many clips) | Astronaut / other player (multiplayer) / third-person. |
@@ -44,24 +45,20 @@ Done in 0.15.0: recorded one-off sounds through SoundPool (`assets/sfx`, with cr
   - Arrive at the Far Shore galaxy (new id beyond Universe.COUNT; block ordinary courses to and from it). Ending screen with stats, then free play.
 - Multiplayer: 2 players with buddy commands (follow me, go here, do this). Ask the user first: same Wi-Fi only, or over the internet (needs a free service such as Firebase).
 
-## Open requests from the user (2026-12-10, 22:41-22:49), work through ALL of them
-1. Distant graphics glitches: the gas giant at the top right looked cut off (a hard circular dark cut through it), and planet rings glitch at a distance. Investigate the giant pass and the ring draw (depth, near/far planes, sorting).
-2. Much better explosion graphics: fireball, sparks and debris, a shockwave ring, lingering smoke, and a light flash.
-3. Pirates: much more health, and much more of a challenge.
-4. No moving when out of fuel.
-5. The blue reticle in the middle when flying: hidden outside fights since 0.15.1. Check the user is on 0.15.1 or later, and check nothing else draws a centre ring.
-6. Pulsing to the station as the target: the pulse effect stayed on the whole time in the station menu. (pulseAmt only decays in fly(); fix it in every mode.)
-7. Truly volumetric 3D clouds (raymarched), not textured layers.
-8. (The REFUEL button when landed: the user found it and likes it. No change.)
-9. Scanning always marks your ship, however far away, every scan.
-10. Crystals only glow after you scan them.
-11. Bolts and missiles must come out of the ship's actual cannons, not from behind the ship.
-12. A CAMERA button: switch between the current chase camera and a free-look camera that doesn't recentre.
-13. A bit more fuel use (not too much).
-14. Leaving a stormy planet, the sun popped in suddenly. Fade it in smoothly.
-15. A good death screen, GTA-style (an original "SHIP DESTROYED" / "YOU DIED" with slow motion and desaturation, then respawn).
-16. The HEIGHT readout in space makes no sense. Show height only in the air. Out of the air, show the nearest world and its distance (or nothing in deep space).
-Also: multiplayer first (online, Firebase); the user is setting up Firebase.
+## Open requests from the user (2026-12-10 and 11): status
+Done:
+- 0.16.0: pirates much tougher; pulse effect dies away in every mode; scans only mark your ship when close; crystals glow after a scan; bolts and missiles leave from the cannons; a bit more fuel use; the sun fades in leaving a storm; HEIGHT only in the air (nearest world and distance otherwise).
+- 0.15.1: the centre reticle only in fights. 0.17.0: textured 3D ship models. 0.18.0: super pulse (more than 1 ly, more fuel), colourful warps, imperial units. 0.18.x: battleship model, its turrets destroyable.
+- 0.19.0: out of fuel the ship coasts (no steering or boost); pirates not "lost" while closing in; autopilot steers round planets; menu pictures of the new ships; space dust clouds in 45% of systems.
+- 0.20.0: the station's own 3D model (Kenney Space Kit pieces), and a hangar interior when docked (Quaternius Modular Sci-Fi pieces): the screen fades as you go in, the ship parks on the pad, the camera drifts round it, and the station's screen comes up over it (see-through, on a card). Fades out again on undocking.
+Still to do, in this order:
+1. Much better explosions: fireball, sparks and debris, a shockwave ring, lingering smoke, a light flash.
+2. Distant graphics: the gas giant looked cut off (a hard dark circle through it), and rings glitch far away. Check the giant pass and the ring draw (depth, near/far planes, sorting).
+3. A CAMERA button: chase camera, or free look that doesn't recentre.
+4. A GTA-style death screen (original wording, "SHIP DESTROYED"): slow motion and desaturation, then respawn.
+5. Truly volumetric clouds (raymarched), not stacked layers. The user says the current ones still look like planes stacked on top of each other.
+6. Multiplayer (online, Firebase, 2 players, buddy commands): needs the database URL and web API key from the user.
+7. More CC0 models: creatures, plants, an astronaut (Kenney Space Kit has astronautA/B). Recorded sound loops.
 
 ## Roadmap after models (in order the user asked)
 1. The Far Shore end goal (above).

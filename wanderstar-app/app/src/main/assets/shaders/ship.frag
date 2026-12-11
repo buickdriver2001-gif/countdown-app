@@ -15,6 +15,7 @@ uniform vec3 uGnd;          // light bounced up from the ground
 uniform vec3 uUp;
 uniform float uInAir;       // 0 in space .. 1 low in a planet's air
 uniform float uEngine;
+uniform float uSteady;      // 1: glowing parts are steady lamps and windows (a station), not engines or blinking lights
 uniform float uTime;
 uniform samplerCube uEnv;   // the system's sky, for reflections in space
 out vec4 frag;
@@ -80,7 +81,7 @@ void main() {
     if (glow > 0.0) {
         float blink = step(0.85, fract(uTime * 0.8 + (vObj.x > 0.0 ? 0.0 : 0.5)));
         float engine = step(4.0, -vObj.z);
-        float k = engine > 0.5 ? (1.5 + 7.0 * uEngine) : (0.6 + 5.0 * blink);
+        float k = uSteady > 0.5 ? 1.0 : (engine > 0.5 ? (1.5 + 7.0 * uEngine) : (0.6 + 5.0 * blink));
         col = mix(col, vCol * k * glow * 4.0, min(glow, 1.0));
     }
     frag = outColor(col, 1.0);

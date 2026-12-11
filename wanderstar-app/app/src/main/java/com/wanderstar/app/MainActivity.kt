@@ -122,7 +122,8 @@ class MainActivity : Activity() {
         testPanel = buildTest()
         howPanel = buildHow()
         shipsPanel = buildShips()
-        stationPanel = panel { col -> stationCol = col }
+        // (see-through, on a card: the hangar shows round it when docked)
+        stationPanel = panel(see = true) { col -> stationCol = col }
         menuPanel = buildMenu()
         for (p in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel, menuPanel, testPanel)) root.addView(p, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
@@ -700,13 +701,20 @@ class MainActivity : Activity() {
 
     private fun dp(v: Float) = (v * d).toInt()
 
-    private fun panel(build: (LinearLayout) -> Unit): FrameLayout {
+    private fun panel(see: Boolean = false, build: (LinearLayout) -> Unit): FrameLayout {
         val frame = FrameLayout(this).apply {
             visibility = View.GONE
             isClickable = true
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.argb(215, 2, 8, 18), Color.argb(225, 3, 6, 14)))
+            background = if (see) GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.argb(70, 2, 8, 18), Color.argb(110, 3, 6, 14)))
+                else GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.argb(215, 2, 8, 18), Color.argb(225, 3, 6, 14)))
         }
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4f), dp(18f), dp(4f), dp(14f)) }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            if (see) {
+                setPadding(dp(14f), dp(18f), dp(14f), dp(14f))
+                background = GradientDrawable().apply { cornerRadius = dp(14f).toFloat(); setColor(Color.argb(200, 3, 9, 20)); setStroke(dp(1f), Color.argb(90, 80, 200, 255)) }
+            } else setPadding(dp(4f), dp(18f), dp(4f), dp(14f))
+        }
         build(col)
         val width = minOf(resources.displayMetrics.widthPixels - dp(32f), dp(430f))
         val scroll = ScrollView(this).apply {
@@ -862,7 +870,7 @@ class MainActivity : Activity() {
             if (atMenu) {
                 g.menuView(dt)
                 if (!menuShown) { menuShown = true; runOnUiThread { if (atMenu) openMenu() } }
-            } else if (!paused) g.step(dt)
+            } else if (!paused) g.step(dt) else g.pausedView(dt)
             r.draw(g.scene)
             report(g, r)
             for (m in g.takeMessages()) hud.message(m)
@@ -893,7 +901,9 @@ class MainActivity : Activity() {
                 "mine" -> buzz(6)
                 "collect" -> { sound.sample("collect", 0.6f); buzz(30) }
                 "reward" -> { sound.sample("reward", 0.7f); buzz(60) }
-                "dock" -> { sound.sample("dock", 0.8f); buzz(40); runOnUiThread { if (shown == null) openStation() } }
+                "dock" -> { sound.sample("dock", 0.8f); buzz(40) }
+                // (inside the hangar: the station's screen comes up over it)
+                "inside" -> runOnUiThread { if (shown == null && loop.game?.mode == Game.Mode.DOCKED) openStation() }
             }
             // What you hear
             val walking = g.mode == Game.Mode.WALK

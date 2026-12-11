@@ -11,6 +11,7 @@ uniform float uPulse;       // 0..1 during the pulse drive: colour fringes and a
 uniform float uCruise;      // 0..1 crossing to another star: a coloured warp tunnel
 uniform float uSuper;       // 0..1 in a super pulse: all of it, wilder
 uniform float uFlash;       // white-out for a hyperspace jump
+uniform float uCurtain;     // fade to black (going into or out of the station's hangar)
 uniform float uTime;
 uniform vec2 uRes;
 uniform float uAA;          // smooth jagged edges (1) or not (0)
@@ -108,6 +109,7 @@ void main() {
     vec2 q = uv - 0.5;
     c *= 1.0 - dot(q, q) * 0.55;
     c = pow(c, vec3(1.0 / 2.2));
+    c *= 1.0 - uCurtain;
     c = mix(c, vec3(1.0), uFlash);
     // Dither
     c += (hash12(uv * uRes + fract(uTime) * 61.0) - 0.5) / 255.0;

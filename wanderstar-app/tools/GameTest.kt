@@ -241,6 +241,14 @@ fun main() {
     g.input.dock = true; run(3.0)
     check(g.mode == Game.Mode.DOCKED && g.takeEvents().contains("dock"), "docks")
     check(g.pos.dist(g.scene.stationPos) > Game.STATION_R, "waits outside the hull")
+    // Into the hangar: dark on the way in, light inside, and the station's screen comes up once there
+    var darkest = 0f
+    run(2.0) { darkest = maxOf(darkest, g.scene.curtain) }
+    check(darkest > 0.95f && g.scene.hangar && g.scene.curtain < 0.01f && g.takeEvents().contains("inside"), "goes into the hangar (darkest ${"%.2f".format(darkest)})")
+    check(g.pos.dist(g.scene.stationPos) > Game.STATION_R, "still outside the hull, in the world")
+    val ang0 = g.scene.hangarAng
+    g.pausedView(1.0)
+    check(g.scene.hangarAng > ang0 && g.mode == Game.Mode.DOCKED && g.scene.hangar, "the hangar view drifts on behind the paused screen")
     val shop = g.shop()
     println("offers: " + shop.offers.joinToString(" | ") { "${it.title} (${it.reward} cr)" })
     check(shop.offers.size >= 2, "missions on offer")
@@ -260,6 +268,7 @@ fun main() {
     check(g4.load(old) && g4.design == 0 && !g4.owns(2), "no free ships from old saves")
     g.input.undock = true; run(1.0)
     check(g.mode == Game.Mode.FLY && g.pos.dist(g.scene.stationPos) > Game.STATION_R, "undocks")
+    check(!g.scene.hangar && g.scene.curtain < 0.05f, "out of the hangar, the screen light again (${g.scene.curtain})")
     // Pirates: they jam the pulse drive; lock on, lead, shoot them down
     // (away from the station first: pirates keep clear of stations)
     g.input.boost = true; run(12.0); g.input.boost = false
