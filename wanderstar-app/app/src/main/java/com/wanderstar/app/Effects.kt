@@ -167,8 +167,10 @@ class Effects {
                 0.6f + 0.4f * gc[0], 0.6f + 0.4f * gc[1], 0.6f + 0.4f * gc[2], k * 3f)
             // The engine's hot core: a glow filling the nozzle, seen from any side (from straight behind the flame's
             // strips are edge on, so this is what lights the inside of the engine)
+            // (just inside the nozzle and no wider than it, so the engine hides it from the front)
             val core = (0.7f + 1.1f * s.engine + 1.4f * s.boost) * flick
-            puff(px, py, pz, ship.nozzleRadius(e) * 1.3, 0.55f + 0.45f * gc[0], 0.55f + 0.45f * gc[1], 0.55f + 0.45f * gc[2], core, 0f, 0f, GLOW)
+            puff(px + f.fwd.x * 0.2, py + f.fwd.y * 0.2, pz + f.fwd.z * 0.2, ship.nozzleRadius(e) * 1.05,
+                0.55f + 0.45f * gc[0], 0.55f + 0.45f * gc[1], 0.55f + 0.45f * gc[2], core, 0f, 0f, GLOW)
         }
     }
 
@@ -303,7 +305,7 @@ class Effects {
                 val pz = p.pos.z - cz - f.right.z * n[0] + f.up.z * n[1] + f.fwd.z * n[2]
                 val len = 4.0 + p.speed / 60.0
                 strip(px, py, pz, px - f.fwd.x * len, py - f.fwd.y * len, pz - f.fwd.z * len, 0.85 * n[3], d.glow[0], d.glow[1], d.glow[2], 1.8f)
-                puff(px, py, pz, n[3] * 1.3, 0.55f + 0.45f * d.glow[0], 0.55f + 0.45f * d.glow[1], 0.55f + 0.45f * d.glow[2], 1.3f, 0f, 0f, GLOW)
+                puff(px + f.fwd.x * 0.2, py + f.fwd.y * 0.2, pz + f.fwd.z * 0.2, n[3] * 1.05, 0.55f + 0.45f * d.glow[0], 0.55f + 0.45f * d.glow[1], 0.55f + 0.45f * d.glow[2], 1.3f, 0f, 0f, GLOW)
             }
         }
         val ux = s.camFrame.up.x; val uy = s.camFrame.up.y; val uz = s.camFrame.up.z

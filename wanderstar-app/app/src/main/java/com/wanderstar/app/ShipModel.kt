@@ -1577,7 +1577,7 @@ class ShipModel {
             arrayOf(floatArrayOf(0f, 0.59f, -4.9f, 0.75f)) + pair(1.94f, 0.17f, -4.25f, 0.8f),
             arrayOf(floatArrayOf(0f, 0.41f, -4.85f, 0.8f)),
             arrayOf(floatArrayOf(0f, 1.37f, -6.1f, 0.6f)) + pair(1.7f, 0.88f, -4.6f, 0.55f),
-            pair(2.05f, 1.1f, -5.3f, 0.7f))
+            pair(2.05f, 1.1f, -5.45f, 0.6f))
         val PIRATE_NOZZLES: Array<Array<FloatArray>> = arrayOf(
             arrayOf(floatArrayOf(0f, 0.58f, -5.6f, 0.85f)) + pair(2.15f, 0f, -5.4f, 0.55f),
             pair(1.37f, -0.1f, -5.65f, 0.85f) + pair(5.55f, 0.12f, -5.85f, 0.55f),

@@ -329,8 +329,9 @@ def comet(kit, out_dir):
     the throttle: they're more than 4 m aft, so the ship shader treats them as engines)."""
     P = lambda n: 'Models/OBJ format/%s.obj' % n
     dark = (0.06, 0.06, 0.07)
-    paint = lambda mat, kd, ke: {'metal': ((0.93, 0.94, 0.96), 0.35, 0.28, 0.0), 'metalDark': ((0.3, 0.32, 0.36), 0.8, 0.3, 0.0),
-                                 'metalRed': ((0.1, 0.42, 1.0), 0.3, 0.3, 0.0)}.get(mat, (dark, 0.6, 0.2, 0.0))
+    # (fairly matt: its big flat panels would otherwise catch the sun like mirrors)
+    paint = lambda mat, kd, ke: {'metal': ((0.93, 0.94, 0.96), 0.2, 0.55, 0.0), 'metalDark': ((0.3, 0.32, 0.36), 0.6, 0.5, 0.0),
+                                 'metalRed': ((0.1, 0.42, 1.0), 0.2, 0.5, 0.0)}.get(mat, (dark, 0.5, 0.35, 0.0))
     m = Mesh(); m.add(kit, P('craft_speederD'), T(0, -0.9, 0) @ S(5.0), paint)
     dk = tuple(c ** 2.2 for c in dark)
     for i, v in enumerate(m.v):

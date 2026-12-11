@@ -65,6 +65,7 @@ Done:
 - 0.30.0: the fuel cab is Kenney's cargo craft (craft_cargoB) in cab yellow, its side hulls the tanks, headlamps and engines lit (compose_kit.py --nature writes cab.wsm; FuelCab.NOZZLE and ENGINES moved to fit it).
 - 0.31.0: more plants (Quaternius Ultimate Nature Pack): birches on lush worlds (with far versions), palms on ocean worlds, snowy pines on frozen worlds (with far versions), dead trees on toxic and desert worlds, flowers and berry bushes among the shrubs (FloraModel.BIRCH..BERRIES; farOf/isFar/hasFar/isShrub replace the per-kind checks).
 - 0.32.0: the Comet, a racer for sale (150,000 cr, holds 45): Kenney's craft_speederD in white and racing blue; its pulse drive reaches 100,215 mph (Design.pulse 2.8 of PULSE_SPEED 16,000 m/s). The pulse drive now drops out before worlds and stars far enough ahead to slow down in time at any speed (Game.pulseAhead). Every ship's engines (and pirates') have a hot glow filling each nozzle (a glow sprite), seen from any side.
+- 0.32.1: fixes 0.32.0 closing at start (the ships menu had five pictures for six ships; it now has the Comet's, and a ship without a picture is listed without one; the test checks every ship has its picture). The engine glow sits just inside each nozzle and fills it, so it no longer shows as a blob from the front. The Comet's paint is satin rather than mirror-bright.
 Still to do:
 1. More CC0 models if wanted: more animals (Quaternius has more animated packs; tools/convert_creatures.py takes any of them).
 

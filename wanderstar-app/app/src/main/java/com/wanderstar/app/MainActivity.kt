@@ -315,10 +315,12 @@ class MainActivity : Activity() {
     private fun buildShips() = panel { col ->
         col.addView(heading("Ships"))
         col.addView(note("Switch between ships you own at any time. New ships are bought at trade stations."))
-        val pics = intArrayOf(R.drawable.ship_0, R.drawable.ship_1, R.drawable.ship_2, R.drawable.ship_3, R.drawable.ship_4)
+        val pics = intArrayOf(R.drawable.ship_0, R.drawable.ship_1, R.drawable.ship_2, R.drawable.ship_3, R.drawable.ship_4, R.drawable.ship_5)
         for ((k, dz) in ShipModel.DESIGNS.withIndex()) {
-            col.addView(ImageView(this).apply {
-                setImageResource(pics[k]); scaleType = ImageView.ScaleType.CENTER_CROP
+            // (a ship without a picture yet is listed without one)
+            val pic = pics.getOrNull(k)
+            if (pic != null) col.addView(ImageView(this).apply {
+                setImageResource(pic); scaleType = ImageView.ScaleType.CENTER_CROP
                 background = GradientDrawable().apply { cornerRadius = 14 * d; setColor(Color.BLACK) }
                 clipToOutline = true
                 layoutParams = LinearLayout.LayoutParams(-1, dp(170f)).apply { setMargins(0, dp(12f), 0, 0) }

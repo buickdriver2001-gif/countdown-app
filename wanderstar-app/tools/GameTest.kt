@@ -723,6 +723,11 @@ fun main() {
         val comet = ShipModel.DESIGNS.indexOfFirst { it.name == "Comet" }
         check(comet >= 0 && Trade.SHIP_PRICE.size == ShipModel.DESIGNS.size && Trade.CARGO.size == ShipModel.DESIGNS.size &&
             ShipModel.MODEL_FILES.size == ShipModel.DESIGNS.size && ShipModel.MODEL_NOZZLES.size == ShipModel.DESIGNS.size, "the Comet is for sale, with its price, hold, model and engines")
+        // (and every ship has its picture for the ships menu, listed in the app)
+        val app = "/home/claude/countdown-app/wanderstar-app/app/src/main/"
+        val menu = java.io.File(app + "java/com/wanderstar/app/MainActivity.kt").readText()
+        val noPic = ShipModel.DESIGNS.indices.filter { !java.io.File(app + "res/drawable-nodpi/ship_$it.jpg").exists() || !menu.contains("R.drawable.ship_$it") }
+        check(noPic.isEmpty(), "every ship has its picture in the ships menu (missing: $noPic)")
         check(gc.buyShip(comet) != null && !gc.owns(comet), "it's sold only at stations (and dearly: ${Trade.SHIP_PRICE[comet]} cr)")
         // (owned, as if bought)
         val owning = gc.save().lines().map { if (it.startsWith("owned ")) "owned " + (0 until ShipModel.DESIGNS.size).joinToString(",") { if (it == 0 || it == comet) "1" else "0" } else it }.joinToString("\n")
