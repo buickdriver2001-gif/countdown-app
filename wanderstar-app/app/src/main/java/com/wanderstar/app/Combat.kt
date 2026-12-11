@@ -125,6 +125,8 @@ class Combat(private val g: Game) {
     /** Your last shot: where from (for the muzzle flash) and how long ago. */
     val shotFrom = V3(); var shotAge = 9.0; private set
     private val tmp = V3()
+    /** Clear every bolt once the loop over them is done. */
+    private var wipeBolts = false
 
     val active get() = pirates.isNotEmpty() || battleship != null
     /** Pirates near enough to jam the pulse drive (a battleship's reach is wider). */
@@ -416,7 +418,7 @@ class Combat(private val g: Game) {
 
     private fun stepBolts(dt: Double) {
         val it = bolts.iterator()
-        while (it.hasNext()) {
+        while (it.hasNext() && !wipeBolts) {
             val b = it.next()
             b.last.set(b.pos)
             b.pos.add(b.vel, dt)
@@ -439,6 +441,7 @@ class Combat(private val g: Game) {
                 it.remove(); damageMe(b.damage)
             }
         }
+        if (wipeBolts) { bolts.clear(); wipeBolts = false }
     }
 
     private fun damagePirate(p: Pirate, dmg: Double, at: V3) {
@@ -622,7 +625,8 @@ class Combat(private val g: Game) {
         else { hull -= dmg; hurt = 1f; g.combatEvent("hurt"); g.combatShake(0.55 + dmg * 0.03) }
         if (hull <= 0) {
             blasts.add(Blast(V3(g.pos.x, g.pos.y, g.pos.z), 1.3))
-            pirates.clear(); lock = null; bolts.clear()
+            // (the bolts still in flight go once the loop over them is done: clearing them here, mid-loop, would crash)
+            pirates.clear(); lock = null; wipeBolts = true
             battleship = null; heat = 0.0; huntT = -1.0; bsCool = 120.0
             g.combatEvent("boom")
             g.destroyed()
