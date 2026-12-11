@@ -573,27 +573,32 @@ class Combat(private val g: Game) {
     }
 
     /** Is [p] inside the battleship's hull (a box round it), grown by [pad] metres? */
-    private fun insideHull(bs: Battleship, p: V3, pad: Double): Boolean {
+    private fun insideHull(bs: Battleship, p: V3, pad: Double): Boolean = hullGap(bs, p, pad) != null
+
+    /**
+     * Whether [p] is inside the battleship's hull (its shape: the top and bottom over a grid read off its model), with
+     * [pad] metres to spare: how far to move it along the battleship's "up" to get out (+ up, - down), or null if it's out.
+     */
+    private fun hullGap(bs: Battleship, p: V3, pad: Double): Double? {
         val dx = p.x - bs.pos.x; val dy = p.y - bs.pos.y; val dz = p.z - bs.pos.z
         val f = bs.frame
-        return kotlin.math.abs(dx * f.right.x + dy * f.right.y + dz * f.right.z) < BS_HALF_W + pad &&
-            kotlin.math.abs(dx * f.up.x + dy * f.up.y + dz * f.up.z) < BS_HALF_H + pad &&
-            kotlin.math.abs(dx * f.fwd.x + dy * f.fwd.y + dz * f.fwd.z) < BS_HALF_LEN + pad
+        val lx = -(dx * f.right.x + dy * f.right.y + dz * f.right.z)   // (the model's +x is the ship's left)
+        val ly = dx * f.up.x + dy * f.up.y + dz * f.up.z
+        val lz = dx * f.fwd.x + dy * f.fwd.y + dz * f.fwd.z
+        if (kotlin.math.abs(lz) > BS_HALF_LEN || kotlin.math.abs(lx) > BS_HALF_W) return null
+        val row = ((lz / 100.0 + 50.0) / 100.0 * 40).toInt().coerceIn(0, 39)
+        val col = ((lx / 100.0 + 9.8) / 19.6 * 8).toInt().coerceIn(0, 7)
+        val top = BS_TOP[row * 8 + col]
+        if (top < -900f) return null
+        val t = top * 100.0 + pad; val b = BS_BOTTOM[row * 8 + col] * 100.0 - pad
+        if (ly > t || ly < b) return null
+        return if (t - ly <= ly - b) t - ly else -(ly - b)
     }
 
     /** Puts you back outside the hull, the shortest way, with a scrape. */
     private fun pushOut(bs: Battleship) {
-        val dx = g.pos.x - bs.pos.x; val dy = g.pos.y - bs.pos.y; val dz = g.pos.z - bs.pos.z
-        val f = bs.frame
-        val lx = dx * f.right.x + dy * f.right.y + dz * f.right.z
-        val ly = dx * f.up.x + dy * f.up.y + dz * f.up.z
-        val lz = dx * f.fwd.x + dy * f.fwd.y + dz * f.fwd.z
-        val ox = BS_HALF_W + 26 - kotlin.math.abs(lx); val oy = BS_HALF_H + 26 - kotlin.math.abs(ly); val oz = BS_HALF_LEN + 26 - kotlin.math.abs(lz)
-        when {
-            ox <= oy && ox <= oz -> g.pos.add(f.right, ox * kotlin.math.sign(lx))
-            oy <= oz -> g.pos.add(f.up, oy * kotlin.math.sign(ly))
-            else -> g.pos.add(f.fwd, oz * kotlin.math.sign(lz))
-        }
+        val gap = hullGap(bs, g.pos, 26.0) ?: return
+        g.pos.add(bs.frame.up, gap)
         g.combatEvent("scrape")
     }
 
@@ -697,11 +702,94 @@ class Combat(private val g: Game) {
         const val TURRETS = 8
         const val TURRETS_TO_EXPOSE = 4
         val TURRET_SPOTS = arrayOf(
-            // (sitting on the hull's deck and flanks: read off the battleship model)
-            doubleArrayOf(550.0, 325.0, 3250.0), doubleArrayOf(-550.0, 325.0, 3250.0),
-            doubleArrayOf(600.0, 152.0, 1500.0), doubleArrayOf(-600.0, 152.0, 1500.0),
-            doubleArrayOf(650.0, 178.0, -250.0), doubleArrayOf(-650.0, 178.0, -250.0),
+            // (sitting on the hull's deck and flanks: read off the battleship model, just above its [BS_TOP] there)
+            doubleArrayOf(368.0, 332.0, 3375.0), doubleArrayOf(-368.0, 332.0, 3375.0),
+            doubleArrayOf(368.0, 393.0, 2625.0), doubleArrayOf(-368.0, 393.0, 2625.0),
+            doubleArrayOf(368.0, 440.0, -125.0), doubleArrayOf(-368.0, 440.0, -125.0),
             doubleArrayOf(745.0, 0.0, 750.0), doubleArrayOf(-745.0, 0.0, 750.0))
+        /** The battleship hull's top and bottom (hundreds of metres) over a grid: 40 rows stern to bow, 8 columns across (-980 m..980 m); -999 / 999 where there's no hull. Read off its model. */
+        val BS_TOP = floatArrayOf(
+            3.72f, 3.72f, -999.00f, -999.00f, -999.00f, -999.00f, 3.72f, 3.72f,
+            3.72f, 3.72f, 3.00f, 3.00f, 3.00f, 3.00f, 3.72f, 3.72f,
+            3.72f, 3.72f, 3.00f, 3.00f, 3.00f, 3.00f, 3.72f, 3.72f,
+            3.72f, 3.91f, 3.00f, 3.00f, 3.00f, 3.00f, 3.91f, 3.72f,
+            4.03f, 4.01f, 3.00f, 3.00f, 3.00f, 3.00f, 4.01f, 4.03f,
+            4.14f, 4.13f, 2.65f, 2.65f, 2.65f, 2.65f, 4.13f, 4.14f,
+            4.14f, 4.14f, 2.65f, 2.65f, 2.65f, 2.65f, 4.14f, 4.14f,
+            3.72f, 3.72f, 2.65f, 2.65f, 2.65f, 2.65f, 3.72f, 3.72f,
+            3.72f, 3.72f, 2.66f, 2.66f, 2.66f, 2.66f, 3.72f, 3.72f,
+            -999.00f, -999.00f, 3.52f, 3.52f, 3.52f, 3.52f, -999.00f, -999.00f,
+            -999.00f, 3.23f, 3.63f, 5.94f, 5.94f, 3.63f, 3.23f, -999.00f,
+            -999.00f, 3.23f, 5.85f, 6.18f, 6.18f, 5.85f, 3.23f, -999.00f,
+            1.46f, 3.23f, 6.11f, 6.41f, 6.41f, 6.11f, 3.23f, 1.46f,
+            1.46f, 3.23f, 5.91f, 6.56f, 6.56f, 5.91f, 3.23f, 1.46f,
+            1.46f, 3.23f, 5.95f, 5.95f, 5.95f, 5.95f, 3.23f, 1.46f,
+            1.74f, 3.23f, 5.95f, 5.95f, 5.95f, 5.95f, 3.23f, 1.74f,
+            1.74f, 3.23f, 4.23f, 5.95f, 5.95f, 4.23f, 3.23f, 1.74f,
+            1.46f, 3.23f, 3.63f, 5.95f, 5.95f, 3.63f, 3.23f, 1.46f,
+            1.46f, 4.10f, 4.10f, 5.15f, 5.15f, 4.10f, 4.10f, 1.46f,
+            -999.00f, 4.10f, 4.10f, 4.54f, 4.54f, 4.10f, 4.10f, -999.00f,
+            -999.00f, 4.10f, 4.10f, 4.60f, 4.60f, 4.10f, 4.10f, -999.00f,
+            -999.00f, 3.23f, 3.63f, 3.63f, 3.63f, 3.63f, 3.23f, -999.00f,
+            -999.00f, 1.55f, 3.63f, 3.63f, 3.63f, 3.63f, 1.55f, -999.00f,
+            -999.00f, 1.55f, 3.63f, 3.63f, 3.63f, 3.63f, 1.55f, -999.00f,
+            -999.00f, 1.55f, 3.63f, 3.63f, 3.63f, 3.63f, 1.55f, -999.00f,
+            -999.00f, 1.55f, 3.63f, 3.63f, 3.63f, 3.63f, 1.55f, -999.00f,
+            -999.00f, 1.55f, 3.63f, 3.63f, 3.63f, 3.63f, 1.55f, -999.00f,
+            -999.00f, 3.02f, 3.63f, 3.63f, 3.63f, 3.63f, 3.02f, -999.00f,
+            -999.00f, 3.02f, 3.63f, 3.63f, 3.63f, 3.63f, 3.02f, -999.00f,
+            -999.00f, 3.02f, 3.63f, 3.63f, 3.63f, 3.63f, 3.02f, -999.00f,
+            -999.00f, 3.02f, 3.63f, 3.63f, 3.63f, 3.63f, 3.02f, -999.00f,
+            -999.00f, 3.02f, 3.63f, 3.63f, 3.63f, 3.63f, 3.02f, -999.00f,
+            -999.00f, 3.02f, 3.02f, 3.63f, 3.63f, 3.02f, 3.02f, -999.00f,
+            -999.00f, 3.02f, 3.02f, 3.02f, 3.02f, 3.02f, 3.02f, -999.00f,
+            -999.00f, 3.02f, 3.02f, 3.02f, 3.02f, 3.02f, 3.02f, -999.00f,
+            -999.00f, 3.02f, 3.20f, 3.20f, 3.20f, 3.20f, 3.02f, -999.00f,
+            -999.00f, 3.02f, 3.02f, 3.02f, 3.02f, 3.02f, 3.02f, -999.00f,
+            -999.00f, 3.02f, 3.02f, 2.89f, 2.89f, 3.02f, 3.02f, -999.00f,
+            -999.00f, 1.66f, 1.66f, 0.80f, 0.80f, 1.66f, 1.66f, -999.00f,
+            -999.00f, -0.43f, -0.43f, -1.29f, -1.29f, -0.43f, -0.43f, -999.00f)
+        val BS_BOTTOM = floatArrayOf(
+            -6.60f, -6.60f, 999.00f, 999.00f, 999.00f, 999.00f, -6.60f, -6.60f,
+            -6.60f, -6.60f, -6.09f, -6.09f, -6.09f, -6.09f, -6.60f, -6.60f,
+            -6.60f, -6.60f, -6.09f, -6.09f, -6.09f, -6.09f, -6.60f, -6.60f,
+            -6.60f, -6.60f, -6.09f, -6.09f, -6.09f, -6.09f, -6.60f, -6.60f,
+            -6.60f, -6.60f, -6.09f, -6.09f, -6.09f, -6.09f, -6.60f, -6.60f,
+            -6.60f, -6.60f, -6.09f, -6.09f, -6.09f, -6.09f, -6.60f, -6.60f,
+            -6.60f, -6.60f, -6.09f, -6.09f, -6.09f, -6.09f, -6.60f, -6.60f,
+            -6.60f, -6.60f, -6.09f, -6.09f, -6.09f, -6.09f, -6.60f, -6.60f,
+            -6.60f, -6.60f, -3.44f, -3.44f, -3.44f, -3.44f, -6.60f, -6.60f,
+            999.00f, 999.00f, -3.44f, -3.44f, -3.44f, -3.44f, 999.00f, 999.00f,
+            999.00f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, 999.00f,
+            999.00f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, 999.00f,
+            -5.22f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, -5.22f,
+            -5.22f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, -5.22f,
+            -5.22f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, -5.22f,
+            -5.22f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, -5.22f,
+            -5.22f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, -5.22f,
+            -5.22f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, -5.22f,
+            -5.22f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, -5.22f,
+            999.00f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, 999.00f,
+            999.00f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, 999.00f,
+            999.00f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, -6.14f, 999.00f,
+            999.00f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, 999.00f,
+            999.00f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, 999.00f,
+            999.00f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, 999.00f,
+            999.00f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, 999.00f,
+            999.00f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, 999.00f,
+            999.00f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, 999.00f,
+            999.00f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, 999.00f,
+            999.00f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, 999.00f,
+            999.00f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, 999.00f,
+            999.00f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, 999.00f,
+            999.00f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, -5.90f, 999.00f,
+            999.00f, -1.38f, -1.38f, -1.38f, -1.38f, -1.38f, -1.38f, 999.00f,
+            999.00f, -1.38f, -1.38f, -1.38f, -1.38f, -1.38f, -1.38f, 999.00f,
+            999.00f, -1.38f, -1.38f, -1.38f, -1.38f, -1.38f, -1.38f, 999.00f,
+            999.00f, -1.84f, -1.84f, -1.84f, -1.84f, -1.84f, -1.84f, 999.00f,
+            999.00f, -2.18f, -2.18f, -2.18f, -2.18f, -2.18f, -2.18f, 999.00f,
+            999.00f, -2.18f, -2.18f, -2.18f, -2.18f, -2.18f, -2.18f, 999.00f,
+            999.00f, -2.18f, -2.18f, -2.18f, -2.18f, -2.18f, -2.18f, 999.00f)
         const val TURRET_HP = 90.0
         const val REACTOR_HP = 420.0
         const val TURRET_R = 120.0
