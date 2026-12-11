@@ -39,7 +39,7 @@ void main() {
     float panelZ = abs(fract(vObj.z * 0.82 + 0.5) - 0.5);
     float panelX = abs(fract(vObj.x * 0.9 + 0.5) - 0.5);
     float lines = (1.0 - smoothstep(0.0, 0.012, panelZ)) + (1.0 - smoothstep(0.0, 0.01, panelX)) * step(1.2, abs(vObj.x));
-    lines = clamp(lines, 0.0, 1.0) * step(glow, 0.01) * (1.0 - step(0.9, metal) * 0.6);
+    lines = clamp(lines, 0.0, 1.0) * step(glow, 0.01) * (1.0 - step(0.9, metal) * 0.6) * step(-0.5, glow);   // (none on living or rocky things: glow < 0)
     albedo *= 1.0 - 0.45 * lines;
     rough = mix(rough, 0.7, lines);
     // A little wear and grime

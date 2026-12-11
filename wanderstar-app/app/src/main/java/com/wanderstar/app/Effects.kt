@@ -35,6 +35,7 @@ class Effects {
         if (s.shipShown) exhaust(s, ship)
         streaks(s)
         weather(s)
+        scanWave(s)
         if (s.heat > 0.01f && s.shipShown) flames(s)
         if (s.warp > 0.01f) tunnel(s)
         if (s.gun && s.beam > 0.01f) beam(s)
@@ -273,6 +274,42 @@ class Effects {
     }
 
     private fun wrap(v: Double): Double { val m = v % BOX; return if (m < 0) m + BOX else m }
+
+    /** The scanner's pulse: a bright ring racing out across the ground from where you scanned, hugging the land. */
+    private fun scanWave(s: Scene) {
+        val age = s.scanAge
+        if (age > 1.6f) return
+        val b = s.near ?: return
+        val r = age * 110.0
+        if (r < 1.0) return
+        val fade = (1f - age / 1.6f).let { it * it }
+        val ux0 = s.scanCentre.x - b.pos.x; val uy0 = s.scanCentre.y - b.pos.y; val uz0 = s.scanCentre.z - b.pos.z
+        val ul = sqrt(ux0 * ux0 + uy0 * uy0 + uz0 * uz0)
+        if (ul < 1.0) return
+        val ux = ux0 / ul; val uy = uy0 / ul; val uz = uz0 / ul
+        var ax = -uz; var ay = 0.0; var az = ux
+        if (kotlin.math.abs(uy) > 0.9) { ax = 1.0; ay = 0.0; az = 0.0 }
+        val al = sqrt(ax * ax + ay * ay + az * az); ax /= al; ay /= al; az /= al
+        val bx = uy * az - uz * ay; val by = uz * ax - ux * az; val bz = ux * ay - uy * ax
+        val n = 72
+        val px = DoubleArray(n + 1); val py = DoubleArray(n + 1); val pz = DoubleArray(n + 1)
+        for (k in 0..n) {
+            val a = 2 * Math.PI * (k % n) / n
+            val c = kotlin.math.cos(a) * r; val sn = kotlin.math.sin(a) * r
+            // A point r out along the ground, dropped onto the land (or the sea) just above it
+            var dx = ux0 + ax * c + bx * sn; var dy = uy0 + ay * c + by * sn; var dz = uz0 + az * c + bz * sn
+            val dl = sqrt(dx * dx + dy * dy + dz * dz); dx /= dl; dy /= dl; dz /= dl
+            val gr = b.world.groundRadius(dx, dy, dz) + 0.6
+            px[k] = b.pos.x + dx * gr - s.cam.x; py[k] = b.pos.y + dy * gr - s.cam.y; pz[k] = b.pos.z + dz * gr - s.cam.z
+        }
+        val w = 0.45 + r * 0.008
+        if (System.getProperty("dbgscan") != null) System.err.println("scan ring r=$r q=$quads p0=${px[0]},${py[0]},${pz[0]}")
+        for (k in 0 until n) {
+            // each piece a little longer than its share so the ring has no gaps
+            val ex = (px[k + 1] - px[k]) * 0.15; val ey = (py[k + 1] - py[k]) * 0.15; val ez = (pz[k + 1] - pz[k]) * 0.15
+            strip(px[k] - ex, py[k] - ey, pz[k] - ez, px[k + 1] + ex, py[k + 1] + ey, pz[k + 1] + ez, w, 0.3f, 0.9f, 1f, 3f * fade)
+        }
+    }
 
     /** Rain, snow, dust, ash or strange lights round the camera, and lightning in a storm. */
     private fun weather(s: Scene) {

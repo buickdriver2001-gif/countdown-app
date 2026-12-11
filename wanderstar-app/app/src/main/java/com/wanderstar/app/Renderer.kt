@@ -314,7 +314,13 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
 
     // ---- The frame ----
 
+    private var lastScene: Scene? = null
+
+    /** Where a point (camera-relative) is on screen, as the other marks: x, y (0..1), distance, and the edge arrow. */
+    fun project(rx: Double, ry: Double, rz: Double, out: FloatArray) { lastScene?.let { markInto(out, it, rx, ry, rz) } }
+
     fun draw(s: Scene) {
+        lastScene = s
         ship.design = s.shipDesign
         val sys = s.system ?: return
         if (!ready || sceneFb == 0) return
@@ -430,6 +436,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             if (shipHere || (s.onFoot && s.near === b)) {
                 if (s.shipShown) drawShip(s, b)
                 if (s.onFoot) drawShip(s, b, what = DEPOSITS)
+                if (b.fauna != null) drawShip(s, b, what = CREATURES)
                 drawCombat(s, b)
                 // Dust, streaks and flames, in the same depth range so the hull and hills hide them properly
                 fx.draw(gl, pFx, vp, s, enc, ship)
@@ -1163,7 +1170,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     }
 
     private fun drawShip(s: Scene, b: Body?, what: Int = SHIP, pirate: Pirate? = null) {
-        val at = when (what) { GUN, DEPOSITS, ROCKS -> s.cam; STATION -> s.stationPos; PIRATE -> pirate!!.pos; BATTLESHIP -> s.combat!!.battleship!!.pos; else -> s.shipPos }
+        val at = when (what) { GUN, DEPOSITS, ROCKS, CREATURES -> s.cam; STATION -> s.stationPos; PIRATE -> pirate!!.pos; BATTLESHIP -> s.combat!!.battleship!!.pos; else -> s.shipPos }
         val sunCol = sunAt(s, at, b?.takeIf { it.spec.hasAir && it.altitude(at) < it.spec.airHeight })
         // Light from the sky round the ship (or from nearly nothing, out in space)
         val amb = FloatArray(3); val gnd = FloatArray(3)
@@ -1189,6 +1196,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             ROCKS -> ship.drawRocks(gl, pShip, vp, s, s.rocks.filter { sphereVisible(it.pos.x - s.cam.x, it.pos.y - s.cam.y, it.pos.z - s.cam.z, it.r * 1.2) }, sunDir, sunCol, amb, gnd, skyCube, enc)
             BATTLESHIP -> { ship.drawBattleship(gl, pShip, vp, s, s.combat!!.battleship!!, sunDir, sunCol, amb, gnd, skyCube, enc); drawReactorShield(s) }
             DEPOSITS -> if (b != null) ship.drawDeposits(gl, pShip, vp, s, b, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
+            CREATURES -> { val fa = b?.fauna; if (b != null && fa != null) ship.drawCreatures(gl, pShip, vp, s, b, fa, sunDir, sunCol, amb, gnd, skyCube, enc) { x, y, z, r -> sphereVisible(x, y, z, r) } }
             else -> ship.draw(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
         }
     }
@@ -1313,6 +1321,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             }
         }
         gl.bindVertexArray(0)
+        // Animals
+        b.fauna?.let { fa -> val none = FloatArray(3); ship.drawCreatures(gl, pShipSh, m, s, b, fa, L, none, none, none, skyCube, enc) { _, _, _, _ -> true } }
         // The ship
         if (s.shipShown && s.near === b && (s.shipNearGround || s.onFoot)) {
             val none = FloatArray(3)
@@ -1633,5 +1643,6 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         private const val PIRATE = 4
         private const val BATTLESHIP = 5
         private const val ROCKS = 6
+        private const val CREATURES = 7
     }
 }

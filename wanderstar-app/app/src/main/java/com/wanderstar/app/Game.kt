@@ -14,6 +14,8 @@ import kotlin.math.sqrt
 class Input {
     /** The LOCK button was tapped. */
     @Volatile var lockBtn = false
+    /** The SCAN button was tapped (on foot). */
+    @Volatile var scan = false
     /** The test build's shortcuts (see [Game.testCommand]); null when there's none. */
     @Volatile var test: String? = null
     @Volatile var mx = 0f            // left stick, -1..1 (right +)
@@ -342,6 +344,9 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         altitude = b.aboveGround(p)
         inAir = b.spec.hasAir && b.altitude(p) < b.spec.airHeight
         weatherStep(b, p, dt)
+        faunaStep(b, p, dt)
+        survival(b, dt)
+        scanStep(dt)
         when (mode) {
             Mode.FLY -> fly(b, dt)
             Mode.LANDING -> landing(b, dt)
@@ -382,7 +387,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (mode != Mode.WALK) scene.beam = 0f
         scene.gunBuild = toolBuild
         // Clear one-off buttons that didn't apply
-        input.pulse = false; input.land = false; input.takeOff = false; input.exit = false; input.board = false; input.swap = false
+        input.pulse = false; input.land = false; input.takeOff = false; input.exit = false; input.board = false; input.swap = false; input.scan = false
         input.dock = false; input.undock = false
     }
 
@@ -651,7 +656,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private fun landed(b: Body, dt: Double) {
         scene.engine = 0f; scene.boost = 0f; scene.vel.set(0.0, 0.0, 0.0)
         vel.set(0.0, 0.0, 0.0); speed = 0.0
-        if (input.takeOff) {
+        if (input.takeOff && launchOk()) {
             mode = Mode.TAKEOFF; t = 0.0
             from.set(pos)
             val up = V3(pos.x - b.pos.x, pos.y - b.pos.y, pos.z - b.pos.z).norm()
@@ -1002,6 +1007,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     }
 
     private fun pickNav(code: Int) {
+        if (code >= NAV_FAUNA && code < NAV_FAUNA + 100) { analyse(code - NAV_FAUNA); return }
         if (code < 0 || code == nav) { if (nav >= 0) say("Target cleared"); nav = -1; return }
         if (code != NAV_STATION && code != NAV_HOLE && code != NAV_GIANT && code !in scene.bodies.indices) return
         if (code == NAV_GIANT && sys.giant == null) return
@@ -1069,6 +1075,137 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** The asteroid field's rocks near you. */
     val asteroids = Asteroids()
     private var inBelt = false
+
+    // ---- Survival: your suit's hazard protection and life support, your health, the ship's launch fuel ----
+    var hazard = 1.0; private set
+    var life = 1.0; private set
+    var health = 1.0; private set
+    var launchFuel = 1.0; private set
+    /** What the world's doing to you out there ("" when nothing: it's safe). */
+    var hazardName = ""; private set
+    private var warned = 0
+
+    /** How fast this world wears down your hazard protection out on foot (a fraction a second), and why. */
+    private fun hazardOf(b: Body): Pair<String, Double> {
+        val sp = b.spec
+        val base = when {
+            !sp.hasAir -> "No air" to 1.0 / 240
+            sp.kind == Kind.VOLCANIC -> "Extreme heat" to 1.0 / 150
+            sp.kind == Kind.FROZEN -> "Freezing cold" to 1.0 / 180
+            sp.kind == Kind.TOXIC -> "Toxic air" to 1.0 / 160
+            sp.kind == Kind.EXOTIC -> "Radiation" to 1.0 / 220
+            sp.kind == Kind.DESERT -> "Heat" to 1.0 / 320
+            else -> "" to 0.0
+        }
+        // Storms make it much worse
+        val storm = scene.weatherBody === b && scene.weather in intArrayOf(Weather.STORM, Weather.BLIZZARD, Weather.DUST, Weather.ASH, Weather.ACID)
+        return if (storm && base.second > 0) (base.first + " storm") to base.second * 2.5 else if (storm) "Storm" to 1.0 / 400 else base
+    }
+
+    /** On foot, your suit wears down; aboard the ship it all recharges. Run out and you lose consciousness. */
+    private fun survival(b: Body, dt: Double) {
+        if (mode == Mode.WALK) {
+            val (name, rate) = hazardOf(b)
+            hazardName = name
+            hazard = max(0.0, hazard - rate * dt)
+            life = max(0.0, life - dt / 900.0)
+            if (hazard <= 0 || life <= 0) health = max(0.0, health - dt / 35.0)
+            val low = minOf(hazard, life)
+            if (low < 0.25 && warned < 1) { warned = 1; say(if (hazard < life) "Hazard protection low: get back to your ship" else "Life support low: get back to your ship") }
+            if (health < 0.4 && warned < 2) { warned = 2; say("Your suit's failing: you're taking damage!") }
+            if (health <= 0) {
+                // Out cold: you come round at your ship, having lost half of what you carried
+                synchronized(lock) { for (i in cargo.indices) cargo[i] /= 2 }
+                mode = Mode.LANDED; orbitYaw = 3.0; orbitPitch = 0.3
+                health = 0.5; hazard = 0.5; life = 0.5; warned = 0
+                flashT = 0.6
+                say("You blacked out and came round back at your ship. Half your cargo was lost")
+                event("destroyed")
+            }
+        } else {
+            hazardName = ""
+            hazard = min(1.0, hazard + dt / 6.0); life = min(1.0, life + dt / 6.0); health = min(1.0, health + dt / 10.0)
+            if (hazard > 0.5 && life > 0.5) warned = 0
+            if (mode == Mode.DOCKED) launchFuel = 1.0
+        }
+    }
+
+    /** Taking off burns launch fuel: refuelled from your cargo (three of any crystal) when it runs low. */
+    private fun launchOk(): Boolean {
+        if (launchFuel >= LAUNCH_COST) { launchFuel -= LAUNCH_COST; return true }
+        synchronized(lock) {
+            val k = cargo.indices.maxByOrNull { cargo[it] } ?: -1
+            if (k >= 0 && cargo[k] >= 3) {
+                cargo[k] -= 3; launchFuel = 1.0 - LAUNCH_COST
+                say("Launch thrusters refuelled with 3 ${Trade.RES[k].name}")
+                return true
+            }
+            if (creditsN >= 200) {
+                creditsN -= 200; launchFuel = 1.0 - LAUNCH_COST
+                say("No crystals to refuel with: an emergency refuel cost 200 cr (mine crystals to refuel for free)")
+                return true
+            }
+        }
+        // (never stranded: with nothing to pay with, the thrusters scrape together enough to go)
+        say("Launch thrusters nearly dry: mine crystals to refuel them")
+        return true
+    }
+
+    // ---- The scanner: a pulse that shows the crystals and animals round you for a while ----
+    /** Seconds since the last scan (it shows things for [SCAN_SHOWS] seconds), and until the next can be made. */
+    var scanAge = 99.0; private set
+    var scanCd = 0.0; private set
+    val scanCentre = V3()
+
+    private fun scanStep(dt: Double) {
+        scanAge += dt; scanCd = max(0.0, scanCd - dt)
+        scene.scanAge = scanAge.toFloat(); scene.scanCentre.set(scanCentre)
+        if (!input.scan) return
+        input.scan = false
+        if (mode != Mode.WALK) { say("Scan on foot"); return }
+        if (scanCd > 0) { say("Scanner recharging: ${scanCd.toInt() + 1} s"); return }
+        scanAge = 0.0; scanCd = SCAN_COOLDOWN; scanCentre.set(walkPos)
+        event("scan")
+        val f = near?.fauna
+        val n = f?.near?.count { it.pos.dist(V3(walkPos.x - near!!.pos.x, walkPos.y - near!!.pos.y, walkPos.z - near!!.pos.z)) < SCAN_RANGE } ?: 0
+        say(if (n > 0) "Scan: $n creatures and the crystals nearby marked. Tap a creature's marker to analyse it" else "Scan: crystals nearby marked")
+    }
+
+    /** Tapping a scanned creature's marker: analysed from afar (a new kind is yours). */
+    private fun analyse(speciesIndex: Int) {
+        val b = near ?: return
+        val f = b.fauna ?: return
+        val sp = f.species.getOrNull(speciesIndex) ?: return
+        val key = "$system:${b.spec.index}:${sp.index}"
+        if (foundFauna.add(key)) {
+            val reward = (120 + sp.size * 90).toInt()
+            synchronized(lock) { creditsN += reward }
+            say("New creature discovered: ${sp.name} (+$reward cr)")
+            event("reward")
+        } else say("${sp.name}: already in your discoveries")
+    }
+
+    /** The animals you've found (system:world:species). */
+    val foundFauna = HashSet<String>()
+
+    /** Animals round you on the world you're on: they move, and the first time you walk up to a new kind it's yours. */
+    private fun faunaStep(b: Body, p: V3, dt: Double) {
+        if (!b.spec.hasAir || b.altitude(p) > 900) return
+        val f = b.fauna ?: Fauna(b).also { b.fauna = it }
+        val rel = V3(p.x - b.pos.x, p.y - b.pos.y, p.z - b.pos.z)
+        f.update(dt, rel, mode == Mode.WALK)
+        if (mode != Mode.WALK) return
+        for (c in f.near) {
+            if (c.pos.dist(rel) > 18 + c.species.size * 3) continue
+            val key = "$system:${b.spec.index}:${c.species.index}"
+            if (foundFauna.add(key)) {
+                val reward = (120 + c.species.size * 90).toInt()
+                synchronized(lock) { creditsN += reward }
+                say("New creature discovered: ${c.species.name} (+$reward cr)")
+                event("reward")
+            }
+        }
+    }
 
     private val wrng = Rng(System.nanoTime())
     private var thunderT = -1.0
@@ -1530,6 +1667,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         }
         sb.append("tool ").append(if (toolBuild) 1 else 0).append('\n')
         if (combat.heat > 0.01) sb.append("wanted ").append(combat.heat).append('\n')
+        sb.append("suit ").append(hazard).append(' ').append(life).append(' ').append(health).append(' ').append(launchFuel).append('\n')
         sb.append(localText())
         // Your progress in the other galaxies you've been to
         for ((g, t) in elsewhere) sb.append("elsewhere ").append(g).append(' ').append(java.util.Base64.getEncoder().encodeToString(t.toByteArray())).append('\n')
@@ -1541,6 +1679,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val sb = StringBuilder()
         sb.append("found ").append(discovered.joinToString(",")).append('\n')
         sb.append("visited ").append(visited.joinToString(",")).append('\n')
+        if (foundFauna.isNotEmpty()) sb.append("fauna ").append(foundFauna.joinToString(",")).append('\n')
         if (course >= 0) sb.append("course ").append(course).append(' ').append(cruise).append('\n')
         synchronized(lock) {
             sb.append("round ").append(round).append('\n')
@@ -1570,6 +1709,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val kv = HashMap<String, List<String>>()
         for (line in text.lines()) { val p = line.trim().split(' '); if (p.size >= 2) kv[p[0]] = p.drop(1) }
         discovered.clear(); visited.clear(); terraform.clear(); editsSig = -1
+        foundFauna.clear()
+        kv["fauna"]?.getOrNull(0)?.split(',')?.forEach { if (it.count { ch -> ch == ':' } == 2) foundFauna.add(it) }
         for (line in text.lines()) {
             if (!line.startsWith("edits ")) continue
             val p = line.trim().split(' ')
@@ -1643,6 +1784,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             toolBuild = kv["tool"]?.getOrNull(0) == "1"
             combat.heat = (kv["wanted"]?.getOrNull(0)?.toDoubleOrNull() ?: 0.0).coerceIn(0.0, Combat.MAX_STARS + 0.99)
             combat.huntT = if (combat.stars >= Combat.BS_STARS) 40.0 else -1.0
+            kv["suit"]?.let { v -> hazard = (v.getOrNull(0)?.toDoubleOrNull() ?: 1.0).coerceIn(0.2, 1.0); life = (v.getOrNull(1)?.toDoubleOrNull() ?: 1.0).coerceIn(0.2, 1.0)
+                health = (v.getOrNull(2)?.toDoubleOrNull() ?: 1.0).coerceIn(0.3, 1.0); launchFuel = (v.getOrNull(3)?.toDoubleOrNull() ?: 1.0).coerceIn(0.0, 1.0) }
             galaxyCourse = kv["gcourse"]?.getOrNull(0)?.toIntOrNull()?.takeIf { it in 0 until Universe.COUNT && it != gx } ?: -1
             cruise = if (galaxyCourse >= 0) (kv["gcourse"]?.getOrNull(1)?.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 0.99) else 0.0
             cruising = false
@@ -1690,6 +1833,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         /** The black hole (at a galaxy's heart) as a target. */
         const val NAV_HOLE = 2000
         const val NAV_GIANT = 3000
+        /** Marker codes for scanned animals: this plus the species' number (tapping one analyses it). */
+        const val NAV_FAUNA = 5000
+        const val LAUNCH_COST = 0.34
+        const val SCAN_COOLDOWN = 8.0
+        const val SCAN_SHOWS = 25.0
+        const val SCAN_RANGE = 160.0
         const val TURRET_REWARD = 350
         const val BATTLESHIP_REWARD = 12000
         const val BOUNTY_PER_STAR = 700

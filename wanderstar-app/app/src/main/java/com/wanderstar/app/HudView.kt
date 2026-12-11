@@ -63,6 +63,8 @@ class HudState {
     var bsExposed = false
     /** Something's locked on to. */
     var lockOn = false
+    /** Survival: hazard protection, life support, health (0..1), what's wearing you down, launch fuel; the scanner's recharge (0 ready .. 1). */
+    var hazard = 1f; var life = 1f; var health = 1f; var hazardName = ""; var launchFuel = 1f; var scanCd = 0f
     val pm = FloatArray(20)
     val pShield = FloatArray(4)
     val pHull = FloatArray(4)
@@ -95,6 +97,7 @@ class HudState {
         System.arraycopy(o.pm, 0, pm, 0, 20); System.arraycopy(o.pShield, 0, pShield, 0, 4); System.arraycopy(o.pHull, 0, pHull, 0, 4)
         System.arraycopy(o.lead, 0, lead, 0, 5); System.arraycopy(o.nose, 0, nose, 0, 5)
         wanted = o.wanted; hunted = o.hunted; System.arraycopy(o.bsm, 0, bsm, 0, 5); bsOn = o.bsOn; bsTurrets = o.bsTurrets; bsExposed = o.bsExposed; lockOn = o.lockOn
+        hazard = o.hazard; life = o.life; health = o.health; hazardName = o.hazardName; launchFuel = o.launchFuel; scanCd = o.scanCd
         for (i in 0 until count) { names[i] = o.names[i]; mx[i] = o.mx[i]; my[i] = o.my[i]; dist[i] = o.dist[i]; kind[i] = o.kind[i]; ax[i] = o.ax[i]; ay[i] = o.ay[i] }
     }
 }
@@ -216,6 +219,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 want.add(Btn("jet", "JETPACK", true)); want.add(Btn("run", "RUN", true))
                 want.add(Btn("swap", if (s.toolBuild) "SWITCH\nTO DIG" else "SWITCH\nTO BUILD", false))
                 if (s.nearShip) want.add(Btn("board", "BOARD", false))
+                want.add(Btn("scan", "SCAN", false))
             }
             else -> {}
         }
@@ -388,7 +392,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 accent.color = CYAN
             }
             val km = s.dist[i] / 1000f
-            val dist = if (km >= 10) "${km.toInt()} KM" else "%.1f KM".format(km)
+            val dist = if (km >= 10) "${km.toInt()} KM" else if (s.dist[i] < 1000f) "${s.dist[i].toInt()} M" else "%.1f KM".format(km)
             mono.alpha = 235; mono.textSize = 11 * d
             c.drawText((s.names[i] ?: "").uppercase(), x + 15 * d, y - 2 * d, mono)
             mono.alpha = 170; mono.textSize = 9.5f * d
@@ -504,6 +508,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
         }
         if (s.mode == Game.Mode.FLY) combatHud(c, s, w, h)
         if (s.wanted > 0.05f || s.hunted || s.bsOn) wantedHud(c, s, w, h)
+        if (s.mode == Game.Mode.WALK || s.mode == Game.Mode.LANDED) survivalHud(c, s, w, h)
 
         // Buttons: hexagons with a lit edge (filled when held)
         for (b in buttons) {
@@ -599,6 +604,23 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 mono.color = Color.rgb(200, 240, 255)
             }
         }
+    }
+
+    /** On foot: hazard protection, life support and (when hurt) health along the bottom; landed: the launch fuel. */
+    private fun survivalHud(c: Canvas, s: HudState, w: Float, h: Float) {
+        val bw = 150 * d; val bx = w / 2 - bw / 2
+        var y = h - 30 * d
+        fun bar(v: Float, col: Int, name: String) {
+            fill.color = Color.argb(110, 4, 12, 24); c.drawRect(bx, y, bx + bw, y + 5 * d, fill)
+            fill.color = if (v < 0.25f) RED else col; c.drawRect(bx, y, bx + bw * v.coerceIn(0f, 1f), y + 5 * d, fill)
+            mono.textSize = 8.5f * d; mono.alpha = 220
+            mono.textAlign = Paint.Align.RIGHT; c.drawText(name, bx - 6 * d, y + 5 * d, mono); mono.textAlign = Paint.Align.LEFT
+            y -= 11 * d
+        }
+        if (s.mode == Game.Mode.LANDED) { bar(s.launchFuel, Color.argb(230, 255, 190, 90), "LAUNCH FUEL"); return }
+        bar(s.life, Color.argb(230, 120, 230, 160), "LIFE SUPPORT")
+        bar(s.hazard, Color.argb(230, 110, 200, 255), if (s.hazardName.isEmpty()) "HAZARD PROTECTION" else s.hazardName.uppercase())
+        if (s.health < 0.999f) bar(s.health, Color.argb(230, 255, 120, 110), "HEALTH")
     }
 
     /** A five-pointed star round (x, y) into [path]. */
@@ -777,7 +799,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
     /** A tap at (x, y): a pirate there is locked on to; a planet or the station there becomes the target (tap again to clear). */
     private fun markerTap(x: Float, y: Float) {
         val s = shown
-        if (s.mode != Game.Mode.FLY) return
+        if (s.mode != Game.Mode.FLY && s.mode != Game.Mode.WALK) return
         val w = width.toFloat(); val h = height.toFloat()
         val reach = 38 * d
         for (k in 0 until min(s.pirates, 4)) {
@@ -786,6 +808,8 @@ class HudView(context: Context, private val input: Input, private val actions: (
         }
         var best = -1; var bd = reach
         for (i in 0 until s.count) {
+            // On foot only the scanned animals can be tapped (to analyse them)
+            if (s.mode == Game.Mode.WALK && s.code[i] < Game.NAV_FAUNA) continue
             val mx = s.mx[i] * w; val my = s.my[i] * h
             if (mx.isNaN()) continue
             val dd = hypot(mx - x, my - y)
@@ -823,11 +847,11 @@ class HudView(context: Context, private val input: Input, private val actions: (
             "boost" to 2, "run" to 2,
             "brake" to 3, "swap" to 3,
             "pulse" to 4, "land" to 4, "board" to 4,
-            "dock" to 5, "lock" to 6)
+            "dock" to 5, "scan" to 5, "lock" to 6)
         private val EDIT_SPOTS = listOf("s0", "s1", "s2", "s3", "s4", "s5", "s6", "map", "pause")
         /** What the arranging screen calls each spot. */
         private val SPOT_NAMES = mapOf(
             "s0" to "FIRE\nDIG", "s1" to "MISSILE\nJETPACK", "s2" to "BOOST\nRUN", "s3" to "BRAKE\nSWITCH",
-            "s4" to "PULSE\nLAND\nBOARD", "s5" to "DOCK", "s6" to "LOCK", "map" to "MAP", "pause" to "MENU")
+            "s4" to "PULSE\nLAND\nBOARD", "s5" to "DOCK\nSCAN", "s6" to "LOCK", "map" to "MAP", "pause" to "MENU")
     }
 }

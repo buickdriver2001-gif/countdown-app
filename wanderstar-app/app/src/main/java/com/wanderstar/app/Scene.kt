@@ -16,6 +16,8 @@ class Body(val spec: PlanetSpec, gpu: Terrain.Gpu) {
     val terrain = Terrain(world, gpu, sunDir)
     /** Plants and rocks round the camera (made and drawn by the renderer). */
     var foliage: Foliage? = null
+    /** Its animals near you (made by the game when you're low over it). */
+    var fauna: Fauna? = null
     /** The graphics card's sunlight table for this planet (set by the renderer). */
     var lutTex = 0
     /** Daylight from the whole sky on its ground (worked out once). */
@@ -94,6 +96,9 @@ class Scene {
     val boltAt = V3()
     /** The asteroid field's rocks near the camera (empty: none). */
     var rocks: List<Rock> = emptyList()
+    /** The scanner's pulse: seconds since it went out (large: none), and from where. */
+    var scanAge = 99f
+    val scanCentre = V3()
     val courseDir = V3(0.0, 0.0, 1.0)
 
     /** Pirates, bolts and blasts (the game's own; read on the drawing thread). */

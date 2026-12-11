@@ -139,6 +139,7 @@ class MainActivity : Activity() {
             "swap" -> inp.swap = true
             "missile" -> inp.missile = true
             "lock" -> inp.lockBtn = true
+            "scan" -> inp.scan = true
             "dock" -> inp.dock = true
             "undock" -> inp.undock = true
             "station" -> openStation()
@@ -835,6 +836,7 @@ class MainActivity : Activity() {
                 "battleship" -> { sound.alarm(); sound.jump(); buzz(300) }
                 "bigboom" -> { sound.explode(); sound.jump(); buzz(500) }
                 "thunder" -> { sound.jump(); buzz(60) }
+                "scan" -> { sound.shieldHit(); buzz(30) }
                 "missile" -> { sound.missile(); buzz(40) }
                 "wormhole" -> { sound.jump(); sound.explode(); buzz(300) }
                 "destroyed" -> { sound.explode(); buzz(300) }
@@ -924,6 +926,8 @@ class MainActivity : Activity() {
                 s.missile = (cb.missileCd / Combat.MISSILE_COOLDOWN).toFloat()
                 s.wanted = cb.heat.toFloat(); s.hunted = cb.huntT >= 0
                 s.lockOn = cb.lock != null
+                s.hazard = g.hazard.toFloat(); s.life = g.life.toFloat(); s.health = g.health.toFloat(); s.hazardName = g.hazardName
+                s.launchFuel = g.launchFuel.toFloat(); s.scanCd = (g.scanCd / Game.SCAN_COOLDOWN).toFloat()
                 val bsx = cb.battleship
                 s.bsOn = bsx != null && bsx.dying < 0
                 if (bsx != null) { System.arraycopy(r.bsMark, 0, s.bsm, 0, 5); s.bsTurrets = bsx.turretsLeft; s.bsExposed = bsx.exposed }
@@ -967,6 +971,35 @@ class MainActivity : Activity() {
                     s.mx[n] = m[0]; s.my[n] = m[1]; s.dist[n] = m[2]; s.ax[n] = m[3]; s.ay[n] = m[4]
                     n++
                 }
+                // What the scanner found: animals (tap to analyse) and crystal deposits
+                val wb = g.near
+                if (g.mode == Game.Mode.WALK && g.scanAge < Game.SCAN_SHOWS && wb != null) {
+                    val tmp = FloatArray(5)
+                    val sc = g.scanCentre
+                    val fa = wb.fauna
+                    if (fa != null) for (cr in fa.near.sortedBy { it.pos.dist(V3(sc.x - wb.pos.x, sc.y - wb.pos.y, sc.z - wb.pos.z)) }.take(6)) {
+                        if (n >= 16) break
+                        val wx = wb.pos.x + cr.pos.x; val wy = wb.pos.y + cr.pos.y; val wz = wb.pos.z + cr.pos.z
+                        if (V3(wx, wy, wz).dist(sc) > Game.SCAN_RANGE) continue
+                        val lift = cr.species.size * 1.5 / cr.pos.len()
+                        r.project(wx + cr.pos.x * lift - g.scene.cam.x, wy + cr.pos.y * lift - g.scene.cam.y, wz + cr.pos.z * lift - g.scene.cam.z, tmp)
+                        val known = g.foundFauna.contains("${g.system}:${wb.spec.index}:${cr.species.index}")
+                        s.code[n] = Game.NAV_FAUNA + cr.species.index
+                        s.names[n] = if (known) cr.species.name else "Unknown creature"; s.kind[n] = if (known) "Discovered" else "Tap to analyse"
+                        s.mx[n] = tmp[0]; s.my[n] = tmp[1]; s.dist[n] = tmp[2]; s.ax[n] = tmp[3]; s.ay[n] = tmp[4]
+                        n++
+                    }
+                    for (dp in g.scene.deposits.take(4)) {
+                        if (n >= 16) break
+                        val wx = wb.pos.x + dp.local.x; val wy = wb.pos.y + dp.local.y; val wz = wb.pos.z + dp.local.z
+                        if (V3(wx, wy, wz).dist(sc) > Game.SCAN_RANGE) continue
+                        r.project(wx - g.scene.cam.x, wy - g.scene.cam.y, wz - g.scene.cam.z, tmp)
+                        s.code[n] = -1
+                        s.names[n] = Trade.RES[dp.res].name; s.kind[n] = "Crystals"
+                        s.mx[n] = tmp[0]; s.my[n] = tmp[1]; s.dist[n] = tmp[2]; s.ax[n] = tmp[3]; s.ay[n] = tmp[4]
+                        n++
+                    }
+                }
                 // The trade station, out in space
                 if (g.mode == Game.Mode.FLY && n < 16 && g.scene.stationName.isNotEmpty()) {
                     val m = r.stationMark
@@ -993,6 +1026,9 @@ class MainActivity : Activity() {
             "Collecting: on foot, digging with the terrain tool turns up the world's ground (carbon, silica, iron…) and the glowing crystal deposits are worth far more: hold DIG on one to mine it.",
             "Targets: tap a planet's or the station's marker to make it your target (gold). Engage PULSE and the ship steers itself there; the pulse drops out when you arrive. Tap the marker again to clear it. With a course set to another star, the pulse steers for that star.",
             "Pirates: out in space they may come for your cargo (sooner the more you carry). Hold FIRE to shoot your twin cannons; tap MISSILE for a homing missile (it reloads in a few seconds). The ship locks on to the pirate nearest your sight (or tap a pirate to lock it) and, while you leave the stick alone, chases it. A lead ring shows where to aim: when your small gun sight (it swings out as you turn and catches up) sits in the ring, it turns green and your shots go true. Your shield soaks up hits and refills when you stop being hit; the hull under it is mended at stations. Pirates jam the pulse drive and hyperdrive, and keep away from stations. If you're shot down, they take your cargo and you're towed to the station.",
+            "Creatures: worlds with air have animals of their own (grazers, runners, hoppers, flyers) that wander, graze and run from you. Walk up to a new kind, or SCAN and tap its marker, to discover it for credits.",
+            "Scanner: on foot, tap SCAN to send out a pulse that marks the crystals and animals round you for a while.",
+            "Survival: out on foot your suit's hazard protection wears down on hot, cold, toxic and radioactive worlds (much faster in storms), and life support slowly runs down everywhere. Both recharge aboard your ship. Run out and you'll black out, waking at your ship with half your cargo gone. Taking off uses launch fuel: it refuels from three of any crystal you carry (or for free at a station).",
             "Wanted level: shooting down pirates makes the pirate clans want you (the stars at the top). The more stars, the more often pirates come. At three stars they send a battleship, four kilometres long: it hunts you, launches fighters and follows you to other systems and galaxies. Shoot out four of its turrets to drop its reactor's shield, then destroy the glowing reactor at its stern for a huge bounty. Being wanted wears off if you keep out of fights (faster while docked), or pay it off at a station.",
             "Out in the systems: some stars are dwarfs (small white ones, dim brown ones). Many systems have a gas giant far out (no ground to land on: tap its marker to fly there), some an asteroid field to weave through, and now and then a vast glowing dust cloud fills much of a system.",
             "Black holes and other galaxies: every galaxy has a black hole at its heart (on the map). Fly close and its pull drags you in; boost away while you can. Fall through its event horizon and you're stretched out and thrown through a wormhole into another galaxy, chosen at random. Or open the map, switch to UNIVERSE, pick a galaxy and SET COURSE: the cruise carries you across millions of light years in a few minutes. Your progress in each galaxy is kept.",

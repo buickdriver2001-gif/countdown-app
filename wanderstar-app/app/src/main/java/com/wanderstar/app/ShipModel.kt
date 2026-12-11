@@ -207,6 +207,82 @@ class ShipModel {
         gl.bindVertexArray(0)
     }
 
+    private val cf = Frame()
+
+    /** A world's animals near the camera: each body part posed for its walk, graze, hop or flight. */
+    fun drawCreatures(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, b: Body, fauna: Fauna, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float, visible: (Double, Double, Double, Double) -> Boolean) {
+        if (fauna.near.isEmpty()) return
+        begin(gl, p, vp, s, s.cam, sunDir, sunCol, amb, gnd, 1f, env, enc, 0f)
+        val mloc = p.u("uModel")
+        for (c in fauna.near) {
+            val sp = c.species
+            if (!sp.uploaded) {
+                val parts = fauna.build(sp)
+                for (k in 0 until Fauna.PARTS) {
+                    if (parts[k].size == 0) continue
+                    val (v, i) = parts[k].finish(); sp.vao[k] = upload(gl, v, i); sp.count[k] = i.size
+                }
+                sp.uploaded = true
+            }
+            val wx = b.pos.x + c.pos.x - s.cam.x; val wy = b.pos.y + c.pos.y - s.cam.y; val wz = b.pos.z + c.pos.z - s.cam.z
+            if (wx * wx + wy * wy + wz * wz > 240.0 * 240.0 || !visible(wx, wy, wz, sp.size * 2.0 + 1)) continue
+            val k = sp.size.toDouble()
+            val up = V3(c.pos.x, c.pos.y, c.pos.z).norm()
+            val fw = c.heading
+            val moving = (c.speed / max(0.1, sp.speed)).coerceIn(0.0, 1.0)
+            val grazing = !sp.flyer && c.speed < 0.05
+            // Hoppers bound; everyone bobs a little with each step
+            val hop = if (sp.plan == Fauna.HOPPER) abs(sin(c.phase * 0.5)) * 0.5 * moving else 0.04 * abs(sin(c.phase)) * moving
+            val legH = if (sp.flyer) 0.0 else sp.legLen.toDouble()
+            val bodyC = V3(wx, wy, wz).add(up, (legH + sp.bodyH * 0.45 + hop) * k)
+            cf.look(fw, up)
+            fun put(pos: V3, f: Frame, part: Int, mirror: Boolean = false) {
+                if (sp.count[part] == 0) return
+                M4.model(model, pos.x.toFloat(), pos.y.toFloat(), pos.z.toFloat(), f, k.toFloat())
+                if (mirror) { model[0] = -model[0]; model[1] = -model[1]; model[2] = -model[2] }
+                gl.uniformMatrix4fv(mloc, model)
+                gl.bindVertexArray(sp.vao[part])
+                gl.drawElements(Gl.TRIANGLES, sp.count[part], Gl.UNSIGNED_SHORT, 0)
+            }
+            put(bodyC, cf, Fauna.BODY)
+            val right = V3().cross(fw, up)
+            // Legs: swinging in turn (all together for a hopper), hanging under the body
+            val hipY = -sp.bodyH * 0.3
+            val hips = when (sp.plan) {
+                Fauna.QUAD -> arrayOf(doubleArrayOf(0.32, sp.bodyLen * 0.32), doubleArrayOf(-0.32, sp.bodyLen * 0.32), doubleArrayOf(0.32, -sp.bodyLen * 0.32), doubleArrayOf(-0.32, -sp.bodyLen * 0.32))
+                else -> arrayOf(doubleArrayOf(0.28, 0.0), doubleArrayOf(-0.28, 0.0))
+            }
+            for ((li, hp) in hips.withIndex()) {
+                val off = when (sp.plan) { Fauna.QUAD -> if (li == 0 || li == 3) 0.0 else PI; Fauna.HOPPER -> 0.0; else -> li * PI }
+                val swing = if (sp.flyer) -0.9 else sin(c.phase + off) * (0.25 + 0.4 * moving) * moving
+                val j = V3(bodyC.x, bodyC.y, bodyC.z).add(right, hp[0] * sp.bodyH * k).add(fw, hp[1] * k).add(up, hipY * k)
+                val d = V3(-up.x * cos(swing) + fw.x * sin(swing), -up.y * cos(swing) + fw.y * sin(swing), -up.z * cos(swing) + fw.z * sin(swing))
+                val fp = V3(fw.x, fw.y, fw.z).add(d, -fw.dot(d)).norm()
+                val lf = Frame(); lf.look(fp, V3(-d.x, -d.y, -d.z))
+                put(j, lf, Fauna.LEG)
+            }
+            // Head: out front on its neck, bobbing as it goes, down to the ground when grazing
+            val nod = if (grazing) 0.55 + 0.1 * sin(c.phase * 3 + s.time * 2) else 0.06 * sin(c.phase * 2)
+            val head = V3(bodyC.x, bodyC.y, bodyC.z).add(fw, (sp.bodyLen * 0.5 + sp.headR * 0.2) * k)
+                .add(up, (sp.neck + sp.bodyH * 0.15 - (if (grazing) sp.legLen * 0.8 + sp.neck else 0.0)) * k)
+            val hf = Frame(); hf.look(V3(fw.x, fw.y, fw.z).add(up, -nod).norm(), up)
+            put(head, hf, Fauna.HEAD)
+            // Tail, swaying
+            val sway = sin(c.phase * 1.3 + s.time) * 0.35
+            val tf = Frame(); tf.look(V3(fw.x, fw.y, fw.z).add(right, sway).norm(), up)
+            put(V3(bodyC.x, bodyC.y, bodyC.z).add(fw, -sp.bodyLen * 0.45 * k), tf, Fauna.TAIL)
+            // Wings, flapping
+            if (sp.flyer) {
+                val flap = sin(c.phase * 1.6) * 0.7
+                for (sd in intArrayOf(1, -1)) {
+                    val wf = Frame(); wf.look(fw, V3(up.x, up.y, up.z).add(right, -sd * sin(flap)).norm())
+                    put(V3(bodyC.x, bodyC.y, bodyC.z).add(right, sd * sp.bodyH * 0.3 * k), wf, Fauna.WING, mirror = sd > 0)
+                }
+            }
+        }
+        gl.bindVertexArray(0)
+    }
+
     /** The asteroid field's rocks near the camera, each tumbling slowly. */
     fun drawRocks(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, rocks: List<Rock>, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float) {
         if (rocks.isEmpty()) return
@@ -710,8 +786,8 @@ class ShipModel {
     private fun buildRock(b: Builder) {
         val n = Noise(0x0A57E01DL)
         val nu = 18; val nv = 30
-        val dark = Mat(lin(floatArrayOf(0.36f, 0.33f, 0.3f)), 0.05f, 0.9f)
-        val pale = Mat(lin(floatArrayOf(0.5f, 0.46f, 0.41f)), 0.05f, 0.85f)
+        val dark = Mat(lin(floatArrayOf(0.36f, 0.33f, 0.3f)), 0.05f, 0.9f, -1f)
+        val pale = Mat(lin(floatArrayOf(0.5f, 0.46f, 0.41f)), 0.05f, 0.85f, -1f)
         b.grid(nu + 1, nv, true, false, { i, j, out ->
             val th = PI.toFloat() * i / nu
             val ph = 2 * PI.toFloat() * j / nv
