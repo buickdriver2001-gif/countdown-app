@@ -467,8 +467,8 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 c.drawRect(cx - pw / 2, by + 11 * d, cx - pw / 2 + pw * s.courseProgress.coerceIn(0f, 1f), by + 13 * d, fill)
             }
         }
-        // Middle: a segmented sight with a dot (flying), a small dot (on foot)
-        if (s.mode == Game.Mode.FLY) {
+        // Middle: a segmented sight with a dot when flying into a fight (hidden the rest of the time), a small dot on foot to aim the tool
+        if (s.mode == Game.Mode.FLY && fighting(s)) {
             val cx = w / 2; val cy = h / 2
             accent.alpha = 150
             val rr = 14 * d
@@ -701,7 +701,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
         }
         // Where the guns point: a small sight that swings out as you turn and catches up with the ring in the middle
         val nx = s.nose[0] * w; val ny = s.nose[1] * h
-        if (!nx.isNaN()) {
+        if (!nx.isNaN() && fighting(s)) {
             line.alpha = 230; line.strokeWidth = 1.8f * d
             c.drawCircle(nx, ny, 5 * d, line)
             c.drawLine(nx - 9 * d, ny, nx - 5 * d, ny, line); c.drawLine(nx + 5 * d, ny, nx + 9 * d, ny, line)
@@ -711,6 +711,9 @@ class HudView(context: Context, private val input: Input, private val actions: (
         if (s.shieldHit > 0.02f) edgeFlash(c, w, h, Color.argb((s.shieldHit * 90).toInt(), 90, 200, 255))
         if (s.hurt > 0.02f) edgeFlash(c, w, h, Color.argb((s.hurt * 140).toInt(), 255, 40, 30))
     }
+
+    /** In a fight (pirates or a battleship about, something locked on, or your guns firing): the gun sights show. */
+    private fun fighting(s: HudState) = s.pirates > 0 || s.bsOn || s.lockOn || input.fire
 
     private fun edgeFlash(c: Canvas, w: Float, h: Float, col: Int) {
         val t = 40 * d
