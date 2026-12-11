@@ -70,7 +70,7 @@ void main() {
     c *= uDec;
     c += texture(uBloom, uv).rgb * uDec * uBloomAmt;
     c *= uExposure;
-    c += vec3(0.75, 0.8, 1.0) * uLightning * 0.9;
+    c += vec3(0.75, 0.8, 1.0) * uLightning * 0.3;
     if (uPulse > 0.001) {
         // Streaks of light racing past, out from the middle
         vec2 q = (uv - 0.5) * vec2(uRes.x / uRes.y, 1.0);

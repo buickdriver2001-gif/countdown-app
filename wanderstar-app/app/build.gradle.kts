@@ -11,8 +11,8 @@ android {
         applicationId = "com.wanderstar.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "0.11.0"
+        versionCode = 22
+        versionName = "0.11.1"
         manifestPlaceholders["appLabel"] = "Wanderstar"
     }
 
@@ -40,9 +40,9 @@ android {
             buildConfigField("boolean", "TESTER", "false")
         }
         // A separate test app (installs beside the real one): the pause menu has Test tools
-        create("tester") {
+        create("playtest") {
             initWith(getByName("debug"))
-            applicationIdSuffix = ".tester"
+            applicationIdSuffix = ".playtest"
             versionNameSuffix = "-test"
             manifestPlaceholders["appLabel"] = "Wanderstar Test"
             buildConfigField("boolean", "TESTER", "true")

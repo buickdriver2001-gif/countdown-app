@@ -14,7 +14,7 @@ object Weather {
     val NAMES = arrayOf("Clear skies", "Cloudy", "Rain", "Thunderstorm", "Snow", "Blizzard", "Dust storm", "Ash falling", "Thick fog", "Toxic rain", "Strange lights")
     /** Extra cloud cover (-1..1), fog density (per metre), how much sunlight it takes away (0..1), and the fog's tint. */
     val COVER = floatArrayOf(-0.25f, 0.25f, 0.4f, 0.55f, 0.35f, 0.5f, 0.1f, 0.35f, 0.3f, 0.45f, 0f)
-    val FOG_DENSITY = floatArrayOf(0f, 0.00003f, 0.00018f, 0.00032f, 0.00022f, 0.0011f, 0.0014f, 0.0005f, 0.0019f, 0.00035f, 0.0001f)
+    val FOG_DENSITY = floatArrayOf(0f, 0.00002f, 0.00011f, 0.0002f, 0.00016f, 0.0008f, 0.001f, 0.00035f, 0.0012f, 0.00022f, 0.00008f)
     val DARK = floatArrayOf(0f, 0.2f, 0.4f, 0.62f, 0.3f, 0.5f, 0.35f, 0.45f, 0.3f, 0.45f, 0.05f)
     val FOG_TINT = arrayOf(
         floatArrayOf(0.7f, 0.8f, 0.95f), floatArrayOf(0.7f, 0.75f, 0.82f), floatArrayOf(0.55f, 0.6f, 0.68f), floatArrayOf(0.4f, 0.44f, 0.52f),

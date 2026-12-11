@@ -341,12 +341,14 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         // The weather's fog and gloom where you are
         val wb = s.weatherBody
         if (wb != null && s.weatherAmt > 0.001f) {
-            val amb = skyLight(s, wb)
+            // The fog takes the colour of the sky at the horizon here (right by day, at dusk and at night), tinted and dimmed
+            val zen = FloatArray(3); val hor = FloatArray(3)
+            skyColours(s, wb, wb.pos.x - s.cam.x, wb.pos.y - s.cam.y, wb.pos.z - s.cam.z, zen, hor)
             val tint = Weather.FOG_TINT[s.weather]
-            val k = 1.1f * (1f - Weather.DARK[s.weather])
-            val up = V3(s.cam.x - wb.pos.x, s.cam.y - wb.pos.y, s.cam.z - wb.pos.z).norm()
-            val day = smoothF(-0.2f, 0.25f, up.dot(wb.sunDir).toFloat())
-            for (i in 0..2) fogCol[i] = tint[i] * (amb[i] * k * day + 0.008f)
+            val avg = (tint[0] + tint[1] + tint[2]) / 3f
+            val k = 0.85f * (1f - Weather.DARK[s.weather] * s.weatherAmt * 0.6f)
+            val lum = (hor[0] + hor[1] + hor[2]) / 3f
+            for (i in 0..2) fogCol[i] = (lum * 0.6f + hor[i] * 0.4f) * tint[i] / avg * k
             fogDensity = Weather.FOG_DENSITY[s.weather] * s.weatherAmt
             weatherDark = Weather.DARK[s.weather] * s.weatherAmt
         } else { fogDensity = 0f; weatherDark = 0f }
@@ -730,7 +732,10 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         // The sun, from under this planet's air: behind hills and through the air
         if (camInAir) {
             gl.disable(Gl.CULL_FACE)
-            drawSun(s, far * 0.97f, sunAt(s, s.cam, b), true)
+            // (hidden behind thick weather)
+            val sc = sunAt(s, s.cam, b)
+            if (b === s.weatherBody) { val k = (1f - weatherDark * 1.5f).coerceIn(0f, 1f); for (i in sc.indices) sc[i] *= k }
+            drawSun(s, far * 0.97f, sc, true)
             gl.enable(Gl.BLEND); gl.blendFunc(Gl.ONE, Gl.ONE_MINUS_SRC_ALPHA)
             gl.enable(Gl.CULL_FACE)
         }
