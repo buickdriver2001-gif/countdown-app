@@ -16,6 +16,12 @@ class Effects {
     private var quads = 0
     private val dust = Array(DUST) { FloatArray(3) }
     private val rng = Rng(77)
+    // Explosions' soft sprites (fire, smoke, shock rings, glows): x, y, z, radius, r, g, b, a, seed, age, kind, distance²
+    private var pvao = 0; private var pvbo = 0
+    private val pbuf: ByteBuffer = ByteBuffer.allocateDirect(PUFFS * 6 * 12 * 4).order(ByteOrder.nativeOrder())
+    private val puffs = FloatArray(PUFFS * 12)
+    private val order = LongArray(PUFFS)
+    private var np = 0
 
     fun init(gl: Gl) {
         vao = gl.genVertexArray(); vbo = gl.genBuffer()
@@ -26,12 +32,24 @@ class Effects {
         gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, Gl.FLOAT, false, 36, 12)
         gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, Gl.FLOAT, false, 36, 28)
         gl.bindVertexArray(0)
+        pvao = gl.genVertexArray(); pvbo = gl.genBuffer()
+        gl.bindVertexArray(pvao)
+        gl.bindBuffer(Gl.ARRAY_BUFFER, pvbo)
+        gl.bufferData(Gl.ARRAY_BUFFER, pbuf.capacity(), null, Gl.STREAM_DRAW)
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, Gl.FLOAT, false, 48, 0)
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, Gl.FLOAT, false, 48, 12)
+        gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, Gl.FLOAT, false, 48, 28)
+        gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, Gl.FLOAT, false, 48, 36)
+        gl.bindVertexArray(0)
         for (d in dust) { d[0] = rng.range(0f, BOX); d[1] = rng.range(0f, BOX); d[2] = rng.range(0f, BOX) }
     }
 
-    /** Builds this frame's strips (camera-relative) and draws them, glowing, with the depth test of the pass it's in. */
-    fun draw(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, enc: Float, ship: ShipModel) {
-        buf.clear(); quads = 0
+    /**
+     * Builds this frame's strips and sprites (camera-relative) and draws them, with the depth test of the pass it's in:
+     * the sprites ([pp]) back to front first, then the glowing strips ([p]).
+     */
+    fun draw(gl: Gl, p: Renderer.Prog, pp: Renderer.Prog, vp: FloatArray, s: Scene, enc: Float, ship: ShipModel) {
+        buf.clear(); quads = 0; np = 0
         if (s.shipShown) exhaust(s, ship)
         streaks(s)
         weather(s)
@@ -41,6 +59,7 @@ class Effects {
         if (s.gun && s.beam > 0.01f) beam(s)
         s.combat?.let { combat(s, it, ship) }
         s.cab?.let { cabFx(s, it) }
+        if (np > 0) drawPuffs(gl, pp, vp, s, enc)
         if (quads == 0) return
         buf.flip()
         gl.useProgram(p.id)
@@ -54,6 +73,55 @@ class Effects {
         gl.bufferData(Gl.ARRAY_BUFFER, buf.capacity(), null, Gl.STREAM_DRAW)
         gl.bufferSubData(Gl.ARRAY_BUFFER, 0, buf.limit(), buf)
         gl.drawArrays(Gl.TRIANGLES, 0, quads * 6)
+        gl.bindVertexArray(0)
+        gl.depthMask(true)
+        gl.disable(Gl.BLEND)
+        gl.enable(Gl.CULL_FACE)
+    }
+
+    /** A soft sprite at camera-relative (x, y, z), [rad] across (half), facing the camera: see puff.frag for the kinds. */
+    private fun puff(x: Double, y: Double, z: Double, rad: Double, r: Float, g: Float, b: Float, a: Float, seed: Float, age: Float, kind: Int) {
+        if (np >= PUFFS || a <= 0.002f || rad <= 0) return
+        val o = np * 12
+        puffs[o] = x.toFloat(); puffs[o + 1] = y.toFloat(); puffs[o + 2] = z.toFloat(); puffs[o + 3] = rad.toFloat()
+        puffs[o + 4] = r; puffs[o + 5] = g; puffs[o + 6] = b; puffs[o + 7] = a
+        puffs[o + 8] = seed; puffs[o + 9] = age.coerceIn(0f, 1f); puffs[o + 10] = kind.toFloat(); puffs[o + 11] = (x * x + y * y + z * z).toFloat()
+        np++
+    }
+
+    /** The sprites, farthest first (so smoke in front covers fire behind it, and fire glows through smoke behind). */
+    private fun drawPuffs(gl: Gl, pp: Renderer.Prog, vp: FloatArray, s: Scene, enc: Float) {
+        // (distance² is positive, so its bits sort the same way it does)
+        for (i in 0 until np) order[i] = (java.lang.Float.floatToRawIntBits(puffs[i * 12 + 11]).toLong() shl 32) or i.toLong()
+        java.util.Arrays.sort(order, 0, np)
+        val r = s.camFrame.right; val u = s.camFrame.up
+        val rx = r.x.toFloat(); val ry = r.y.toFloat(); val rz = r.z.toFloat()
+        val ux = u.x.toFloat(); val uy = u.y.toFloat(); val uz = u.z.toFloat()
+        pbuf.clear()
+        for (j in np - 1 downTo 0) {
+            val o = (order[j] and 0xffffffffL).toInt() * 12
+            val x = puffs[o]; val y = puffs[o + 1]; val z = puffs[o + 2]; val rad = puffs[o + 3]
+            fun v(cu: Float, cv: Float) {
+                pbuf.putFloat(x + (rx * cu + ux * cv) * rad); pbuf.putFloat(y + (ry * cu + uy * cv) * rad); pbuf.putFloat(z + (rz * cu + uz * cv) * rad)
+                pbuf.putFloat(puffs[o + 4]); pbuf.putFloat(puffs[o + 5]); pbuf.putFloat(puffs[o + 6]); pbuf.putFloat(puffs[o + 7])
+                pbuf.putFloat(cu); pbuf.putFloat(cv)
+                pbuf.putFloat(puffs[o + 8]); pbuf.putFloat(puffs[o + 9]); pbuf.putFloat(puffs[o + 10])
+            }
+            v(-1f, -1f); v(1f, -1f); v(1f, 1f)
+            v(-1f, -1f); v(1f, 1f); v(-1f, 1f)
+        }
+        pbuf.flip()
+        gl.useProgram(pp.id)
+        gl.uniformMatrix4fv(pp.u("uVP"), vp)
+        gl.uniform1f(pp.u("uEnc"), enc)
+        gl.enable(Gl.BLEND); gl.blendFunc(Gl.ONE, Gl.ONE_MINUS_SRC_ALPHA)
+        gl.depthMask(false)
+        gl.disable(Gl.CULL_FACE)
+        gl.bindVertexArray(pvao)
+        gl.bindBuffer(Gl.ARRAY_BUFFER, pvbo)
+        gl.bufferData(Gl.ARRAY_BUFFER, pbuf.capacity(), null, Gl.STREAM_DRAW)
+        gl.bufferSubData(Gl.ARRAY_BUFFER, 0, pbuf.limit(), pbuf)
+        gl.drawArrays(Gl.TRIANGLES, 0, np * 6)
         gl.bindVertexArray(0)
         gl.depthMask(true)
         gl.disable(Gl.BLEND)
@@ -219,7 +287,6 @@ class Effects {
             }
         }
         val ux = s.camFrame.up.x; val uy = s.camFrame.up.y; val uz = s.camFrame.up.z
-        val rx = s.camFrame.right.x; val ry = s.camFrame.right.y; val rz = s.camFrame.right.z
         for (bl in c.blasts) {
             if (quads > MAX - 70) break
             val x = bl.pos.x - cx; val y = bl.pos.y - cy; val z = bl.pos.z - cz
@@ -229,8 +296,9 @@ class Effects {
                 val fade = ((1 - t) * (1 - t)).toFloat()
                 val r: Float; val g: Float; val b: Float
                 if (bl.kind == 1) { r = 0.35f; g = 0.85f; b = 1f } else { r = 1f; g = 0.6f; b = 0.2f }
+                puff(x, y, z, bl.size * (7.0 + 8.0 * t), r, g, b, 3.2f * fade, 0f, t.toFloat(), GLOW)
                 val fr = bl.size * (5.0 + 6.0 * t)
-                strip(x - ux * fr * 0.5, y - uy * fr * 0.5, z - uz * fr * 0.5, x + ux * fr * 0.5, y + uy * fr * 0.5, z + uz * fr * 0.5, fr, r, g, b, 3.5f * fade)
+                strip(x - ux * fr * 0.5, y - uy * fr * 0.5, z - uz * fr * 0.5, x + ux * fr * 0.5, y + uy * fr * 0.5, z + uz * fr * 0.5, fr * 0.5, r, g, b, 2f * fade)
                 val sr = Rng((bl.pos.x * 7).toLong() * 31 + (bl.pos.z * 7).toLong())
                 for (k in 0 until 10) {
                     val sx = sr.range(-1f, 1f).toDouble(); val sy = sr.range(-1f, 1f).toDouble(); val sz = sr.range(-1f, 1f).toDouble()
@@ -239,37 +307,96 @@ class Effects {
                 }
                 continue
             }
-            val t = bl.t / (2.2 * bl.size + 0.3)
-            val fade = ((1 - t) * (1 - t)).toFloat()
-            val r = bl.size * (8.0 + 42.0 * kotlin.math.sqrt(t))
-            // A white flash at the very start
-            if (t < 0.12) {
-                val fk = (1 - t / 0.12).toFloat()
-                val fr = bl.size * 30.0
-                strip(x - ux * fr * 0.5, y - uy * fr * 0.5, z - uz * fr * 0.5, x + ux * fr * 0.5, y + uy * fr * 0.5, z + uz * fr * 0.5, fr, 1f, 0.95f, 0.85f, 4f * fk)
-            }
-            // A fireball (crossed strips toward the camera)
-            strip(x - ux * r * 0.5, y - uy * r * 0.5, z - uz * r * 0.5, x + ux * r * 0.5, y + uy * r * 0.5, z + uz * r * 0.5, r, 1f, 0.5f, 0.15f, 1.9f * fade)
-            strip(x - rx * r * 0.3, y - ry * r * 0.3, z - rz * r * 0.3, x + rx * r * 0.3, y + ry * r * 0.3, z + rz * r * 0.3, r * 0.6, 1f, 0.85f, 0.6f, 2.6f * fade * fade)
-            if (bl.size > 0.5) {
-                // A shockwave ring racing outward
-                val sw = bl.size * 110.0 * kotlin.math.sqrt(t)
-                val sk = (1 - t).toFloat().let { it * it * it } * 1.4f
-                val n = 28
-                for (k in 0 until n) {
-                    val a0 = 2 * Math.PI * k / n; val a1 = 2 * Math.PI * (k + 1) / n
-                    val c0 = kotlin.math.cos(a0) * sw; val s0 = kotlin.math.sin(a0) * sw
-                    val c1 = kotlin.math.cos(a1) * sw; val s1 = kotlin.math.sin(a1) * sw
-                    strip(x + rx * c0 + ux * s0, y + ry * c0 + uy * s0, z + rz * c0 + uz * s0, x + rx * c1 + ux * s1, y + ry * c1 + uy * s1, z + rz * c1 + uz * s1,
-                        bl.size * 2.2, 1f, 0.75f, 0.5f, sk)
-                }
-                // And burning debris flying out
-                val sr = Rng(bl.pos.x.toLong() * 31 + bl.pos.z.toLong())
-                for (k in 0 until 18) {
-                    val dx = sr.range(-1f, 1f).toDouble(); val dy = sr.range(-1f, 1f).toDouble(); val dz = sr.range(-1f, 1f).toDouble()
-                    val sp = bl.size * (20.0 + 34.0 * sr.f()) * kotlin.math.sqrt(t) * 2
-                    strip(x + dx * sp, y + dy * sp, z + dz * sp, x + dx * sp * 0.75, y + dy * sp * 0.75, z + dz * sp * 0.75, 0.45 * bl.size, 1f, 0.65f, 0.3f, 3.2f * fade)
-                }
+            explosion(bl, x, y, z)
+        }
+    }
+
+    /**
+     * An explosion, [bl] at camera-relative (x, y, z): a blinding flash, boiling fireballs that swell and cool from
+     * white through orange to dull red, a shock ring racing out, sparks, burning debris trailing smoke, and dark smoke
+     * that spreads and lingers after the fire's gone. Everything about it follows from where it is (so it's the same
+     * every frame) and how far through it is.
+     */
+    private fun explosion(bl: Blast, x: Double, y: Double, z: Double) {
+        val sz = bl.size
+        val u = (bl.t / Combat.blastLife(bl)).coerceIn(0.0, 1.0)
+        val big = sz >= 0.45
+        val R = sz * 30.0
+        val dist = sqrt(x * x + y * y + z * z).coerceAtLeast(1.0)
+        // (tiny on screen: only the flash, the heart of the fire and its smoke)
+        val detail = R / dist > 0.006
+        val rnd = Rng((bl.pos.x * 7.3 + bl.pos.y * 13.1 + bl.pos.z * 3.7).toLong() * 2654435761L)
+        fun dir(out: DoubleArray) {
+            var dx: Double; var dy: Double; var dz: Double; var l: Double
+            do { dx = rnd.range(-1f, 1f).toDouble(); dy = rnd.range(-1f, 1f).toDouble(); dz = rnd.range(-1f, 1f).toDouble(); l = dx * dx + dy * dy + dz * dz } while (l > 1 || l < 0.01)
+            l = sqrt(l); out[0] = dx / l; out[1] = dy / l; out[2] = dz / l
+        }
+        val d = DoubleArray(3)
+        // The flash
+        if (u < 0.08) {
+            val k = (1 - u / 0.08).let { it * it }.toFloat()
+            puff(x, y, z, R * 1.6, 1f, 0.9f, 0.75f, 6f * k, 0f, 0f, GLOW)
+            puff(x, y, z, R * 3.6, 1f, 0.7f, 0.45f, 1.4f * k, 0f, 0f, GLOW)
+        }
+        // The fire: a heart, and fireballs thrown out round it
+        run {
+            val w = 0.42
+            if (u < w) {
+                val f = u / w; val ex = 1 - (1 - f) * (1 - f) * (1 - f)
+                puff(x, y, z, R * 0.85 * (0.55 + 0.75 * ex), 1f, 1f, 1f, (1.7 * (1 - f)).toFloat(), rnd.f(), f.toFloat(), FIRE)
+            } else rnd.f()
+        }
+        val nf = if (big && detail) 10 else 3
+        for (i in 0 until nf) {
+            dir(d)
+            val reach = 0.2 + 0.8 * rnd.f(); val size = 0.45 + 0.4 * rnd.f(); val w = 0.48 + 0.16 * rnd.f(); val seed = rnd.f()
+            if (u >= w) continue
+            val f = u / w; val ex = 1 - (1 - f) * (1 - f) * (1 - f)
+            val o = R * reach * ex
+            puff(x + d[0] * o, y + d[1] * o, z + d[2] * o, R * size * (0.55 + 0.9 * ex), 1f, 1f, 1f, (1.35 * Math.pow(1 - f, 1.1)).toFloat(), seed, f.toFloat(), FIRE)
+        }
+        // Smoke, lit by the fire at first, then sooty grey, spreading and thinning
+        val ns = if (big && detail) 9 else 3
+        for (i in 0 until ns) {
+            dir(d)
+            val reach = 0.2 + 0.8 * rnd.f(); val size = 0.35 + 0.3 * rnd.f(); val start = 0.06 + 0.08 * rnd.f(); val seed = rnd.f()
+            if (u < start) continue
+            val f = (u - start) / (1 - start); val ex = 1 - (1 - f) * (1 - f)
+            val o = R * reach * (0.3 + 0.9 * ex)
+            val lit = smoothF(0.05f, 0.4f, f.toFloat())
+            val a = smoothF(0f, 0.1f, f.toFloat()) * Math.pow(1 - f, 1.1).toFloat() * 0.9f
+            puff(x + d[0] * o, y + d[1] * o, z + d[2] * o, R * size * (0.7 + 1.2 * ex),
+                0.6f + (0.34f - 0.6f) * lit, 0.32f + (0.33f - 0.32f) * lit, 0.14f + (0.34f - 0.14f) * lit, a, seed, f.toFloat(), SMOKE)
+        }
+        if (!big) return
+        // The shock ring
+        if (u < 0.35) {
+            val f = u / 0.35
+            puff(x, y, z, R * 3.6 * (1 - (1 - f) * (1 - f)) + 0.1, 0.85f, 0.92f, 1f, ((1 - f) * (1 - f) * 3.2).toFloat(), rnd.f(), f.toFloat(), RING)
+        } else rnd.f()
+        if (!detail) return
+        // Sparks, flung out fast and dying quickly
+        for (i in 0 until 22) {
+            dir(d)
+            val far = R * (2.0 + 4.0 * rnd.f())
+            if (u >= 0.45) continue
+            val o = far * (1 - kotlin.math.exp(-4 * u)); val o0 = far * (1 - kotlin.math.exp(-4 * max(0.0, u - 0.035)))
+            val k = (1 - u / 0.45).let { it * it }.toFloat()
+            strip(x + d[0] * o, y + d[1] * o, z + d[2] * o, x + d[0] * o0, y + d[1] * o0, z + d[2] * o0, R * 0.012 + 0.05, 1f, 0.8f, 0.45f, 4f * k)
+        }
+        // Burning debris, tumbling out and trailing smoke
+        for (i in 0 until 7) {
+            dir(d)
+            val far = R * (1.5 + 2.5 * rnd.f()); val seed = rnd.f()
+            fun at(v: Double) = far * (1 - kotlin.math.exp(-2.5 * v))
+            val o = at(u)
+            val burn = Math.pow(1 - u, 1.5).toFloat()
+            puff(x + d[0] * o, y + d[1] * o, z + d[2] * o, R * 0.12, 1f, 0.55f, 0.2f, 3.5f * burn, seed, 0f, GLOW)
+            for (j in 1..5) {
+                val v = u - 0.045 * j
+                if (v <= 0) break
+                val oj = at(v)
+                puff(x + d[0] * oj, y + d[1] * oj, z + d[2] * oj, R * 0.07 * (1 + j * 0.6), 0.34f, 0.33f, 0.33f, 0.55f * (1 - j / 6f) * burn, seed + j * 0.13f, v.toFloat(), SMOKE)
             }
         }
     }
@@ -476,6 +603,9 @@ class Effects {
 
     companion object {
         const val MAX = 1600
+        /** How many explosion sprites a frame can have, and their kinds (as in puff.frag). */
+        const val PUFFS = 2400
+        const val FIRE = 0; const val SMOKE = 1; const val RING = 2; const val GLOW = 3
         const val DUST = 220
         const val BOX = 110f
     }

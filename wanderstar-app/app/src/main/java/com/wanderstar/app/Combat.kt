@@ -649,10 +649,12 @@ class Combat(private val g: Game) {
 
     private fun stepBlasts(dt: Double) {
         val it = blasts.iterator()
-        while (it.hasNext()) { val b = it.next(); b.t += dt; if (b.t > (if (b.kind == 0) 2.2 * b.size + 0.3 else 0.45)) it.remove() }
+        while (it.hasNext()) { val b = it.next(); b.t += dt; if (b.t > blastLife(b)) it.remove() }
     }
 
     companion object {
+        /** How long a blast lasts (seconds): an explosion's smoke lingers longer the bigger it is; a hit's sparks are quick. */
+        fun blastLife(b: Blast) = if (b.kind == 0) 1.6 + 1.4 * kotlin.math.sqrt(b.size) else 0.45
         const val SHIELD = 100.0
         const val HULL = 100.0
         const val SHIELD_REFILL = 9.0

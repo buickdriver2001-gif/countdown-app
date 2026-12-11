@@ -43,6 +43,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     private var diskVao = 0; private var diskCount = 0
     private val floraVao = IntArray(FloraModel.COUNT); private val floraCount = IntArray(FloraModel.COUNT)
     private lateinit var pFx: Prog
+    private lateinit var pPuff: Prog
     // The world drawn as the sun sees it (only depth), for shadows
     private lateinit var pNebula: Prog
     private lateinit var pGiant: Prog
@@ -151,6 +152,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                 pFinal = program("quad.vert", "final.frag")
                 pShip = program("ship.vert", "ship.frag")
                 pFx = program("fx.vert", "fx.frag")
+                pPuff = program("puff.vert", "puff.frag")
                 pFoliage = program("foliage.vert", "foliage.frag")
                 pShield = program("shield.vert", "shield.frag")
                 pStar = program("sphere.vert", "star.frag")
@@ -445,7 +447,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                 if (b.fauna != null) drawShip(s, b, what = CREATURES)
                 drawCombat(s, b)
                 // Dust, streaks and flames, in the same depth range so the hull and hills hide them properly
-                fx.draw(gl, pFx, vp, s, enc, ship)
+                fx.draw(gl, pFx, pPuff, vp, s, enc, ship)
                 shipDone = true
                 // The terrain tool in hand, over everything (so it never pokes into the ground)
                 if (s.onFoot && s.gun) {
@@ -471,7 +473,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             if (s.rocks.isNotEmpty()) drawShip(s, null, what = ROCKS)
             if (s.shipShown) drawShip(s, s.near)
             drawCombat(s, s.near)
-            fx.draw(gl, pFx, vp, s, enc, ship)
+            fx.draw(gl, pFx, pPuff, vp, s, enc, ship)
         }
         gl.invalidateDepth()
         post(s)

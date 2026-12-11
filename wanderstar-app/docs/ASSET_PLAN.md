@@ -51,14 +51,14 @@ Done:
 - 0.15.1: the centre reticle only in fights. 0.17.0: textured 3D ship models. 0.18.0: super pulse (more than 1 ly, more fuel), colourful warps, imperial units. 0.18.x: battleship model, its turrets destroyable.
 - 0.19.0: out of fuel the ship coasts (no steering or boost); pirates not "lost" while closing in; autopilot steers round planets; menu pictures of the new ships; space dust clouds in 45% of systems.
 - 0.20.0: the station's own 3D model (Kenney Space Kit pieces), and a hangar interior when docked (Quaternius Modular Sci-Fi pieces): the screen fades as you go in, the ship parks on the pad, the camera drifts round it, and the station's screen comes up over it (see-through, on a card). Fades out again on undocking.
+- 0.21.0: explosions rebuilt from soft sprites (puff.vert/puff.frag, drawn back to front): a blinding flash, boiling fireballs that cool from white through orange to dull red, a shock ring, sparks, burning debris trailing smoke, and smoke that spreads and lingers. Bigger blasts last longer (Combat.blastLife).
 Still to do, in this order:
-1. Much better explosions: fireball, sparks and debris, a shockwave ring, lingering smoke, a light flash.
-2. Distant graphics: the gas giant looked cut off (a hard dark circle through it), and rings glitch far away. Check the giant pass and the ring draw (depth, near/far planes, sorting).
-3. A CAMERA button: chase camera, or free look that doesn't recentre.
-4. A GTA-style death screen (original wording, "SHIP DESTROYED"): slow motion and desaturation, then respawn.
-5. Truly volumetric clouds (raymarched), not stacked layers. The user says the current ones still look like planes stacked on top of each other.
-6. Multiplayer (online, Firebase, 2 players, buddy commands): needs the database URL and web API key from the user.
-7. More CC0 models: creatures, plants, an astronaut (Kenney Space Kit has astronautA/B). Recorded sound loops.
+1. Distant graphics: the gas giant looked cut off (a hard dark circle through it), and rings glitch far away. Check the giant pass and the ring draw (depth, near/far planes, sorting).
+2. A CAMERA button: chase camera, or free look that doesn't recentre.
+3. A GTA-style death screen (original wording, "SHIP DESTROYED"): slow motion and desaturation, then respawn.
+4. Truly volumetric clouds (raymarched), not stacked layers. The user says the current ones still look like planes stacked on top of each other.
+5. Multiplayer (online, Firebase, 2 players, buddy commands): needs the database URL and web API key from the user.
+6. More CC0 models: creatures, plants, an astronaut (Kenney Space Kit has astronautA/B). Recorded sound loops.
 
 ## Roadmap after models (in order the user asked)
 1. The Far Shore end goal (above).

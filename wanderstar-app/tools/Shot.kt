@@ -220,6 +220,17 @@ fun setUp(v: String, s: Scene, b: Body) {
             s.shipShown = false
             s.time = 50.0
         }
+        "boom" -> {
+            // An explosion ahead of the ship (BS: its size, 1 a pirate; T: seconds into it; AT: how far off)
+            setUp("ship", s, b)
+            val g = Game(object : Terrain.Gpu { override fun upload(c: Terrain.Chunk) = true; override fun free(c: Terrain.Chunk) {} }, { })
+            val c = g.combat
+            val f = s.shipFrame
+            val size = (System.getenv("BS") ?: "1").toDouble()
+            val at = (System.getenv("AT") ?: "160").toDouble()
+            c.blasts.add(Blast(V3(s.shipPos.x, s.shipPos.y, s.shipPos.z).add(f.fwd, at).add(f.right, at * 0.15).add(f.up, at * 0.12), size).also { it.t = (System.getenv("T") ?: "0.5").toDouble() })
+            s.combat = c
+        }
         "fight" -> {
             setUp("ship", s, b)
             val g = Game(object : Terrain.Gpu { override fun upload(c: Terrain.Chunk) = true; override fun free(c: Terrain.Chunk) {} }, { })
