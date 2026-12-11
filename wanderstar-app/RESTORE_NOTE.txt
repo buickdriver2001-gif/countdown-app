@@ -1,1 +1,46 @@
-hello restore test
+package com.wanderstar.app
+
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+/**
+ * Light effects drawn as glowing strips each frame: the engines' exhaust, dust streaking past at speed, the
+ * pulse drive's speed lines, flames when coming down into air too fast, and the hyperspace tunnel.
+ */
+class Effects {
+    private var vao = 0; private var vbo = 0
+    private val buf: ByteBuffer = ByteBuffer.allocateDirect(MAX * 6 * 9 * 4).order(ByteOrder.nativeOrder())
+    private var quads = 0
+    private val dust = Array(DUST) { FloatArray(3) }
+    private val rng = Rng(77)
+    // Explosions' soft sprites (fire, smoke, shock rings, glows): x, y, z, radius, r, g, b, a, seed, age, kind, distance
+    private var pvao = 0; private var pvbo = 0
+    private val pbuf: ByteBuffer = ByteBuffer.allocateDirect(PUFFS * 6 * 12 * 4).order(ByteOrder.nativeOrder())
+    private val puffs = FloatArray(PUFFS * 12)
+    private val order = LongArray(PUFFS)
+    private var np = 0
+
+    fun init(gl: Gl) {
+        vao = gl.genVertexArray(); vbo = gl.genBuffer()
+        gl.bindVertexArray(vao)
+        gl.bindBuffer(Gl.ARRAY_BUFFER, vbo)
+        gl.bufferData(Gl.ARRAY_BUFFER, buf.capacity(), null, Gl.STREAM_DRAW)
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, Gl.FLOAT, false, 36, 0)
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, Gl.FLOAT, false, 36, 12)
+        gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, Gl.FLOAT, false, 36, 28)
+        gl.bindVertexArray(0)
+        pvao = gl.genVertexArray(); pvbo = gl.genBuffer()
+        gl.bindVertexArray(pvao)
+        gl.bindBuffer(Gl.ARRAY_BUFFER, pvbo)
+        gl.bufferData(Gl.ARRAY_BUFFER, pbuf.capacity(), null, Gl.STREAM_DRAW)
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, Gl.FLOAT, false, 48, 0)
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, Gl.FLOAT, false, 48, 12)
+        gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, Gl.FLOAT, false, 48, 28)
+        gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, Gl.FLOAT, false, 48, 36)
+        gl.bindVertexArray(0)
+        for (d in dust) { d[0] = rng.range(0f, BOX); d[1] = rng.range(0f, BOX); d[2] = rng.range(0f, BOX) }
+    }
+}
