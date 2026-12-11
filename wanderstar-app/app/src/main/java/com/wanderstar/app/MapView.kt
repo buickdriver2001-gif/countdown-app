@@ -353,6 +353,14 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         return if (m > 0) "$m MIN $s2 S" else "$s2 S"
     }
 
+    /** Galaxy pictures for the universe map, made once each (by arms and tint). */
+    private val galaxySprites = HashMap<Int, Bitmap>()
+    private val spritePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val spriteDst = RectF()
+    private fun galaxySprite(arms: Int, tint: Int): Bitmap = galaxySprites.getOrPut(arms * 8 + tint) {
+        Bitmap.createBitmap(GalaxyArt.pixels(arms, tint, 96), 96, 96, Bitmap.Config.ARGB_8888)
+    }
+
     private fun gx(g: Int) = width / 2f + (Universe.x[g] - ux) * uScale
     private fun gy(g: Int) = height / 2f + (Universe.z[g] - uz) * uScale
 
@@ -364,10 +372,14 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             if (x < -40 || y < -40 || x > w + 40 || y > h + 40) continue
             val r = (3f + Universe.size(g) * 3f) * d * (uScale / (6f * d)).coerceIn(0.6f, 3f)
             val hue = Universe.arms(g)
-            val col = when (hue % 4) { 0 -> Color.rgb(255, 220, 180); 1 -> Color.rgb(180, 210, 255); 2 -> Color.rgb(230, 190, 255); else -> Color.rgb(200, 255, 230) }
-            fill.color = col; fill.alpha = 40; c.drawCircle(x, y, r * 2.2f, fill)
-            fill.alpha = 110; c.drawOval(RectF(x - r * 1.5f, y - r * 0.6f, x + r * 1.5f, y + r * 0.6f), fill)
-            fill.alpha = 255; c.drawCircle(x, y, r * 0.35f, fill)
+            // Its picture: a spiral (or a round glow), turned and tilted its own way
+            val sr = Rng(Rng.mix(0x5A1A7EL, g.toLong()))
+            val ang = sr.f() * 360f; val tilt = 0.35f + 0.65f * sr.f()
+            val sz = r * 2.6f
+            c.save(); c.translate(x, y); c.rotate(ang); c.scale(1f, tilt)
+            spriteDst.set(-sz, -sz, sz, sz)
+            c.drawBitmap(galaxySprite(hue.coerceIn(0, 6), hue % 4), null, spriteDst, spritePaint)
+            c.restore()
             if (g in galaxiesSeen && g != galaxy) { ring.color = CYAN; ring.alpha = 150; ring.strokeWidth = 1.2f * d; c.drawCircle(x, y, r * 2.4f, ring) }
             // (Names stay clear of the heading at the top and the hint along the bottom)
             if (g != galaxy && (uScale > 9f * d || g == gSelected) && y > 66 * d && y < h - 36 * d) { mono.textSize = 9 * d; mono.alpha = 160; c.drawText(Universe.name(g).uppercase(), x + r * 2f, y + 3 * d, mono) }
