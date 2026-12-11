@@ -306,21 +306,32 @@ class Effects {
         if (speed < 20.0) return
         val k = (min(1.0, (speed - 20.0) / 200.0)).toFloat() * (if (s.onFoot) 0f else 1f)
         if (k <= 0f) return
-        val len = min(40.0 + 240.0 * s.pulse, 0.02 * speed + s.pulse * 260.0)
+        val len = min(40.0 + 240.0 * s.pulse, 0.02 * speed + s.pulse * 260.0) * (1.0 + 0.6 * s.superPulse)
+        // Pulsing, the streaks take on colours (more crossing to a star, most in a super pulse)
+        val tint = (0.75f * s.pulse + 0.3f * s.cruise + 0.2f * s.superPulse).coerceIn(0f, 1f)
         val dx = v.x / speed; val dy = v.y / speed; val dz = v.z / speed
         val half = BOX / 2.0
-        for (d in dust) {
+        for ((i, d) in dust.withIndex()) {
             // Each mote sits at a fixed place in a box that follows the camera round, wrapping
             val x = wrap(d[0] - s.cam.x) - half; val y = wrap(d[1] - s.cam.y) - half; val z = wrap(d[2] - s.cam.z) - half
             val dist = sqrt(x * x + y * y + z * z)
             val fade = (1.0 - dist / half).coerceIn(0.0, 1.0).toFloat()
             if (fade <= 0f) continue
-            val br = k * fade * (0.25f + 0.8f * s.pulse)
-            strip(x, y, z, x - dx * len, y - dy * len, z - dz * len, 0.025 + 0.09 * s.pulse, 0.7f + 0.1f * s.pulse, 0.8f + 0.1f * s.pulse, 1f, br * (1f + 1.5f * s.pulse))
+            val br = k * fade * (0.25f + 0.8f * s.pulse) * (1f + 0.4f * s.superPulse) * (1f - 0.35f * tint)
+            // (each its own vivid colour: cyan, blue, violet, magenta or gold)
+            val pc = WARP_COLS[i % WARP_COLS.size]
+            val cr = (0.7f + 0.1f * s.pulse) * (1 - tint) + pc[0] * 1.4f * tint
+            val cg = (0.8f + 0.1f * s.pulse) * (1 - tint) + pc[1] * 1.4f * tint
+            val cb = 1f * (1 - tint) + pc[2] * 1.4f * tint
+            strip(x, y, z, x - dx * len, y - dy * len, z - dz * len, (0.025 + 0.09 * s.pulse) * (1.0 + 0.5 * s.superPulse), cr, cg, cb, br * (1f + 1.5f * s.pulse))
         }
     }
 
     private fun wrap(v: Double): Double { val m = v % BOX; return if (m < 0) m + BOX else m }
+
+    /** The pulse drive's streak colours. */
+    private val WARP_COLS = arrayOf(floatArrayOf(0.15f, 0.85f, 1f), floatArrayOf(0.25f, 0.4f, 1f), floatArrayOf(0.6f, 0.25f, 1f),
+        floatArrayOf(1f, 0.25f, 0.75f), floatArrayOf(1f, 0.7f, 0.2f), floatArrayOf(0.3f, 0.6f, 1f))
 
     /** The scanner's pulse: a bright ring racing out across the ground from where you scanned, hugging the land. */
     private fun scanWave(s: Scene) {

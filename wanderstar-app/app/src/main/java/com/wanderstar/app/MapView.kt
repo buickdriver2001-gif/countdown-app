@@ -260,7 +260,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         val worlds = sys.planets
         val lines = min(worlds.size, 8)
         val cw = 290 * d
-        val ch = (148 + lines * 17) * d
+        val ch = (162 + lines * 17) * d
         val r = RectF(w - cw - 16 * d, max(64 * d, h - ch - 16 * d), w - 16 * d, h - 16 * d)
         cutPanel(c, r, Color.argb(232, 6, 14, 28))
         var y = r.top + 30 * d
@@ -269,7 +269,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         title.textSize = 20 * d
         val dist = Galaxy.distance(here, s)
         mono.alpha = 210; mono.textSize = 10 * d
-        c.drawText((if (s == Galaxy.CORE) "BLACK HOLE · HORIZON ${(Galaxy.holeRadius / 1000).toInt()} KM" else sys.starLabel.uppercase()) + "  ·  ${if (s == here) "YOU ARE HERE" else "${dist.toInt()} LIGHT YEARS"}" +
+        c.drawText((if (s == Galaxy.CORE) "BLACK HOLE · HORIZON ${Units.dist(Galaxy.holeRadius.toDouble())}" else sys.starLabel.uppercase()) + "  ·  ${if (s == here) "YOU ARE HERE" else "${dist.toInt()} LIGHT YEARS"}" +
             (if (s in visited) "  ·  VISITED" else "") + (if (s in goals) "  ·  MISSION" else ""), r.left + 16 * d, y, mono)
         y += 20 * d
         // Its worlds (moons set in)
@@ -299,7 +299,9 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             c.drawText(whyNot.uppercase(), r.left + 16 * d, jumpRect.top - 8 * d, mono)
         } else if (courseOk && s != course) {
             mono.alpha = 170; mono.textSize = 9 * d
-            c.drawText("OR CRUISE THERE: ABOUT ${timeText(cruiseSeconds(dist.toDouble()))} · ${(cruiseFuel(dist.toDouble()) * 100).toInt()}% FUEL", r.left + 16 * d, jumpRect.top - 8 * d, mono)
+            val ly = dist.toDouble()
+            c.drawText("OR CRUISE THERE: ${timeText(cruiseSeconds(ly))} · ${(cruiseFuel(ly) * 100).toInt()}% FUEL", r.left + 16 * d, jumpRect.top - 21 * d, mono)
+            c.drawText("OR SUPER PULSE: ${timeText(cruiseSeconds(ly) / Game.SUPER_SPEED)} · ${(cruiseFuel(ly) * Game.SUPER_BURN / Game.SUPER_SPEED * 100).toInt()}% FUEL", r.left + 16 * d, jumpRect.top - 8 * d, mono)
         }
     }
 
@@ -425,8 +427,11 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         body.alpha = 230
         c.drawText("${Universe.shape(g)}", r.left + 16 * d, y, body); y += 17 * d
         c.drawText("About ${"%,d".format(Universe.stars(g))} star systems", r.left + 16 * d, y, body); y += 17 * d
-        c.drawText("Black hole at its heart: ${Universe.holeKm(g)} km horizon", r.left + 16 * d, y, body); y += 17 * d
-        if (g != galaxy) c.drawText("Cruise there: about ${timeText(cruiseSeconds(mly * 1e6)).lowercase()} · ${(cruiseFuel(mly * 1e6) * 100).toInt()}% of a tank", r.left + 16 * d, y, body)
+        c.drawText("Black hole at its heart: ${Units.dist(Universe.holeKm(g) * 1000.0).lowercase()} horizon", r.left + 16 * d, y, body); y += 17 * d
+        if (g != galaxy) {
+            c.drawText("Cruise there: about ${timeText(cruiseSeconds(mly * 1e6)).lowercase()} · ${(cruiseFuel(mly * 1e6) * 100).toInt()}% of a tank", r.left + 16 * d, y, body); y += 17 * d
+            c.drawText("Super pulse: about ${timeText(cruiseSeconds(mly * 1e6) / Game.SUPER_SPEED).lowercase()} · ${(cruiseFuel(mly * 1e6) * Game.SUPER_BURN / Game.SUPER_SPEED * 100).toInt()}% of a tank", r.left + 16 * d, y, body)
+        }
         courseRect.set(r.left + 16 * d, r.bottom - 52 * d, r.right - 16 * d, r.bottom - 16 * d)
         if (g != galaxy) button(c, courseRect, if (g == galaxyCourse) "CLEAR COURSE" else "SET COURSE", true, gold = true)
     }

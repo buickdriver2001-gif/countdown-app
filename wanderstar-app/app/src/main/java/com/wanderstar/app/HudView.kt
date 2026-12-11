@@ -70,6 +70,8 @@ class HudState {
     /** The nearest world (for the flight readout out of the air). */
     var nearName = ""
     var cabHeld = false
+    /** The super pulse is on. */
+    var superOn = false
     val pm = FloatArray(20)
     val pShield = FloatArray(4)
     val pHull = FloatArray(4)
@@ -103,7 +105,7 @@ class HudState {
         System.arraycopy(o.lead, 0, lead, 0, 5); System.arraycopy(o.nose, 0, nose, 0, 5)
         wanted = o.wanted; hunted = o.hunted; System.arraycopy(o.bsm, 0, bsm, 0, 5); bsOn = o.bsOn; bsTurrets = o.bsTurrets; bsExposed = o.bsExposed; lockOn = o.lockOn
         hazard = o.hazard; life = o.life; health = o.health; hazardName = o.hazardName; launchFuel = o.launchFuel; scanCd = o.scanCd
-        shipFuel = o.shipFuel; cabCall = o.cabCall; cabPhase = o.cabPhase; cabEta = o.cabEta; cabFill = o.cabFill; nearName = o.nearName; cabHeld = o.cabHeld
+        shipFuel = o.shipFuel; cabCall = o.cabCall; cabPhase = o.cabPhase; cabEta = o.cabEta; cabFill = o.cabFill; nearName = o.nearName; cabHeld = o.cabHeld; superOn = o.superOn
         for (i in 0 until count) { names[i] = o.names[i]; mx[i] = o.mx[i]; my[i] = o.my[i]; dist[i] = o.dist[i]; kind[i] = o.kind[i]; ax[i] = o.ax[i]; ay[i] = o.ay[i] }
     }
 }
@@ -116,6 +118,9 @@ class HudState {
 @SuppressLint("ViewConstructor")
 class HudView(context: Context, private val input: Input, private val actions: (String) -> Unit) : View(context) {
     private val d = resources.displayMetrics.density
+    /** Speeds and distances as the player likes them (see [Units]). */
+    private fun speedText(mps: Double) = Units.speed(mps)
+    private fun distText(m: Double) = Units.dist(m)
     val state = HudState()
     private val shown = HudState()
     @Volatile var hidden = false
@@ -215,6 +220,8 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 if (s.pirates > 0 || s.bsOn || s.lockOn) want.add(Btn("lock", if (s.lockOn) "UNLOCK" else "LOCK", false))
                 want.add(Btn("boost", "BOOST", true)); want.add(Btn("brake", "BRAKE", true))
                 if (s.canPulse || s.pulsing) want.add(Btn("pulse", if (s.pulsing) "STOP\nPULSE" else "PULSE", false))
+                // A course set to another star (or galaxy): one tap lines up and crosses the light years
+                if (s.courseOn && !s.superOn && (s.canPulse || s.pulsing) && !s.inAir) want.add(Btn("superpulse", "SUPER\nPULSE", false))
                 if (s.canLand) want.add(Btn("land", "LAND", false))
                 if (s.canDock) want.add(Btn("dock", "DOCK", false))
                 if (s.cabCall) want.add(Btn("cab", "FUEL\nCAB", false))
@@ -402,8 +409,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 c.drawText("TARGET", x + 15 * d, y - 15 * d, mono); mono.color = Color.rgb(200, 240, 255)
                 accent.color = CYAN
             }
-            val km = s.dist[i] / 1000f
-            val dist = if (km >= 10) "${km.toInt()} KM" else if (s.dist[i] < 1000f) "${s.dist[i].toInt()} M" else "%.1f KM".format(km)
+            val dist = distText(s.dist[i].toDouble())
             mono.alpha = 235; mono.textSize = 11 * d
             c.drawText((s.names[i] ?: "").uppercase(), x + 15 * d, y - 2 * d, mono)
             mono.alpha = 170; mono.textSize = 9.5f * d
@@ -447,16 +453,15 @@ class HudView(context: Context, private val input: Input, private val actions: (
         // Flight readout, bottom middle: speed and height in brackets; the cruise's progress when crossing to a star
         if (s.mode == Game.Mode.FLY || s.mode == Game.Mode.WARP) {
             val cx = w / 2; val by = h - 26 * d
-            val sp = if (s.speed >= 1000) "%.1f KM/S".format(s.speed / 1000) else "${s.speed.toInt()} M/S"
+            val sp = speedText(s.speed)
             // Height in the air (or low over an airless world); out in space, the nearest world and how far off it is
-            val km = s.altitude / 1000
-            val dist = when { s.altitude < 10_000 -> "${s.altitude.toInt()} M"; km < 10_000 -> "${km.toInt()} KM"; else -> "%,d KM".format(km.toLong()) }
+            val dist = distText(s.altitude)
             val where = when {
                 s.inAir || s.altitude < 3000 -> "HEIGHT $dist"
                 s.nearName.isNotEmpty() && s.altitude < 5_000_000 -> "${s.nearName.uppercase()} $dist"
                 else -> ""
             }
-            val txt = if (s.cruise > 0.05f) "CRUISE  ·  ${lyShort(s.courseLy)} TO ${s.courseName.uppercase()}  ·  %d:%02d".format((s.courseEta / 60).toInt(), (s.courseEta % 60).toInt())
+            val txt = if (s.cruise > 0.05f) "${if (s.superOn) "SUPER PULSE" else "CRUISE"}  ·  ${lyShort(s.courseLy)} TO ${s.courseName.uppercase()}  ·  %d:%02d".format((s.courseEta / 60).toInt(), (s.courseEta % 60).toInt())
                 else "SPEED $sp" + (if (where.isNotEmpty()) "      $where" else "") + (if (s.pulsing) "      PULSE DRIVE ON" else "")
             mono.textSize = 11 * d; mono.alpha = 235
             mono.textAlign = Paint.Align.CENTER
@@ -696,7 +701,8 @@ class HudView(context: Context, private val input: Input, private val actions: (
             fill.color = RED; c.drawRect(x - hw, y + 21.5f * d, x - hw + hw * 2 * s.pHull[k].coerceIn(0f, 1f), y + 24 * d, fill)
             mono.textSize = 9 * d; mono.alpha = 220; mono.color = Color.rgb(255, 170, 150)
             val dist = s.pm[o + 2]
-            c.drawText(if (k == s.locked) (if (s.chasing) "LOCKED · CHASING · ${dist.toInt()} M" else "LOCKED · ${dist.toInt()} M") else "PIRATE · ${dist.toInt()} M (TAP TO LOCK)", x + 20 * d, y - 8 * d, mono)
+            val dt = distText(dist.toDouble())
+            c.drawText(if (k == s.locked) (if (s.chasing) "LOCKED · CHASING · $dt" else "LOCKED · $dt") else "PIRATE · $dt (TAP TO LOCK)", x + 20 * d, y - 8 * d, mono)
             mono.color = Color.rgb(200, 240, 255)
         }
         // The lead ring: aim your sight into it (it turns green when your shots will hit)
@@ -888,11 +894,11 @@ class HudView(context: Context, private val input: Input, private val actions: (
             "boost" to 2, "run" to 2,
             "brake" to 3, "swap" to 3,
             "pulse" to 4, "land" to 4, "board" to 4,
-            "dock" to 5, "scan" to 5, "cab" to 5, "refuel" to 2, "lock" to 6)
+            "dock" to 5, "scan" to 5, "cab" to 5, "superpulse" to 5, "refuel" to 2, "lock" to 6)
         private val EDIT_SPOTS = listOf("s0", "s1", "s2", "s3", "s4", "s5", "s6", "map", "pause")
         /** What the arranging screen calls each spot. */
         private val SPOT_NAMES = mapOf(
             "s0" to "FIRE\nDIG", "s1" to "MISSILE\nJETPACK", "s2" to "BOOST\nRUN\nREFUEL", "s3" to "BRAKE\nSWITCH",
-            "s4" to "PULSE\nLAND\nBOARD", "s5" to "DOCK\nSCAN\nFUEL CAB", "s6" to "LOCK", "map" to "MAP", "pause" to "MENU")
+            "s4" to "PULSE\nLAND\nBOARD", "s5" to "DOCK\nSCAN\nFUEL CAB\nSUPER PULSE", "s6" to "LOCK", "map" to "MAP", "pause" to "MENU")
     }
 }

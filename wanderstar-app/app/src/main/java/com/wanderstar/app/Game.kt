@@ -19,6 +19,8 @@ class Input {
     /** Call a fuel cab; top up the ship's tank from crystals you carry (landed). */
     @Volatile var cab = false
     @Volatile var refuel = false
+    /** SUPER PULSE: line up on the course and cross to another star (or galaxy). */
+    @Volatile var superPulse = false
     /** The test build's shortcuts (see [Game.testCommand]); null when there's none. */
     @Volatile var test: String? = null
     @Volatile var mx = 0f            // left stick, -1..1 (right +)
@@ -383,10 +385,11 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (mode != Mode.FLY && mode != Mode.WARP) {
             // (docked, landed or out walking: the pulse drive's look and sound die away)
             val k = min(1.0, dt * 2.5)
-            pulseAmt -= pulseAmt * k; cruiseAmt -= cruiseAmt * k
+            pulseAmt -= pulseAmt * k; cruiseAmt -= cruiseAmt * k; superAmt -= superAmt * k
         }
         scene.pulse = (pulseAmt * (1.0 + 0.7 * cruiseAmt) + stretchAmt * 1.6).toFloat()
         scene.cruise = cruiseAmt.toFloat()
+        scene.superPulse = superAmt.toFloat()
         scene.cruiseProgress = cruise.toFloat()
         scene.courseOn = courseOn
         scene.courseTo = if (galaxyCourse >= 0) -1 else course
@@ -399,7 +402,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.gunBuild = toolBuild
         // Clear one-off buttons that didn't apply
         input.pulse = false; input.land = false; input.takeOff = false; input.exit = false; input.board = false; input.swap = false; input.scan = false
-        input.cab = false; input.refuel = false
+        input.cab = false; input.refuel = false; input.superPulse = false
         input.dock = false; input.undock = false
     }
 
@@ -458,6 +461,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             val np = navPos()
             val lk = combat.lock
             when {
+                pulsing && superOn && courseOn -> steerToward(courseDir(), 2.2, dt)
                 pulsing && input.autoPilot && np != null -> steerToward(if (nav == NAV_HOLE) V3(np.x - pos.x, np.y - pos.y, np.z - pos.z).norm() else aroundStar(np), 0.9, dt)
                 pulsing && input.autoPilot && courseOn -> steerToward(courseDir(), 0.9, dt)
                 !pulsing && input.autoChase && lk != null -> {
@@ -487,6 +491,21 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             frame.roll((bank - wantBank) * 2.2 * dt)
         } else frame.roll(mx * 0.6 * dt)
 
+        // Super pulse: one tap, and the ship lines up on the course and crosses the light years
+        if (input.superPulse) {
+            when {
+                !courseOn -> say("Super pulse needs a course: pick a star (or a galaxy) on the MAP and tap SET COURSE")
+                holdStill -> say("Hold still: the fuel cab's hose is connected")
+                shipFuel <= 0 -> say("No fuel for the super pulse" + (if (cabOk().isEmpty()) ": tap FUEL CAB to call one" else ""))
+                !pulsing && !canPulse() -> say(if (combat.jammed) "Super pulse jammed: pirates nearby" else "Get clear of the planet's air to super pulse")
+                else -> {
+                    if (!pulsing) { pulsing = true; pulseFar = true }
+                    superOn = true
+                    say("Super pulse: lining up on ${courseName()}")
+                }
+            }
+        }
+        if (!pulsing || !courseOn) superOn = false
         // Pulse drive
         if (input.pulse) {
             if (pulsing) { pulsing = false; say("Pulse drive off") }
@@ -576,7 +595,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
 
         // Fuel: the pulse drive burns it (faster when cruising between the stars), and so does the boost
         val boosting = input.boost && shipFuel > 0 && !holdStill
-        val burn = when { cruising -> CRUISE_BURN; pulsing -> PULSE_BURN; boosting -> BOOST_BURN; else -> 0.0 }
+        val burn = when { cruising -> CRUISE_BURN * (if (superOn) SUPER_BURN else 1.0); pulsing -> PULSE_BURN; boosting -> BOOST_BURN; else -> 0.0 }
         if (burn > 0 && shipFuel > 0) {
             shipFuel = max(0.0, shipFuel - burn * dt * fuelThrift())
             if (shipFuel <= 0) runDry()
@@ -1071,6 +1090,17 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val f = frame.fwd
         val ang = kotlin.math.acos(f.dot(want).coerceIn(-1.0, 1.0))
         if (ang < 1e-4) return
+        if (ang > 2.9) {
+            // Facing (nearly) straight away: blending the two directions wouldn't turn at all, so swing round about "up" first
+            val th = rate * dt; val c = cos(th); val sn = sin(th)
+            val ax = frame.up.x; val ay = frame.up.y; val az = frame.up.z
+            val kd = ax * f.x + ay * f.y + az * f.z
+            val nf = V3(f.x * c + (ay * f.z - az * f.y) * sn + ax * kd * (1 - c),
+                f.y * c + (az * f.x - ax * f.z) * sn + ay * kd * (1 - c),
+                f.z * c + (ax * f.y - ay * f.x) * sn + az * kd * (1 - c)).norm()
+            frame.look(nf, frame.up)
+            return
+        }
         val k = min(1.0, rate * dt / ang)
         val nf = V3(f.x + (want.x - f.x) * k, f.y + (want.y - f.y) * k, f.z + (want.z - f.z) * k).norm()
         frame.look(nf, frame.up)
@@ -1469,6 +1499,16 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     @Volatile var cruise = 0.0; private set
     @Volatile var cruising = false; private set
     private var cruiseCharge = 0.0
+    /** The super pulse is lining up / carrying you (it steers onto the course by itself). */
+    private var superOn = false
+    private var superAmt = 0.0
+    /** The super pulse is on (lining up or crossing). */
+    val superPulsing get() = superOn
+    /** Seconds still to go on the course at the speed you're crossing now. */
+    fun cruiseLeftSeconds() = cruiseTime() * (1 - cruise) / (if (superOn) SUPER_SPEED else 1.0)
+    /** Seconds and fuel (share of a tank) for [ly] light years by super pulse. */
+    fun superSeconds(ly: Double) = cruiseSeconds(ly) / SUPER_SPEED
+    fun superFuel(ly: Double) = cruiseFuel(ly) * SUPER_BURN / SUPER_SPEED
     private var cruiseAmt = 0.0
     private var flashT = 0.0
 
@@ -1510,7 +1550,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private fun fuelNote(ly: Double): String {
         val need = cruiseFuel(ly)
         return if (need > shipFuel + 0.005) " It takes about ${(need * 100).toInt()}% of a tank and you have ${(shipFuel * 100).toInt()}%: refuel first, or call a fuel cab if you run dry"
-        else " It takes about ${(need * 100).toInt()}% of a tank"
+        else " It takes about ${(need * 100).toInt()}% of a tank (${(need * SUPER_BURN / SUPER_SPEED * 100).toInt()}% by super pulse)"
     }
 
     /** Seconds of cruising for the whole course (or to system [to]). */
@@ -1526,16 +1566,21 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             if (!cruising) {
                 if (al > cos(0.17)) {
                     cruiseCharge += dt
-                    if (cruiseCharge > 2.5) {
+                    if (cruiseCharge > (if (superOn) 1.2 else 2.5)) {
                         cruising = true; event("cruise")
-                        say(if (galaxyCourse >= 0) "Intergalactic cruise: heading for ${courseName()}" else "Interstellar cruise: heading for ${courseName()}")
+                        say(when {
+                            superOn && galaxyCourse >= 0 -> "Intergalactic super pulse: heading for ${courseName()}"
+                            superOn -> "Super pulse: heading for ${courseName()}"
+                            galaxyCourse >= 0 -> "Intergalactic cruise: heading for ${courseName()}"
+                            else -> "Interstellar cruise: heading for ${courseName()}"
+                        })
                     }
                 } else cruiseCharge = 0.0
             } else if (al < cos(0.5)) {
                 cruising = false; cruiseCharge = 0.0
                 say("Course lost: turn back toward ${courseName()}")
             } else {
-                cruise += dt / cruiseTime()
+                cruise += dt / cruiseTime() * (if (superOn) SUPER_SPEED else 1.0)
                 if (cruise >= 1.0) arriveByCruise()
             }
         } else if (cruising) {
@@ -1543,6 +1588,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             say("Stopped between the stars: ${lyText(courseLeft())} to go")
         }
         cruiseAmt += ((if (cruising) 1.0 else 0.0) - cruiseAmt) * min(1.0, dt * 1.5)
+        superAmt += ((if (cruising && superOn) 1.0 else 0.0) - superAmt) * min(1.0, dt * 1.2)
     }
 
     /** At the edge of the new system (in another galaxy, if that was the course), still pulsing, facing in. */
@@ -1574,13 +1620,13 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (to <= -1000) { setGalaxyCourse(-1000 - to); return }
         if (to < 0 || to == system) { if (courseOn) say("Course cleared"); course = -1; galaxyCourse = -1; cruise = 0.0; cruising = false; return }
         if (to != course || galaxyCourse >= 0) { course = to; galaxyCourse = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0 }
-        say("Course set for ${Galaxy.name(to)}: get out of the air, aim at the marker and engage PULSE." + fuelNote(Galaxy.distance(system, to).toDouble()))
+        say("Course set for ${Galaxy.name(to)}: out of the air, PULSE at the gold marker to cruise, or tap SUPER PULSE (twice as fast, half as much fuel again)." + fuelNote(Galaxy.distance(system, to).toDouble()))
     }
 
     private fun setGalaxyCourse(g: Int) {
         if (g !in 0 until Universe.COUNT || g == galaxy) return
         if (g != galaxyCourse) { galaxyCourse = g; course = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0 }
-        say("Course set for ${Universe.name(g)}, ${lyText(courseLy())} away: get out of the air, aim at the marker and PULSE." + fuelNote(courseLy()))
+        say("Course set for ${Universe.name(g)}, ${lyText(courseLy())} away: out of the air, PULSE at the gold marker to cruise, or tap SUPER PULSE (twice as fast, half as much fuel again)." + fuelNote(courseLy()))
     }
 
     /** Light years, readably ("34 light years", "2.6 million light years"). */
@@ -1809,7 +1855,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             val r = Rng((scene.time * 60).toLong())
             cf.pitch((r.d() - 0.5) * shake * 0.02); cf.yaw((r.d() - 0.5) * shake * 0.02)
         }
-        scene.fov = (1.05 + 0.42 * pulseAmt + 0.05 * min(1.0, speed / 330.0)).toFloat()
+        scene.fov = (1.05 + 0.42 * pulseAmt + 0.12 * superAmt + 0.05 * min(1.0, speed / 330.0)).toFloat()
     }
 
     // ---- Saving ----
@@ -2015,6 +2061,9 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         const val CRUISE_BURN = 1.0 / 195
         const val BOOST_BURN = 1.0 / 500
         const val WARP_COST = 0.25
+        /** The super pulse crosses the light years this much faster, burning fuel this much faster (so 1.5x a trip's fuel). */
+        const val SUPER_SPEED = 2.0
+        const val SUPER_BURN = 3.0
         /** A full tank at a station; a fuel cab (with the fill); crystals for a top-up when landed and how much it gives. */
         const val FUEL_PRICE = 300.0
         const val CAB_PRICE = 450

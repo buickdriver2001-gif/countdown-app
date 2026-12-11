@@ -45,8 +45,10 @@ fun main(args: Array<String>) {
         val base = if (v.last().isDigit()) v.dropLast(1) else v
         s.shipDesign = if (v.last().isDigit()) v.last() - '0' else 0
         setUp(base, s, home)
+        if (System.getenv("PULSE") != null) { s.pulse = System.getenv("PULSE").toFloat(); s.vel.set(s.camFrame.fwd).scale(30000.0) }
         if (System.getenv("CRUISE") != null) {
             s.courseOn = true; s.courseTo = 7; s.cruise = 1f; s.cruiseProgress = System.getenv("CRUISE").toFloat(); s.pulse = 1.6f
+            s.superPulse = (System.getenv("SUPER") ?: "0").toFloat()
             s.courseDir.set(s.camFrame.fwd)
         }
         s.near = s.bodies.minByOrNull { it.altitude(s.cam) / it.reach }

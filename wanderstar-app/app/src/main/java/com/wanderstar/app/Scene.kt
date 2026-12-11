@@ -102,6 +102,8 @@ class Scene {
     var scanAge = 99f
     /** How brightly crystals shine (0: not at all; they light up after a scan). */
     var crystalGlow = 0f
+    /** The super pulse's look, 0..1 (on top of [pulse] and [cruise]). */
+    var superPulse = 0f
     val scanCentre = V3()
     val courseDir = V3(0.0, 0.0, 1.0)
 

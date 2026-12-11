@@ -304,8 +304,10 @@ fun main() {
     val far0 = prey.pos.dist(g.pos)
     run(6.0)
     check(g.chasing, "the lock chases it (${far0.toInt()} m, then ${prey.pos.dist(g.pos).toInt()} m)")
+    g.takeEvents()
     g.input.missile = true; run(0.1)
-    check(g.combat.missiles.size == 1 && g.combat.missileCd > 0, "fires a missile, which then reloads")
+    // (it may already have struck a pirate that close; the launch is what counts)
+    check(g.takeEvents().contains("missile") && g.combat.missileCd > 0, "fires a missile, which then reloads")
     g.input.missile = true; run(0.1)
     check(g.combat.missiles.size <= 1, "no second missile while reloading")
     t = 0.0
@@ -372,6 +374,21 @@ fun main() {
     println("cruise to ${Galaxy.name(dest)}: ${"%.0f".format(t)} s, now in ${g.sys.name}, ${"%.0f".format(g.pos.len() / 1000)} km from its star, pulsing ${g.pulsing}")
     check(cruised && g.system == dest && g.mode == Game.Mode.FLY && g.course == -1, "flies there between the stars")
     check(g.scene.bodies.all { it.pos.dist(g.pos) > it.reach }, "arrives clear of every world")
+    // Super pulse: one tap lines the ship up by itself and crosses in about half the time, for half as much fuel again
+    if (g.pulsing) { g.input.pulse = true; run(2.0) }
+    g.input.test = "fuel"; run(0.1)
+    if (!g.canPulse()) { g.input.test = "space"; run(0.5) }
+    val sp0 = g.system
+    val dest2 = Galaxy.inReach(sp0, 90f).first { Galaxy.distance(sp0, it) > 30f && it != from }
+    g.input.course = dest2; run(0.1)
+    g.frame.look(V3(-g.courseDir().x, -g.courseDir().y, -g.courseDir().z), g.frame.up)   // (facing away: it must turn round by itself)
+    val normalT = g.cruiseTime(); val normalF = g.cruiseFuel(Galaxy.distance(sp0, dest2).toDouble()); val fs = g.shipFuel
+    g.input.superPulse = true; run(0.1)
+    t = 0.0
+    while (t < 200 && g.system == sp0) { if (g.combat.jammed) g.combat.reset(); g.step(dt); t += dt; g.takeMessages() }
+    println("super pulse to ${Galaxy.name(dest2)}: ${t.toInt()} s (a cruise takes ${normalT.toInt()} s), ${((fs - g.shipFuel) * 100).toInt()}% of a tank (a cruise takes ${(normalF * 100).toInt()}%)")
+    check(g.system == dest2 && t < normalT * 0.75, "super pulse turns you round, lines up and gets there in about half the time (${t.toInt()} s)")
+    check(fs - g.shipFuel > normalF * 1.25, "and burns more fuel than a cruise")
     // To the black hole at the galaxy's heart, into it, and out through a wormhole in another galaxy
     val visitedHere = g.visited.size
     g.input.test = "fuel"; run(0.1)   // (filled up for the long trips, as a player would at a station)
@@ -407,9 +424,9 @@ fun main() {
     check(g5.load(saved3) && g5.galaxy == g1 && g5.system == g.system, "carries on in the new galaxy")
     // Fly home across the gulf: set a course for galaxy 0
     g.input.test = "fuel"; run(0.1)
-    // (out of any planet's air first, as a player would climb out, so the test is about the trip)
-    if (!g.canPulse()) { g.input.test = "space"; run(0.5) }
     g.input.course = -1000; run(0.1)
+    // (from open space past the edge of the system, on the course's side, so the test is about the trip and not a world in the way)
+    g.pos.set(g.courseDir()).scale(g.scene.bodies.maxOf { it.pos.len() + it.reach } + 60_000.0)
     check(g.galaxyCourse == 0, "sets a course for the first galaxy (${g.lyText(g.courseLeft())}, ${g.cruiseTime().toInt()} s)")
     t = 0.0
     var dbg = 0.0
@@ -497,12 +514,8 @@ fun main() {
     run(0.5)
     if (g.mode == Game.Mode.DOCKED) { g.input.undock = true; run(1.0) }
     // Somewhere open: well clear of the station and every world
-    val st = g.scene.stationPos
-    for (k in 0 until 40) {
-            val a = k * 0.7
-            val p = V3(st.x + kotlin.math.cos(a) * 90000.0, st.y + (k % 5 - 2) * 20000.0, st.z + kotlin.math.sin(a) * 90000.0)
-            if (g.scene.bodies.all { it.altitude(p) > it.spec.airHeight + 20000 } && p.len() > g.sys.starRadius * 4) { g.pos.set(p); break }
-    }
+    // (out past the edge of the system, clear of the star, every world and the station)
+    g.pos.set(V3(0.8, 0.25, 0.55).norm()).scale(g.scene.bodies.maxOf { it.pos.len() + it.reach } + 80_000.0)
     val openSpot = V3(g.pos.x, g.pos.y, g.pos.z)
     // (facing out from the star, so the pulse heads away from everything)
     g.frame.look(V3(g.pos.x, g.pos.y, g.pos.z).norm(), g.frame.up)

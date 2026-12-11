@@ -8,6 +8,8 @@ uniform float uDec;
 uniform float uExposure;
 uniform float uBloomAmt;
 uniform float uPulse;       // 0..1 during the pulse drive: colour fringes and a pull toward the middle
+uniform float uCruise;      // 0..1 crossing to another star: a coloured warp tunnel
+uniform float uSuper;       // 0..1 in a super pulse: all of it, wilder
 uniform float uFlash;       // white-out for a hyperspace jump
 uniform float uTime;
 uniform vec2 uRes;
@@ -56,12 +58,13 @@ void main() {
     vec3 c;
     if (uPulse > 0.001) {
         // The pulse drive: colours torn apart at the edges, everything streaming out from the middle
-        vec2 off = (uv - 0.5) * uPulse * 0.02;
+        float pk = min(uPulse + uSuper * 0.8, 2.0);
+        vec2 off = (uv - 0.5) * pk * (0.022 + 0.03 * uSuper);
         c = vec3(texture(uScene, uv - off).r, texture(uScene, uv).g, texture(uScene, uv + off).b);
         vec3 blur = vec3(0.0);
-        for (int i = 1; i <= 7; i++) blur += texture(uScene, mix(uv, vec2(0.5), float(i) * 0.016 * uPulse)).rgb;
+        for (int i = 1; i <= 7; i++) blur += texture(uScene, mix(uv, vec2(0.5), float(i) * (0.016 + 0.012 * uSuper) * min(pk, 1.6))).rgb;
         float edge = smoothstep(0.08, 0.5, length(uv - 0.5));
-        c = mix(c, blur / 7.0, uPulse * 0.75 * edge);
+        c = mix(c, blur / 7.0, min(0.9, pk * 0.75) * edge);
     } else if (uAA > 0.5) {
         c = smoothEdges(uv);
     } else {
@@ -76,13 +79,29 @@ void main() {
         vec2 q = (uv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
         float r = length(q);
         float ang = atan(q.y, q.x);
-        float lane = floor(ang * 70.0);
+        float k = clamp(uPulse, 0.0, 1.0);
+        // More, faster, longer streaks crossing to a star, wild in a super pulse, each its own colour
+        float lane = floor(ang * (70.0 + 40.0 * uSuper));
         float h = hash12(vec2(lane, 3.7));
-        float run = fract(r * (0.6 + h) * 1.6 - uTime * (2.0 + 3.0 * h));
-        float streak = step(0.82, h) * smoothstep(0.0, 0.15, run) * (1.0 - smoothstep(0.15, 0.6, run)) * smoothstep(0.12, 0.55, r);
-        c += vec3(0.6, 0.8, 1.0) * streak * uPulse * 1.2;
-        // and the edges closing in like a tunnel
-        c *= 1.0 - uPulse * 0.45 * smoothstep(0.35, 0.95, r);
+        float h2 = hash12(vec2(lane, 9.1));
+        float run = fract(r * (0.6 + h) * 1.6 - uTime * (2.0 + 3.0 * h + 4.0 * uCruise + 8.0 * uSuper));
+        float tail = 0.6 + 0.25 * uCruise + 0.3 * uSuper;
+        float streak = step(0.82 - 0.15 * uCruise - 0.12 * uSuper, h) * smoothstep(0.0, 0.12, run) * (1.0 - smoothstep(0.12, tail, run)) * smoothstep(0.1, 0.5, r);
+        // vivid colours: cyan, blue, violet, magenta, gold
+        vec3 hue = mix(0.5 + 0.5 * cos(6.2831 * (h2 + vec3(0.0, 0.33, 0.67))), vec3(0.35, 0.5, 1.0), 0.2);
+        vec3 sc = mix(vec3(0.75, 0.85, 1.0), hue * 1.6, 0.7 + 0.3 * max(uCruise, uSuper));
+        c += sc * streak * k * (1.0 + 0.9 * uCruise + 1.2 * uSuper);
+        // the edges closing in like a tunnel
+        c *= 1.0 - k * 0.4 * smoothstep(0.35, 0.95, r);
+        // ...lit by a swirling tunnel of colour, faster and brighter the faster you go
+        float swirl = ang / 6.2831 + r * (1.5 + uSuper) - uTime * (0.25 + 0.5 * uCruise + 1.2 * uSuper);
+        vec3 tun = mix(0.5 + 0.5 * cos(6.2831 * (swirl + vec3(0.0, 0.25, 0.55))), vec3(0.3, 0.45, 1.0), 0.35);
+        float band = 0.5 + 0.5 * sin(ang * 6.0 + r * 18.0 - uTime * (3.0 + 9.0 * uSuper));
+        c += tun * smoothstep(0.3, 1.0, r) * (0.12 * k + 0.25 * uCruise + 0.45 * uSuper) * (0.6 + 0.4 * band);
+        // a bright core at the point you're racing toward
+        c += vec3(0.7, 0.85, 1.0) * exp(-r * r * (60.0 - 25.0 * uSuper)) * (0.2 * k + 0.3 * uCruise + 0.45 * uSuper);
+        // and in a super pulse, ripples of light rushing outward as space folds past
+        c += vec3(0.65, 0.5, 1.0) * uSuper * smoothstep(0.15, 0.7, r) * pow(0.5 + 0.5 * sin(r * 30.0 - uTime * 14.0), 12.0) * 0.6;
     }
     c = aces(c);
     // Vignette

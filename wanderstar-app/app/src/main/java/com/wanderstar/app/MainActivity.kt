@@ -69,6 +69,7 @@ class MainActivity : Activity() {
     private var autoChase = true
     private var autoPilot = true
     private var msgs = 0             // 0 all, 1 important only, 2 off
+    private var units = 0            // 0 imperial (mph, feet, miles), 1 metric (m/s, metres, km)
     private var stickSide = 0        // 0 stick on the left, 1 on the right
     private var btnSize = 1          // 0 small, 1 normal, 2 large
     private var musicLvl = 0         // 0 on, 1 quiet, 2 off
@@ -91,6 +92,8 @@ class MainActivity : Activity() {
         autoChase = prefs.getBoolean("chase", true)
         autoPilot = prefs.getBoolean("autopilot", true)
         msgs = prefs.getInt("msgs", 0).coerceIn(0, 2)
+        // (imperial in the United States and the few others that use it, metric everywhere else, until chosen)
+        units = prefs.getInt("units", if (java.util.Locale.getDefault().country in setOf("US", "LR", "MM")) 0 else 1).coerceIn(0, 1)
         stickSide = prefs.getInt("stickSide", 0).coerceIn(0, 1)
         btnSize = prefs.getInt("btnSize", 1).coerceIn(0, 2)
         musicLvl = prefs.getInt("music", 0).coerceIn(0, 2)
@@ -143,6 +146,7 @@ class MainActivity : Activity() {
             "lock" -> inp.lockBtn = true
             "scan" -> inp.scan = true
             "cab" -> inp.cab = true
+            "superpulse" -> inp.superPulse = true
             "refuel" -> inp.refuel = true
             "dock" -> inp.dock = true
             "undock" -> inp.undock = true
@@ -238,6 +242,7 @@ class MainActivity : Activity() {
     private lateinit var pilotRow: LinearLayout
     private lateinit var chaseRow: LinearLayout
     private lateinit var msgRow: LinearLayout
+    private lateinit var unitsRow: LinearLayout
     private lateinit var soundRow: LinearLayout
     private lateinit var sideRow: LinearLayout
     private lateinit var sizeRow: LinearLayout
@@ -275,6 +280,10 @@ class MainActivity : Activity() {
         col.addView(note("Chase locked pirates: when you're locked on (tap a pirate to pick one), the ship turns and keeps pace after it while you leave the stick alone."))
         chaseRow = chips(listOf("On", "Off")) { autoChase = it == 0; saveSettings() }
         col.addView(chaseRow)
+        col.addView(section("UNITS"))
+        col.addView(note("How speeds, heights and distances are shown."))
+        unitsRow = chips(listOf("Imperial (mph, feet, miles)", "Metric (m/s, metres, km)")) { units = it; saveSettings() }
+        col.addView(unitsRow)
         col.addView(section("ON-SCREEN MESSAGES"))
         col.addView(note("Short notes down the left of the screen. Important only keeps warnings, rewards and missions and drops tips and routine notes."))
         msgRow = chips(listOf("All", "Important only", "Off")) { msgs = it; saveSettings() }
@@ -567,7 +576,7 @@ class MainActivity : Activity() {
 
     private fun saveSettings() {
         prefs.edit().putInt("quality", quality).putBoolean("invert", invert).putInt("look", lookSpeed).putBoolean("sound", soundOn)
-            .putInt("steer", steer).putInt("stick", stick).putBoolean("chase", autoChase).putBoolean("autopilot", autoPilot).putInt("msgs", msgs)
+            .putInt("steer", steer).putInt("stick", stick).putBoolean("chase", autoChase).putBoolean("autopilot", autoPilot).putInt("msgs", msgs).putInt("units", units)
             .putInt("stickSide", stickSide).putInt("btnSize", btnSize).putInt("music", musicLvl).apply()
         applySettings()
         refreshChips()
@@ -576,6 +585,7 @@ class MainActivity : Activity() {
     private fun applySettings() {
         hud.invertPitch = invert
         hud.messageMode = msgs
+        Units.imperial = units == 0
         hud.stickR = when (stick) { 0 -> 44f; 2 -> 76f; else -> 58f }
         hud.stickRight = stickSide == 1
         hud.buttonScale = when (btnSize) { 0 -> 0.82f; 2 -> 1.2f; else -> 1f }
@@ -592,7 +602,7 @@ class MainActivity : Activity() {
         if (!::qualityRow.isInitialized) return
         mark(qualityRow, quality); mark(invertRow, if (invert) 1 else 0); mark(lookRow, lookSpeed); mark(soundRow, if (soundOn) 0 else 1)
         mark(steerRow, steer); mark(stickRow, stick); mark(pilotRow, if (autoPilot) 0 else 1); mark(chaseRow, if (autoChase) 0 else 1); mark(msgRow, msgs)
-        mark(sideRow, stickSide); mark(sizeRow, btnSize); mark(musicRow, musicLvl)
+        mark(sideRow, stickSide); mark(sizeRow, btnSize); mark(musicRow, musicLvl); mark(unitsRow, units)
     }
 
     /** A short buzz (when the phone allows it). */
@@ -941,7 +951,7 @@ class MainActivity : Activity() {
                 if (g.courseOn) {
                     s.courseName = g.courseName()
                     s.courseLy = g.courseLeft()
-                    s.courseEta = g.cruiseTime() * (1 - g.cruise)
+                    s.courseEta = g.cruiseLeftSeconds()
                     s.courseProgress = g.cruise.toFloat()
                     System.arraycopy(r.courseMark, 0, s.cMark, 0, 5)
                 }
@@ -971,6 +981,7 @@ class MainActivity : Activity() {
                 s.shipFuel = g.shipFuel.toFloat()
                 s.nearName = b?.spec?.name ?: ""
                 s.cabHeld = g.cabHeld
+                s.superOn = g.superPulsing
                 val cabNow = g.cab
                 s.cabCall = cabNow == null && g.shipFuel < 0.1 && g.cabOk().isEmpty()
                 s.cabPhase = if (cabNow == null || cabNow.phase == FuelCab.Phase.GONE) -1 else cabNow.phase.ordinal
@@ -1005,7 +1016,7 @@ class MainActivity : Activity() {
                 if (g.mode == Game.Mode.FLY && n < 16 && g.sys.starKind == Galaxy.STAR_HOLE) {
                     val m = r.holeMark
                     s.code[n] = Game.NAV_HOLE
-                    s.names[n] = "Black hole"; s.kind[n] = "Horizon ${(g.sys.starRadius / 1000).toInt()} km"
+                    s.names[n] = "Black hole"; s.kind[n] = "Horizon ${Units.dist(g.sys.starRadius)}"
                     s.mx[n] = m[0]; s.my[n] = m[1]; s.dist[n] = m[2]; s.ax[n] = m[3]; s.ay[n] = m[4]
                     n++
                 }
@@ -1098,8 +1109,8 @@ class MainActivity : Activity() {
             "Survival: out on foot your suit's hazard protection wears down on hot, cold, toxic and radioactive worlds (much faster in storms), and life support slowly runs down everywhere. Both recharge aboard your ship. Run out and you'll black out, waking at your ship with half your cargo gone. Taking off uses launch fuel: it refuels itself from three of anything you've mined (or for free at a station).",
             "Wanted level: shooting down pirates makes the pirate clans want you (the stars at the top). The more stars, the more often pirates come. At three stars they send a battleship, four kilometres long: it hunts you, launches fighters and follows you to other systems and galaxies. Shoot out four of its turrets to drop its reactor's shield, then destroy the glowing reactor at its stern for a huge bounty. Being wanted wears off if you keep out of fights (faster while docked), or pay it off at a station.",
             "Out in the systems: some stars are dwarfs (small white ones, dim brown ones). Many systems have a gas giant far out (no ground to land on: tap its marker to fly there), some an asteroid field to weave through, and now and then a vast glowing dust cloud fills much of a system.",
-            "Black holes and other galaxies: every galaxy has a black hole at its heart (on the map). Fly close and its pull drags you in; boost away while you can. Fall through its event horizon and you're stretched out and thrown through a wormhole into another galaxy, chosen at random. Or open the map, switch to UNIVERSE, pick a galaxy and SET COURSE: the cruise carries you across millions of light years in a few minutes. Your progress in each galaxy is kept.",
-            "Flying to another star: on the map, tap a star and SET COURSE (up to 200 light years). Out in space, aim at the gold course marker and engage PULSE: after a moment the interstellar cruise takes over and carries you there. Turn away or stop and you'll wait between the stars until you carry on. JUMP is quicker but only reaches as far as your hyperdrive.",
+            "Black holes and other galaxies: every galaxy has a black hole at its heart (on the map). Fly close and its pull drags you in; boost away while you can. Fall through its event horizon and you're stretched out and thrown through a wormhole into another galaxy, chosen at random. Or open the map, switch to UNIVERSE, pick a galaxy and SET COURSE, then PULSE at the marker (or tap SUPER PULSE, twice as fast for half as much fuel again): it carries you across millions of light years in a few minutes. Your progress in each galaxy is kept.",
+            "Flying to another star: on the map, tap a star and SET COURSE (up to 200 light years). Out in space, aim at the gold course marker and engage PULSE: after a moment the interstellar cruise carries you there. Or tap SUPER PULSE: the ship lines itself up and crosses in about half the time, for half as much fuel again (the map shows both). Stop and you'll wait between the stars until you carry on. JUMP is quicker but only reaches as far as your hyperdrive.",
             "Trade stations: every system has one, near where you arrive. Pulse straight at it (or tap its marker to target it) and you'll drop out and dock by yourself; or fly up to it and tap DOCK to sell your cargo, buy goods, take on missions, buy ships and upgrade your hyperdrive. Prices differ from system to system.",
             "Missions: bring a station what it asks for, land on a world it wants surveyed, or carry a parcel to another system's station. Your current goal shows top left; mission systems are ringed in gold on the map.",
             "Ships: switch between the ships you own from the MENU. Each flies differently and carries a different amount; the hauler carries the most.",
