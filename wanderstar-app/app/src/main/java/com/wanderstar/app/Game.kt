@@ -12,6 +12,8 @@ import kotlin.math.sqrt
 
 /** What the player's thumbs are doing, written by the screen (UI thread) and read by the game (drawing thread). */
 class Input {
+    /** The test build's shortcuts (see [Game.testCommand]); null when there's none. */
+    @Volatile var test: String? = null
     @Volatile var mx = 0f            // left stick, -1..1 (right +)
     @Volatile var my = 0f            // left stick, -1..1 (up +)
     @Volatile var boost = false
@@ -322,6 +324,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (lp != -1) { input.lockPick = -1; combat.pirates.getOrNull(lp)?.let { combat.pick(it); say("Locked on") } }
         val crs = input.course
         if (crs != -1) { input.course = -1; setCourse(if (crs == -2) -1 else crs) }
+        input.test?.let { input.test = null; testCommand(it) }
         val pick = input.ship
         if (pick >= 0) {
             input.ship = -1
@@ -335,6 +338,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val p = if (mode == Mode.WALK) walkPos else pos
         altitude = b.aboveGround(p)
         inAir = b.spec.hasAir && b.altitude(p) < b.spec.airHeight
+        weatherStep(b, p, dt)
         when (mode) {
             Mode.FLY -> fly(b, dt)
             Mode.LANDING -> landing(b, dt)
@@ -996,6 +1000,59 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     var kills = 0; private set
 
     internal fun combatSay(m: String) = say(m)
+    /** Test build: shifts the weather on (each step, one spell further). */
+    private var weatherShift = 0.0
+
+    /** The test build's shortcuts. */
+    private fun testCommand(c: String) {
+        val space = mode == Mode.FLY && !inAir
+        when (c) {
+            "pirates" -> if (space) combat.spawn(cargoWorth()) else say("Fly out into space first")
+            "star" -> { combat.heat = min(Combat.MAX_STARS + 0.99, combat.heat + 1.0); say("Wanted: ${combat.stars} stars") }
+            "battleship" -> { combat.heat = maxOf(combat.heat, Combat.BS_STARS.toDouble()); combat.huntT = if (space) 0.01 else 5.0; say(if (space) "A battleship is on its way" else "A battleship will come once you're in space") }
+            "clear" -> { combat.clearRecord(); say("Wanted level cleared") }
+            "credits" -> { synchronized(lock) { creditsN += 10_000 }; say("+10,000 credits") }
+            "repair" -> { combat.repair(); say("Ship repaired") }
+            "weather" -> { weatherShift += Weather.SPELL; scene.weatherAmt = 0f; say("The weather changes") }
+            "space" -> if (mode != Mode.FLY) say("Take off first") else {
+                val b = near ?: scene.bodies.first()
+                val up = V3(pos.x - b.pos.x, pos.y - b.pos.y, pos.z - b.pos.z).norm()
+                pos.set(b.pos).add(up, b.R + b.spec.airHeight + 25_000)
+                frame.look(V3().cross(up, frame.right).norm().let { if (it.len() < 0.5) frame.fwd else it }, up)
+                say("Out in space")
+            }
+        }
+    }
+
+    private val wrng = Rng(System.nanoTime())
+    private var thunderT = -1.0
+
+    /** The weather on the world you're on or flying over: it settles in, changes now and then, and storms throw lightning. */
+    private fun weatherStep(b: Body, p: V3, dt: Double) {
+        val sc = scene
+        sc.lightning = max(0f, sc.lightning - dt.toFloat() * 3f)
+        if (thunderT >= 0) { thunderT -= dt; if (thunderT < 0) event("thunder") }
+        if (!b.spec.hasAir || b.altitude(p) > b.spec.airHeight * 1.3) { sc.weatherBody = null; sc.weatherAmt = 0f; return }
+        val want = Weather.at(b.spec, sc.time + weatherShift)
+        if (sc.weatherBody !== b) { sc.weatherBody = b; sc.weather = want; sc.weatherAmt = 0f }
+        if (want != sc.weather) {
+            sc.weatherAmt -= dt.toFloat() * 0.12f
+            if (sc.weatherAmt <= 0f) { sc.weatherAmt = 0f; sc.weather = want; say(TIP + "The weather's turning: ${Weather.NAMES[want].lowercase()}") }
+        } else sc.weatherAmt = min(1f, sc.weatherAmt + dt.toFloat() * 0.1f)
+        // Lightning in a storm: a flash, a bolt somewhere round you, the thunder a moment later
+        if (sc.weather == Weather.STORM && sc.weatherAmt > 0.6f && wrng.d() < dt * 0.1) {
+            sc.lightning = 1f
+            val up = V3(p.x - b.pos.x, p.y - b.pos.y, p.z - b.pos.z).norm()
+            val side = V3().cross(up, if (kotlin.math.abs(up.y) < 0.9) V3(0.0, 1.0, 0.0) else V3(1.0, 0.0, 0.0)).norm()
+            val fwd = V3().cross(side, up)
+            val a = wrng.d() * 6.283; val d = 900.0 + wrng.d() * 2500.0
+            val at = V3(p.x, p.y, p.z).add(side, kotlin.math.cos(a) * d).add(fwd, kotlin.math.sin(a) * d)
+            val g = b.aboveGround(at)
+            sc.boltAt.set(at).add(up, -g)
+            thunderT = d / 1200.0 + 0.3
+        }
+    }
+
     /** A jolt to the camera from the fight (firing, hits, explosions nearby). */
     internal fun combatShake(a: Double) { shake = max(shake, a) }
     internal fun combatEvent(e: String) = event(e)
@@ -1397,7 +1454,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             val r = Rng((scene.time * 60).toLong())
             cf.pitch((r.d() - 0.5) * shake * 0.02); cf.yaw((r.d() - 0.5) * shake * 0.02)
         }
-        scene.fov = (1.05 + 0.25 * pulseAmt + 0.05 * min(1.0, speed / 330.0)).toFloat()
+        scene.fov = (1.05 + 0.42 * pulseAmt + 0.05 * min(1.0, speed / 330.0)).toFloat()
     }
 
     // ---- Saving ----

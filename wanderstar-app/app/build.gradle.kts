@@ -11,8 +11,13 @@ android {
         applicationId = "com.wanderstar.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 20
-        versionName = "0.10.1"
+        versionCode = 21
+        versionName = "0.11.0"
+        manifestPlaceholders["appLabel"] = "Wanderstar"
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     signingConfigs {
@@ -27,10 +32,21 @@ android {
     buildTypes {
         debug {
             signingConfig = signingConfigs.getByName("shared")
+            buildConfigField("boolean", "TESTER", "false")
         }
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName("shared")
+            buildConfigField("boolean", "TESTER", "false")
+        }
+        // A separate test app (installs beside the real one): the pause menu has Test tools
+        create("tester") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".tester"
+            versionNameSuffix = "-test"
+            manifestPlaceholders["appLabel"] = "Wanderstar Test"
+            buildConfigField("boolean", "TESTER", "true")
+            matchingFallbacks += listOf("debug")
         }
     }
 

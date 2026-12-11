@@ -86,6 +86,12 @@ class Scene {
     var courseTo = -1
     /** Being pulled into a black hole: how stretched (0..1). */
     var stretch = 0f
+    /** The weather where you are: on which world (null: none), what kind ([Weather]), how far it's set in (0..1), a lightning flash (fades) and where its bolt struck. */
+    var weatherBody: Body? = null
+    var weather = Weather.CLEAR
+    var weatherAmt = 0f
+    var lightning = 0f
+    val boltAt = V3()
     val courseDir = V3(0.0, 0.0, 1.0)
 
     /** Pirates, bolts and blasts (the game's own; read on the drawing thread). */

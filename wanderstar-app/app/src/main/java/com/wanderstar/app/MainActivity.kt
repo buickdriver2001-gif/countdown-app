@@ -45,6 +45,7 @@ class MainActivity : Activity() {
     private var shown: View? = null
     private lateinit var pausePanel: FrameLayout
     private lateinit var settingsPanel: FrameLayout
+    private lateinit var testPanel: FrameLayout
     private lateinit var howPanel: FrameLayout
     private lateinit var shipsPanel: FrameLayout
     private lateinit var stationPanel: FrameLayout
@@ -114,11 +115,12 @@ class MainActivity : Activity() {
         root.addView(map, FrameLayout.LayoutParams(-1, -1))
         pausePanel = buildPause()
         settingsPanel = buildSettings()
+        testPanel = buildTest()
         howPanel = buildHow()
         shipsPanel = buildShips()
         stationPanel = panel { col -> stationCol = col }
         menuPanel = buildMenu()
-        for (p in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel, menuPanel)) root.addView(p, FrameLayout.LayoutParams(-1, -1))
+        for (p in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel, menuPanel, testPanel)) root.addView(p, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         hideBars()
         LaunchFade.attach(this, "WANDERSTAR") { loop.ready }
@@ -203,7 +205,7 @@ class MainActivity : Activity() {
         if (p === shipsPanel) markShips(loop.game?.design ?: 0)
         if (p === stationPanel) fillStation()
         if (p === menuPanel) fillMenu()
-        for (v in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel, menuPanel)) v.visibility = if (v === p) View.VISIBLE else View.GONE
+        for (v in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel, menuPanel, testPanel)) v.visibility = if (v === p) View.VISIBLE else View.GONE
         shown = p
         hud.hidden = p != null
     }
@@ -216,6 +218,7 @@ class MainActivity : Activity() {
         col.addView(button("Ships") { show(shipsPanel) })
         col.addView(button("How to play") { show(howPanel) })
         col.addView(button("Settings") { show(settingsPanel) })
+        if (BuildConfig.TESTER) col.addView(button("Test tools") { show(testPanel) })
         col.addView(button("Main menu") { saveNow(); openMenu() })
         if (HubLink.installed(this)) col.addView(button("Return to NEXUS") { saveNow(); HubLink.open(this) })
     }
@@ -526,6 +529,19 @@ class MainActivity : Activity() {
         } else col.addView(button("Back") { show(pausePanel) })
     }
 
+    /** The test build's tools: set things up at once to try them out. Each one closes the menu and carries on. */
+    private fun buildTest() = panel { col ->
+        col.addView(heading("Test tools"))
+        col.addView(note("Only in the test build. Pirates and battleships need you out in space (away from the station)."))
+        for ((label, cmd) in listOf(
+            "Pirates attack now" to "pirates", "Wanted +1 star" to "star", "Battleship now (3 stars)" to "battleship",
+            "Clear wanted level" to "clear", "+10,000 credits" to "credits", "Repair ship" to "repair",
+            "Next weather" to "weather", "Fly out to space" to "space")) {
+            col.addView(button(label) { loop.input.test = cmd; resume() })
+        }
+        col.addView(button("Back") { show(home()) })
+    }
+
     private fun buildHow() = panel { col ->
         col.addView(heading("How to play"))
         for (t in HOW) col.addView(card(t))
@@ -784,6 +800,7 @@ class MainActivity : Activity() {
                 r.shadowSize = when (quality) { 3 -> 2048; 2 -> 1024; else -> 0 }
                 r.smoothEdges = quality >= 2
                 r.airReflections = quality >= 2
+                r.cloudLayers = when (quality) { 3 -> 3; 2 -> 2; else -> 1 }
                 Foliage.reach = if (quality == 3) 1.4 else 1.0
                 r.resize(width, height, scale)
                 sinceChange = 0.0
@@ -816,6 +833,7 @@ class MainActivity : Activity() {
                 "pirates" -> { sound.alarm(); buzz(80) }
                 "battleship" -> { sound.alarm(); sound.jump(); buzz(300) }
                 "bigboom" -> { sound.explode(); sound.jump(); buzz(500) }
+                "thunder" -> { sound.jump(); buzz(60) }
                 "missile" -> { sound.missile(); buzz(40) }
                 "wormhole" -> { sound.jump(); sound.explode(); buzz(300) }
                 "destroyed" -> { sound.explode(); buzz(300) }
@@ -828,7 +846,8 @@ class MainActivity : Activity() {
             val walking = g.mode == Game.Mode.WALK
             sound.hum = if (walking || paused) 0f else 1f
             sound.engine = if (paused) 0f else g.scene.engine + g.scene.boost * 0.3f
-            sound.wind = if (paused) 0f else if (walking) (if (g.inAir) 0.12f else 0f) else if (g.inAir) (g.speed / 320.0).toFloat().coerceIn(0f, 1f) else 0f
+            val gale = if (g.scene.weatherBody != null) g.scene.weatherAmt * when (g.scene.weather) { Weather.STORM, Weather.BLIZZARD, Weather.DUST -> 0.55f; Weather.RAIN, Weather.ACID -> 0.25f; else -> 0f } else 0f
+            sound.wind = if (paused) 0f else if (walking) (if (g.inAir) 0.12f + gale else 0f) else if (g.inAir) maxOf(gale, (g.speed / 320.0).toFloat().coerceIn(0f, 1f)) else 0f
             sound.jet = if (walking && !paused && g.input.jet && g.fuel > 0) 1f else 0f
             sound.pulse = if (paused) 0f else g.scene.pulse
             sound.beam = if (walking && !paused && g.scene.beam > 0.5f) (if (g.toolBuild) 2 else 1) else 0
@@ -867,7 +886,7 @@ class MainActivity : Activity() {
                 val close = b != null && b.altitude(if (g.mode == Game.Mode.WALK) g.walkPos else g.pos) < b.R * 1.5
                 s.planetName = if (close) b!!.spec.name else ""
                 s.planetKind = if (close) b!!.spec.kind.label + (if (b.spec.moon) " moon" else "") else ""
-                s.weather = if (close) b!!.spec.weather else ""
+                s.weather = if (close) (if (g.scene.weatherBody === b && b!!.spec.hasAir) Weather.NAMES[g.scene.weather] else b!!.spec.weather) else ""
                 s.speed = g.speed
                 s.altitude = g.altitude
                 s.inAir = g.inAir

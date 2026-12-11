@@ -12,6 +12,7 @@ uniform float uFlash;       // white-out for a hyperspace jump
 uniform float uTime;
 uniform vec2 uRes;
 uniform float uAA;          // smooth jagged edges (1) or not (0)
+uniform float uLightning;   // a lightning flash (fades)
 uniform vec2 uSceneTexel;   // one pixel of the scene picture
 out vec4 frag;
 
@@ -54,11 +55,13 @@ void main() {
     vec2 uv = vUV;
     vec3 c;
     if (uPulse > 0.001) {
-        vec2 off = (uv - 0.5) * uPulse * 0.012;
+        // The pulse drive: colours torn apart at the edges, everything streaming out from the middle
+        vec2 off = (uv - 0.5) * uPulse * 0.02;
         c = vec3(texture(uScene, uv - off).r, texture(uScene, uv).g, texture(uScene, uv + off).b);
         vec3 blur = vec3(0.0);
-        for (int i = 1; i <= 4; i++) blur += texture(uScene, mix(uv, vec2(0.5), float(i) * 0.012 * uPulse)).rgb;
-        c = mix(c, blur * 0.25, uPulse * 0.5);
+        for (int i = 1; i <= 7; i++) blur += texture(uScene, mix(uv, vec2(0.5), float(i) * 0.016 * uPulse)).rgb;
+        float edge = smoothstep(0.08, 0.5, length(uv - 0.5));
+        c = mix(c, blur / 7.0, uPulse * 0.75 * edge);
     } else if (uAA > 0.5) {
         c = smoothEdges(uv);
     } else {
@@ -67,6 +70,20 @@ void main() {
     c *= uDec;
     c += texture(uBloom, uv).rgb * uDec * uBloomAmt;
     c *= uExposure;
+    c += vec3(0.75, 0.8, 1.0) * uLightning * 0.9;
+    if (uPulse > 0.001) {
+        // Streaks of light racing past, out from the middle
+        vec2 q = (uv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
+        float r = length(q);
+        float ang = atan(q.y, q.x);
+        float lane = floor(ang * 70.0);
+        float h = hash12(vec2(lane, 3.7));
+        float run = fract(r * (0.6 + h) * 1.6 - uTime * (2.0 + 3.0 * h));
+        float streak = step(0.82, h) * smoothstep(0.0, 0.15, run) * (1.0 - smoothstep(0.15, 0.6, run)) * smoothstep(0.12, 0.55, r);
+        c += vec3(0.6, 0.8, 1.0) * streak * uPulse * 1.2;
+        // and the edges closing in like a tunnel
+        c *= 1.0 - uPulse * 0.45 * smoothstep(0.35, 0.95, r);
+    }
     c = aces(c);
     // Vignette
     vec2 q = uv - 0.5;

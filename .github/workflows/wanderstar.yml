@@ -20,10 +20,12 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
-      - run: chmod +x gradlew && ./gradlew assembleDebug
-      - run: cp app/build/outputs/apk/debug/app-debug.apk Wanderstar.apk
+      - run: chmod +x gradlew && ./gradlew assembleDebug assembleTester
+      - run: cp app/build/outputs/apk/debug/app-debug.apk Wanderstar.apk && cp app/build/outputs/apk/tester/app-tester.apk Wanderstar-Test.apk
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: wanderstar-build-${{ github.run_number }}
           name: Wanderstar build ${{ github.run_number }}
-          files: wanderstar-app/Wanderstar.apk
+          files: |
+            wanderstar-app/Wanderstar.apk
+            wanderstar-app/Wanderstar-Test.apk

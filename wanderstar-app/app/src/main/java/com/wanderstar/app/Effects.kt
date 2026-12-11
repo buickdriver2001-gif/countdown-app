@@ -34,6 +34,7 @@ class Effects {
         buf.clear(); quads = 0
         if (s.shipShown) exhaust(s, ship)
         streaks(s)
+        weather(s)
         if (s.heat > 0.01f && s.shipShown) flames(s)
         if (s.warp > 0.01f) tunnel(s)
         if (s.gun && s.beam > 0.01f) beam(s)
@@ -257,7 +258,7 @@ class Effects {
         if (speed < 20.0) return
         val k = (min(1.0, (speed - 20.0) / 200.0)).toFloat() * (if (s.onFoot) 0f else 1f)
         if (k <= 0f) return
-        val len = min(40.0, 0.02 * speed + s.pulse * 30.0)
+        val len = min(40.0 + 240.0 * s.pulse, 0.02 * speed + s.pulse * 260.0)
         val dx = v.x / speed; val dy = v.y / speed; val dz = v.z / speed
         val half = BOX / 2.0
         for (d in dust) {
@@ -267,11 +268,75 @@ class Effects {
             val fade = (1.0 - dist / half).coerceIn(0.0, 1.0).toFloat()
             if (fade <= 0f) continue
             val br = k * fade * (0.25f + 0.8f * s.pulse)
-            strip(x, y, z, x - dx * len, y - dy * len, z - dz * len, 0.025 + 0.03 * s.pulse, 0.7f + 0.2f * s.pulse, 0.8f + 0.1f * s.pulse, 1f, br)
+            strip(x, y, z, x - dx * len, y - dy * len, z - dz * len, 0.025 + 0.09 * s.pulse, 0.7f + 0.1f * s.pulse, 0.8f + 0.1f * s.pulse, 1f, br * (1f + 1.5f * s.pulse))
         }
     }
 
     private fun wrap(v: Double): Double { val m = v % BOX; return if (m < 0) m + BOX else m }
+
+    /** Rain, snow, dust, ash or strange lights round the camera, and lightning in a storm. */
+    private fun weather(s: Scene) {
+        val b = s.weatherBody ?: return
+        val amt = s.weatherAmt
+        val w = s.weather
+        val ux0 = s.cam.x - b.pos.x; val uy0 = s.cam.y - b.pos.y; val uz0 = s.cam.z - b.pos.z
+        val ul = sqrt(ux0 * ux0 + uy0 * uy0 + uz0 * uz0)
+        val ux = ux0 / ul; val uy = uy0 / ul; val uz = uz0 / ul
+        // Lightning: a jagged bolt from the clouds to the ground
+        if (s.lightning > 0.25f) {
+            val r = Rng(s.boltAt.x.toLong() * 7 + s.boltAt.z.toLong())
+            var ax = s.boltAt.x - s.cam.x; var ay = s.boltAt.y - s.cam.y; var az = s.boltAt.z - s.cam.z
+            for (k in 0 until 12) {
+                val step = 110.0
+                val jx = r.range(-1f, 1f) * 45.0; val jy = r.range(-1f, 1f) * 45.0; val jz = r.range(-1f, 1f) * 45.0
+                val bx = ax + ux * step + jx; val by = ay + uy * step + jy; val bz = az + uz * step + jz
+                strip(ax, ay, az, bx, by, bz, 4.0, 0.75f, 0.8f, 1f, 7f * s.lightning)
+                strip(ax, ay, az, bx, by, bz, 1.2, 1f, 1f, 1f, 9f * s.lightning)
+                ax = bx; ay = by; az = bz
+            }
+        }
+        if (!Weather.falls(w) || amt < 0.03f || b.altitude(s.cam) > 3000) return
+        // Directions: down, and the way the wind blows
+        var wx = -uz; var wy = 0.0; var wz = ux
+        if (kotlin.math.abs(uy) > 0.9) { wx = 1.0; wy = 0.0; wz = 0.0 }
+        val wl = sqrt(wx * wx + wy * wy + wz * wz); wx /= wl; wy /= wl; wz /= wl
+        val fall: Double; val wind: Double; val n: Int; val len: Double; val wid: Double
+        val cr: Float; val cg: Float; val cb: Float; val k: Float
+        when (w) {
+            Weather.RAIN -> { fall = 14.0; wind = 3.0; n = 240; len = 1.1; wid = 0.012; cr = 0.62f; cg = 0.68f; cb = 0.8f; k = 0.55f }
+            Weather.STORM -> { fall = 19.0; wind = 7.0; n = 360; len = 1.6; wid = 0.014; cr = 0.6f; cg = 0.66f; cb = 0.8f; k = 0.6f }
+            Weather.ACID -> { fall = 12.0; wind = 3.0; n = 240; len = 1.0; wid = 0.014; cr = 0.55f; cg = 0.9f; cb = 0.3f; k = 0.6f }
+            Weather.SNOW -> { fall = 1.3; wind = 1.0; n = 260; len = 0.07; wid = 0.045; cr = 1f; cg = 1f; cb = 1f; k = 0.9f }
+            Weather.BLIZZARD -> { fall = 2.5; wind = 13.0; n = 380; len = 0.5; wid = 0.04; cr = 1f; cg = 1f; cb = 1f; k = 0.8f }
+            Weather.DUST -> { fall = 0.6; wind = 15.0; n = 300; len = 0.9; wid = 0.05; cr = 0.95f; cg = 0.72f; cb = 0.45f; k = 0.35f }
+            Weather.ASH -> { fall = 1.2; wind = 1.8; n = 200; len = 0.08; wid = 0.05; cr = 1f; cg = 0.45f; cb = 0.15f; k = 1.4f }
+            else -> { fall = 0.3; wind = 0.6; n = 90; len = 0.1; wid = 0.09; cr = 0.6f; cg = 0.5f; cb = 1f; k = 2.2f }
+        }
+        val vx = -ux * fall + wx * wind; val vy = -uy * fall + wy * wind; val vz = -uz * fall + wz * wind
+        val vl = sqrt(vx * vx + vy * vy + vz * vz)
+        val dx = vx / vl; val dy = vy / vl; val dz = vz / vl
+        val box = 36.0; val half = box / 2
+        val t = s.time
+        val count = (n * amt).toInt()
+        val r = Rng(911)
+        fun wr(v: Double): Double { val m = v % box; return if (m < 0) m + box else m }
+        for (i in 0 until count) {
+            if (quads > MAX - 20) break
+            val bx = r.f() * box; val by = r.f() * box; val bz = r.f() * box
+            val ph = r.f()
+            // Snowflakes and motes sway as they drift
+            val sway = if (w == Weather.SNOW || w == Weather.LIGHTS || w == Weather.ASH) kotlin.math.sin(t * 1.3 + ph * 20) * 0.6 else 0.0
+            val x = wr(bx - s.cam.x + vx * t + wx * sway) - half
+            val y = wr(by - s.cam.y + vy * t + wy * sway) - half
+            val z = wr(bz - s.cam.z + vz * t + wz * sway) - half
+            val d2 = x * x + y * y + z * z
+            if (d2 > half * half) continue
+            val fade = (1.0 - sqrt(d2) / half).toFloat()
+            // (a few of the ash's flakes still glowing)
+            val glow = if (w == Weather.ASH) (if (ph < 0.25f) 1f else 0.12f) else 1f
+            strip(x, y, z, x - dx * len, y - dy * len, z - dz * len, wid, cr, cg, cb, k * fade * amt * glow)
+        }
+    }
 
     private fun flames(s: Scene) {
         val f = s.shipFrame

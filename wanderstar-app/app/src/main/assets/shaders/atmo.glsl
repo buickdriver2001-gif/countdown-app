@@ -9,6 +9,8 @@ uniform float uHR;          // how fast the air thins with height
 uniform float uHM;          // how fast the haze thins with height
 uniform float uMieG;        // how strongly haze scatters forward
 uniform vec3 uSunDir;       // toward the sun
+uniform float uFog;         // weather: fog density (per metre; 0 none)
+uniform vec3 uFogCol;       // and its colour
 uniform vec3 uSunCol;       // sunlight before the air
 uniform sampler2D uTrans;   // how much sunlight gets through the air: x = sun height (cos), y = height up the air
 uniform float uAir;         // 1 with air, 0 without
@@ -79,5 +81,7 @@ vec3 aerial(vec3 col, vec3 cam, float dist, int steps) {
     if (t0 >= dist) return col;
     vec3 trans;
     vec3 ins = scatter(o, d, t0, dist, steps, trans);
-    return col * trans + ins;
+    vec3 c = col * trans + ins;
+    if (uFog > 0.0) c = mix(c, uFogCol, 1.0 - exp(-dist * uFog));
+    return c;
 }

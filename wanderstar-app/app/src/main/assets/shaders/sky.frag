@@ -18,5 +18,10 @@ void main() {
     vec3 ins = scatter(o, d, t0, t1, 14, trans);
     // Stars fade out behind a bright sky as well as behind thick air
     float a = clamp(max(1.0 - dot(trans, vec3(0.3333)), luma(ins) * 5.0), 0.0, 1.0);
+    if (uFog > 0.0) {
+        // Weather: haze, fog or dust closing in the sky
+        float f = 1.0 - exp(-min(t1 - t0, 9000.0) * uFog);
+        ins = mix(ins, uFogCol, f); a = max(a, f);
+    }
     frag = outColor(ins, a);
 }

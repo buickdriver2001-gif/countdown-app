@@ -55,6 +55,10 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     @Volatile var smoothEdges = false
     /** Mirror the real sky and clouds in the ship and the sea, in a planet's air. */
     @Volatile var airReflections = false
+    /** Cloud decks drawn as this many layers (more look thicker, more like real volumes). */
+    @Volatile var cloudLayers = 1
+    // The weather's fog where you are, worked out each frame
+    private val fogCol = FloatArray(3); private var fogDensity = 0f; private var weatherDark = 0f
     private var shadowTex = 0; private var shadowFb = 0; private var shadowMade = 0; private var noShadowTex = 0
     private val shadowVP = FloatArray(16)
     private var shadowOn = false
@@ -334,6 +338,18 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         val inAir = s.near?.takeIf { it.spec.hasAir && it.altitude(s.cam) < it.spec.airHeight * 1.05 }
         val sunCam = sunAt(s, s.cam, inAir)
         exposure = lerpF(exposure, targetExposure(s, inAir), 0.08f)
+        // The weather's fog and gloom where you are
+        val wb = s.weatherBody
+        if (wb != null && s.weatherAmt > 0.001f) {
+            val amb = skyLight(s, wb)
+            val tint = Weather.FOG_TINT[s.weather]
+            val k = 1.1f * (1f - Weather.DARK[s.weather])
+            val up = V3(s.cam.x - wb.pos.x, s.cam.y - wb.pos.y, s.cam.z - wb.pos.z).norm()
+            val day = smoothF(-0.2f, 0.25f, up.dot(wb.sunDir).toFloat())
+            for (i in 0..2) fogCol[i] = tint[i] * (amb[i] * k * day + 0.008f)
+            fogDensity = Weather.FOG_DENSITY[s.weather] * s.weatherAmt
+            weatherDark = Weather.DARK[s.weather] * s.weatherAmt
+        } else { fogDensity = 0f; weatherDark = 0f }
 
         drawBackground(s, aspect, inAir, sunCam)
 
@@ -597,7 +613,12 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.uniform1f(p.u("uMieG"), sp.mieG)
         gl.uniform3f(p.u("uSunDir"), b.sunDir.x.toFloat(), b.sunDir.y.toFloat(), b.sunDir.z.toFloat())
         val c = s.system!!.starColor
-        gl.uniform3f(p.u("uSunCol"), c[0] * SUN, c[1] * SUN, c[2] * SUN)
+        // (the weather where you are: darker under storm clouds, and its fog)
+        val here = b === s.weatherBody
+        val dim = if (here) 1f - weatherDark else 1f
+        gl.uniform3f(p.u("uSunCol"), c[0] * SUN * dim, c[1] * SUN * dim, c[2] * SUN * dim)
+        gl.uniform1f(p.u("uFog"), if (here) fogDensity else 0f)
+        gl.uniform3f(p.u("uFogCol"), fogCol[0], fogCol[1], fogCol[2])
         gl.uniform1f(p.u("uAir"), if (sp.hasAir) 1f else 0f)
         gl.activeTexture(Gl.TEXTURE0 + 1); gl.bindTexture(Gl.TEXTURE_2D, b.lutTex)
         gl.uniform1i(p.u("uTrans"), 1)
@@ -619,7 +640,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         m[1] = ux.x.toFloat(); m[4] = ux.y.toFloat(); m[7] = ux.z.toFloat()
         m[2] = (fx.x * ca - rx.x * sa).toFloat(); m[5] = (fx.y * ca - rx.y * sa).toFloat(); m[8] = (fx.z * ca - rx.z * sa).toFloat()
         gl.uniformMatrix3fv(p.u("uCloudRot"), m)
-        gl.uniform1f(p.u("uCover"), sp.cloudCover)
+        val wc = if (b === s.weatherBody) Weather.COVER[s.weather] * s.weatherAmt else 0f
+        gl.uniform1f(p.u("uCover"), (sp.cloudCover + wc).coerceIn(0f, 1f))
         gl.uniform1f(p.u("uCloudR"), (b.R + sp.cloudHeight).toFloat())
     }
 
@@ -763,10 +785,20 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.activeTexture(Gl.TEXTURE0); gl.bindTexture(Gl.TEXTURE_2D, detailTex)
         gl.uniform1i(pClouds.u("uDetail"), 0)
         gl.bindVertexArray(sphereVao)
-        gl.cullFace(Gl.FRONT)
-        gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
-        gl.cullFace(Gl.BACK)
-        gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
+        // A thick deck: layers a little apart (the camera's side last, so the nearest is drawn over the rest)
+        val n = if (m === vp) cloudLayers.coerceIn(1, 3) else 1
+        val below = camR < cr
+        for (k in 0 until n) {
+            val layer = if (n == 1) 0f else (if (below) 1f - 2f * k / (n - 1) else -1f + 2f * k / (n - 1))
+            val shift = if (n == 1) 0.0 else layer * 220.0
+            gl.uniform1f(pClouds.u("uScale"), (cr + shift).toFloat())
+            gl.uniform1f(pClouds.u("uCloudR"), (cr + shift).toFloat())
+            gl.uniform1f(pClouds.u("uLayer"), if (n == 1) 0f else layer * 0.85f)
+            gl.cullFace(Gl.FRONT)
+            gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
+            gl.cullFace(Gl.BACK)
+            gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
+        }
     }
 
     private fun skyColours(s: Scene, b: Body, rx: Double, ry: Double, rz: Double, zen: FloatArray, hor: FloatArray) {
@@ -1294,6 +1326,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.uniform1f(pFinal.u("uTime"), (s.time % 1000.0).toFloat())
         gl.uniform2f(pFinal.u("uRes"), width.toFloat(), height.toFloat())
         gl.uniform1f(pFinal.u("uAA"), if (smoothEdges) 1f else 0f)
+        gl.uniform1f(pFinal.u("uLightning"), s.lightning)
         gl.uniform2f(pFinal.u("uSceneTexel"), 1f / fbW, 1f / fbH)
         gl.drawArrays(Gl.TRIANGLES, 0, 3)
         gl.bindVertexArray(0)

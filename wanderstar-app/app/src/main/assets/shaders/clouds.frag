@@ -8,6 +8,7 @@ uniform vec3 uAmb;
 uniform vec3 uNight;
 uniform float uBelow;       // 1 when the camera is under the clouds
 uniform sampler2D uDetail;
+uniform float uLayer;       // -1 bottom .. 0 middle .. 1 top of a thick cloud deck (layers drawn one over another)
 out vec4 frag;
 
 float hg(float c, float g) {
@@ -31,6 +32,8 @@ void main() {
         float e2 = texture(uDetail, q2.yz).a * w.x + texture(uDetail, q2.zx).a * w.y + texture(uDetail, q2.xy).a * w.z;
         dens = clamp((dens - nearK * (0.5 - 0.5 * e + 0.25 - 0.25 * e2)) / (1.0 - 0.4 * nearK), 0.0, 1.0);
     }
+    // In a thick deck the top and bottom layers only hold the clouds' cores, so together they round out into volumes
+    dens = clamp((dens - abs(uLayer) * 0.35) / (1.0 - abs(uLayer) * 0.35), 0.0, 1.0);
     if (dens < 0.01) discard;
     vec3 p = dir * uCloudR;
     // Self-shadow: how much cloud lies a little way toward the sun (the far side of each cloud is in its own shade)
@@ -52,6 +55,7 @@ void main() {
     float day = smoothstep(-0.2, 0.15, mu);
     vec3 c = uCloudCol * (uSunCol * ts * (0.42 * selfLit * mix(0.75, 1.15, powder) + 0.4 * fwd * (0.35 + 0.65 * thin)) * base * 0.7
         + uAmb * day * mix(0.6, 0.4, uBelow * dens) * (0.8 + 0.2 * selfLit) + uNight);
+    c *= 1.0 + 0.18 * uLayer;
     c = aerial(c, vCam, dist, 4);
     float a = pow(dens, 0.85) * 0.95;
     frag = outColor(c * a, a);
