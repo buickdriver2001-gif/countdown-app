@@ -1,5 +1,7 @@
 package com.wanderstar.app
 
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.pow
@@ -20,6 +22,31 @@ object FloraModel {
 
     private fun m(c: Float, tint: Float, sway: Float, glow: Float = 0f) = ShipModel.Mat(floatArrayOf(c, c, c), tint, sway, glow)
     private fun m(r: Float, g: Float, b: Float, tint: Float, sway: Float, glow: Float = 0f) = ShipModel.Mat(floatArrayOf(r, g, b), tint, sway, glow)
+
+    /** The kinds that have a made (CC0) model: assets/models/flora_<name>.wsf (see tools/convert_flora.py). */
+    private val MADE = mapOf(TREE to "tree", TREE_FAR to "tree_far", PINE to "pine", PINE_FAR to "pine_far",
+        BUSH to "bush", ROCK to "rock", CACTUS to "cactus")
+
+    /**
+     * A kind's made model, ready to upload as [build]'s would be (12 floats a vertex, then indices); null if it hasn't
+     * one, or it's missing or bad (then it's built from shapes).
+     */
+    fun made(kind: Int, load: (String) -> ByteArray?): Pair<ByteBuffer, ShortArray>? {
+        val name = MADE[kind] ?: return null
+        return try {
+            val bytes = load("models/flora_$name.wsf") ?: return null
+            val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            if (bb.get().toInt() != 'W'.code || bb.get().toInt() != 'S'.code || bb.get().toInt() != 'F'.code || bb.get().toInt() != '1'.code) return null
+            val nv = bb.int; val ni = bb.int
+            if (nv <= 0 || ni <= 0 || nv >= 32768 || ni % 3 != 0 || 12 + nv.toLong() * 48 + ni.toLong() * 2 > bytes.size) return null
+            val v = ByteBuffer.allocateDirect(nv * 48).order(ByteOrder.nativeOrder())
+            for (i in 0 until nv * 12) v.putFloat(bb.float)
+            v.flip()
+            val idx = ShortArray(ni) { bb.short }
+            for (k in idx) if ((k.toInt() and 0xffff) >= nv) return null
+            v to idx
+        } catch (_: Exception) { null }
+    }
 
     fun build(kind: Int): ShipModel.Builder {
         val b = ShipModel.Builder()

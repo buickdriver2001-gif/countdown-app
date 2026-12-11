@@ -3,6 +3,8 @@ Credit given anyway, with thanks.
 
 Kenney (www.kenney.nl), "Sci-Fi Sounds" 1.0, CC0, via https://opengameart.org/content/sci-fi-sounds
   laser, laser_enemy, laser_big, shield, hit, explode, bigboom, jump, missile, land, scan, hose, dock
+  and the loops (loops/*.pcm, made seamless by tools/make_loops.py): engine_low = spaceEngineLow_004,
+  engine_high = spaceEngine_001, jet = thrusterFire_001, pulse = engineCircular_001
 
 Kenney (www.kenney.nl), "Interface Sounds", CC0, via https://opengameart.org/content/interface-sounds
   click, select, collect, reward

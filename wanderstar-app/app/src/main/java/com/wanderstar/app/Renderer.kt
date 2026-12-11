@@ -223,7 +223,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                 initSub = 0
                 fx.init(gl)
                 for (k in 0 until FloraModel.COUNT) {
-                    val (fv, fi) = FloraModel.build(k).finish()
+                    val (fv, fi) = FloraModel.made(k, ship.loadAsset) ?: FloraModel.build(k).finish()
                     floraVao[k] = ship.upload(gl, fv, fi); floraCount[k] = fi.size
                 }
             }

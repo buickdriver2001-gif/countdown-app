@@ -187,7 +187,8 @@ class Foliage(private val body: Body) {
         const val STEP = 22.0
         const val MAX_ALT = 1500.0
         const val TREE_REACH = 420.0
-        const val NEAR_TREES = 150.0
+        /** Trees nearer than this use their full shapes; further off, the simplified ones (the same shapes, coarser). */
+        const val NEAR_TREES = 110.0
 
         private val pool = Executors.newSingleThreadExecutor { r -> Thread(r, "foliage").apply { isDaemon = true; priority = Thread.MIN_PRIORITY + 1 } }
     }

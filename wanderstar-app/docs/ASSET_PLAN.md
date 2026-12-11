@@ -56,9 +56,10 @@ Done:
 - 0.22.0: a CAM button (top right, while flying): the chase camera, or free look, where the view stays wherever you drag it (remembered between games). Also fixed: after undocking (and after arriving from a cruise or a warp) the camera could stay facing backwards until you steered.
 - 0.23.0: dying, GTA-style in our own words: shot down, time sinks to a fifth of its speed, the colour drains to grey with the edges closing in, the camera draws back and circles the wreck, "SHIP DESTROYED" comes up on a dark band with what you lost; then dark, and you come round in the station's hangar. Blacking out on foot: the view slumps to the ground, "BLACKED OUT"; you come round by your ship. Test-build commands "shotdown" and "faint".
 - 0.24.0: truly volumetric clouds (cloudvol.frag): marched through a shell (a fifth of the air thick) in a half-size picture, stopping at the ground (its depth copied with Gl.blitDepth); the cloud map gives where, the height gives rounded bases and billowing tops, 3D noise wears the edges; light marched toward the sun for self-shadow, silver edges, powder. Steps by quality (Ultra 30, Sharp 22, Balanced 14; Smooth keeps the flat clouds, as do reflections and the view from far off, faded across).
+- 0.25.0: recorded engine, jetpack and pulse-drive loops (Kenney Sci-Fi Sounds, made seamless by tools/make_loops.py, mixed in Sound's own thread so pitch and volume follow the throttle; the made-up voices stay as a fallback). Real plant and rock models (Quaternius Ultimate Nature Pack, tools/convert_flora.py): trees, pines, bushes, rocks, cacti, tinted per world, with simplified far versions of the same shapes.
 Still to do, in this order:
 1. Multiplayer (online, Firebase, 2 players, buddy commands): needs the database URL and web API key from the user.
-2. More CC0 models: creatures, plants, an astronaut (Kenney Space Kit has astronautA/B). Recorded sound loops.
+2. More CC0 models: creatures (the Quaternius animal packs are animated in FBX only: needs a converter that bakes the animation, or parts split by bone weight), an astronaut for the other player in multiplayer (Kenney Space Kit has astronautA/B).
 
 ## Roadmap after models (in order the user asked)
 1. The Far Shore end goal (above).

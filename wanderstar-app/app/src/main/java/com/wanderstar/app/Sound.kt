@@ -42,6 +42,12 @@ class Sound {
     private val ids = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val loaded = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Int, Boolean>())
     private var lastStep = 0
+    /**
+     * Recorded loops (assets/sfx/loops: raw 16-bit mono at [RATE], made seamless by tools/make_loops.py): the engines'
+     * rumble and roar, the jetpack's thruster, the pulse drive's whirr. Mixed in here, so their pitch and volume follow
+     * the throttle smoothly. Null until loaded (the made-up voices play instead).
+     */
+    @Volatile private var loops: Array<FloatArray>? = null
 
     /** Loads the recorded sounds from assets/sfx (copied out to the cache first, so it works however the APK stores them). */
     fun loadSamples(ctx: Context) {
@@ -59,6 +65,14 @@ class Sound {
                 ids[n.removeSuffix(".ogg")] = p.load(f.path, 1)
             }
             pool = p
+        } catch (_: Exception) { }
+        try {
+            val got = LOOPS.map { n ->
+                val b = ctx.assets.open("sfx/loops/$n.pcm").use { it.readBytes() }
+                val sb = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                FloatArray(sb.remaining()) { sb.get(it) / 32768f }
+            }
+            if (got.all { it.size > RATE / 2 }) loops = got.toTypedArray()
         } catch (_: Exception) { }
     }
 
@@ -123,6 +137,16 @@ class Sound {
         var bm = 0f; var phB = 0.0; var phW = 0.0; var bmF = 300.0
         // The engine's voice: two detuned saws through a two-pole filter, a sub tone, a throb, a turbine whine
         var sawA = 0.0; var sawB = 0.0; var lp1 = 0f; var lp2 = 0f; var phSub = 0.0; var phThrob = 0.0; var phWhine = 0.0
+        // The recorded loops: where each is playing from (samples, fractional)
+        val lpos = DoubleArray(LOOPS.size)
+        fun loopAt(k: Int, buf: FloatArray, rate: Double): Float {
+            var p = lpos[k]
+            val i = p.toInt(); val f = (p - i).toFloat()
+            val a = buf[i]; val b = buf[if (i + 1 >= buf.size) 0 else i + 1]
+            p += rate; if (p >= buf.size) p -= buf.size
+            lpos[k] = p
+            return a + (b - a) * f
+        }
         // One-off voices: kind, age (samples), phase
         val vKind = IntArray(VOICES) { -1 }; val vAge = IntArray(VOICES); val vPh = DoubleArray(VOICES); val vLp = FloatArray(VOICES)
         while (running) {
@@ -134,35 +158,47 @@ class Sound {
                 vKind[slot] = k; vAge[slot] = 0; vPh[slot] = 0.0; vLp[slot] = 0f
             }
             val tEng = engine; val tWnd = wind; val tJet = jet; val tPls = pulse; val tVol = if (on) 1f else 0f; val tHum = hum
+            val rec = loops
             val tBm = if (beam > 0) 1f else 0f; val tBmF = if (beam == 2) 210.0 else 330.0
             for (i in 0 until BLOCK) {
                 eng += (tEng - eng) * 0.0008f; wnd += (tWnd - wnd) * 0.0008f
                 jt += (tJet - jt) * 0.002f; pls += (tPls - pls) * 0.0006f; vol += (tVol - vol) * 0.001f; hm += (tHum - hm) * 0.0005f
-                // Engines
-                val f1 = 41.0 + 34.0 * eng
-                sawA += f1 / RATE; if (sawA >= 1) sawA -= 1
-                sawB += f1 * 1.0062 / RATE; if (sawB >= 1) sawB -= 1
-                val raw = ((sawA * 2 - 1) + (sawB * 2 - 1)).toFloat() * 0.5f
-                val cutE = 0.012f + 0.05f * eng
-                lp1 += (raw - lp1) * cutE; lp2 += (lp1 - lp2) * cutE
-                phSub += 2 * PI * f1 * 0.5 / RATE
-                phThrob += 2 * PI * (2.2 + 5.5 * eng) / RATE
-                phWhine += 2 * PI * (520.0 + 780.0 * eng) / RATE
-                val throb = 0.78f + 0.22f * sin(phThrob).toFloat()
-                var s = ((lp2 * 2.4f + sin(phSub).toFloat() * 0.42f) * throb + sin(phWhine).toFloat() * 0.018f * eng) * (0.07f + 0.2f * eng) * hm
-                if (phSub > 2 * PI) phSub -= 2 * PI; if (phThrob > 2 * PI) phThrob -= 2 * PI; if (phWhine > 2 * PI) phWhine -= 2 * PI
+                // Engines: the recorded rumble (deepening to a roar with thrust), or the made-up thrum
+                var s: Float
+                if (rec != null) {
+                    s = 0f
+                    if (hm > 0.002f) {
+                        s += loopAt(0, rec[0], 0.85 + 0.35 * eng) * (0.12f + 0.5f * eng) * hm
+                        if (eng > 0.02f) s += loopAt(1, rec[1], 0.8 + 0.45 * eng) * 0.42f * eng * eng * hm
+                    }
+                } else {
+                    val f1 = 41.0 + 34.0 * eng
+                    sawA += f1 / RATE; if (sawA >= 1) sawA -= 1
+                    sawB += f1 * 1.0062 / RATE; if (sawB >= 1) sawB -= 1
+                    val raw = ((sawA * 2 - 1) + (sawB * 2 - 1)).toFloat() * 0.5f
+                    val cutE = 0.012f + 0.05f * eng
+                    lp1 += (raw - lp1) * cutE; lp2 += (lp1 - lp2) * cutE
+                    phSub += 2 * PI * f1 * 0.5 / RATE
+                    phThrob += 2 * PI * (2.2 + 5.5 * eng) / RATE
+                    phWhine += 2 * PI * (520.0 + 780.0 * eng) / RATE
+                    val throb = 0.78f + 0.22f * sin(phThrob).toFloat()
+                    s = ((lp2 * 2.4f + sin(phSub).toFloat() * 0.42f) * throb + sin(phWhine).toFloat() * 0.018f * eng) * (0.07f + 0.2f * eng) * hm
+                    if (phSub > 2 * PI) phSub -= 2 * PI; if (phThrob > 2 * PI) phThrob -= 2 * PI; if (phWhine > 2 * PI) phWhine -= 2 * PI
+                }
                 brown = (brown + noise() * 0.02f) * 0.996f
                 // Wind: noise that gets brighter and louder with speed
                 val n = noise()
                 val cut = 0.02f + 0.25f * wnd
                 windLp += (n - windLp) * cut; windLp2 += (windLp - windLp2) * cut
                 s += windLp2 * 0.75f * wnd
-                // Jetpack hiss
+                // Jetpack: the recorded thruster, or a hiss
                 jetHp = 0.9f * (jetHp + n - jetLast); jetLast = n
-                s += jetHp * 0.12f * jt
-                // Pulse drive: a whine that climbs as it spools up
+                if (rec != null) { if (jt > 0.002f) s += loopAt(2, rec[2], 0.95 + 0.1 * jt) * 0.6f * jt }
+                else s += jetHp * 0.12f * jt
+                // Pulse drive: the recorded whirr climbing as it spools up, or a made-up whine
                 ph3 += 2 * PI * (180.0 + 520.0 * pls) / RATE
-                s += sin(ph3).toFloat() * 0.07f * pls + windLp * 0.25f * pls
+                if (rec != null) { if (pls > 0.002f) s += loopAt(3, rec[3], 0.7 + 0.8 * pls) * 0.34f * pls + windLp * 0.12f * pls }
+                else s += sin(ph3).toFloat() * 0.07f * pls + windLp * 0.25f * pls
                 // The terrain tool: a buzzing tone that wavers, with a crackle
                 bm += (tBm - bm) * 0.004f; bmF += (tBmF - bmF) * 0.002
                 if (bm > 0.0005f) {
@@ -250,5 +286,7 @@ class Sound {
         private const val V_MISSILE = 6
         const val RATE = 22050
         const val BLOCK = 512
+        /** The recorded loops, in the order they're mixed: engine rumble, engine roar, jetpack, pulse drive. */
+        private val LOOPS = arrayOf("engine_low", "engine_high", "jet", "pulse")
     }
 }

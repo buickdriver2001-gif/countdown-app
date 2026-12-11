@@ -10,4 +10,9 @@ The trade station and its hangar, built from kit pieces with tools/compose_kit.p
   station = Kenney (kenney.nl), "Space Kit" (2.0), CC0: hexagonal hangars, gateways, pipes, satellite dishes
   hangar  = Quaternius (quaternius.com), "Ultimate Modular Sci-Fi" (Feb 2021), CC0: floor, wall, roof and column tiles, props
 
+Plants and rocks (flora_*.wsf), converted with tools/convert_flora.py (leaves and cactus take each world's tint; the far
+trees are the near ones simplified):
+  Quaternius (quaternius.com), "Ultimate Nature Pack" (Jun 2019), CC0: tree = CommonTree_2, pine = PineTree_2,
+  bush = Bush_1, rock = Rock_2, cactus = Cactus_2
+
 Ships converted with tools/convert_obj.py: OBJ to .wsm (scaled, nose +z), textures shrunk to 512 px JPG.
