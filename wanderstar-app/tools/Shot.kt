@@ -369,8 +369,27 @@ fun setUp(v: String, s: Scene, b: Body) {
             val rad = if (v == "giant") sys.giant!!.radius else sys.nebula!!.radius
             // From the star's side, a little above, looking at it
             val dir = V3(-tgt.x, 0.0, -tgt.z).norm().add(V3(0.0, 1.0, 0.0), 0.25).norm()
-            s.cam.set(tgt).add(dir, rad * (if (v == "giant") 3.2 else 1.9))
+            // (GD: how many radii off; OFF: turn the view so it sits up and to the right)
+            val gd = (System.getenv("GD") ?: "").toDoubleOrNull() ?: if (v == "giant") 3.2 else 1.9
+            s.cam.set(tgt).add(dir, rad * gd)
             s.camFrame.look(V3(tgt.x - s.cam.x, tgt.y - s.cam.y, tgt.z - s.cam.z).norm(), V3(0.0, 1.0, 0.0))
+            val off = (System.getenv("OFF") ?: "0").toDouble()
+            if (off != 0.0) { s.camFrame.yaw(off); s.camFrame.pitch(-off * 0.55) }
+            if (System.getenv("LIST") != null) {
+                val gdir = V3(tgt.x - s.cam.x, tgt.y - s.cam.y, tgt.z - s.cam.z).norm()
+                for (bb in s.bodies) {
+                    val d = V3(bb.pos.x - s.cam.x, bb.pos.y - s.cam.y, bb.pos.z - s.cam.z)
+                    val dl = d.len()
+                    val ang = Math.toDegrees(kotlin.math.acos(V3(d.x, d.y, d.z).norm().dot(gdir)))
+                    println("  body ${bb.spec.name}: ${"%.0f".format(dl / 1000)} km, R ${"%.0f".format(bb.R / 1000)} km, reach ${"%.0f".format(bb.reach / 1000)} km, ${"%.2f".format(ang)} deg from the giant (its size ${"%.2f".format(Math.toDegrees(kotlin.math.atan(bb.reach / dl)))} deg)")
+                }
+                val sd = V3(-s.cam.x, -s.cam.y, -s.cam.z); val sl = sd.len()
+                val sAng = Math.toDegrees(kotlin.math.acos(V3(sd.x, sd.y, sd.z).norm().dot(gdir)))
+                val sSize = Math.toDegrees(kotlin.math.atan(sys.starRadius / sl))
+                println("  star: " + "%.0f km, R %.1f km, %.2f deg from the giant, size %.2f deg (corona %.2f)".format(sl / 1000, sys.starRadius / 1000, sAng, sSize, sSize * 4.5))
+                println("  giant ${"%.0f".format(V3(tgt.x - s.cam.x, tgt.y - s.cam.y, tgt.z - s.cam.z).len() / 1000)} km, size ${"%.2f".format(Math.toDegrees(kotlin.math.atan(rad * 2.4 / (rad * gd))))} deg")
+            }
+            if (v == "giant") println("giant: radius ${"%.0f".format(rad / 1000)} km, rings ${sys.giant!!.rings}, ${"%.0f".format(tgt.len() / 1000)} km from the star, camera ${"%.0f".format(rad * gd / 1000)} km off")
             s.shipShown = false
         }
         "tool" -> {

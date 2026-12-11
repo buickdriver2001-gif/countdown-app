@@ -20,8 +20,12 @@ void main() {
     float r = length(vLocal);
     float u = (r - uIn) / (uOut - uIn);
     if (u < 0.0 || u > 1.0) discard;
-    // Bands of every width, from wide belts to fine ringlets, with clear gaps between some
-    float b = band(u * 9.0) * 0.45 + band(u * 37.0 + 3.0) * 0.33 + band(u * 150.0 + 7.0) * 0.22;
+    // Bands of every width, from wide belts to fine ringlets, with clear gaps between some. Bands finer than a pixel
+    // fade to their average (far off, they'd only shimmer and crawl)
+    float px = fwidth(u);
+    float k37 = 1.0 - smoothstep(0.25, 0.8, px * 37.0);
+    float k150 = 1.0 - smoothstep(0.25, 0.8, px * 150.0);
+    float b = band(u * 9.0) * 0.45 + mix(0.5, band(u * 37.0 + 3.0), k37) * 0.33 + mix(0.5, band(u * 150.0 + 7.0), k150) * 0.22;
     b = smoothstep(0.28, 0.78, b);
     b *= smoothstep(0.0, 0.05, u) * (1.0 - smoothstep(0.88, 1.0, u));
     float a = clamp(b * 0.85, 0.0, 0.9);

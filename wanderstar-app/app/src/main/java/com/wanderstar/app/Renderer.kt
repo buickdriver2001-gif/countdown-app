@@ -433,7 +433,11 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             val near = when {
                 s.onFoot -> 0.15f
                 shipHere -> 0.25f
-                else -> max(0.25, (alt - b.spec.maxHeight) * 0.35).toFloat()
+                else -> {
+                    val n0 = max(0.25, (alt - b.spec.maxHeight) * 0.35).toFloat()
+                    // (seen from outside its air: never so deep that the air's edge is cut off at the screen's sides)
+                    if (dist > b.reach) min(n0, safeNear(dist - b.reach, s, aspect, 0.25)) else n0
+                }
             }
             val far = (dist + b.reach * 1.02).toFloat()
             M4.perspective(proj, s.fov, aspect, near, max(far, near * 10f))
@@ -480,6 +484,17 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     }
 
     private fun mark(s: Scene, b: Body, rx: Double, ry: Double, rz: Double) = markInto(marks.getOrPut(b) { FloatArray(5) }, s, rx, ry, rz)
+
+    /**
+     * A near plane that clips nothing of a thing whose nearest part is [closest] metres from the camera, wherever on
+     * screen it is. (Depth runs along the view, so off to the side a thing is shallower than it is far: in the screen's
+     * corners, by the cosine of the angle out to them.)
+     */
+    private fun safeNear(closest: Double, s: Scene, aspect: Float, least: Double = 1.0): Float {
+        val t = tan(s.fov / 2.0)
+        val cosCorner = 1.0 / sqrt(1.0 + t * t * (1.0 + aspect.toDouble() * aspect))
+        return max(least, closest * cosCorner * 0.97).toFloat()
+    }
 
     private val hangarCam = V3()
     private val hangarFrame = Frame()
@@ -965,7 +980,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         val sys = s.system ?: return
         val R = sys.starRadius
         val ext = if (sys.starKind == Galaxy.STAR_HOLE) 9.0 else 4.5
-        val near = max(1.0, (dist - R * ext) * 0.9).toFloat()
+        val near = safeNear(dist - R * ext, s, aspect)
         M4.perspective(proj, s.fov, aspect, near, (dist + R * ext).toFloat())
         M4.mul(vp, proj, view)
         gl.depthMask(true)
@@ -1074,7 +1089,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
 
     /** The station in a depth range of its own. */
     private fun drawStationPass(s: Scene, aspect: Float, dist: Double) {
-        val near = max(0.5, (dist - 200) * 0.5).toFloat()
+        val near = min(max(0.5, (dist - 200) * 0.5).toFloat(), safeNear(dist - 200, s, aspect, 0.5))
         M4.perspective(proj, s.fov, aspect, near, (dist + 200).toFloat())
         M4.mul(vp, proj, view)
         gl.depthMask(true)
@@ -1116,7 +1131,16 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     private fun drawGiantPass(s: Scene, aspect: Float, dist: Double) {
         val gs = s.system?.giant ?: return
         val reach = gs.radius * (if (gs.rings) 2.4 else 1.05)
-        M4.perspective(proj, s.fov, aspect, max(1.0, dist - reach).toFloat(), (dist + reach).toFloat())
+        // (the nearest of it: the cloud tops, or the rings, which can be much nearer when you're among them)
+        var closest = dist - gs.radius * 1.02
+        if (gs.rings) {
+            val rx = s.cam.x - gs.x; val ry = s.cam.y - gs.y; val rz = s.cam.z - gs.z
+            val h = rx * RING_AXIS.x + ry * RING_AXIS.y + rz * RING_AXIS.z
+            val rho = sqrt(max(0.0, rx * rx + ry * ry + rz * rz - h * h))
+            val edge = rho.coerceIn(gs.radius * 1.35, gs.radius * 2.3)
+            closest = min(closest, sqrt(h * h + (rho - edge) * (rho - edge)))
+        }
+        M4.perspective(proj, s.fov, aspect, safeNear(closest, s, aspect), (dist + reach).toFloat())
         M4.mul(vp, proj, view)
         gl.depthMask(true); gl.clear(Gl.DEPTH_BUFFER_BIT)
         gl.enable(Gl.DEPTH_TEST); gl.depthFunc(Gl.LEQUAL)
@@ -1149,7 +1173,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             gl.useProgram(pRing.id)
             gl.uniformMatrix4fv(pRing.u("uVP"), vp)
             gl.uniform3f(pRing.u("uCenter"), cx, cy, cz)
-            val ax = V3(0.18, 1.0, 0.1).norm()
+            val ax = RING_AXIS
             val u = V3().cross(ax, V3(0.0, 0.0, 1.0)).norm()
             val v = V3().cross(u, ax).norm()
             gl.uniformMatrix3fv(pRing.u("uBasis"), floatArrayOf(u.x.toFloat(), u.y.toFloat(), u.z.toFloat(), ax.x.toFloat(), ax.y.toFloat(), ax.z.toFloat(), v.x.toFloat(), v.y.toFloat(), v.z.toFloat()))
@@ -1171,7 +1195,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
 
     /** A battleship far off: drawn on its own, with a depth range that fits its four kilometres. */
     private fun drawBattleshipPass(s: Scene, aspect: Float, dist: Double) {
-        val near = max(1.0, dist - Combat.BS_HALF_LEN * 1.1).toFloat()
+        val near = safeNear(dist - Combat.BS_HALF_LEN * 1.1, s, aspect)
         M4.perspective(proj, s.fov, aspect, near, (dist + Combat.BS_HALF_LEN * 1.1).toFloat())
         M4.mul(vp, proj, view)
         gl.depthMask(true)
@@ -1676,6 +1700,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         const val HANGAR_BACK = 12.5
         const val HANGAR_FRONT = 13.5
         const val HANGAR_EXPOSURE = 0.5f
+        /** Which way a gas giant's rings face. */
+        val RING_AXIS = V3(0.18, 1.0, 0.1).norm()
         /** Size of each face of the sky's reflection map. */
         const val ENV_AIR = 48
         // Which way each face of a cube map looks, and its up (the usual layout: +x, -x, +y, -y, +z, -z)
