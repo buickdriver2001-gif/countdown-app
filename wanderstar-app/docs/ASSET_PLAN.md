@@ -44,6 +44,25 @@ Done in 0.15.0: recorded one-off sounds through SoundPool (`assets/sfx`, with cr
   - Arrive at the Far Shore galaxy (new id beyond Universe.COUNT; block ordinary courses to and from it). Ending screen with stats, then free play.
 - Multiplayer: 2 players with buddy commands (follow me, go here, do this). Ask the user first: same Wi-Fi only, or over the internet (needs a free service such as Firebase).
 
+## Open requests from the user (2026-12-10, 22:41-22:49), work through ALL of them
+1. Distant graphics glitches: the gas giant at the top right looked cut off (a hard circular dark cut through it), and planet rings glitch at a distance. Investigate the giant pass and the ring draw (depth, near/far planes, sorting).
+2. Much better explosion graphics: fireball, sparks and debris, a shockwave ring, lingering smoke, and a light flash.
+3. Pirates: much more health, and much more of a challenge.
+4. No moving when out of fuel.
+5. The blue reticle in the middle when flying: hidden outside fights since 0.15.1. Check the user is on 0.15.1 or later, and check nothing else draws a centre ring.
+6. Pulsing to the station as the target: the pulse effect stayed on the whole time in the station menu. (pulseAmt only decays in fly(); fix it in every mode.)
+7. Truly volumetric 3D clouds (raymarched), not textured layers.
+8. (The REFUEL button when landed: the user found it and likes it. No change.)
+9. Scanning always marks your ship, however far away, every scan.
+10. Crystals only glow after you scan them.
+11. Bolts and missiles must come out of the ship's actual cannons, not from behind the ship.
+12. A CAMERA button: switch between the current chase camera and a free-look camera that doesn't recentre.
+13. A bit more fuel use (not too much).
+14. Leaving a stormy planet, the sun popped in suddenly. Fade it in smoothly.
+15. A good death screen, GTA-style (an original "SHIP DESTROYED" / "YOU DIED" with slow motion and desaturation, then respawn).
+16. The HEIGHT readout in space makes no sense. Show height only in the air. Out of the air, show the nearest world and its distance (or nothing in deep space).
+Also: multiplayer first (online, Firebase); the user is setting up Firebase.
+
 ## Roadmap after models (in order the user asked)
 1. The Far Shore end goal (above).
 2. More universes. Today there's one universe of 256 galaxies. Add several universes, each with its own galaxies, look and name. The Far Shore is the far one, and the Rift Drive is how you cross between them. The map gets a level above "The universe" that shows the universes. Saves keep progress per universe, the way `elsewhere` does per galaxy.
