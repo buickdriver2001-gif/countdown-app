@@ -1,8 +1,9 @@
 Wanderstar's ship models. All CC0 (public domain): free to use, no credit required. Credit given anyway, with thanks.
 
 Quaternius (quaternius.com), "Ultimate Spaceships" (May 2021), CC0, via https://opengameart.org/content/lowpoly-spaceships-pack
-  kestrel = Spitfire (red)      longreach = Omen (orange)     bulwark = Imperial (orange)
+  kestrel = Spitfire (red)      longreach = Omen (orange)     bulwark = Pancake (orange)
   wren = Dispatcher (purple)    seraph = Striker (blue)
   raider = Insurgent (red)      marauder = Executioner (blue, tinted red)
+  battleship = Imperial (red), scaled to 10 km and fitted to the battleship's hull
 
 Converted with tools/convert_obj.py: OBJ to .wsm (scaled, nose +z), textures shrunk to 512 px JPG.

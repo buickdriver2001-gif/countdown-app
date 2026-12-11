@@ -697,10 +697,11 @@ class Combat(private val g: Game) {
         const val TURRETS = 8
         const val TURRETS_TO_EXPOSE = 4
         val TURRET_SPOTS = arrayOf(
-            doubleArrayOf(550.0, 750.0, 3250.0), doubleArrayOf(-550.0, 750.0, 3250.0),
-            doubleArrayOf(600.0, 750.0, 1500.0), doubleArrayOf(-600.0, 750.0, 1500.0),
-            doubleArrayOf(650.0, 750.0, -250.0), doubleArrayOf(-650.0, 750.0, -250.0),
-            doubleArrayOf(1075.0, 0.0, 750.0), doubleArrayOf(-1075.0, 0.0, 750.0))
+            // (sitting on the hull's deck and flanks: read off the battleship model)
+            doubleArrayOf(550.0, 325.0, 3250.0), doubleArrayOf(-550.0, 325.0, 3250.0),
+            doubleArrayOf(600.0, 152.0, 1500.0), doubleArrayOf(-600.0, 152.0, 1500.0),
+            doubleArrayOf(650.0, 178.0, -250.0), doubleArrayOf(-650.0, 178.0, -250.0),
+            doubleArrayOf(745.0, 0.0, 750.0), doubleArrayOf(-745.0, 0.0, 750.0))
         const val TURRET_HP = 90.0
         const val REACTOR_HP = 420.0
         const val TURRET_R = 120.0

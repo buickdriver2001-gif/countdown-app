@@ -53,6 +53,7 @@ class ShipModel {
     var decodeImage: (ByteArray) -> Image? = { null }
     private val shipMesh = arrayOfNulls<Mesh>(DESIGNS.size)
     private val pirateMesh = arrayOfNulls<Mesh>(PIRATES.size)
+    private var bsMesh: Mesh? = null
 
     /** Loads models/[name].wsm and its texture models/[name].jpg; null (and the made-up model is used) if either's missing or bad. */
     private fun loadMesh(gl: Gl, name: String): Mesh? {
@@ -192,6 +193,7 @@ class ShipModel {
             part == ships + 3 -> {
                 val b = Builder(); buildBattleship(b)
                 val (v, i) = b.finish(); bsVao = upload(gl, v, i); bsCount = i.size
+                bsMesh = loadMesh(gl, "battleship")
                 val t = Builder(); buildTurret(t)
                 val (tv, ti) = t.finish(); turretVao = upload(gl, tv, ti); turretCount = ti.size
                 val c = Builder(); ellipsoid(c, 0f, 0f, 0f, 2.75f, 2.75f, 2.75f, 14, 24, Mat(floatArrayOf(1f, 0.32f, 0.12f), 0f, 0.4f, 1f), false)
@@ -412,8 +414,11 @@ class ShipModel {
         M4.model(model, (bs.pos.x - s.cam.x).toFloat(), (bs.pos.y - s.cam.y).toFloat(), (bs.pos.z - s.cam.z).toFloat(), bs.frame, k)
         begin(gl, p, vp, s, bs.pos, sunDir, sunCol, amb, gnd, 0f, env, enc, if (bs.dying >= 0) 0.2f else 0.8f)
         gl.uniformMatrix4fv(p.u("uModel"), model)
-        gl.bindVertexArray(bsVao)
-        gl.drawElements(Gl.TRIANGLES, bsCount, Gl.UNSIGNED_SHORT, 0)
+        val made = bsMesh
+        if (made != null) drawMesh(gl, p, made) else {
+            gl.bindVertexArray(bsVao)
+            gl.drawElements(Gl.TRIANGLES, bsCount, Gl.UNSIGNED_SHORT, 0)
+        }
         for (w in bs.weak) {
             if (!w.alive) continue
             if (w.reactor) {
@@ -1194,7 +1199,7 @@ class ShipModel {
                 floatArrayOf(0.8f, 6.2f, 4.4f, 1.0f, 0.8f, 4.2f, 0.22f, 0.8f),
                 arrayOf(floatArrayOf(0f, 0.15f, 0.75f, 5.2f), floatArrayOf(1.3f, -0.15f, 0.42f, 4.2f), floatArrayOf(-1.3f, -0.15f, 0.42f, 4.2f)),
                 floatArrayOf(0.3f, 0.1f, 1.6f, 2.6f, -3.3f)),
-            Design("Bulwark", "Hauler", "A big armoured hauler with four engines: slower to turn, but it shrugs off scrapes.", 0.82f, 0.7f, 0.95f,
+            Design("Bulwark", "Hauler", "A big, broad hauler with a wide cargo hull: slower to turn, but it shrugs off scrapes.", 0.82f, 0.7f, 0.95f,
                 c(0.36f, 0.38f, 0.4f), c(0.98f, 0.76f, 0.12f), c(1f, 0.62f, 0.3f),
                 floatArrayOf(-6.2f, 1.5f, -4.0f, 1.8f, 0.0f, 1.85f, 3.0f, 1.7f, 5.0f, 1.25f, 6.4f, 0.4f),
                 floatArrayOf(-6.2f, 0.95f, -4.0f, 1.2f, 0.0f, 1.3f, 3.0f, 1.2f, 5.0f, 0.9f, 6.4f, 0.3f),
@@ -1232,7 +1237,7 @@ class ShipModel {
         val MODEL_NOZZLES: Array<Array<FloatArray>> = arrayOf(
             pair(5.47f, 1.8f, -3.6f, 0.55f) + pair(5.49f, -0.11f, -3.6f, 0.55f),
             arrayOf(floatArrayOf(0f, -0.16f, -7.1f, 0.7f)) + pair(1.72f, -0.03f, -4.7f, 0.6f),
-            pair(2.09f, -0.37f, -7.05f, 0.75f) + pair(0.9f, -0.32f, -6.75f, 0.65f),
+            arrayOf(floatArrayOf(0f, 0.59f, -4.9f, 0.75f)) + pair(1.94f, 0.17f, -4.25f, 0.8f),
             arrayOf(floatArrayOf(0f, 0.41f, -4.85f, 0.8f)),
             arrayOf(floatArrayOf(0f, 1.37f, -6.1f, 0.6f)) + pair(1.7f, 0.88f, -4.6f, 0.55f))
         val PIRATE_NOZZLES: Array<Array<FloatArray>> = arrayOf(
