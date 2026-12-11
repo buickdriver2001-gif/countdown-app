@@ -5,6 +5,9 @@ in vec3 vNrm;
 in vec3 vObj;
 in vec3 vCol;
 in vec3 vMat;
+in vec2 vUv;
+uniform sampler2D uTex;     // a made model's painted texture (when uUseTex is 1)
+uniform float uUseTex;
 uniform vec3 uSunDir;
 uniform vec3 uSunCol;       // sunlight reaching the ship
 uniform vec3 uAmb;          // sky light from above
@@ -30,7 +33,8 @@ void main() {
     vec3 n = normalize(vNrm);
     vec3 V = -normalize(vCam);
     if (dot(n, V) < 0.0) n = -n;
-    vec3 albedo = vCol;
+    // (a made model: its painted texture, tinted by the vertex colour)
+    vec3 albedo = vCol * mix(vec3(1.0), pow(texture(uTex, vUv).rgb, vec3(2.2)), uUseTex);
     float metal = vMat.x;
     float rough = vMat.y;
     float glow = vMat.z;
@@ -39,7 +43,7 @@ void main() {
     float panelZ = abs(fract(vObj.z * 0.82 + 0.5) - 0.5);
     float panelX = abs(fract(vObj.x * 0.9 + 0.5) - 0.5);
     float lines = (1.0 - smoothstep(0.0, 0.012, panelZ)) + (1.0 - smoothstep(0.0, 0.01, panelX)) * step(1.2, abs(vObj.x));
-    lines = clamp(lines, 0.0, 1.0) * step(glow, 0.01) * (1.0 - step(0.9, metal) * 0.6) * step(-0.5, glow);   // (none on living or rocky things: glow < 0)
+    lines = clamp(lines, 0.0, 1.0) * step(glow, 0.01) * (1.0 - step(0.9, metal) * 0.6) * step(-0.5, glow) * (1.0 - uUseTex);   // (none on living or rocky things: glow < 0)
     albedo *= 1.0 - 0.45 * lines;
     rough = mix(rough, 0.7, lines);
     // A little wear and grime

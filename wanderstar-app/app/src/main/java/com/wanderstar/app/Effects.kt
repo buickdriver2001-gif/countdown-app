@@ -39,7 +39,7 @@ class Effects {
         if (s.heat > 0.01f && s.shipShown) flames(s)
         if (s.warp > 0.01f) tunnel(s)
         if (s.gun && s.beam > 0.01f) beam(s)
-        s.combat?.let { combat(s, it) }
+        s.combat?.let { combat(s, it, ship) }
         s.cab?.let { cabFx(s, it) }
         if (quads == 0) return
         buf.flip()
@@ -87,7 +87,7 @@ class Effects {
         val design = ShipModel.DESIGNS[ship.design.coerceIn(0, ShipModel.DESIGNS.size - 1)]
         val gc = design.glow
         for ((e, n) in ship.nozzles.withIndex()) {
-            val wide = design.engines[e][2] / 0.6
+            val wide = ship.nozzleRadius(e) / 0.6
             // model +x is the ship's left (-right)
             val px = bx - f.right.x * n[0] + f.up.x * n[1] + f.fwd.x * n[2]
             val py = by - f.right.y * n[0] + f.up.y * n[1] + f.fwd.y * n[2]
@@ -140,7 +140,7 @@ class Effects {
     }
 
     /** Laser bolts (yours green, pirates' red), pirates' exhausts, explosions. */
-    private fun combat(s: Scene, c: Combat) {
+    private fun combat(s: Scene, c: Combat, ship: ShipModel) {
         val cx = s.cam.x; val cy = s.cam.y; val cz = s.cam.z
         for (b in c.bolts) {
             if (quads > MAX - 60) break
@@ -209,13 +209,13 @@ class Effects {
             if (quads > MAX - 40) break
             val f = p.frame
             val d = ShipModel.PIRATES[p.design.coerceIn(0, ShipModel.PIRATES.size - 1)]
-            for (n in d.nozzles) {
+            for (n in ship.pirateNozzles(p.design)) {
                 // (the model's +x is the ship's left)
                 val px = p.pos.x - cx - f.right.x * n[0] + f.up.x * n[1] + f.fwd.x * n[2]
                 val py = p.pos.y - cy - f.right.y * n[0] + f.up.y * n[1] + f.fwd.y * n[2]
                 val pz = p.pos.z - cz - f.right.z * n[0] + f.up.z * n[1] + f.fwd.z * n[2]
                 val len = 4.0 + p.speed / 60.0
-                strip(px, py, pz, px - f.fwd.x * len, py - f.fwd.y * len, pz - f.fwd.z * len, 0.5, d.glow[0], d.glow[1], d.glow[2], 1.8f)
+                strip(px, py, pz, px - f.fwd.x * len, py - f.fwd.y * len, pz - f.fwd.z * len, 0.85 * n[3], d.glow[0], d.glow[1], d.glow[2], 1.8f)
             }
         }
         val ux = s.camFrame.up.x; val uy = s.camFrame.up.y; val uz = s.camFrame.up.z

@@ -781,7 +781,20 @@ class MainActivity : Activity() {
         private var frames = 0
 
         override fun onSurfaceCreated(unused: GL10?, config: EGLConfig?) {
-            val r = renderer ?: Renderer(gl) { name -> assets.open("shaders/$name").bufferedReader().use { it.readText() } }.also { renderer = it }
+            val r = renderer ?: Renderer(gl) { name -> assets.open("shaders/$name").bufferedReader().use { it.readText() } }.also { nr ->
+                renderer = nr
+                // The made (CC0) ship models: read from the APK's assets, their textures decoded by Android
+                nr.ship.loadAsset = { n -> try { assets.open(n).use { it.readBytes() } } catch (_: Exception) { null } }
+                nr.ship.decodeImage = { b ->
+                    try {
+                        android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size)?.let { bm ->
+                            val w = bm.width; val h = bm.height; val px = IntArray(w * h)
+                            bm.getPixels(px, 0, w, 0, 0, w, h); bm.recycle()
+                            ShipModel.Image(w, h, px)
+                        }
+                    } catch (_: Exception) { null }
+                }
+            }
             // A new graphics context: whatever the game had on the card is gone (setting up again happens a
             // little each frame, so the app keeps answering while it starts)
             game?.let { g -> for (b in g.scene.bodies) { b.terrain.lostGpu(); b.lutTex = 0; b.foliage?.lost() } }

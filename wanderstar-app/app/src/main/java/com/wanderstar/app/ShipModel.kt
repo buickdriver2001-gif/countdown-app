@@ -43,6 +43,82 @@ class ShipModel {
     }
 
     private val vao = IntArray(DESIGNS.size); private val count = IntArray(DESIGNS.size)
+
+    /** A decoded picture: width, height, and ARGB pixels. */
+    class Image(val w: Int, val h: Int, val argb: IntArray)
+    /** A made (downloaded, CC0) model, uploaded: its vertex array, index count and painted texture. */
+    class Mesh(val vao: Int, val count: Int, val tex: Int)
+    /** Reads an asset by name (null if it isn't there), and decodes a JPG/PNG: set by whoever made the renderer. */
+    var loadAsset: (String) -> ByteArray? = { null }
+    var decodeImage: (ByteArray) -> Image? = { null }
+    private val shipMesh = arrayOfNulls<Mesh>(DESIGNS.size)
+    private val pirateMesh = arrayOfNulls<Mesh>(PIRATES.size)
+
+    /** Loads models/[name].wsm and its texture models/[name].jpg; null (and the made-up model is used) if either's missing or bad. */
+    private fun loadMesh(gl: Gl, name: String): Mesh? {
+        return try {
+            val bytes = loadAsset("models/$name.wsm") ?: return null
+            val img = loadAsset("models/$name.jpg")?.let { decodeImage(it) } ?: return null
+            val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            if (bb.get().toInt() != 'W'.code || bb.get().toInt() != 'S'.code || bb.get().toInt() != 'M'.code || bb.get().toInt() != '1'.code) return null
+            val nv = bb.int; val ni = bb.int
+            if (nv <= 0 || ni <= 0 || nv > 65535 || 12 + 24 + nv.toLong() * 56 + ni.toLong() * 2 > bytes.size) return null
+            repeat(6) { bb.float }
+            val v = ByteBuffer.allocateDirect(nv * 56).order(ByteOrder.nativeOrder())
+            for (i in 0 until nv * 14) v.putFloat(bb.float)
+            v.flip()
+            val idx = ShortArray(ni) { bb.short }
+            for (k in idx) if ((k.toInt() and 0xffff) >= nv) return null
+            Mesh(uploadTextured(gl, v, idx), ni, uploadTexture(gl, img))
+        } catch (_: Exception) { null }
+    }
+
+    /** Like [upload], for made models: 14 floats a vertex (the last two its texture coordinates, attribute 4). */
+    private fun uploadTextured(gl: Gl, v: ByteBuffer, idx: ShortArray): Int {
+        val vao = gl.genVertexArray()
+        gl.bindVertexArray(vao)
+        val vb = gl.genBuffer(); gl.bindBuffer(Gl.ARRAY_BUFFER, vb)
+        gl.bufferData(Gl.ARRAY_BUFFER, v.limit(), v, Gl.STATIC_DRAW)
+        val s = 56
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, Gl.FLOAT, false, s, 0)
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, Gl.FLOAT, false, s, 12)
+        gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, Gl.FLOAT, false, s, 24)
+        gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, Gl.FLOAT, false, s, 36)
+        gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 2, Gl.FLOAT, false, s, 48)
+        val ib = gl.genBuffer(); gl.bindBuffer(Gl.ELEMENT_ARRAY_BUFFER, ib)
+        val b = ByteBuffer.allocateDirect(idx.size * 2).order(ByteOrder.nativeOrder())
+        b.asShortBuffer().put(idx)
+        b.limit(idx.size * 2)
+        gl.bufferData(Gl.ELEMENT_ARRAY_BUFFER, idx.size * 2, b, Gl.STATIC_DRAW)
+        gl.bindVertexArray(0)
+        return vao
+    }
+
+    /** A picture as a mipmapped, repeating RGBA texture. */
+    private fun uploadTexture(gl: Gl, img: Image): Int {
+        val buf = ByteBuffer.allocateDirect(img.w * img.h * 4).order(ByteOrder.nativeOrder())
+        for (p in img.argb) { buf.put((p shr 16).toByte()); buf.put((p shr 8).toByte()); buf.put(p.toByte()); buf.put((p ushr 24).toByte()) }
+        buf.flip()
+        val t = gl.genTexture()
+        gl.bindTexture(Gl.TEXTURE_2D, t)
+        gl.texImage2D(Gl.TEXTURE_2D, 0, Gl.RGBA8, img.w, img.h, Gl.RGBA, Gl.UNSIGNED_BYTE, buf)
+        gl.generateMipmap(Gl.TEXTURE_2D)
+        gl.texParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_MIN_FILTER, Gl.LINEAR_MIPMAP_LINEAR)
+        gl.texParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_MAG_FILTER, Gl.LINEAR)
+        gl.texParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_WRAP_S, Gl.REPEAT)
+        gl.texParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_WRAP_T, Gl.REPEAT)
+        gl.bindTexture(Gl.TEXTURE_2D, 0)
+        return t
+    }
+
+    /** Draws a made model (its texture on unit 5) and puts the shader back to vertex colours. */
+    private fun drawMesh(gl: Gl, p: Renderer.Prog, m: Mesh) {
+        gl.activeTexture(Gl.TEXTURE0 + 5); gl.bindTexture(Gl.TEXTURE_2D, m.tex)
+        gl.uniform1i(p.u("uTex"), 5); gl.uniform1f(p.u("uUseTex"), 1f)
+        gl.bindVertexArray(m.vao)
+        gl.drawElements(Gl.TRIANGLES, m.count, Gl.UNSIGNED_SHORT, 0)
+        gl.uniform1f(p.u("uUseTex"), 0f)
+    }
     private var gearVao = 0; private var gearCount = 0
     private var gunVao = 0; private var gunCount = 0
     private var stationVao = 0; private var stationCount = 0
@@ -65,7 +141,17 @@ class ShipModel {
     @Volatile var design = 0
 
     /** Where the current ship's exhausts are (model space); they point along -z. */
-    val nozzles get() = NOZZLES[design.coerceIn(0, DESIGNS.size - 1)]
+    val nozzles: Array<FloatArray> get() { val k = design.coerceIn(0, DESIGNS.size - 1); return if (shipMesh[k] != null) MODEL_NOZZLES[k] else NOZZLES[k] }
+    /** How wide each of [nozzles]' exhausts is (metres, radius). */
+    fun nozzleRadius(e: Int): Float {
+        val k = design.coerceIn(0, DESIGNS.size - 1)
+        return if (shipMesh[k] != null) MODEL_NOZZLES[k].getOrNull(e)?.get(3) ?: 0.5f else DESIGNS[k].engines.getOrNull(e)?.get(2) ?: 0.5f
+    }
+    /** A pirate's exhausts (x, y, z, radius each) and whether its made model is showing. */
+    fun pirateNozzles(design: Int): Array<FloatArray> {
+        val k = design.coerceIn(0, PIRATES.size - 1)
+        return if (pirateMesh[k] != null) PIRATE_NOZZLES[k] else PIRATES[k].engines.map { floatArrayOf(it[0], it[1], PIRATES[k].tail - 0.55f, it[2]) }.toTypedArray()
+    }
     /** Height of the hull's belly above the feet of the legs, fully down. */
     val legHeight = 1.55f
 
@@ -78,6 +164,7 @@ class ShipModel {
                 build(b, DESIGNS[part])
                 val (v, i) = b.finish()
                 vao[part] = upload(gl, v, i); count[part] = i.size
+                shipMesh[part] = loadMesh(gl, MODEL_FILES[part])
             }
             part == ships -> {
                 val gear = Builder()
@@ -94,6 +181,7 @@ class ShipModel {
                 build(b, d)
                 val (v, i) = b.finish()
                 pirateVao[k] = upload(gl, v, i); pirateCount[k] = i.size
+                pirateMesh[k] = loadMesh(gl, PIRATE_FILES[k])
             }
             part == ships + 2 -> {
                 val st = Builder()
@@ -163,8 +251,11 @@ class ShipModel {
         begin(gl, p, vp, s, s.shipPos, sunDir, sunCol, amb, gnd, inAir, env, enc, s.engine)
         gl.uniformMatrix4fv(p.u("uModel"), model)
         val k = design.coerceIn(0, DESIGNS.size - 1)
-        gl.bindVertexArray(vao[k])
-        gl.drawElements(Gl.TRIANGLES, count[k], Gl.UNSIGNED_SHORT, 0)
+        val made = shipMesh[k]
+        if (made != null) drawMesh(gl, p, made) else {
+            gl.bindVertexArray(vao[k])
+            gl.drawElements(Gl.TRIANGLES, count[k], Gl.UNSIGNED_SHORT, 0)
+        }
         // Legs: slide out of the belly as they come down
         if (s.gear > 0.02f) {
             val g = s.gear
@@ -198,8 +289,11 @@ class ShipModel {
         M4.model(model, (pr.pos.x - s.cam.x).toFloat(), (pr.pos.y - s.cam.y).toFloat(), (pr.pos.z - s.cam.z).toFloat(), pr.frame, 1f)
         begin(gl, p, vp, s, pr.pos, sunDir, sunCol, amb, gnd, 0f, env, enc, 0.9f)
         gl.uniformMatrix4fv(p.u("uModel"), model)
-        gl.bindVertexArray(pirateVao[k])
-        gl.drawElements(Gl.TRIANGLES, pirateCount[k], Gl.UNSIGNED_SHORT, 0)
+        val made = pirateMesh[k]
+        if (made != null) drawMesh(gl, p, made) else {
+            gl.bindVertexArray(pirateVao[k])
+            gl.drawElements(Gl.TRIANGLES, pirateCount[k], Gl.UNSIGNED_SHORT, 0)
+        }
         gl.bindVertexArray(0)
     }
 
@@ -435,6 +529,7 @@ class ShipModel {
         } else gl.uniform3f(p.u("uUp"), 0f, 1f, 0f)
         gl.uniform1f(p.u("uInAir"), inAir)
         gl.uniform1f(p.u("uEngine"), glow)
+        gl.uniform1f(p.u("uUseTex"), 0f)
         gl.uniform1f(p.u("uTime"), (s.time % 1000.0).toFloat())
         gl.uniform1f(p.u("uEnc"), enc)
         gl.activeTexture(Gl.TEXTURE0 + 3); gl.bindTexture(Gl.TEXTURE_CUBE_MAP, env)
@@ -1081,7 +1176,7 @@ class ShipModel {
     companion object {
         private fun c(r: Float, g: Float, b: Float) = floatArrayOf(r, g, b)
         val DESIGNS = arrayOf(
-            Design("Kestrel", "Fighter", "Quick and nimble: the ship you start with.", 1f, 1.15f, 1f,
+            Design("Kestrel", "Fighter", "Quick and nimble, with an engine pod on each wingtip: the ship you start with.", 1f, 1.15f, 1f,
                 c(0.86f, 0.85f, 0.82f), c(0.95f, 0.45f, 0.12f), c(0.35f, 0.75f, 1f),
                 floatArrayOf(-5.6f, 0.75f, -4.2f, 1.05f, -1.5f, 1.3f, 1.0f, 1.22f, 3.0f, 0.95f, 4.8f, 0.5f, 6.2f, 0.06f),
                 floatArrayOf(-5.6f, 0.5f, -4.2f, 0.66f, -1.5f, 0.86f, 1.0f, 0.88f, 3.0f, 0.7f, 4.8f, 0.36f, 6.2f, 0.05f),
@@ -1090,7 +1185,7 @@ class ShipModel {
                 floatArrayOf(0.9f, 4.6f, 3.9f, 1.3f, 1.6f, 3.1f, 0.26f, 0.42f),
                 arrayOf(floatArrayOf(1.35f, 0.02f, 0.6f, 5.6f), floatArrayOf(-1.35f, 0.02f, 0.6f, 5.6f)),
                 floatArrayOf(0.55f, 0.38f, 1.25f, 2.3f, -2.6f)),
-            Design("Longreach", "Explorer", "A long-range ship: the fastest pulse drive, wide wings, gentle in the turns.", 1.2f, 0.85f, 1.35f,
+            Design("Longreach", "Explorer", "A long-range delta: the fastest pulse drive, wide swept wings, gentle in the turns.", 1.2f, 0.85f, 1.35f,
                 c(0.9f, 0.92f, 0.93f), c(0.1f, 0.62f, 0.66f), c(0.4f, 1f, 0.9f),
                 floatArrayOf(-6.4f, 0.7f, -4.5f, 0.9f, -1.0f, 1.0f, 2.5f, 0.85f, 5.0f, 0.5f, 7.6f, 0.05f),
                 floatArrayOf(-6.4f, 0.45f, -4.5f, 0.6f, -1.0f, 0.75f, 2.5f, 0.66f, 5.0f, 0.4f, 7.6f, 0.05f),
@@ -1099,7 +1194,7 @@ class ShipModel {
                 floatArrayOf(0.8f, 6.2f, 4.4f, 1.0f, 0.8f, 4.2f, 0.22f, 0.8f),
                 arrayOf(floatArrayOf(0f, 0.15f, 0.75f, 5.2f), floatArrayOf(1.3f, -0.15f, 0.42f, 4.2f), floatArrayOf(-1.3f, -0.15f, 0.42f, 4.2f)),
                 floatArrayOf(0.3f, 0.1f, 1.6f, 2.6f, -3.3f)),
-            Design("Bulwark", "Hauler", "Big, heavy and steady: slower to turn, but it shrugs off scrapes.", 0.82f, 0.7f, 0.95f,
+            Design("Bulwark", "Hauler", "A big armoured hauler with four engines: slower to turn, but it shrugs off scrapes.", 0.82f, 0.7f, 0.95f,
                 c(0.36f, 0.38f, 0.4f), c(0.98f, 0.76f, 0.12f), c(1f, 0.62f, 0.3f),
                 floatArrayOf(-6.2f, 1.5f, -4.0f, 1.8f, 0.0f, 1.85f, 3.0f, 1.7f, 5.0f, 1.25f, 6.4f, 0.4f),
                 floatArrayOf(-6.2f, 0.95f, -4.0f, 1.2f, 0.0f, 1.3f, 3.0f, 1.2f, 5.0f, 0.9f, 6.4f, 0.3f),
@@ -1109,7 +1204,7 @@ class ShipModel {
                 arrayOf(floatArrayOf(1.1f, 0.85f, 0.55f, 4.0f), floatArrayOf(-1.1f, 0.85f, 0.55f, 4.0f),
                     floatArrayOf(1.1f, -0.35f, 0.55f, 4.0f), floatArrayOf(-1.1f, -0.35f, 0.55f, 4.0f)),
                 floatArrayOf()),
-            Design("Wren", "Shuttle", "Small, round and easy to fly: a good all-rounder.", 0.92f, 1f, 1f,
+            Design("Wren", "Shuttle", "A small, rounded shuttle that's easy to fly: a good all-rounder.", 0.92f, 1f, 1f,
                 c(0.8f, 0.2f, 0.16f), c(0.95f, 0.9f, 0.8f), c(1f, 0.8f, 0.45f),
                 floatArrayOf(-4.2f, 0.9f, -2.5f, 1.3f, 0.5f, 1.4f, 2.6f, 1.1f, 4.4f, 0.3f),
                 floatArrayOf(-4.2f, 0.75f, -2.5f, 1.0f, 0.5f, 1.1f, 2.6f, 0.95f, 4.4f, 0.25f),
@@ -1118,7 +1213,7 @@ class ShipModel {
                 floatArrayOf(1.1f, 2.6f, 2.6f, 1.6f, 0.6f, 0.6f, 0.28f, 0.25f),
                 arrayOf(floatArrayOf(0.8f, 0.0f, 0.5f, 3.4f), floatArrayOf(-0.8f, 0.0f, 0.5f, 3.4f)),
                 floatArrayOf(0.4f, 0.0f, 1.0f, 1.8f, -2.4f)),
-            Design("Seraph", "Exotic", "A strange, gleaming ship ringed by a glowing halo: the quickest of all in a turn.", 1.18f, 1.35f, 1.2f,
+            Design("Seraph", "Exotic", "A strange, sharp-pronged ship: the quickest of all in a turn.", 1.18f, 1.35f, 1.2f,
                 c(0.92f, 0.76f, 0.42f), c(0.55f, 0.2f, 0.85f), c(0.85f, 0.4f, 1f),
                 floatArrayOf(-5.0f, 0.6f, -3.0f, 1.0f, 0.0f, 1.15f, 3.0f, 0.85f, 5.2f, 0.35f, 6.4f, 0.04f),
                 floatArrayOf(-5.0f, 0.55f, -3.0f, 0.85f, 0.0f, 0.95f, 3.0f, 0.75f, 5.2f, 0.32f, 6.4f, 0.04f),
@@ -1129,6 +1224,20 @@ class ShipModel {
                 floatArrayOf(), ring = true),
         )
         val NOZZLES: Array<Array<FloatArray>> = Array(DESIGNS.size) { DESIGNS[it].nozzles }
+        /** The made models (assets/models, CC0, Quaternius "Ultimate Spaceships") for each design and pirate. */
+        val MODEL_FILES = arrayOf("kestrel", "longreach", "bulwark", "wren", "seraph")
+        val PIRATE_FILES = arrayOf("raider", "marauder")
+        private fun pair(x: Float, y: Float, z: Float, r: Float) = arrayOf(floatArrayOf(x, y, z, r), floatArrayOf(-x, y, z, r))
+        /** Where the made models' engines are (x, y, z, radius; model space, read off their geometry). */
+        val MODEL_NOZZLES: Array<Array<FloatArray>> = arrayOf(
+            pair(5.47f, 1.8f, -3.6f, 0.55f) + pair(5.49f, -0.11f, -3.6f, 0.55f),
+            arrayOf(floatArrayOf(0f, -0.16f, -7.1f, 0.7f)) + pair(1.72f, -0.03f, -4.7f, 0.6f),
+            pair(2.09f, -0.37f, -7.05f, 0.75f) + pair(0.9f, -0.32f, -6.75f, 0.65f),
+            arrayOf(floatArrayOf(0f, 0.41f, -4.85f, 0.8f)),
+            arrayOf(floatArrayOf(0f, 1.37f, -6.1f, 0.6f)) + pair(1.7f, 0.88f, -4.6f, 0.55f))
+        val PIRATE_NOZZLES: Array<Array<FloatArray>> = arrayOf(
+            arrayOf(floatArrayOf(0f, 0.58f, -5.6f, 0.85f)) + pair(2.15f, 0f, -5.4f, 0.55f),
+            pair(1.37f, -0.1f, -5.65f, 0.85f) + pair(5.55f, 0.12f, -5.85f, 0.55f))
 
         private fun recolor(d: Design, name: String, paint: FloatArray, accent: FloatArray, glow: FloatArray) = Design(name, "Pirate", "", d.speed, d.agility, d.pulse,
             paint, accent, glow, d.halfW, d.halfH, d.midY, d.square, d.canopy, d.wing, d.engines, d.fin, d.ring)

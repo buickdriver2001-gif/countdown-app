@@ -15,6 +15,11 @@ fun main(args: Array<String>) {
     val views = if (args.isEmpty()) listOf("space") else args.toList()
     val gl = TraceGl("/tmp/ws/trace.bin")
     val r = Renderer(gl) { File(ASSETS + it).readText() }
+    // The made models: read from the app's assets, pictures decoded with ImageIO
+    val assetRoot = File(ASSETS).parentFile
+    r.ship.loadAsset = { n -> File(assetRoot, n).takeIf { it.exists() }?.readBytes() }
+    r.ship.decodeImage = { b -> javax.imageio.ImageIO.read(java.io.ByteArrayInputStream(b))?.let { im ->
+        val w = im.width; val h = im.height; val px = IntArray(w * h); im.getRGB(0, 0, w, h, px, 0, w); ShipModel.Image(w, h, px) } }
     r.init()
     while (!r.initStep()) Thread.sleep(5)
     r.resize(1280, 720, 1f)
@@ -228,6 +233,19 @@ fun setUp(v: String, s: Scene, b: Body) {
                 c.bolts.add(Bolt(from, V3(-f.fwd.x, -f.fwd.y, -f.fwd.z).scale(1300.0), 1.0, false))
             }
             c.blasts.add(Blast(V3(s.shipPos.x, s.shipPos.y, s.shipPos.z).add(f.fwd, 420.0).add(f.right, 120.0).add(f.up, 60.0), 1.0).also { it.t = 0.5 })
+            s.combat = c
+        }
+        "pirates" -> {
+            setUp("ship", s, b)
+            val g = Game(object : Terrain.Gpu { override fun upload(c: Terrain.Chunk) = true; override fun free(c: Terrain.Chunk) {} }, { })
+            val c = g.combat
+            val f = s.shipFrame
+            for (t in listOf(Triple(0, 34.0, -9.0), Triple(1, 40.0, 10.0))) {
+                val k = t.first
+                val p = V3(s.shipPos.x, s.shipPos.y, s.shipPos.z).add(f.fwd, t.second).add(f.right, t.third).add(f.up, 3.0)
+                val fr = Frame(); fr.look(V3(-f.fwd.x, -f.fwd.y, -f.fwd.z).add(f.right, if (k == 0) 0.5 else -0.5).norm(), f.up)
+                c.pirates.add(Pirate(p, fr, 300.0, k))
+            }
             s.combat = c
         }
         "cab", "cabfar", "cabmid" -> {
