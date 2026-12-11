@@ -60,6 +60,11 @@ class ShipModel {
     private var reactorMesh: Mesh? = null
     /** A missile's body (Kenney Space Kit rocket pieces). */
     private var missileMesh: Mesh? = null
+    /** The handheld mining tool (Quaternius Sci-Fi Essentials Kit pistol). */
+    private var toolMesh: Mesh? = null
+    /** Mineral deposits ([mineral][one of three]: Kenney's crystal rocks in its colour) and asteroids (Kenney rocks). */
+    private val crystalMesh = Array(Trade.RES.size) { arrayOfNulls<Mesh>(3) }
+    private val asteroidMesh = arrayOfNulls<Mesh>(3)
     private val missileFrame = Frame()
     /** The station designs (STATION_FILES): built from Kenney Space Kit pieces. */
     private val stationMeshes = arrayOfNulls<Mesh>(STATION_FILES.size)
@@ -68,8 +73,11 @@ class ShipModel {
     /** Whether there's a hangar to show when docked. */
     val hasHangar get() = hangarMesh != null
 
-    /** Loads models/[name].wsm and its texture models/[name].jpg; null (and the made-up model is used) if either's missing or bad. */
-    private fun loadMesh(gl: Gl, name: String): Mesh? {
+    /**
+     * Loads models/[name].wsm and its texture models/[name].jpg; null (and the made-up model is used) if either's missing
+     * or bad. [recolor], if given, can change each vertex's 14 numbers (in the array, from the offset) first.
+     */
+    private fun loadMesh(gl: Gl, name: String, recolor: ((FloatArray, Int) -> Unit)? = null): Mesh? {
         return try {
             val bytes = loadAsset("models/$name.wsm") ?: return null
             val img = loadAsset("models/$name.jpg")?.let { decodeImage(it) } ?: return null
@@ -78,8 +86,10 @@ class ShipModel {
             val nv = bb.int; val ni = bb.int
             if (nv <= 0 || ni <= 0 || nv > 65535 || 12 + 24 + nv.toLong() * 56 + ni.toLong() * 2 > bytes.size) return null
             val lo = FloatArray(3) { bb.float }; val hi = FloatArray(3) { bb.float }
+            val f = FloatArray(nv * 14) { bb.float }
+            if (recolor != null) for (i in 0 until nv) recolor(f, i * 14)
             val v = ByteBuffer.allocateDirect(nv * 56).order(ByteOrder.nativeOrder())
-            for (i in 0 until nv * 14) v.putFloat(bb.float)
+            for (x in f) v.putFloat(x)
             v.flip()
             val idx = ShortArray(ni) { bb.short }
             for (k in idx) if ((k.toInt() and 0xffff) >= nv) return null
@@ -216,6 +226,8 @@ class ShipModel {
                 }
                 reactorMesh = loadMesh(gl, "bs_reactor")
                 missileMesh = loadMesh(gl, "missile")
+                toolMesh = loadMesh(gl, "tool")
+                for (k in 0 until 3) asteroidMesh[k] = loadMesh(gl, "asteroid_" + "abc"[k])
                 val t = Builder(); buildTurret(t)
                 val (tv, ti) = t.finish(); turretVao = upload(gl, tv, ti); turretCount = ti.size
                 val c = Builder(); ellipsoid(c, 0f, 0f, 0f, 2.75f, 2.75f, 2.75f, 14, 24, Mat(floatArrayOf(1f, 0.32f, 0.12f), 0f, 0.4f, 1f), false)
@@ -237,6 +249,13 @@ class ShipModel {
                     buildCrystals(cb, k)
                     val (cv, ci) = cb.finish()
                     crystalVao[k] = upload(gl, cv, ci); crystalCount[k] = ci.size
+                    // (the made ones: the crystal, the glowing part, in this mineral's colour, and the rock it's in veined
+                    // with it)
+                    val c = lin(r.color)
+                    for (j in 0 until 3) crystalMesh[k][j] = loadMesh(gl, "crystals_" + "abc"[j]) { a, o ->
+                        if (a[o + 11] > 0f) { a[o + 6] = c[0]; a[o + 7] = c[1]; a[o + 8] = c[2] }
+                        else for (q in 0..2) a[o + 6 + q] = a[o + 6 + q] * 0.6f + c[q] * 0.35f
+                    }
                 }
                 return true
             }
@@ -302,8 +321,15 @@ class ShipModel {
         M4.model(model, o.x.toFloat(), o.y.toFloat(), o.z.toFloat(), gunFrame, 0.85f)
         begin(gl, p, vp, s, s.cam, sunDir, sunCol, amb, gnd, inAir, env, enc, 0.35f + 0.65f * s.beam)
         gl.uniformMatrix4fv(p.u("uModel"), model)
-        gl.bindVertexArray(gunVao)
-        gl.drawElements(Gl.TRIANGLES, gunCount, Gl.UNSIGNED_SHORT, 0)
+        val tm = toolMesh
+        if (tm != null) {
+            // (its lit parts glow steadily, brighter while the beam's on)
+            gl.uniform1f(p.u("uSteady"), 1f + 1.5f * s.beam)
+            drawMesh(gl, p, tm)
+        } else {
+            gl.bindVertexArray(gunVao)
+            gl.drawElements(Gl.TRIANGLES, gunCount, Gl.UNSIGNED_SHORT, 0)
+        }
         gl.bindVertexArray(0)
     }
 
@@ -609,6 +635,7 @@ class ShipModel {
         if (rocks.isEmpty()) return
         begin(gl, p, vp, s, s.cam, sunDir, sunCol, amb, gnd, 0f, env, enc, 0f)
         gl.bindVertexArray(rockVao)
+        val made = asteroidMesh.all { it != null }
         for (rk in rocks) {
             val a = rk.phase + rk.spin * s.time
             val ax = rk.axis
@@ -618,6 +645,11 @@ class ShipModel {
             rockFrame.look(f, ax)
             M4.model(model, (rk.pos.x - s.cam.x).toFloat(), (rk.pos.y - s.cam.y).toFloat(), (rk.pos.z - s.cam.z).toFloat(), rockFrame, rk.r.toFloat())
             gl.uniformMatrix4fv(p.u("uModel"), model)
+            if (made) {
+                // (one of the made rocks, the same one for this asteroid every time)
+                drawMesh(gl, p, asteroidMesh[((rk.phase * 7.0).toLong() % 3).toInt().coerceIn(0, 2)]!!)
+                continue
+            }
             gl.drawElements(Gl.TRIANGLES, rockCount, Gl.UNSIGNED_SHORT, 0)
         }
         gl.bindVertexArray(0)
@@ -775,6 +807,9 @@ class ShipModel {
             val k = dp.size * (1f - 0.65f * dp.mined)
             M4.model(model, x.toFloat(), y.toFloat(), z.toFloat(), thing, k)
             gl.uniformMatrix4fv(p.u("uModel"), model)
+            // (one of the made crystal rocks, the same one for this deposit every time; or the built one)
+            val made = crystalMesh[dp.res][((dp.key % 3 + 3) % 3).toInt()]
+            if (made != null) { drawMesh(gl, p, made); continue }
             gl.bindVertexArray(vao)
             gl.drawElements(Gl.TRIANGLES, crystalCount[dp.res], Gl.UNSIGNED_SHORT, 0)
         }

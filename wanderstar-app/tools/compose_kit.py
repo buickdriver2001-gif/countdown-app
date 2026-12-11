@@ -5,6 +5,7 @@ pieces' materials, with a plain white texture.
 
 usage: compose_kit.py spacekit_2.0.zip modular_scifi.zip out_dir
        compose_kit.py --stations spacekit_2.0.zip out_dir     (only the other station designs)
+       compose_kit.py --nature spacekit_2.0.zip out_dir       (only the crystal deposits and asteroids)
        compose_kit.py --battleship spacekit_2.0.zip out_dir   (only the battleship's turrets, reactor and the missile)
 """
 import sys, struct, zipfile, math
@@ -285,6 +286,24 @@ def station_variants(kit, out_dir):
         m.add(kit, P('satelliteDish'), frame(np.cross(R2, N), R2, N, R2 * 74 + np.array([0, 0, -6.0])) @ S(12), hull)
     m.write(out_dir + '/station_wheel')
 
+def nature_parts(kit, out_dir):
+    """Mineral deposits (crystals_a/b/c: Kenney's rock_crystals, rock_crystalsLargeA and B, about 1.3 m across and 1.4 m
+    high, standing on +y from the ground: the crystal white and glowing, coloured for each mineral in the game, the rock
+    dark), and asteroids (asteroid_a/b/c: Kenney's meteor_detailed, meteor, and rock_largeA with rock_largeB turned
+    under it: lumpy rocks about 2 across, centred on the origin, in rock greys)."""
+    P = lambda n: 'Models/OBJ format/%s.obj' % n
+    crystal = lambda mat, kd, ke: ((1.0, 1.0, 1.0), 0.05, 0.12, 0.5) if mat == 'crystal' else ((0.25, 0.24, 0.23), 0.0, 0.8, 0.0)
+    for name, piece, k in (('crystals_a', 'rock_crystals', S(1.5, 4.0, 1.5)), ('crystals_b', 'rock_crystalsLargeA', S(1.5, 2.6, 1.5)),
+                           ('crystals_c', 'rock_crystalsLargeB', S(1.45, 2.5, 1.45))):
+        m = Mesh(); m.add(kit, P(piece), T(0, -0.05, 0) @ k, crystal); m.write(out_dir + '/' + name)
+    stone = lambda mat, kd, ke: ((0.26, 0.24, 0.22) if mat == 'rockTrack' else (0.2, 0.19, 0.18), 0.05, 0.9, 0.0)
+    m = Mesh(); m.add(kit, P('meteor_detailed'), S(2.4) @ T(0, -0.37, 0), stone); m.write(out_dir + '/asteroid_a')
+    m = Mesh(); m.add(kit, P('meteor'), Ry(1.1) @ S(2.4, 2.1, 2.4) @ T(0, -0.37, 0), stone); m.write(out_dir + '/asteroid_b')
+    m = Mesh()
+    m.add(kit, P('rock_largeA'), S(2.1), stone)
+    m.add(kit, P('rock_largeB'), Ry(0.9) @ Rx(math.pi) @ S(2.0, 1.7, 2.0), stone)
+    m.write(out_dir + '/asteroid_c')
+
 # The pirate battleship's parts, in its own units (1 = 100 m; its hull is 100 long), painted to go with its red hull
 BS_PAINT = {'metal': ((0.52, 0.47, 0.42), 0.55, 0.42, 0.0), 'metalDark': ((0.22, 0.2, 0.2), 0.6, 0.45, 0.0),
             'metalRed': ((0.62, 0.1, 0.07), 0.3, 0.45, 0.0), 'dark': ((0.07, 0.07, 0.08), 0.35, 0.6, 0.0)}
@@ -321,6 +340,9 @@ def battleship_parts(kit, out_dir):
     missile.write(out_dir + '/missile')
 
 if __name__ == '__main__':
+    if sys.argv[1] == '--nature':
+        nature_parts(zipfile.ZipFile(sys.argv[2]), sys.argv[3])
+        sys.exit(0)
     if sys.argv[1] == '--stations':
         station_variants(zipfile.ZipFile(sys.argv[2]), sys.argv[3])
         sys.exit(0)

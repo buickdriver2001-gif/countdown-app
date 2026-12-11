@@ -10,7 +10,10 @@ Leaves and cactus skin take the world's tint (their colour kept as a shade of gr
 wood and flowers keep their own colours. The far versions are the near ones simplified (vertices merged on a grid),
 so a plant keeps its shape as it moves into the distance.
 
-usage: convert_flora.py nature_pack.zip out_dir
+Also (with the extra zips): fungus (toxic worlds' giant mushrooms) from Aredon's CC0 "LowPoly Mushroom"
+(OpenGameArt). Exotic worlds' "spire" trees are the nature pack's palms, their fronds glowing a little.
+
+usage: convert_flora.py nature_pack.zip out_dir [mushroom.zip]
 """
 import sys, struct, zipfile, os
 import numpy as np
@@ -26,6 +29,13 @@ KINDS = {
     "rock": ("Rock_2", 1.4, 0.35, 0.0, (1.6, 1.0)),
     "cactus": ("Cactus_2", 3.6, 0.25, 0.0, (1.0, 1.0)),
 }
+# kind: (source, model's path in its zip, height (m), sink (m), squash (x/z, y)): from the other two zips
+EXTRA = {
+    "fungus": ("mushroom", "mushroom.obj", 5.0, 0.2, (1.0, 1.0)),
+}
+KINDS["spire"] = ("PalmTree_2", 6.2, 0.3, 0.0, (1.0, 1.0))
+# (grass is from the nature pack, like the rest)
+KINDS["grass"] = ("Grass", 0.75, 0.03, 0.08, (1.8, 1.0))   # (simplified: there are many of them)
 LEAF = {"Green", "DarkGreen"}
 TINTED_KINDS = {"rock"}     # every part takes the world's tint (rock colour)
 
@@ -34,15 +44,18 @@ def lum(c):
     return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 
 
-def load(z, name):
-    txt = z.read(BASE + name + ".obj").decode("utf-8", "replace").split("\n")
+def load(z, name, path=None):
+    """The model [name] from the nature pack, or the OBJ at [path] in zip [z] (its MTL beside it)."""
+    obj = path if path else BASE + name + ".obj"
+    folder = obj.rsplit("/", 1)[0] + "/" if "/" in obj else ""
+    txt = z.read(obj).decode("utf-8", "replace").split("\n")
     mats = {}
     mtl = None
     for l in txt:
         if l.startswith("mtllib"): mtl = l.split(None, 1)[1].strip()
     if mtl:
         cur = None
-        for l in z.read(BASE + mtl).decode("utf-8", "replace").split("\n"):
+        for l in z.read(folder + mtl).decode("utf-8", "replace").split("\n"):
             p = l.split()
             if not p: continue
             if p[0] == "newmtl": cur = p[1]
@@ -67,6 +80,14 @@ def load(z, name):
 def plant_numbers(kind, mat, kd, ref_leaf):
     """(linear colour, tint, sway, glow) for a material."""
     lin = tuple(c ** 2.2 for c in kd)
+    if kind == "fungus":
+        # its cap takes the world's colour (swaying a touch); its stem stays pale
+        if mat == "Material": return (0.9, 0.9, 0.9), 1.0, 0.15, 0.0
+        return (0.62, 0.58, 0.5), 0.0, 0.05, 0.0
+    if kind == "spire" and mat in LEAF:
+        # alien fronds: the world's colour, swaying, glowing a little
+        g = min(1.0, 0.95 * lum(lin) / max(lum(ref_leaf), 1e-6))
+        return (g, g, g), 1.0, 0.8, 0.12
     if kind in TINTED_KINDS:
         g = 0.9
         return (g, g, g), 1.0, 0.0, 0.0
@@ -77,9 +98,13 @@ def plant_numbers(kind, mat, kd, ref_leaf):
     return lin, 0.0, 0.0, 0.0
 
 
-def build(z, kind):
-    name, height, sink, cell, (sq_xz, sq_y) = KINDS[kind]
-    V, N, tris, mats = load(z, name)
+def build(z, kind, path=None):
+    if path:
+        name, cell = path, 0.0
+        _, _, height, sink, (sq_xz, sq_y) = EXTRA[kind]
+    else:
+        name, height, sink, cell, (sq_xz, sq_y) = KINDS[kind]
+    V, N, tris, mats = load(z, name, path)
     lo = V.min(0); hi = V.max(0)
     s = height / (hi[1] - lo[1])
     P = V.copy()
@@ -163,3 +188,9 @@ if __name__ == "__main__":
         v, i = build(z, kind)
         write(os.path.join(out, "flora_%s.wsf" % kind), v, i)
         print("%-9s %-13s %5d vertices %5d triangles  y %.2f..%.2f  width %.2f" % (kind, KINDS[kind][0], len(v), len(i), v[:, 1].min(), v[:, 1].max(), v[:, 0].max() - v[:, 0].min()))
+    if len(sys.argv) > 3:
+        zips = {"mushroom": zipfile.ZipFile(sys.argv[3])}
+        for kind, (src, path, *_rest) in EXTRA.items():
+            v, i = build(zips[src], kind, path)
+            write(os.path.join(out, "flora_%s.wsf" % kind), v, i)
+            print("%-9s %-13s %5d vertices %5d triangles  y %.2f..%.2f  width %.2f" % (kind, src, len(v), len(i), v[:, 1].min(), v[:, 1].max(), v[:, 0].max() - v[:, 0].min()))

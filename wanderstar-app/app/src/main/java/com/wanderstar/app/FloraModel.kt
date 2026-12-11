@@ -25,7 +25,7 @@ object FloraModel {
 
     /** The kinds that have a made (CC0) model: assets/models/flora_<name>.wsf (see tools/convert_flora.py). */
     private val MADE = mapOf(TREE to "tree", TREE_FAR to "tree_far", PINE to "pine", PINE_FAR to "pine_far",
-        BUSH to "bush", ROCK to "rock", CACTUS to "cactus")
+        BUSH to "bush", ROCK to "rock", CACTUS to "cactus", FUNGUS to "fungus", SPIRE to "spire", GRASS to "grass")
 
     /**
      * A kind's made model, ready to upload as [build]'s would be (12 floats a vertex, then indices); null if it hasn't

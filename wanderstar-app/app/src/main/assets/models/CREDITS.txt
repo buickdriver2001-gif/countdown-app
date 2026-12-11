@@ -22,7 +22,18 @@ The trade station and its hangar, built from kit pieces with tools/compose_kit.p
 Plants and rocks (flora_*.wsf), converted with tools/convert_flora.py (leaves and cactus take each world's tint; the far
 trees are the near ones simplified):
   Quaternius (quaternius.com), "Ultimate Nature Pack" (Jun 2019), CC0: tree = CommonTree_2, pine = PineTree_2,
-  bush = Bush_1, rock = Rock_2, cactus = Cactus_2
+  bush = Bush_1, rock = Rock_2, cactus = Cactus_2, grass = Grass (simplified), spire = PalmTree_2 (exotic worlds'
+  glowing palms)
+  fungus (toxic worlds' giant mushrooms) = "LowPoly Mushroom" by Aredon, CC0, via
+  https://opengameart.org/content/lowpoly-mushroom-1
+
+The mining tool (tool.wsm/jpg, tools/convert_tool.py):
+  Quaternius (quaternius.com), "Sci-Fi Essentials Kit" (Nov 2024), CC0: Gun_Pistol and its painted and glowing
+  textures, via https://opengameart.org/node/174572
+
+Mineral deposits and asteroids (tools/compose_kit.py --nature):
+  Kenney (kenney.nl), "Space Kit" (2.0), CC0: rock_crystals, rock_crystalsLargeA and B (crystals_*, coloured for
+  each mineral in the game), meteor_detailed, meteor, rock_largeA and B (asteroid_*)
 
 Animals (creature_*.wsc: the skinned mesh and its moves baked to bone matrices), converted from the animated FBX
 files with tools/convert_creatures.py (each species tints its animal with its own colours):
