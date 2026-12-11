@@ -44,5 +44,11 @@ Done in 0.15.0: recorded one-off sounds through SoundPool (`assets/sfx`, with cr
   - Arrive at the Far Shore galaxy (new id beyond Universe.COUNT; block ordinary courses to and from it). Ending screen with stats, then free play.
 - Multiplayer: 2 players with buddy commands (follow me, go here, do this). Ask the user first: same Wi-Fi only, or over the internet (needs a free service such as Firebase).
 
+## Roadmap after models (in order the user asked)
+1. The Far Shore end goal (above).
+2. More universes. Today there's one universe of 256 galaxies. Add several universes, each with its own galaxies, look and name. The Far Shore is the far one, and the Rift Drive is how you cross between them. The map gets a level above "The universe" that shows the universes. Saves keep progress per universe, the way `elsewhere` does per galaxy.
+3. The 4th dimension. The user's idea, not designed yet. Before building, confirm the interpretation with the user. Proposal: a hidden "fourth dimension" you shift into, with folded space where things are near that are far in 3D (shortcuts), shapes that turn inside out (tesseract-like stations and structures shown as rotating 4D projections), its own colours and sky, and a shift effect on screen.
+4. Multiplayer for 2 players with buddy commands. Still need the user's answer: same Wi-Fi, or internet (with a free service such as Firebase).
+
 ## Local tools
 `tools/` holds copies of the desktop test kit: `kc.sh` (compile core), `shot.sh` + `replay.py` (render views), `GameTest.kt` and others. Restore them to `/tmp/ws` and `/tmp/ws/tools` if `/tmp` was wiped.
