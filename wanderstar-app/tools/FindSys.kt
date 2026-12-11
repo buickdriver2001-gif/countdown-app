@@ -1,6 +1,8 @@
 import com.wanderstar.app.*
 fun main() {
-    val i = (0 until Galaxy.COUNT).first { Galaxy.name(it) == "Peor" }
-    val s = Galaxy.system(i)
-    println("Peor $i: belt ${s.belt?.radius} w ${s.belt?.halfWidth} h ${s.belt?.halfHeight}; giant ${s.giant?.radius} at ${s.giant?.let { kotlin.math.sqrt(it.x*it.x+it.z*it.z) }}; nebula ${s.nebula?.radius}")
+    // How common the dust clouds are now, and the first few systems near home with one
+    val n = (0 until Galaxy.COUNT).count { Galaxy.system(it).nebula != null }
+    println("systems with a dust cloud: $n of ${Galaxy.COUNT}")
+    println("home ${Galaxy.home} ${Galaxy.name(Galaxy.home)} nebula ${Galaxy.system(Galaxy.home).nebula?.radius}")
+    println("first with one: " + (0 until Galaxy.COUNT).filter { Galaxy.system(it).nebula != null }.take(5))
 }

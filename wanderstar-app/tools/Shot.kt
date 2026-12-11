@@ -237,6 +237,19 @@ fun setUp(v: String, s: Scene, b: Body) {
             c.blasts.add(Blast(V3(s.shipPos.x, s.shipPos.y, s.shipPos.z).add(f.fwd, 420.0).add(f.right, 120.0).add(f.up, 60.0), 1.0).also { it.t = 0.5 })
             s.combat = c
         }
+        "portrait" -> {
+            // For the ships menu: the ship three-quarters on from the front, a world behind it
+            setUp("ship", s, b)
+            val f = s.shipFrame
+            val k = when (s.shipDesign) { 1 -> 1.25; 2 -> 1.15; 3 -> 0.95; 4 -> 1.1; else -> 1.05 }
+            // (from the sunlit side, a little in front and above)
+            val sd = b.sunDir
+            val dir = V3(sd.x * 0.75 + f.fwd.x * 0.55 + f.up.x * 0.35, sd.y * 0.75 + f.fwd.y * 0.55 + f.up.y * 0.35, sd.z * 0.75 + f.fwd.z * 0.55 + f.up.z * 0.35).norm()
+            s.cam.set(s.shipPos).add(dir, 13.0 * k)
+            val look = V3(s.shipPos.x - s.cam.x, s.shipPos.y - s.cam.y, s.shipPos.z - s.cam.z).norm()
+            s.camFrame.look(look, f.up)
+            s.engine = 0.6f
+        }
         "pirates" -> {
             setUp("ship", s, b)
             val g = Game(object : Terrain.Gpu { override fun upload(c: Terrain.Chunk) = true; override fun free(c: Terrain.Chunk) {} }, { })

@@ -509,6 +509,22 @@ fun main() {
         // Paying it off at a station
         g.combat.reset()
     }
+    // ---- Pirates far off and coming at you aren't "lost" while you fly toward them ----
+    g.combat.reset(); g.combat.heat = 0.0
+    run(0.5)
+    if (g.mode == Game.Mode.DOCKED) { g.input.undock = true; run(1.0) }
+    g.pos.set(V3(-0.7, 0.3, 0.6).norm()).scale(g.scene.bodies.maxOf { it.pos.len() + it.reach } + 90_000.0)
+    g.combat.spawn(0); run(0.2)
+    val pf = g.combat.pirates.firstOrNull()
+    if (pf != null) {
+        val awayP = V3(g.pos.x - pf.pos.x, g.pos.y - pf.pos.y, g.pos.z - pf.pos.z).norm()
+        g.pos.set(pf.pos).add(awayP, 20_000.0)
+        g.frame.look(V3(-awayP.x, -awayP.y, -awayP.z), g.frame.up)
+        run(18.0)
+        check(g.combat.pirates.isNotEmpty(), "pirates coming at you from 20 km aren't lost while you fly toward them")
+    }
+    g.combat.reset(); g.combat.heat = 0.0
+
     // ---- Fuel: the pulse burns it; dry out in space, a fuel cab comes out, fills you up and leaves ----
     g.combat.reset(); g.combat.heat = 0.0
     run(0.5)
@@ -532,8 +548,15 @@ fun main() {
     g.input.pulse = true; run(0.2)
     check(!g.pulsing, "no pulse drive without fuel")
     check(g.warpBlocked().contains("fuel"), "no hyperdrive jump without fuel (${g.warpBlocked()})")
+    run(1.0)
+    val coast0 = g.speed; val v0 = V3(g.vel.x, g.vel.y, g.vel.z).norm()
+    g.input.boost = true
+    g.frame.look(V3(g.frame.right.x, g.frame.right.y, g.frame.right.z), g.frame.up)   // (turned to the side: it still coasts the old way)
     run(15.0)
-    check(g.speed < 2.0, "out of fuel in space, the ship drifts to a stop (${"%.1f".format(g.speed)} m/s)")
+    g.input.boost = false
+    val v1 = V3(g.vel.x, g.vel.y, g.vel.z).norm()
+    println("coasting dry: ${"%.1f".format(coast0)} m/s, then ${"%.1f".format(g.speed)} m/s; heading change ${"%.3f".format(1 - v0.dot(v1))}")
+    check(coast0 > 50 && kotlin.math.abs(g.speed - coast0) < 1.0 && v0.dot(v1) > 0.999, "out of fuel in space, the ship coasts on at the speed and heading it had (no boost)")
     check(offered && g.cabOk().isEmpty(), "running dry out in space offers a fuel cab (${g.cabOk()})")
     g.input.test = "credits"; run(0.1)
     // Pirates turning up while you wait: the cab holds off until they're gone

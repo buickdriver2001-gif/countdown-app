@@ -457,13 +457,18 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         // Hands off the stick: the pulse drive steers for its target (or the course's star); a lock chases its pirate
         val handsOff = abs(mx) < 0.12 && abs(my) < 0.12
         chasing = false
+        // (where the pulse drive's steering is taking you, round the star and any world in the way; null when you're steering)
+        val np = navPos()
+        val autoDir: V3? = if (!pulsing || !handsOff) null else when {
+            superOn && courseOn -> aroundObstacles(V3(pos.x, pos.y, pos.z).add(courseDir(), 1e10))
+            input.autoPilot && np != null -> if (nav == NAV_HOLE) V3(np.x - pos.x, np.y - pos.y, np.z - pos.z).norm() else aroundObstacles(np)
+            input.autoPilot && courseOn -> aroundObstacles(V3(pos.x, pos.y, pos.z).add(courseDir(), 1e10))
+            else -> null
+        }
         if (handsOff) {
-            val np = navPos()
             val lk = combat.lock
             when {
-                pulsing && superOn && courseOn -> steerToward(courseDir(), 2.2, dt)
-                pulsing && input.autoPilot && np != null -> steerToward(if (nav == NAV_HOLE) V3(np.x - pos.x, np.y - pos.y, np.z - pos.z).norm() else aroundStar(np), 0.9, dt)
-                pulsing && input.autoPilot && courseOn -> steerToward(courseDir(), 0.9, dt)
+                autoDir != null -> steerToward(autoDir, if (superOn) 2.2 else 0.9, dt)
                 !pulsing && input.autoChase && lk != null -> {
                     val aim = if (combat.leadOn) combat.lead else lk.pos
                     steerToward(V3(aim.x - pos.x, aim.y - pos.y, aim.z - pos.z).norm(), 1.5 * sh.agility * input.steer, dt)
@@ -517,10 +522,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (pulsing) {
             // Drop out of the pulse before running into a planet's air (one on the way ahead, or any very close)
             val ahead = speed * 1.6 + 4000
+            // (checked along where the autopilot is taking you, when it's steering round a world)
+            val ahd = autoDir ?: frame.fwd
             for (o in scene.bodies) {
                 val gap = o.altitude(pos) - o.spec.airHeight
                 val rx = o.pos.x - pos.x; val ry = o.pos.y - pos.y; val rz = o.pos.z - pos.z
-                val along = rx * frame.fwd.x + ry * frame.fwd.y + rz * frame.fwd.z
+                val along = rx * ahd.x + ry * ahd.y + rz * ahd.z
                 val side2 = rx * rx + ry * ry + rz * rz - along * along
                 val onPath = along > 0 && side2 < (o.airTop + ahead * 0.5) * (o.airTop + ahead * 0.5)
                 if ((onPath && gap < ahead) || gap < 1500) { pulsing = false; say("Pulse drive disengaged: ${o.spec.name} ahead"); break }
@@ -606,8 +613,11 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val target: Double; val accel: Double
         when {
             holdStill -> { target = 0.0; accel = 400.0 }
-            // Out of fuel the engines cut out: you drift to a stop in space, or glide down in the air (to land and refuel)
-            shipFuel <= 0 && !pulsing -> { target = if (inAir) 40.0 else 0.0; accel = 30.0 }
+            // Out of fuel the engines cut out. In space you coast on at the speed you had, like anything thrown (a pulse
+            // collapses to ordinary flying speed first); in the air it slows and sinks, and sets down (to refuel from what you've mined)
+            shipFuel <= 0 && !pulsing -> {
+                if (inAir) { target = 0.0; accel = 25.0 } else { target = min(speed, 160.0 * sh.speed); accel = 6000.0 }
+            }
             pulsing -> { target = PULSE_SPEED * sh.pulse; accel = 9000.0 * sh.pulse }
             inAir -> {
                 target = when { boosting -> 330.0 * sh.speed; input.brake -> if (altitude < 500) 0.0 else 30.0; else -> 95.0 * sh.speed }
@@ -631,11 +641,23 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         heat += ((if (inAir) clampD((speed - 340 * max(1.0, sh.speed.toDouble())) / 300, 0.0, 1.0) else 0.0) - heat) * min(1.0, dt * 3)
         if (heat > 0.05) shake = max(shake, heat * 0.4)
 
-        val k = 1 - exp(-3.5 * dt)
-        vel.x += (frame.fwd.x * speed - vel.x) * k
-        vel.y += (frame.fwd.y * speed - vel.y) * k
-        vel.z += (frame.fwd.z * speed - vel.z) * k
+        val dry = shipFuel <= 0 && !pulsing && !holdStill
+        if (dry && !inAir) {
+            // Coasting: the way you were going, whichever way you turn the ship
+            val vl = vel.len()
+            if (vl > 1e-6) vel.scale(speed / vl) else vel.set(frame.fwd).scale(speed)
+        } else {
+            val k = 1 - exp(-3.5 * dt)
+            vel.x += (frame.fwd.x * speed - vel.x) * k
+            vel.y += (frame.fwd.y * speed - vel.y) * k
+            vel.z += (frame.fwd.z * speed - vel.z) * k
+        }
         pos.add(vel, dt)
+        if (dry && inAir) {
+            // Sinking without power, and setting down once it's low and slow enough
+            pos.add(up, -12.0 * dt)
+            if (altitude < 300 && speed < 160 && mode == Mode.FLY) { startLanding(b); say("Out of fuel: setting down. Land, get out and mine a little, then REFUEL") }
+        }
 
         // Never through the ground: skim it instead
         val clear = b.aboveGround(pos) - 2.2
@@ -670,7 +692,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             spaceT += dt
             if (spaceT > 12) tip("map", "Open the MAP to jump to another star")
         }
-        scene.engine = (0.25 + 0.75 * min(1.0, speed / 330.0)).toFloat()
+        scene.engine = if (dry) 0.04f else (0.25 + 0.75 * min(1.0, speed / 330.0)).toFloat()
         scene.boost = (if (boosting) 1f else 0f)
         scene.vel.set(vel)
     }
@@ -1072,6 +1094,31 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     }
 
     /** Which way to head for [to]: straight there, or past the star's side if it's in the way. */
+    /** Which way to steer for [to] without flying into any world's air (a point out to the side of the first one in the way), or the star. */
+    private fun aroundObstacles(to: V3): V3 {
+        val dx = to.x - pos.x; val dy = to.y - pos.y; val dz = to.z - pos.z
+        val l2 = dx * dx + dy * dy + dz * dz
+        if (l2 < 1.0) return V3(frame.fwd.x, frame.fwd.y, frame.fwd.z)
+        var bestT = 2.0
+        val w = V3()
+        for (o in scene.bodies) {
+            val r = o.airTop + 2500.0
+            // (not the world you're heading for)
+            if (o.pos.dist(to) < r * 1.3) continue
+            val t = ((o.pos.x - pos.x) * dx + (o.pos.y - pos.y) * dy + (o.pos.z - pos.z) * dz) / l2
+            if (t <= 0.0 || t >= 1.0 || t >= bestT) continue
+            val cx = pos.x + dx * t - o.pos.x; val cy = pos.y + dy * t - o.pos.y; val cz = pos.z + dz * t - o.pos.z
+            val cl = sqrt(cx * cx + cy * cy + cz * cz)
+            if (cl > r * 1.15) continue
+            // Aim well out to the side the path already leans to
+            val off = if (cl > 1.0) V3(cx / cl, cy / cl, cz / cl) else V3().cross(V3(dx, dy, dz).norm(), frame.up).norm()
+            bestT = t
+            w.set(o.pos).add(off, r * 1.6)
+        }
+        if (bestT < 2.0) return V3(w.x - pos.x, w.y - pos.y, w.z - pos.z).norm()
+        return aroundStar(to)
+    }
+
     private fun aroundStar(to: V3): V3 {
         val dx = to.x - pos.x; val dy = to.y - pos.y; val dz = to.z - pos.z
         val l2 = dx * dx + dy * dy + dz * dz

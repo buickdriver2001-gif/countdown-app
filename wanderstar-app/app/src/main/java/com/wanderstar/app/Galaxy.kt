@@ -306,7 +306,8 @@ class StarSystem(val index: Int) {
             val r0 = if (k + 1 < inner.size) (inner[k] + inner[k + 1]) / 2 else inner[k] + 90_000.0
             BeltSpec(r0, 9_000.0 + e.d() * 9_000.0, 2_500.0 + e.d() * 1_500.0, Rng.mix(seed, 0xBE17))
         } else null
-        nebula = if (e.chance(0.12f)) {
+        // (a vast glowing dust cloud in nearly half of all systems)
+        nebula = if (e.chance(0.45f)) {
             val na = e.d() * 2 * PI; val nd = 150_000.0 + e.d() * 400_000.0
             val h = e.f()
             val a = FloatArray(3); val b = FloatArray(3)

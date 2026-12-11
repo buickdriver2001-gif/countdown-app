@@ -117,6 +117,7 @@ class Combat(private val g: Game) {
     private var leftGun = true
     private var spawnT = FIRST_SPAWN
     private var lostT = 0.0
+    private var lastNear = 0.0
     private val rng = Rng(System.nanoTime())
     /** The battleship hunting you (null: none here). */
     var battleship: Battleship? = null; private set
@@ -211,7 +212,10 @@ class Combat(private val g: Game) {
         } else {
             // Lost them?
             val near = pirates.minOf { it.pos.dist(g.pos) }
-            lostT = if (near > LOSE) lostT + dt else 0.0
+            // (only while you're getting away: closing on them, even from far off, never loses them)
+            val opening = near > lastNear
+            lastNear = near
+            lostT = if (near > LOSE && opening) lostT + dt else max(0.0, lostT - dt * 2)
             if (lostT > 12.0) { pirates.clear(); lock = null; g.combatSay("You lost the pirates"); spawnT = SPAWN_GAP + rng.d() * SPAWN_GAP }
         }
         for (p in pirates) fly(p, dt, safe)
