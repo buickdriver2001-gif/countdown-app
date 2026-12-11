@@ -380,6 +380,11 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.shipNearGround = mode == Mode.WALK || mode == Mode.LANDED || mode == Mode.LANDING || mode == Mode.TAKEOFF ||
             (b.aboveGround(pos) < 900 && b.altitude(pos) < b.spec.airHeight * 1.5)
         scene.heat = heat.toFloat()
+        if (mode != Mode.FLY && mode != Mode.WARP) {
+            // (docked, landed or out walking: the pulse drive's look and sound die away)
+            val k = min(1.0, dt * 2.5)
+            pulseAmt -= pulseAmt * k; cruiseAmt -= cruiseAmt * k
+        }
         scene.pulse = (pulseAmt * (1.0 + 0.7 * cruiseAmt) + stretchAmt * 1.6).toFloat()
         scene.cruise = cruiseAmt.toFloat()
         scene.cruiseProgress = cruise.toFloat()
@@ -582,6 +587,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val target: Double; val accel: Double
         when {
             holdStill -> { target = 0.0; accel = 400.0 }
+            // Out of fuel the engines cut out: you drift to a stop in space, or glide down in the air (to land and refuel)
+            shipFuel <= 0 && !pulsing -> { target = if (inAir) 40.0 else 0.0; accel = 30.0 }
             pulsing -> { target = PULSE_SPEED * sh.pulse; accel = 9000.0 * sh.pulse }
             inAir -> {
                 target = when { boosting -> 330.0 * sh.speed; input.brake -> if (altitude < 500) 0.0 else 30.0; else -> 95.0 * sh.speed }
@@ -1090,7 +1097,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             "clear" -> { combat.clearRecord(); say("Wanted level cleared") }
             "credits" -> { synchronized(lock) { creditsN += 10_000 }; say("+10,000 credits") }
             "repair" -> { combat.repair(); say("Ship repaired") }
-            "weather" -> { weatherShift += Weather.SPELL; scene.weatherAmt = 0f; say("The weather changes") }
+            "weather" -> { weatherShift += Weather.SPELL; weatherBase = 0f; scene.weatherAmt = 0f; say("The weather changes") }
             "dry" -> { shipFuel = 0.0; dryWarned = false; if (mode == Mode.FLY) runDry() else say("Tank emptied") }
             "fuel" -> { shipFuel = 1.0; say("Tank filled") }
             "space" -> if (mode != Mode.FLY) say("Take off first") else {
@@ -1191,6 +1198,9 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     var cab: FuelCab? = null; private set
     private var dryWarned = false
     private var cabFrom = 0.0
+    private var cabWaiting = false
+    /** The cab's holding off until a fight's over. */
+    val cabHeld get() = cabWaiting
 
     /** Bigger, heavier ships burn a little more. */
     private fun fuelThrift() = when (design) { 2 -> 1.15; 3 -> 0.9; else -> 1.0 }
@@ -1201,7 +1211,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (cruising) { cruising = false; cruiseCharge = 0.0 }
         if (!dryWarned) {
             dryWarned = true
-            say("Out of fuel! The engines still move you slowly, but the pulse drive, boost and hyperdrive need fuel")
+            say(if (inAir) "Out of fuel! Your engines have cut out: glide down, land and REFUEL with something you've mined"
+                else "Out of fuel! Your engines have cut out and you're drifting to a stop")
             event("outoffuel")
         }
     }
@@ -1214,8 +1225,6 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         cab != null -> "A fuel cab's already on its way"
         mode != Mode.FLY -> "Fuel cabs come out to ships in space"
         inAir || scene.bodies.any { it.altitude(pos) < it.spec.airHeight + 3000 } -> "Fly up out of the air: fuel cabs come out to ships in space"
-        pos.dist(scene.stationPos) < CAB_NEAR_STATION -> "The station's close: dock there to refuel"
-        combat.pirates.isNotEmpty() || combat.battleship != null -> "A fuel cab won't fly into a fight: lose the pirates first"
         shipFuel > 0.6 -> "Your tank's more than half full"
         else -> ""
     }
@@ -1239,6 +1248,13 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             if (c.phase == FuelCab.Phase.CALLED || c.phase == FuelCab.Phase.INBOUND) say("The fuel cab turned back")
             return
         }
+        // Pirates about: it holds off (out of sight, or where it is) until the fight's over
+        if ((combat.pirates.isNotEmpty() || combat.battleship != null) && (c.phase == FuelCab.Phase.CALLED || c.phase == FuelCab.Phase.INBOUND)) {
+            if (!cabWaiting) { cabWaiting = true; say("The fuel cab will come in once the fight's over") }
+            scene.cab = c
+            return
+        }
+        if (cabWaiting) { cabWaiting = false; if (c.phase == FuelCab.Phase.INBOUND) say("The fuel cab's coming in again") }
         when (c.step(dt, pos, frame)) {
             "drop" -> { say("The fuel cab's dropped out of hyperspace: it's on its way in"); event("cabdrop") }
             "alongside" -> { say("The fuel cab's alongside: hold still while it connects"); event("cabhook") }
@@ -1296,6 +1312,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private fun scanStep(dt: Double) {
         scanAge += dt; scanCd = max(0.0, scanCd - dt)
         scene.scanAge = scanAge.toFloat(); scene.scanCentre.set(scanCentre)
+        // Crystals light up once the scan finds them, and dim again as its marks fade
+        scene.crystalGlow = if (scanAge < SCAN_SHOWS) (min(1.0, scanAge / 0.6) * min(1.0, (SCAN_SHOWS - scanAge) / 3.0)).toFloat() else 0f
         if (!input.scan) return
         input.scan = false
         if (mode != Mode.WALK) { say("Scan on foot"); return }
@@ -1345,19 +1363,24 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
 
     private val wrng = Rng(System.nanoTime())
     private var thunderT = -1.0
+    /** How far the weather's set in (0..1) before it thins with height. */
+    private var weatherBase = 0f
 
     /** The weather on the world you're on or flying over: it settles in, changes now and then, and storms throw lightning. */
     private fun weatherStep(b: Body, p: V3, dt: Double) {
         val sc = scene
         sc.lightning = max(0f, sc.lightning - dt.toFloat() * 3f)
         if (thunderT >= 0) { thunderT -= dt; if (thunderT < 0) event("thunder") }
-        if (!b.spec.hasAir || b.altitude(p) > b.spec.airHeight * 1.3) { sc.weatherBody = null; sc.weatherAmt = 0f; return }
+        if (!b.spec.hasAir || b.altitude(p) > b.spec.airHeight * 1.3) { sc.weatherBody = null; sc.weatherAmt = 0f; weatherBase = 0f; return }
         val want = Weather.at(b.spec, sc.time + weatherShift)
-        if (sc.weatherBody !== b) { sc.weatherBody = b; sc.weather = want; sc.weatherAmt = 0f }
+        if (sc.weatherBody !== b) { sc.weatherBody = b; sc.weather = want; weatherBase = 0f }
         if (want != sc.weather) {
-            sc.weatherAmt -= dt.toFloat() * 0.12f
-            if (sc.weatherAmt <= 0f) { sc.weatherAmt = 0f; sc.weather = want; say(TIP + "The weather's turning: ${Weather.NAMES[want].lowercase()}") }
-        } else sc.weatherAmt = min(1f, sc.weatherAmt + dt.toFloat() * 0.1f)
+            weatherBase -= dt.toFloat() * 0.12f
+            if (weatherBase <= 0f) { weatherBase = 0f; sc.weather = want; say(TIP + "The weather's turning: ${Weather.NAMES[want].lowercase()}") }
+        } else weatherBase = min(1f, weatherBase + dt.toFloat() * 0.1f)
+        // Thinner the higher you climb, gone by the top of the air: the sun and the sky come back gently, not all at once
+        val top = b.spec.airHeight.toFloat()
+        sc.weatherAmt = weatherBase * (1f - smoothF(top * 0.35f, top * 0.95f, b.altitude(p).toFloat()))
         // Lightning in a storm: a flash, a bolt somewhere round you, the thunder a moment later
         if (sc.weather == Weather.STORM && sc.weatherAmt > 0.6f && wrng.d() < dt * 0.1) {
             sc.lightning = 1f
@@ -1988,17 +2011,16 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         /** Marker codes for scanned animals: this plus the species' number (tapping one analyses it). */
         const val NAV_FAUNA = 5000
         /** Fuel burnt a second: pulsing, cruising between the stars, boosting; a hyperdrive jump's share of a tank. */
-        const val PULSE_BURN = 1.0 / 300
-        const val CRUISE_BURN = 1.0 / 260
-        const val BOOST_BURN = 1.0 / 700
-        const val WARP_COST = 0.2
+        const val PULSE_BURN = 1.0 / 210
+        const val CRUISE_BURN = 1.0 / 195
+        const val BOOST_BURN = 1.0 / 500
+        const val WARP_COST = 0.25
         /** A full tank at a station; a fuel cab (with the fill); crystals for a top-up when landed and how much it gives. */
         const val FUEL_PRICE = 300.0
         const val CAB_PRICE = 450
         const val REFUEL_UNITS = 5
         const val REFUEL_AMOUNT = 0.25
-        /** Closer than this to the station, you're told to dock instead of calling a cab. */
-        const val CAB_NEAR_STATION = 12000.0
+
         const val LAUNCH_COST = 0.34
         const val SCAN_COOLDOWN = 8.0
         const val SCAN_SHOWS = 25.0

@@ -67,6 +67,9 @@ class HudState {
     var hazard = 1f; var life = 1f; var health = 1f; var hazardName = ""; var launchFuel = 1f; var scanCd = 0f
     /** The ship's tank (0..1); a fuel cab can be called; the cab's state (-1 none, else [FuelCab.Phase] ordinal), seconds till it's alongside, how full the fill. */
     var shipFuel = 1f; var cabCall = false; var cabPhase = -1; var cabEta = 0f; var cabFill = 0f
+    /** The nearest world (for the flight readout out of the air). */
+    var nearName = ""
+    var cabHeld = false
     val pm = FloatArray(20)
     val pShield = FloatArray(4)
     val pHull = FloatArray(4)
@@ -100,7 +103,7 @@ class HudState {
         System.arraycopy(o.lead, 0, lead, 0, 5); System.arraycopy(o.nose, 0, nose, 0, 5)
         wanted = o.wanted; hunted = o.hunted; System.arraycopy(o.bsm, 0, bsm, 0, 5); bsOn = o.bsOn; bsTurrets = o.bsTurrets; bsExposed = o.bsExposed; lockOn = o.lockOn
         hazard = o.hazard; life = o.life; health = o.health; hazardName = o.hazardName; launchFuel = o.launchFuel; scanCd = o.scanCd
-        shipFuel = o.shipFuel; cabCall = o.cabCall; cabPhase = o.cabPhase; cabEta = o.cabEta; cabFill = o.cabFill
+        shipFuel = o.shipFuel; cabCall = o.cabCall; cabPhase = o.cabPhase; cabEta = o.cabEta; cabFill = o.cabFill; nearName = o.nearName; cabHeld = o.cabHeld
         for (i in 0 until count) { names[i] = o.names[i]; mx[i] = o.mx[i]; my[i] = o.my[i]; dist[i] = o.dist[i]; kind[i] = o.kind[i]; ax[i] = o.ax[i]; ay[i] = o.ay[i] }
     }
 }
@@ -380,7 +383,8 @@ class HudView(context: Context, private val input: Input, private val actions: (
         for (i in 0 until s.count) {
             val x = s.mx[i] * w; val y = s.my[i] * h
             if (x.isNaN() || x < 0 || x > w || y < 0 || y > h) {
-                if (s.mode == Game.Mode.FLY && !s.inAir) {
+                // (off screen: an arrow at the edge out in space, and on foot for your ship after a scan)
+                if ((s.mode == Game.Mode.FLY && !s.inAir) || (s.mode == Game.Mode.WALK && s.names[i] == SHIP_MARK)) {
                     val targeted = s.code[i] == s.nav && s.nav >= 0
                     if (targeted) accent.color = Color.rgb(255, 205, 110)
                     edgeArrow(c, w, h, s.ax[i], s.ay[i], (if (targeted) "TARGET · " else "") + (s.names[i] ?: ""))
@@ -444,13 +448,16 @@ class HudView(context: Context, private val input: Input, private val actions: (
         if (s.mode == Game.Mode.FLY || s.mode == Game.Mode.WARP) {
             val cx = w / 2; val by = h - 26 * d
             val sp = if (s.speed >= 1000) "%.1f KM/S".format(s.speed / 1000) else "${s.speed.toInt()} M/S"
-            val alt = when {
-                s.altitude > 100_000 -> "IN SPACE"
-                s.altitude > 10_000 -> "${(s.altitude / 1000).toInt()} KM"
-                else -> "${s.altitude.toInt()} M"
+            // Height in the air (or low over an airless world); out in space, the nearest world and how far off it is
+            val km = s.altitude / 1000
+            val dist = when { s.altitude < 10_000 -> "${s.altitude.toInt()} M"; km < 10_000 -> "${km.toInt()} KM"; else -> "%,d KM".format(km.toLong()) }
+            val where = when {
+                s.inAir || s.altitude < 3000 -> "HEIGHT $dist"
+                s.nearName.isNotEmpty() && s.altitude < 5_000_000 -> "${s.nearName.uppercase()} $dist"
+                else -> ""
             }
             val txt = if (s.cruise > 0.05f) "CRUISE  ·  ${lyShort(s.courseLy)} TO ${s.courseName.uppercase()}  ·  %d:%02d".format((s.courseEta / 60).toInt(), (s.courseEta % 60).toInt())
-                else "SPEED $sp      HEIGHT $alt${if (s.pulsing) "      PULSE DRIVE ON" else ""}"
+                else "SPEED $sp" + (if (where.isNotEmpty()) "      $where" else "") + (if (s.pulsing) "      PULSE DRIVE ON" else "")
             mono.textSize = 11 * d; mono.alpha = 235
             mono.textAlign = Paint.Align.CENTER
             val tw = mono.measureText(txt) / 2 + 16 * d
@@ -660,13 +667,16 @@ class HudView(context: Context, private val input: Input, private val actions: (
         bar(by, s.hull, if (s.hull < 0.3f) RED else Color.argb(230, 255, 170, 80), "HULL")
         // The fuel cab: on its way, alongside and filling, or done
         if (s.cabPhase >= 0) {
-            val line = when (s.cabPhase) {
+            val line = when {
+                s.cabHeld -> "FUEL CAB · WAITING FOR THE FIGHT TO END"
+                else -> when (s.cabPhase) {
                 0 -> "FUEL CAB · JUMPING IN"
                 1 -> "FUEL CAB · ALONGSIDE IN %d:%02d".format(s.cabEta.toInt() / 60, s.cabEta.toInt() % 60)
                 2 -> "FUEL CAB · CONNECTING · HOLD STILL"
                 3 -> "REFUELLING · ${(s.cabFill * 100).toInt()}% · HOLD STILL"
                 4 -> "FUEL CAB · STOWING THE HOSE"
                 else -> "FUEL CAB · LEAVING · SAFE TRAVELS"
+                }
             }
             mono.textSize = 10 * d; mono.alpha = 240; mono.color = Color.rgb(255, 214, 90)
             mono.textAlign = Paint.Align.CENTER; c.drawText(line, w / 2, by - 28 * d, mono); mono.textAlign = Paint.Align.LEFT
@@ -868,6 +878,8 @@ class HudView(context: Context, private val input: Input, private val actions: (
         /** How many places there are for the main buttons. */
         const val SPOTS = 7
         /** Each spot's usual place: dp in from the right edge and up from the bottom. */
+        /** The scanner's mark on your ship. */
+        const val SHIP_MARK = "Your ship"
         private val DEFAULT_SPOTS = arrayOf(floatArrayOf(62f, 70f), floatArrayOf(148f, 52f), floatArrayOf(70f, 158f), floatArrayOf(160f, 138f), floatArrayOf(236f, 60f), floatArrayOf(246f, 146f), floatArrayOf(152f, 226f))
         /** Which spot each button uses (buttons that never show at the same time share one). */
         private val SPOT_OF = mapOf(

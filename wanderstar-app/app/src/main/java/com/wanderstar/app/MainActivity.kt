@@ -956,6 +956,8 @@ class MainActivity : Activity() {
                 s.hazard = g.hazard.toFloat(); s.life = g.life.toFloat(); s.health = g.health.toFloat(); s.hazardName = g.hazardName
                 s.launchFuel = g.launchFuel.toFloat(); s.scanCd = (g.scanCd / Game.SCAN_COOLDOWN).toFloat()
                 s.shipFuel = g.shipFuel.toFloat()
+                s.nearName = b?.spec?.name ?: ""
+                s.cabHeld = g.cabHeld
                 val cabNow = g.cab
                 s.cabCall = cabNow == null && g.shipFuel < 0.1 && g.cabOk().isEmpty()
                 s.cabPhase = if (cabNow == null || cabNow.phase == FuelCab.Phase.GONE) -1 else cabNow.phase.ordinal
@@ -1007,6 +1009,14 @@ class MainActivity : Activity() {
                 val wb = g.near
                 if (g.mode == Game.Mode.WALK && g.scanAge < Game.SCAN_SHOWS && wb != null) {
                     val tmp = FloatArray(5)
+                    // Your ship, however far off it is (with an arrow at the edge when it's out of view)
+                    if (n < 16) {
+                        r.project(g.pos.x - g.scene.cam.x, g.pos.y - g.scene.cam.y, g.pos.z - g.scene.cam.z, tmp)
+                        s.code[n] = -1
+                        s.names[n] = HudView.SHIP_MARK; s.kind[n] = "Ship"
+                        s.mx[n] = tmp[0]; s.my[n] = tmp[1]; s.dist[n] = tmp[2]; s.ax[n] = tmp[3]; s.ay[n] = tmp[4]
+                        n++
+                    }
                     val sc = g.scanCentre
                     val fa = wb.fauna
                     if (fa != null) for (cr in fa.near.sortedBy { it.pos.dist(V3(sc.x - wb.pos.x, sc.y - wb.pos.y, sc.z - wb.pos.z)) }.take(6)) {
@@ -1068,8 +1078,8 @@ class MainActivity : Activity() {
             "Collecting: on foot, digging with the terrain tool turns up the world's ground (carbon, silica, iron…) and the glowing crystal deposits are worth far more: hold DIG on one to mine it.",
             "Targets: tap a planet's or the station's marker to make it your target (gold). Engage PULSE and the ship steers itself there; the pulse drops out when you arrive. Tap the marker again to clear it. With a course set to another star, the pulse steers for that star.",
             "Pirates: out in space they may come for your cargo (sooner the more you carry). Hold FIRE to shoot your twin cannons; tap MISSILE for a homing missile (it reloads in a few seconds). The ship locks on to the pirate nearest your sight (or tap a pirate to lock it) and, while you leave the stick alone, chases it. A lead ring shows where to aim: when your small gun sight (it swings out as you turn and catches up) sits in the ring, it turns green and your shots go true. Your shield soaks up hits and refills when you stop being hit; the hull under it is mended at stations. Pirates jam the pulse drive and hyperdrive, and keep away from stations. If you're shot down, they take your cargo and you're towed to the station.",
-            "Fuel: the pulse drive, the boost, cruising between the stars and hyperdrive jumps (a fifth of a tank each) burn your ship's fuel. The map shows what a trip takes. Docking at a station fills the tank at its price; landed, REFUEL turns 5 of something you've mined into a quarter of a tank.",
-            "Fuel cab: run dry out in space and you can call a fuel cab (450 cr). It drops out of hyperspace a few kilometres off, comes alongside in about a minute and a half, runs a hose across and fills you up in half a minute: hold still while it does.",
+            "Fuel: the pulse drive, the boost, cruising between the stars and hyperdrive jumps (a quarter of a tank each) burn your ship's fuel; run dry and the engines cut out. The map shows what a trip takes. Docking at a station fills the tank at its price; landed, REFUEL turns 5 of something you've mined into a quarter of a tank.",
+            "Fuel cab: run dry out in space and you can call a fuel cab (450 cr). It drops out of hyperspace a few kilometres off, comes alongside in about a minute and a half, runs a hose across and fills you up in half a minute: hold still while it does. If pirates are about, it waits until the fight's over.",
             "Creatures: worlds with air have animals of their own (grazers, runners, hoppers, flyers) that wander, graze and run from you. Walk up to a new kind, or SCAN and tap its marker, to discover it for credits.",
             "Scanner: on foot, tap SCAN to send out a pulse that marks the crystals and animals round you for a while.",
             "Survival: out on foot your suit's hazard protection wears down on hot, cold, toxic and radioactive worlds (much faster in storms), and life support slowly runs down everywhere. Both recharge aboard your ship. Run out and you'll black out, waking at your ship with half your cargo gone. Taking off uses launch fuel: it refuels itself from three of anything you've mined (or for free at a station).",

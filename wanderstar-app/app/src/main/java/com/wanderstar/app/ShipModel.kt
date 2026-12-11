@@ -400,7 +400,7 @@ class ShipModel {
     fun drawDeposits(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, b: Body, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray,
                      inAir: Float, env: Int, enc: Float) {
         if (s.deposits.isEmpty()) return
-        begin(gl, p, vp, s, s.cam, sunDir, sunCol, amb, gnd, inAir, env, enc, 1f)
+        begin(gl, p, vp, s, s.cam, sunDir, sunCol, amb, gnd, inAir, env, enc, s.crystalGlow)
         for (dp in s.deposits) {
             val x = b.pos.x + dp.local.x - s.cam.x; val y = b.pos.y + dp.local.y - s.cam.y; val z = b.pos.z + dp.local.z - s.cam.z
             if (x * x + y * y + z * z > 300.0 * 300.0) continue

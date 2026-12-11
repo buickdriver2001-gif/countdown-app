@@ -148,22 +148,25 @@ class Effects {
             val dx = b.vel.x / l; val dy = b.vel.y / l; val dz = b.vel.z / l
             val x = b.pos.x - cx; val y = b.pos.y - cy; val z = b.pos.z - cz
             if (x * x + y * y + z * z > (if (b.big) 2.5e8 else 4e7)) continue
+            // (its glow trails back no further than the gun it came from)
+            val run = b.pos.dist(b.origin)
+            fun bk(len: Double) = kotlin.math.min(len, run)
             when {
                 b.big -> {
                     // A battleship's heavy bolt: a thick orange slug with a white-hot core
-                    strip(x, y, z, x - dx * 140, y - dy * 140, z - dz * 140, 9.0, 1f, 0.35f, 0.08f, 2.4f)
-                    strip(x, y, z, x - dx * 95, y - dy * 95, z - dz * 95, 3.0, 1f, 0.85f, 0.6f, 4.5f)
+                    strip(x, y, z, x - dx * bk(140.0), y - dy * bk(140.0), z - dz * bk(140.0), 9.0, 1f, 0.35f, 0.08f, 2.4f)
+                    strip(x, y, z, x - dx * bk(95.0), y - dy * bk(95.0), z - dz * bk(95.0), 3.0, 1f, 0.85f, 0.6f, 4.5f)
                 }
                 b.mine -> {
                     // Yours: a long green bolt, a bright core and a faint tail
-                    strip(x, y, z, x - dx * 28, y - dy * 28, z - dz * 28, 0.95, 0.25f, 1f, 0.45f, 2.8f)
-                    strip(x, y, z, x - dx * 20, y - dy * 20, z - dz * 20, 0.3, 0.85f, 1f, 0.9f, 6f)
-                    strip(x - dx * 18, y - dy * 18, z - dz * 18, x - dx * 70, y - dy * 70, z - dz * 70, 0.45, 0.2f, 0.9f, 0.4f, 0.55f)
+                    strip(x, y, z, x - dx * bk(28.0), y - dy * bk(28.0), z - dz * bk(28.0), 0.95, 0.25f, 1f, 0.45f, 2.8f)
+                    strip(x, y, z, x - dx * bk(20.0), y - dy * bk(20.0), z - dz * bk(20.0), 0.3, 0.85f, 1f, 0.9f, 6f)
+                    if (run > 18) strip(x - dx * 18, y - dy * 18, z - dz * 18, x - dx * bk(70.0), y - dy * bk(70.0), z - dz * bk(70.0), 0.45, 0.2f, 0.9f, 0.4f, 0.55f)
                 }
                 else -> {
-                    strip(x, y, z, x - dx * 26, y - dy * 26, z - dz * 26, 0.95, 1f, 0.22f, 0.1f, 2.8f)
-                    strip(x, y, z, x - dx * 18, y - dy * 18, z - dz * 18, 0.3, 1f, 0.8f, 0.65f, 6f)
-                    strip(x - dx * 16, y - dy * 16, z - dz * 16, x - dx * 60, y - dy * 60, z - dz * 60, 0.45, 1f, 0.25f, 0.1f, 0.5f)
+                    strip(x, y, z, x - dx * bk(26.0), y - dy * bk(26.0), z - dz * bk(26.0), 0.95, 1f, 0.22f, 0.1f, 2.8f)
+                    strip(x, y, z, x - dx * bk(18.0), y - dy * bk(18.0), z - dz * bk(18.0), 0.3, 1f, 0.8f, 0.65f, 6f)
+                    if (run > 16) strip(x - dx * 16, y - dy * 16, z - dz * 16, x - dx * bk(60.0), y - dy * bk(60.0), z - dz * bk(60.0), 0.45, 1f, 0.25f, 0.1f, 0.5f)
                 }
             }
         }
@@ -183,11 +186,15 @@ class Effects {
             val x = m.pos.x - cx; val y = m.pos.y - cy; val z = m.pos.z - cz
             // The missile's body and its roaring flame
             val flick = 0.85f + 0.15f * kotlin.math.sin(s.time * 70.0 + m.life * 13).toFloat()
-            strip(x, y, z, x - dx * 2.2, y - dy * 2.2, z - dz * 2.2, 0.45, 1f, 1f, 1f, 3f)
-            strip(x - dx * 2.2, y - dy * 2.2, z - dz * 2.2, x - dx * 11, y - dy * 11, z - dz * 11, 1.3, 1f, 0.55f, 0.15f, 3f * flick)
-            strip(x - dx * 2.2, y - dy * 2.2, z - dz * 2.2, x - dx * 6, y - dy * 6, z - dz * 6, 0.5, 1f, 0.95f, 0.8f, 5f * flick)
+            // (its flame reaches back no further than where it was launched)
+            val mr = m.pos.dist(m.origin)
+            val body = kotlin.math.min(2.2, mr); val fl = kotlin.math.min(11.0, mr); val fc = kotlin.math.min(6.0, mr)
+            strip(x, y, z, x - dx * body, y - dy * body, z - dz * body, 0.45, 1f, 1f, 1f, 3f)
+            if (fl > body) strip(x - dx * body, y - dy * body, z - dz * body, x - dx * fl, y - dy * fl, z - dz * fl, 1.3, 1f, 0.55f, 0.15f, 3f * flick)
+            if (fc > body) strip(x - dx * body, y - dy * body, z - dz * body, x - dx * fc, y - dy * fc, z - dz * fc, 0.5, 1f, 0.95f, 0.8f, 5f * flick)
             // Its smoke trail, spreading and fading behind it
-            var px = x - dx * 9; var py = y - dy * 9; var pz = z - dz * 9
+            val st = kotlin.math.min(9.0, mr)
+            var px = x - dx * st; var py = y - dy * st; var pz = z - dz * st
             for ((i, t) in m.trail.withIndex()) {
                 val qx = t.x - cx; val qy = t.y - cy; val qz = t.z - cz
                 val age = i / m.trail.size.toFloat()

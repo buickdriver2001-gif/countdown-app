@@ -100,6 +100,8 @@ class Scene {
     var cab: FuelCab? = null
     /** The scanner's pulse: seconds since it went out (large: none), and from where. */
     var scanAge = 99f
+    /** How brightly crystals shine (0: not at all; they light up after a scan). */
+    var crystalGlow = 0f
     val scanCentre = V3()
     val courseDir = V3(0.0, 0.0, 1.0)
 

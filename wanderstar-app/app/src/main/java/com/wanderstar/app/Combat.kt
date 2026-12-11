@@ -69,12 +69,16 @@ class Battleship(val pos: V3, val frame: Frame) {
 /** A laser bolt in flight. */
 class Bolt(val pos: V3, val vel: V3, var life: Double, val mine: Boolean, val damage: Double = Combat.PIRATE_DAMAGE, val big: Boolean = false) {
     val last = V3(pos.x, pos.y, pos.z)
+    /** Where it was fired from (its glowing tail never reaches back past the gun). */
+    val origin = V3(pos.x, pos.y, pos.z)
 }
 
 /** A homing missile: it speeds up, turns after its target, and bursts close to it. */
 class Missile(val pos: V3, val vel: V3, val target: Target?) {
     var life = 7.0
     val last = V3(pos.x, pos.y, pos.z)
+    /** Where it was launched from (its flame never reaches back past the launcher). */
+    val origin = V3(pos.x, pos.y, pos.z)
     /** Where it's been lately (a smoke trail): positions, newest first. */
     val trail = ArrayList<V3>()
     var trailT = 0.0
@@ -643,12 +647,12 @@ class Combat(private val g: Game) {
         const val SHIELD = 100.0
         const val HULL = 100.0
         const val SHIELD_REFILL = 9.0
-        const val PIRATE_SHIELD = 45.0
-        const val PIRATE_HULL = 60.0
+        const val PIRATE_SHIELD = 110.0
+        const val PIRATE_HULL = 150.0
         const val MY_BOLT = 1700.0
         const val PIRATE_BOLT = 1300.0
         const val MY_DAMAGE = 8.0
-        const val PIRATE_DAMAGE = 6.0
+        const val PIRATE_DAMAGE = 7.5
         const val FIRE_RATE = 7.0
         const val MY_R = 6.5
         const val PIRATE_R = 6.5

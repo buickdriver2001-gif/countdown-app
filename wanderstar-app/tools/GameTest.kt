@@ -353,6 +353,7 @@ fun main() {
     if (!(flew && g.mode == Game.Mode.DOCKED && g.pos.dist(g.scene.stationPos) < 200)) for (l in trail) println("   $l")
     g.combat.heat = heatBefore
     check(flew && g.mode == Game.Mode.DOCKED && g.pos.dist(g.scene.stationPos) < 200, "the pulse autopilot takes you to the station and docks (${g.pos.dist(g.scene.stationPos).toInt()} m, ${g.mode})")
+    check(g.scene.pulse < 0.05f && g.scene.cruise < 0.05f, "docked, the pulse drive's effect has died away (${"%.2f".format(g.scene.pulse)})")
     g.input.undock = true; run(1.0)
     // Fly to another star: set a course, aim at it, pulse, cruise, arrive at its edge still flying
     val dest = Galaxy.inReach(g.system, 90f).first { Galaxy.distance(g.system, it) > 30f }
@@ -406,6 +407,8 @@ fun main() {
     check(g5.load(saved3) && g5.galaxy == g1 && g5.system == g.system, "carries on in the new galaxy")
     // Fly home across the gulf: set a course for galaxy 0
     g.input.test = "fuel"; run(0.1)
+    // (out of any planet's air first, as a player would climb out, so the test is about the trip)
+    if (!g.canPulse()) { g.input.test = "space"; run(0.5) }
     g.input.course = -1000; run(0.1)
     check(g.galaxyCourse == 0, "sets a course for the first galaxy (${g.lyText(g.courseLeft())}, ${g.cruiseTime().toInt()} s)")
     t = 0.0
@@ -500,22 +503,34 @@ fun main() {
             val p = V3(st.x + kotlin.math.cos(a) * 90000.0, st.y + (k % 5 - 2) * 20000.0, st.z + kotlin.math.sin(a) * 90000.0)
             if (g.scene.bodies.all { it.altitude(p) > it.spec.airHeight + 20000 } && p.len() > g.sys.starRadius * 4) { g.pos.set(p); break }
     }
+    val openSpot = V3(g.pos.x, g.pos.y, g.pos.z)
+    // (facing out from the star, so the pulse heads away from everything)
+    g.frame.look(V3(g.pos.x, g.pos.y, g.pos.z).norm(), g.frame.up)
     g.input.test = "fuel"; run(0.2)
     println("fuel test: ${(g.pos.dist(g.scene.stationPos) / 1000).toInt()} km from the station, can pulse ${g.canPulse()}")
     val f0 = g.shipFuel
     g.input.pulse = true; run(10.0)
     check(g.pulsing && g.shipFuel < f0 - 0.02, "the pulse drive burns fuel (${(f0 * 100).toInt()}% to ${(g.shipFuel * 100).toInt()}%)")
     if (g.pulsing) { g.input.pulse = true; run(3.0) }
+    g.pos.set(openSpot)
     g.input.test = "dry"; run(0.2)
     val offered = g.takeEvents().contains("outoffuel")
     check(g.shipFuel == 0.0 && !g.pulsing, "out of fuel")
     g.input.pulse = true; run(0.2)
     check(!g.pulsing, "no pulse drive without fuel")
     check(g.warpBlocked().contains("fuel"), "no hyperdrive jump without fuel (${g.warpBlocked()})")
+    run(15.0)
+    check(g.speed < 2.0, "out of fuel in space, the ship drifts to a stop (${"%.1f".format(g.speed)} m/s)")
     check(offered && g.cabOk().isEmpty(), "running dry out in space offers a fuel cab (${g.cabOk()})")
     g.input.test = "credits"; run(0.1)
+    // Pirates turning up while you wait: the cab holds off until they're gone
+    g.combat.spawn(0); run(0.5)
+    g.input.cab = true; run(10.0)
+    check(g.cab != null && g.cab!!.phase == FuelCab.Phase.CALLED, "called in a fight, the cab waits for it to end")
+    g.combat.reset(); g.combat.heat = 0.0
+    run(0.1)
+    g.takeEvents()
     val cr0 = g.credits
-    g.input.cab = true; run(0.1)
     val cab = g.cab
     check(cab != null, "calls a fuel cab")
     if (cab != null) {
