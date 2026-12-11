@@ -1,21 +1,18 @@
-name: Restore Effects.kt
+name: Patch engine glow
 on:
   workflow_dispatch:
 jobs:
-  restore:
+  patch:
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Restore Effects.kt from good commit
+      - name: Patch in-nozzle blue glow
         run: |
-          git checkout f0249e1f21d3d1ebb5af83b5f84632af1539811d -- wanderstar-app/app/src/main/java/com/wanderstar/app/Effects.kt
+          python3 scripts/patch_engine_glow.py
           git config user.email 'github-actions[bot]@users.noreply.github.com'
           git config user.name 'github-actions[bot]'
           git add wanderstar-app/app/src/main/java/com/wanderstar/app/Effects.kt
-          git status
-          git commit -m 'Restore Effects.kt from last good commit' || echo 'no changes'
+          git commit -m 'Blue the engine glow inside the nozzles'
           git push
