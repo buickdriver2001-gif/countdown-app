@@ -1,0 +1,48 @@
+# Wanderstar: real models and sounds (plan)
+
+Rule: only CC0 (public domain) assets. Record every one in `app/src/main/assets/*/CREDITS.txt`.
+Rule: finish each part end to end (convert, load, swap, render-check, GameTest ALL GOOD) before shipping.
+
+## Where to get them (checked 2026-12-10)
+- opengameart.org: reachable. Quaternius packs are mirrored here (quaternius.com's own downloads are Google Drive links, which are blocked).
+- kenney.nl: refuses downloads. Use Kenney's packs mirrored on OpenGameArt.
+- Downloads go in `/tmp/assets/dl` (models) and `/tmp/assets/snd` (sounds). URLs: `https://opengameart.org/sites/default/files/<file>`.
+
+## Model packs and what they're for
+Formats in these OGA mirrors: OBJ+MTL (static) and FBX/Blend (animated). No glTF, except the animation library.
+
+| Pack (file) | Use in game |
+|---|---|
+| `ultimate_spaceships_-_may_2021.zip` (11 ships, OBJ + per-colour PNG textures) | Player ship designs (5), pirate designs (2-3), traffic later. Textured: bake each triangle's colour from the texture at its UV centroid into vertex colours. |
+| `ultimate_modular_sci-fi_-_feb_2021.zip` (91 OBJ pieces) | Station interior (later), crashed-ship/outpost points of interest. |
+| `animated_mech_pack_-_march_2021.zip`, `Animated Robot - Oct 2018.zip` | Sentinels (later). |
+| `Animal Pack Vol.2`, `Farm Animals`, `Animated Fish Pack`, `Animated Monster Pack`, `cute_animated_monsters_-_aug_2020.zip` | Creatures. OBJ is static. Animation is FBX only. |
+| `universal_animation_librarystandard.zip` (Godot .glb: humanoid + many clips) | Astronaut / other player (multiplayer) / third-person. |
+| Still to fetch: `sci-fi_essentials_kit_models.zip` (88 MB), `modular_scifi_megakitstandard.zip`, `stylized_nature_megakitstandard.zip` (104 MB), `survival_pack_-_sept_2020.zip`, `ultimate_nature_pack_by_quaternius_1.zip`, `SpacePack.zip` | Props, trees/plants/rocks, multi-tool. |
+
+Planets and terrain stay procedural, like No Man's Sky.
+
+## Pipeline
+1. `tools/convert.py` (to write, Python + PIL, no installs): OBJ+MTL(+texture) to the game's vertex format (pos, normal, linear colour, metal/rough/glow). Material-name rules: names with glass/window go glossy, light/emissive/engine go glowing. Output little-endian `.wsm` files in `app/src/main/assets/models/`, scaled and centred, nose +z, up +y, x = port.
+2. Animated creatures: write a binary-FBX reader in the converter (zlib arrays, Geometry, Deformer/Cluster skin weights, AnimationStack/CurveNode). Bake 4 clips (idle, walk, run, death) to per-frame bone matrices at 15 fps. Or keep the current procedural limb animation, applied to model parts split by bone weight.
+3. `ShipModel`: load `.wsm` through the existing `upload()`. Keep the procedural models as fallbacks if an asset fails to load.
+4. Per-model data the game needs: exhaust nozzles, gear height, cannon muzzles, fuel port (`FuelCab.PORT`), collision radius. Store these in a sidecar JSON next to each model.
+5. Check every swap with `tools/shot.sh` views (ship, fight, station, fauna, cab) and run GameTest.
+
+## Sounds
+Done in 0.15.0: recorded one-off sounds through SoundPool (`assets/sfx`, with credits). Still left:
+- recorded loops for engine, wind, jetpack and pulse (Kenney `spaceEngine*`, `engineCircular`), with volume and pitch following thrust
+- an alarm
+- UI open/close sounds
+- weather loops (sfx_100_v2 `loop_ambient`, `loop_water`)
+
+## After models
+- End goal: the Far Shore, 4.7 quintillion light years away.
+  - Rift Shards: one from each galaxy's black hole the first time you go through it, or one per battleship you destroy. 5 needed.
+  - Rift Drive: fitted at a station.
+  - 5 rift jumps, each needing a full tank, with stops in "the Between" (dark void, refuel by fuel cab).
+  - Arrive at the Far Shore galaxy (new id beyond Universe.COUNT; block ordinary courses to and from it). Ending screen with stats, then free play.
+- Multiplayer: 2 players with buddy commands (follow me, go here, do this). Ask the user first: same Wi-Fi only, or over the internet (needs a free service such as Firebase).
+
+## Local tools
+`tools/` holds copies of the desktop test kit: `kc.sh` (compile core), `shot.sh` + `replay.py` (render views), `GameTest.kt` and others. Restore them to `/tmp/ws` and `/tmp/ws/tools` if `/tmp` was wiped.

@@ -1,6 +1,8 @@
 package com.wanderstar.app
 
+import android.content.Context
 import android.media.AudioAttributes
+import android.media.SoundPool
 import android.media.AudioFormat
 import android.media.AudioTrack
 import kotlin.math.PI
@@ -31,17 +33,58 @@ class Sound {
     private var thread: Thread? = null
     @Volatile private var running = false
 
-    fun land() { thump = 1f }
-    fun jump() { boom = 1f }
+    fun land() { if (!sample("land", 0.8f)) thump = 1f }
+    fun jump() { if (!sample("jump", 0.85f)) boom = 1f }
+
+    // Recorded one-off sounds (CC0: Kenney's Sci-Fi and Interface sounds, and OpenGameArt's 100 SFX v2; see
+    // assets/sfx/CREDITS.txt), played by Android's SoundPool. The made-up ones above stand in for any that aren't loaded.
+    private var pool: SoundPool? = null
+    private val ids = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val loaded = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Int, Boolean>())
+    private var lastStep = 0
+
+    /** Loads the recorded sounds from assets/sfx (copied out to the cache first, so it works however the APK stores them). */
+    fun loadSamples(ctx: Context) {
+        if (pool != null) return
+        try {
+            val p = SoundPool.Builder().setMaxStreams(14)
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                .build()
+            p.setOnLoadCompleteListener { _, id, status -> if (status == 0) loaded.add(id) }
+            val dir = java.io.File(ctx.cacheDir, "sfx").apply { mkdirs() }
+            for (n in ctx.assets.list("sfx") ?: emptyArray()) {
+                if (!n.endsWith(".ogg")) continue
+                val f = java.io.File(dir, n)
+                ctx.assets.open("sfx/$n").use { i -> f.outputStream().use { o -> i.copyTo(o) } }
+                ids[n.removeSuffix(".ogg")] = p.load(f.path, 1)
+            }
+            pool = p
+        } catch (_: Exception) { }
+    }
+
+    /** Plays a recorded sound at [vol] (0..1) and [rate] (pitch, 0.5..2); false if it isn't loaded. */
+    fun sample(name: String, vol: Float = 1f, rate: Float = 1f): Boolean {
+        val p = pool ?: return false
+        val id = ids[name] ?: return false
+        if (id !in loaded) return false
+        if (on) try { p.play(id, vol, vol, 1, 0, rate.coerceIn(0.5f, 2f)) } catch (_: Exception) {}
+        return true
+    }
+
+    /** A footstep (alternating two, a little varied). */
+    fun step() { lastStep = 1 - lastStep; sample(if (lastStep == 0) "step" else "step2", 0.3f, 0.9f + (System.nanoTime() % 200) / 1000f) }
 
     // One-off sounds, queued for the sound thread
     private val queue = java.util.concurrent.ConcurrentLinkedQueue<Int>()
-    fun laser(enemy: Boolean) { queue.add(if (enemy) V_ELASER else V_LASER) }
-    fun shieldHit() { queue.add(V_SHIELD) }
-    fun hit() { queue.add(V_HIT) }
-    fun explode() { queue.add(V_BOOM) }
+    fun laser(enemy: Boolean) {
+        val pitch = 0.94f + (System.nanoTime() % 120) / 1000f
+        if (!sample(if (enemy) "laser_enemy" else "laser", if (enemy) 0.4f else 0.32f, pitch)) queue.add(if (enemy) V_ELASER else V_LASER)
+    }
+    fun shieldHit() { if (!sample("shield", 0.55f)) queue.add(V_SHIELD) }
+    fun hit() { if (!sample("hit", 0.7f)) queue.add(V_HIT) }
+    fun explode() { if (!sample("explode", 0.9f)) queue.add(V_BOOM) }
     fun alarm() { queue.add(V_ALARM) }
-    fun missile() { queue.add(V_MISSILE) }
+    fun missile() { if (!sample("missile", 0.7f)) queue.add(V_MISSILE) }
 
     fun start() {
         if (running) return

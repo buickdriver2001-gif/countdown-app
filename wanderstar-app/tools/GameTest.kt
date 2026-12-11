@@ -1,0 +1,571 @@
+import com.wanderstar.app.*
+import kotlin.math.max
+import kotlin.math.min
+
+/** Plays the game without drawing: walking, flying out to space, pulsing to another planet, landing, warping, saving. */
+class FakeGpu : Terrain.Gpu {
+    var n = 0
+    override fun upload(c: Terrain.Chunk): Boolean { n++; c.vbo = n; c.vao = n; c.data = null; return true }
+    override fun free(c: Terrain.Chunk) { c.vbo = 0; c.vao = 0 }
+}
+
+var problems = 0
+fun check(ok: Boolean, what: String) { if (!ok) { problems++; println("  !! $what") } }
+
+fun main() {
+    val gpu = FakeGpu()
+    val g = Game(gpu, { it.terrain.dispose() })
+    g.start()
+    val dt = 1.0 / 30
+    fun run(sec: Double, each: () -> Unit = {}) { var t = 0.0; while (t < sec) { each(); g.step(dt); t += dt; for (m in g.takeMessages()) println("    [$m]") } }
+    run(0.5)
+    println("start: mode ${g.mode} on ${g.near?.spec?.name} alt ${"%.2f".format(g.altitude)} discovered ${g.discovered}")
+    check(g.mode == Game.Mode.LANDED, "starts landed")
+    check(g.altitude in 1.2..2.2, "ship sits on its legs (alt ${g.altitude})")
+
+    // Out and about
+    g.input.exit = true; run(0.2)
+    check(g.mode == Game.Mode.WALK, "walks out")
+    g.input.my = 1f; run(6.0); g.input.my = 0f
+    println("walked: ${"%.1f".format(g.walkPos.dist(g.pos))} m from the ship, alt ${"%.2f".format(g.altitude)}")
+    check(g.altitude > -0.3 && g.altitude < 0.6, "feet on the ground (alt ${g.altitude})")
+    g.input.jet = true; run(1.5); val up = g.altitude; g.input.jet = false
+    println("jetpack: up to ${"%.1f".format(up)} m, fuel ${"%.2f".format(g.fuel)}")
+    check(up > 3, "jetpack lifts")
+    run(4.0)
+    check(g.altitude < 0.6, "falls back down (alt ${g.altitude})")
+    // The suit, the scanner and the animals
+    val life0 = g.life
+    run(3.0)
+    println("suit: hazard ${"%.3f".format(g.hazard)} (${g.hazardName.ifEmpty { "no hazard" }}), life ${"%.3f".format(g.life)}, health ${g.health}")
+    check(g.life < life0 && g.health == 1.0, "life support runs down slowly on foot")
+    g.input.scan = true; run(0.1)
+    check(g.scanAge < 0.5 && g.scanCd > 0, "scans")
+    val sa = g.scanAge
+    g.input.scan = true; run(0.1)
+    check(g.scanAge > sa, "no second scan while it recharges")
+    val fa = g.near!!.fauna
+    println("animals: ${fa?.species?.size ?: 0} kinds here (${fa?.species?.joinToString { it.name }}), ${fa?.near?.size ?: 0} nearby")
+    check(!g.near!!.spec.hasAir || fa != null && fa.species.isNotEmpty(), "a world with air has animals")
+    if (fa != null && fa.species.isNotEmpty()) {
+        val c0 = g.credits
+        g.input.nav = Game.NAV_FAUNA; run(0.1)
+        check(g.credits > c0 && g.foundFauna.size == 1, "analysing a new creature pays (+${g.credits - c0} cr)")
+        val c1 = g.credits
+        g.input.nav = Game.NAV_FAUNA; run(0.1)
+        check(g.credits == c1 && g.foundFauna.size == 1, "but only the first time")
+        val gs = Game(FakeGpu(), { it.terrain.dispose() })
+        check(gs.load(g.save()) && gs.foundFauna == g.foundFauna && kotlin.math.abs(gs.life - g.life) < 0.01, "discoveries and the suit are saved")
+    }
+    // The terrain tool: dig a hole in front, then build a mound
+    run(0.5)
+    val b0 = g.near!!
+    g.input.addLook(0f, 110f); run(0.1)
+    fun groundAt(p: V3, edited: Boolean): Double {
+        val w = b0.world; val e = w.edits; if (!edited) w.edits = null
+        val d = V3(p.x - b0.pos.x, p.y - b0.pos.y, p.z - b0.pos.z).norm()
+        val r = w.groundRadius(d.x, d.y, d.z, 0.8f); w.edits = e; return r
+    }
+    g.input.fire = true; run(0.05)
+    val aim = V3(g.scene.beamEnd.x, g.scene.beamEnd.y, g.scene.beamEnd.z)
+    check(g.scene.beamHits, "the tool's beam reaches the ground")
+    val t0 = System.nanoTime()
+    run(2.0); g.input.fire = false
+    val dug = groundAt(aim, false) - groundAt(aim, true)
+    println("dug: ${"%.2f".format(dug)} m deep at ${"%.1f".format(aim.dist(g.walkPos))} m, ${b0.world.edits?.count} changes, ${"%.0f".format((System.nanoTime() - t0) / 1e6)} ms")
+    check(dug > 2.0, "digging lowers the ground")
+    println("cargo after digging: ${g.cargoUsed}; ${g.deposits.size} crystal deposits nearby")
+    check(g.cargoUsed > 0, "digging fills the cargo hold")
+    check(g.deposits.isNotEmpty(), "crystal deposits nearby")
+    check(g.altitude > -0.3 && g.altitude < 0.8, "still standing after digging (alt ${g.altitude})")
+    g.input.swap = true; run(0.1)
+    check(g.toolBuild, "swaps to building")
+    g.input.addLook(0f, -60f); run(0.1)
+    g.input.fire = true; run(0.05)
+    val aim2 = V3(g.scene.beamEnd.x, g.scene.beamEnd.y, g.scene.beamEnd.z)
+    run(1.5); g.input.fire = false
+    val built = groundAt(aim2, true) - groundAt(aim2, false)
+    println("built: ${"%.2f".format(built)} m up at ${"%.1f".format(aim2.dist(g.walkPos))} m, ${b0.world.edits?.count} changes")
+    check(built > 0.8, "building raises the ground")
+    check(g.altitude > -0.3 && g.altitude < 0.8, "still standing after building (alt ${g.altitude})")
+    g.input.swap = true; run(0.1)
+    g.input.addLook(0f, -50f); run(0.1)
+    // Turn round and walk back
+    g.input.addLook(700f, 0f); run(0.1)
+    for (i in 0 until 400) {
+        // steer straight to the ship
+        val b = g.near!!
+        val upv = V3(g.walkPos.x - b.pos.x, g.walkPos.y - b.pos.y, g.walkPos.z - b.pos.z).norm()
+        val to = V3(g.pos.x - g.walkPos.x, g.pos.y - g.walkPos.y, g.pos.z - g.walkPos.z)
+        to.add(upv, -to.dot(upv)).norm()
+        val f = g.scene.camFrame.fwd.copy().add(upv, -g.scene.camFrame.fwd.dot(upv)).norm()
+        val r = V3().cross(f, upv).norm()
+        g.input.my = to.dot(f).toFloat().coerceIn(0f, 1f); g.input.mx = to.dot(r).toFloat()
+        g.step(dt)
+        if (g.nearShip()) break
+    }
+    g.input.my = 0f; g.input.mx = 0f
+    check(g.nearShip(), "walks back to the ship")
+    g.input.board = true; run(0.2)
+    check(g.mode == Game.Mode.LANDED, "boards")
+    // Landed: REFUEL turns 5 of something you've mined into a quarter of a tank
+    g.input.test = "dry"; run(0.1)
+    val used0 = g.cargoUsed
+    g.input.refuel = true; run(0.1)
+    println("refuel from cargo: tank ${(g.shipFuel * 100).toInt()}%, cargo $used0 -> ${g.cargoUsed}")
+    check(used0 < 5 || (g.shipFuel in 0.24..0.26 && g.cargoUsed == used0 - 5), "landed, REFUEL turns 5 mined units into a quarter of a tank")
+    g.input.test = "fuel"; run(0.1)
+    g.input.ship = 1; run(0.1)
+    check(g.design == 0, "can't fly a ship it hasn't bought")
+
+    // Up and away
+    val lf0 = g.launchFuel
+    g.input.takeOff = true; run(2.6)
+    check(g.mode == Game.Mode.FLY, "takes off")
+    check(g.launchFuel < lf0, "taking off burns launch fuel (${"%.2f".format(lf0)} to ${"%.2f".format(g.launchFuel)})")
+    g.input.boost = true
+    var t = 0.0
+    fun climb() {
+        val b = g.near!!
+        val u = V3(g.pos.x - b.pos.x, g.pos.y - b.pos.y, g.pos.z - b.pos.z).norm()
+        val d = V3(u.x * 0.8 + g.frame.fwd.x * 0.3, u.y * 0.8 + g.frame.fwd.y * 0.3, u.z * 0.8 + g.frame.fwd.z * 0.3).norm()
+        g.input.mx = (d.dot(g.frame.right) * 3).toFloat().coerceIn(-1f, 1f)
+        g.input.my = (d.dot(g.frame.up) * 3).toFloat().coerceIn(-1f, 1f)
+    }
+    while (t < 120 && g.inAir) { climb(); g.step(dt); t += dt; g.takeMessages() }
+    g.input.my = 0f; g.input.mx = 0f
+    println("left the air after ${"%.0f".format(t)} s at ${"%.0f".format(g.speed)} m/s")
+    check(!g.inAir, "reaches space")
+    run(25.0) { g.input.boost = true }
+    g.input.boost = false
+    // Pulse to another planet
+    val home = g.near!!
+    // (the nearest planet whose straight path doesn't pass the star)
+    fun clearance(a: V3, b: V3): Double {
+        val dx = b.x - a.x; val dy = b.y - a.y; val dz = b.z - a.z
+        val tt = (-(a.x * dx + a.y * dy + a.z * dz) / (dx * dx + dy * dy + dz * dz)).coerceIn(0.0, 1.0)
+        return V3(a.x + dx * tt, a.y + dy * tt, a.z + dz * tt).len()
+    }
+    val cands = g.scene.bodies.filter { it !== home && !it.spec.moon }
+    val target = cands.filter { clearance(home.pos, it.pos) > g.sys.starRadius * 1.9 }.minByOrNull { it.pos.dist(home.pos) } ?: cands.maxByOrNull { clearance(home.pos, it.pos) }!!
+    println("heading for ${target.spec.name} (${target.spec.kind}) ${"%.0f".format(target.pos.dist(g.pos) / 1000)} km away")
+    fun steer(tp: V3) {
+        val d = V3(tp.x - g.pos.x, tp.y - g.pos.y, tp.z - g.pos.z).norm()
+        g.input.mx = (d.dot(g.frame.right) * 3).toFloat().coerceIn(-1f, 1f)
+        g.input.my = (d.dot(g.frame.up) * 3).toFloat().coerceIn(-1f, 1f)
+    }
+    run(8.0) { steer(target.pos) }
+    check(g.canPulse(), "can pulse out here")
+    // Target it and let the pulse autopilot fly (round the star if it's in the way)
+    g.input.nav = g.scene.bodies.indexOf(target); run(0.1)
+    g.input.mx = 0f; g.input.my = 0f
+    g.input.pulse = true
+    t = 0.0
+    var maxSpeed = 0.0
+    while (t < 200) {
+        if (g.combat.jammed) g.combat.reset()
+        g.step(dt); t += dt
+        maxSpeed = max(maxSpeed, g.speed)
+        for (m in g.takeMessages()) println("    [$m]")
+        if (!g.pulsing && t > 3) {
+            // Dropped out short (round the star, say): pulse on again
+            if (target.altitude(g.pos) > 60_000 && g.canPulse()) g.input.pulse = true else break
+        }
+    }
+    println("pulse: ${"%.0f".format(t)} s, top speed ${"%.0f".format(maxSpeed)} m/s, now ${"%.0f".format((target.altitude(g.pos)) / 1000)} km above ${target.spec.name}")
+    check(maxSpeed > 10000, "pulse drive gets fast")
+    println("pulse top speed: ${maxSpeed.toInt()} m/s in the ${ShipModel.DESIGNS[g.design].name}")
+
+    check(!g.pulsing && target.altitude(g.pos) < 60000, "drops out near the planet")
+    // Dive down and land
+    t = 0.0
+    while (t < 240 && g.altitude > 250) {
+        steer(target.pos)
+        g.input.boost = !g.inAir
+        g.step(dt); t += dt
+        for (m in g.takeMessages()) println("    [$m]")
+    }
+    g.input.boost = false
+    println("down to ${"%.0f".format(g.altitude)} m over ${g.near?.spec?.name} after ${"%.0f".format(t)} s, speed ${"%.0f".format(g.speed)}")
+    // level out and slow
+    run(6.0) { g.input.brake = true; g.input.my = 0f; g.input.mx = 0f }
+    g.input.brake = false
+    g.input.land = true; run(3.6)
+    println("after landing: ${g.mode}, alt ${"%.2f".format(g.altitude)}")
+    check(g.mode == Game.Mode.LANDED, "lands")
+    check(g.altitude in 1.0..2.4, "on its legs after landing (alt ${g.altitude})")
+
+    // Save and carry on
+    val saved = g.save()
+    val g2 = Game(FakeGpu(), { it.terrain.dispose() })
+    check(g2.load(saved), "save loads")
+    g2.step(dt)
+    println("loaded: ${g2.mode} at ${g2.near?.spec?.name}, alt ${"%.2f".format(g2.altitude)}; found ${g2.discovered.size}")
+    check(g2.mode == Game.Mode.LANDED && g2.near?.spec?.index == g.near?.spec?.index, "carries on in the same place")
+    check(g2.design == g.design, "remembers the ship")
+    // The main menu's slow turn round the ship stays above the ground and looks at the ship
+    var lowest = 1e9
+    repeat(900) {
+        g2.menuView(1.0 / 30)
+        val bb = g2.near!!
+        val rel = V3(g2.scene.cam.x - bb.pos.x, g2.scene.cam.y - bb.pos.y, g2.scene.cam.z - bb.pos.z)
+        val r = rel.len()
+        lowest = minOf(lowest, r - bb.world.groundRadius(rel.x / r, rel.y / r, rel.z / r, 1.2f))
+    }
+    val toShip = V3(g2.scene.shipPos.x - g2.scene.cam.x, g2.scene.shipPos.y - g2.scene.cam.y, g2.scene.shipPos.z - g2.scene.cam.z).norm()
+    println("menu camera: lowest ${"%.1f".format(lowest)} m above ground, facing ship ${"%.2f".format(toShip.dot(g2.scene.camFrame.fwd))}")
+    check(lowest > 1.0 && toShip.dot(g2.scene.camFrame.fwd) > 0.95, "menu camera circles the ship above the ground")
+    check(g2.terraform.size == g.terraform.size && g2.terraform.values.sumOf { it.count } == g.terraform.values.sumOf { it.count }, "remembers the changed ground (${g.terraform.values.sumOf { it.count }})")
+
+    // Hyperdrive to a neighbouring system
+    g.input.takeOff = true; run(2.6)
+    g.input.boost = true
+    t = 0.0
+    while (t < 200 && !g.canWarp()) { climb(); g.step(dt); t += dt; g.takeMessages() }
+    g.input.boost = false; g.input.my = 0f
+    check(g.canWarp(), "can warp once clear")
+    val next = Galaxy.inReach(g.system).first()
+    g.startWarp(next)
+    run(5.5)
+    println("warped to ${g.sys.name}: mode ${g.mode}, ${g.scene.bodies.size} worlds, ${"%.0f".format(g.near!!.altitude(g.pos) / 1000)} km from ${g.near!!.spec.name}")
+    check(g.system == next && g.mode == Game.Mode.FLY, "arrives in the new system")
+    // Fly to the trade station, dock, trade and take a mission
+    println("station ${g.scene.stationName} ${"%.0f".format(g.pos.dist(g.scene.stationPos))} m away; cargo ${g.cargoUsed}, ${g.credits} cr")
+    t = 0.0
+    while (t < 60 && !g.canDock()) {
+        val to = V3(g.scene.stationPos.x - g.pos.x, g.scene.stationPos.y - g.pos.y, g.scene.stationPos.z - g.pos.z).norm()
+        g.frame.look(to, g.frame.up)
+        g.step(dt); t += dt; g.takeMessages()
+    }
+    check(g.canDock(), "reaches the station (${"%.0f".format(g.pos.dist(g.scene.stationPos))} m, ${g.speed.toInt()} m/s)")
+    g.input.dock = true; run(3.0)
+    check(g.mode == Game.Mode.DOCKED && g.takeEvents().contains("dock"), "docks")
+    check(g.pos.dist(g.scene.stationPos) > Game.STATION_R, "waits outside the hull")
+    val shop = g.shop()
+    println("offers: " + shop.offers.joinToString(" | ") { "${it.title} (${it.reward} cr)" })
+    check(shop.offers.size >= 2, "missions on offer")
+    val c0 = g.credits
+    var sold = 0
+    for ((k, n) in shop.cargo.withIndex()) if (n > 0) sold += g.sell(k, n)
+    check(sold > 0 && g.credits == c0 + sold && g.cargoUsed == 0, "sells cargo ($sold cr)")
+    check(g.accept(shop.offers[0]) == null && g.shop().missions.size == 1, "takes a mission")
+    check(g.buy(Trade.forSale(g.system)[0], 5) == null && g.cargoUsed == 5, "buys goods")
+    check(g.buyShip(4) != null, "can't afford the dearest ship yet")
+    val saved2 = g.save()
+    val g3 = Game(FakeGpu(), { it.terrain.dispose() })
+    check(g3.load(saved2) && g3.credits == g.credits && g3.cargoUsed == 5 && g3.shop().missions.size == 1, "remembers credits, cargo and missions")
+    // An older save flying a ship that was never bought goes back to the Kestrel
+    val old = saved2.lines().filter { !it.startsWith("owned") }.joinToString("\n").replace(Regex("(?m)^ship \\d+"), "ship 2")
+    val g4 = Game(FakeGpu(), { it.terrain.dispose() })
+    check(g4.load(old) && g4.design == 0 && !g4.owns(2), "no free ships from old saves")
+    g.input.undock = true; run(1.0)
+    check(g.mode == Game.Mode.FLY && g.pos.dist(g.scene.stationPos) > Game.STATION_R, "undocks")
+    // Pirates: they jam the pulse drive; lock on, lead, shoot them down
+    // (away from the station first: pirates keep clear of stations)
+    g.input.boost = true; run(12.0); g.input.boost = false
+    g.combat.spawn(2500)
+    run(0.5)
+    check(g.combat.pirates.size >= 2 && g.combat.jammed && !g.canPulse(), "pirates arrive and jam the pulse drive (${g.combat.pirates.size})")
+    val c0k = g.credits
+    t = 0.0
+    var hitsTaken = 0.0
+    var lockWait = 0.0
+    while (t < 120 && g.combat.pirates.isNotEmpty()) {
+        val c = g.combat
+        val tgt = c.lock?.let { if (c.leadOn) c.lead else it.pos } ?: c.pirates.minByOrNull { it.pos.dist(g.pos) }!!.pos
+        // Turn toward it at a pilot's pace (as the stick would)
+        val want = V3(tgt.x - g.pos.x, tgt.y - g.pos.y, tgt.z - g.pos.z).norm()
+        val f = g.frame.fwd
+        val k = minOf(1.0, 1.6 * dt / maxOf(1e-6, kotlin.math.acos(f.dot(want).coerceIn(-1.0, 1.0))))
+        g.frame.look(V3(f.x + (want.x - f.x) * k, f.y + (want.y - f.y) * k, f.z + (want.z - f.z) * k).norm(), g.frame.up)
+        // Tap LOCK once the nose is on one (as a player would), then follow the lead marker
+        if (c.lock == null && f.dot(want) > 0.9 && lockWait <= 0) { g.input.lockBtn = true; lockWait = 0.5 }
+        lockWait -= dt
+        g.input.fire = true
+        val before = c.shield + c.hull
+        g.step(dt); t += dt; g.takeMessages()
+        hitsTaken += maxOf(0.0, before - (c.shield + c.hull))
+    }
+    g.input.fire = false
+    println("fight: ${g.kills} pirates down in ${"%.0f".format(t)} s; took ${"%.0f".format(hitsTaken)} damage; shield ${g.combat.shield.toInt()}, hull ${g.combat.hull.toInt()}; ${g.credits - c0k} cr salvaged")
+    check(g.kills >= 2 && g.combat.pirates.isEmpty(), "shoots the pirates down")
+    check(g.mode == Game.Mode.FLY, "survives the fight")
+    check(g.combat.heat > 0.5, "shooting pirates down makes you wanted (${"%.2f".format(g.combat.heat)})")
+    check(g.credits > c0k, "salvages their loot")
+    check(g.canPulse() || g.scene.bodies.any { it.altitude(g.pos) < it.spec.airHeight + 3000 }, "pulse drive free again")
+    // A missile at a locked pirate, and the lock chasing it with hands off the stick
+    val heatWas = g.combat.heat
+    g.combat.heat = 0.0
+    g.combat.spawn(0)
+    run(1.0)
+    val prey = g.combat.pirates.first()
+    g.input.lockPick = 0; run(0.1)
+    check(g.combat.lock === prey, "taps to lock a pirate")
+    val far0 = prey.pos.dist(g.pos)
+    run(6.0)
+    check(g.chasing, "the lock chases it (${far0.toInt()} m, then ${prey.pos.dist(g.pos).toInt()} m)")
+    g.input.missile = true; run(0.1)
+    check(g.combat.missiles.size == 1 && g.combat.missileCd > 0, "fires a missile, which then reloads")
+    g.input.missile = true; run(0.1)
+    check(g.combat.missiles.size <= 1, "no second missile while reloading")
+    t = 0.0
+    var relock = 0.0
+    while (t < 60 && g.combat.pirates.isNotEmpty()) {
+        // Hands off while locked; when it's gone (another pirate still about), turn to the next and tap LOCK
+        val c = g.combat
+        if (c.lock == null) {
+            val p = c.pirates.minByOrNull { it.pos.dist(g.pos) }!!
+            val want = V3(p.pos.x - g.pos.x, p.pos.y - g.pos.y, p.pos.z - g.pos.z).norm()
+            val f = g.frame.fwd
+            val k = minOf(1.0, 1.6 * dt / maxOf(1e-6, kotlin.math.acos(f.dot(want).coerceIn(-1.0, 1.0))))
+            g.frame.look(V3(f.x + (want.x - f.x) * k, f.y + (want.y - f.y) * k, f.z + (want.z - f.z) * k).norm(), g.frame.up)
+            if (f.dot(want) > 0.9 && relock <= 0) { g.input.lockBtn = true; relock = 0.5 }
+        }
+        relock -= dt
+        g.input.fire = true; g.step(dt); t += dt; g.takeMessages()
+    }
+    g.input.fire = false
+    check(g.combat.pirates.isEmpty(), "missile and guns finish it (${t.toInt()} s)")
+    g.combat.heat = heatWas
+    // Tap the station's marker, pulse: the ship steers itself there and the pulse drops out on arrival
+    g.input.boost = true; run(3.0); g.input.boost = false
+    g.frame.look(V3(g.frame.right.x, g.frame.right.y, g.frame.right.z), g.frame.up)
+    g.input.nav = Game.NAV_STATION; run(0.1)
+    check(g.nav == Game.NAV_STATION, "targets the station")
+    t = 0.0
+    var flew = false
+    g.combat.reset()
+    // (with no wanted level: hunters coming again and again would keep jamming the drive, as they should)
+    val heatBefore = g.combat.heat
+    g.combat.heat = 0.0
+    val trail = ArrayList<String>()
+    var tn = 0.0
+    while (t < 90 && g.pos.dist(g.scene.stationPos) > 6500) {
+        if (g.combat.jammed) g.combat.reset()
+        if (!g.pulsing && g.canPulse()) g.input.pulse = true
+        if (g.pulsing) flew = true
+        g.step(dt); t += dt
+        for (m in g.takeMessages()) trail.add("t=${t.toInt()} [$m]")
+        tn += dt
+        if (tn > 5) { tn = 0.0; val sp = g.scene.stationPos; val to = V3(sp.x - g.pos.x, sp.y - g.pos.y, sp.z - g.pos.z).norm(); trail.add("t=${t.toInt()} d ${g.pos.dist(sp).toInt()} pulsing ${g.pulsing} canPulse ${g.canPulse()} nav ${g.nav} facing ${"%.2f".format(g.frame.fwd.dot(to))} speed ${g.speed.toInt()} pirates ${g.combat.pirates.size} inAir ${g.inAir}") }
+    }
+    run(8.0) { }
+    if (!(flew && g.mode == Game.Mode.DOCKED && g.pos.dist(g.scene.stationPos) < 200)) for (l in trail) println("   $l")
+    g.combat.heat = heatBefore
+    check(flew && g.mode == Game.Mode.DOCKED && g.pos.dist(g.scene.stationPos) < 200, "the pulse autopilot takes you to the station and docks (${g.pos.dist(g.scene.stationPos).toInt()} m, ${g.mode})")
+    g.input.undock = true; run(1.0)
+    // Fly to another star: set a course, aim at it, pulse, cruise, arrive at its edge still flying
+    val dest = Galaxy.inReach(g.system, 90f).first { Galaxy.distance(g.system, it) > 30f }
+    val from = g.system
+    g.input.course = dest; run(0.1)
+    check(g.course == dest, "sets a course for ${Galaxy.name(dest)} (${Galaxy.distance(from, dest).toInt()} ly, ${g.cruiseTime().toInt()} s)")
+    t = 0.0
+    var cruised = false
+    while (t < 200 && g.system == from) {
+        if (g.combat.jammed) g.combat.reset()
+        g.frame.look(g.courseDir(), g.frame.up)
+        if (!g.pulsing && g.canPulse()) g.input.pulse = true
+        g.step(dt); t += dt; g.takeMessages()
+        if (g.cruising) cruised = true
+    }
+    println("cruise to ${Galaxy.name(dest)}: ${"%.0f".format(t)} s, now in ${g.sys.name}, ${"%.0f".format(g.pos.len() / 1000)} km from its star, pulsing ${g.pulsing}")
+    check(cruised && g.system == dest && g.mode == Game.Mode.FLY && g.course == -1, "flies there between the stars")
+    check(g.scene.bodies.all { it.pos.dist(g.pos) > it.reach }, "arrives clear of every world")
+    // To the black hole at the galaxy's heart, into it, and out through a wormhole in another galaxy
+    val visitedHere = g.visited.size
+    g.input.test = "fuel"; run(0.1)   // (filled up for the long trips, as a player would at a station)
+    g.input.course = Galaxy.CORE; run(0.1)
+    println("course for the core: ${g.courseName()}, ${g.lyText(g.courseLeft())}, ${g.cruiseTime().toInt()} s")
+    t = 0.0
+    while (t < 300 && g.system != Galaxy.CORE) {
+        if (g.combat.jammed) g.combat.reset()
+        g.frame.look(g.courseDir(), g.frame.up)
+        if (!g.pulsing && g.canPulse()) g.input.pulse = true
+        g.step(dt); t += dt; g.takeMessages()
+    }
+    check(g.system == Galaxy.CORE && g.sys.starKind == Galaxy.STAR_HOLE, "cruises to the black hole system (${t.toInt()} s)")
+    g.input.nav = Game.NAV_HOLE; run(0.1)
+    check(g.nav == Game.NAV_HOLE, "targets the black hole")
+    t = 0.0
+    var maxStretch = 0f
+    while (t < 300 && g.galaxy == 0) {
+        if (g.combat.jammed) g.combat.reset()
+        if (!g.pulsing && g.canPulse() && g.mode == Game.Mode.FLY) g.input.pulse = true
+        if (g.mode == Game.Mode.FLY && !g.pulsing) { g.frame.look(V3(-g.pos.x, -g.pos.y, -g.pos.z).norm(), g.frame.up); g.input.boost = true }
+        g.step(dt); t += dt; g.takeMessages()
+        maxStretch = maxOf(maxStretch, g.scene.stretch)
+    }
+    g.input.boost = false
+    run(5.0)
+    println("through the wormhole after ${t.toInt()} s: now in galaxy ${g.galaxy} (${Galaxy.galaxyName}), system ${g.sys.name}, stretched to ${"%.2f".format(maxStretch)}")
+    check(g.galaxy != 0 && g.mode == Game.Mode.FLY && maxStretch > 0.5f, "stretched and thrown into another galaxy")
+    val g1 = g.galaxy
+    // Saved there; your first galaxy's progress kept aside
+    val saved3 = g.save()
+    val g5 = Game(FakeGpu(), { it.terrain.dispose() })
+    check(g5.load(saved3) && g5.galaxy == g1 && g5.system == g.system, "carries on in the new galaxy")
+    // Fly home across the gulf: set a course for galaxy 0
+    g.input.test = "fuel"; run(0.1)
+    g.input.course = -1000; run(0.1)
+    check(g.galaxyCourse == 0, "sets a course for the first galaxy (${g.lyText(g.courseLeft())}, ${g.cruiseTime().toInt()} s)")
+    t = 0.0
+    var dbg = 0.0
+    while (t < 400 && g.galaxy != 0) {
+        if (g.combat.jammed) g.combat.reset()
+        g.frame.look(g.courseDir(), g.frame.up)
+        if (!g.pulsing && g.canPulse()) g.input.pulse = true
+        g.step(dt); t += dt; g.takeMessages()
+        dbg += dt
+        if (dbg > 25 && t > 200) { dbg = 0.0; println("   slow trip home: t=${t.toInt()} sys ${g.sys.name} gal ${g.galaxy} mode ${g.mode} pulsing ${g.pulsing} cruising ${g.cruising} canPulse ${g.canPulse()} left ${g.lyText(g.courseLeft())} star ${(g.pos.len()/1000).toInt()} km jam ${g.combat.jammed} gc ${g.galaxyCourse}") }
+    }
+    check(g.galaxy == 0 && g.visited.size >= visitedHere, "flies home between galaxies, progress there kept (${t.toInt()} s, ${g.visited.size} visited)")
+    // An old save (from before there were other galaxies) still loads, in the first galaxy
+    val oldSave = g.save().lines().filter { !it.startsWith("galaxy") && !it.startsWith("elsewhere") }.joinToString("\n")
+    val g6 = Game(FakeGpu(), { it.terrain.dispose() })
+    check(g6.load(oldSave) && g6.galaxy == 0, "old saves load in the first galaxy")
+
+    // Wanted: three stars brings a battleship; shoot out its turrets, then its reactor
+    // Out into open space, away from the station and the planets
+    g.frame.look(V3(g.pos.x - g.scene.stationPos.x, g.pos.y - g.scene.stationPos.y, g.pos.z - g.scene.stationPos.z).norm(), g.frame.up)
+    t = 0.0
+    while (t < 60 && (g.pos.dist(g.scene.stationPos) < 30000 || !g.canPulse() && t < 2)) {
+        if (!g.pulsing && g.canPulse()) g.input.pulse = true
+        if (g.combat.jammed) g.combat.reset()
+        g.step(dt); t += dt; g.takeMessages()
+    }
+    if (g.pulsing) g.input.pulse = true
+    run(2.0)
+    g.combat.reset()
+    g.combat.heat = 3.2
+    run(0.5)
+    val bs = g.combat.battleship
+    check(bs != null, "at three stars a battleship arrives (${g.pos.dist(g.scene.stationPos).toInt()} m from the station)")
+    if (bs != null) {
+        val c0 = g.credits
+        val k0 = g.kills
+        // Each weak point in turn: fly up close, aim straight at it and fire (the shield kept up so the test isn't about dodging)
+        var guard = 0.0
+        g.input.autoChase = false
+        while (g.combat.battleship != null && bs.dying < 0 && guard < 300) {
+            val w = bs.weak.firstOrNull { it.alive && (!it.reactor || bs.exposed) } ?: break
+            val away = V3(w.pos.x - bs.pos.x, w.pos.y - bs.pos.y, w.pos.z - bs.pos.z).norm()
+            g.pos.set(w.pos).add(away, 900.0)
+            g.frame.look(V3(w.pos.x - g.pos.x, w.pos.y - g.pos.y, w.pos.z - g.pos.z).norm(), bs.frame.up)
+            g.input.fire = true
+            g.step(dt); guard += dt; g.takeMessages()
+            g.combat.repair()
+            g.combat.pirates.clear()
+        }
+        g.input.fire = false
+        println("weak points: " + bs.weak.joinToString { "${it.hp.toInt()}" } + "; player ${g.pos.dist(bs.pos).toInt()} m from it, mode ${g.mode}")
+        println("battleship: ${bs.turretsLeft} turrets left, exposed ${bs.exposed}, reactor ${bs.reactor.hp.toInt()}, dying ${"%.1f".format(bs.dying)} after ${guard.toInt()} s")
+        check(bs.dying >= 0, "turrets, then the reactor, destroy it")
+        run(6.0)
+        check(g.combat.battleship == null && g.credits - c0 >= Game.BATTLESHIP_REWARD && g.combat.heat == 0.0 && g.kills == k0 + 1, "it blows up, pays its bounty and clears your record (+${g.credits - c0} cr)")
+    }
+    // Wanted when you jump: it tracks you to the next system
+    g.combat.reset()
+    g.combat.heat = 3.5
+    run(0.5)
+    check(g.combat.battleship != null, "another one comes while you're still wanted")
+    val nextSys = Galaxy.inReach(g.system, g.jumpRange.toFloat()).firstOrNull { it != g.system && it != Galaxy.CORE }
+    if (nextSys != null && g.combat.battleship != null) {
+        // (move clear of its jamming to jump)
+        g.combat.reset(); g.combat.heat = 3.5
+        g.input.test = "fuel"; run(0.1)
+        g.startWarp(nextSys)
+        check(g.combat.huntT > 0, "jumping away while wanted: it's tracking you (${g.combat.huntT.toInt()} s)")
+        run(6.0)
+        val arrived = g.system == nextSys
+        // Out of the station's safe zone, then wait for it
+        g.near?.let { nb -> g.pos.add(V3(g.pos.x - nb.pos.x, g.pos.y - nb.pos.y, g.pos.z - nb.pos.z).norm(), 30000.0) }
+        var waited = 0.0
+        while (g.combat.battleship == null && waited < 90) { g.step(dt); waited += dt; g.takeMessages(); g.combat.pirates.clear() }
+        check(arrived && g.combat.battleship != null, "the battleship follows you to the next system (${waited.toInt()} s)")
+        // The record is saved
+        val sv = g.save()
+        val g7 = Game(FakeGpu(), { it.terrain.dispose() })
+        check(g7.load(sv) && g7.combat.stars == 3 && g7.combat.huntT > 0, "being wanted is saved, and the hunt resumes")
+        // Paying it off at a station
+        g.combat.reset()
+    }
+    // ---- Fuel: the pulse burns it; dry out in space, a fuel cab comes out, fills you up and leaves ----
+    g.combat.reset(); g.combat.heat = 0.0
+    run(0.5)
+    if (g.mode == Game.Mode.DOCKED) { g.input.undock = true; run(1.0) }
+    // Somewhere open: well clear of the station and every world
+    val st = g.scene.stationPos
+    for (k in 0 until 40) {
+            val a = k * 0.7
+            val p = V3(st.x + kotlin.math.cos(a) * 90000.0, st.y + (k % 5 - 2) * 20000.0, st.z + kotlin.math.sin(a) * 90000.0)
+            if (g.scene.bodies.all { it.altitude(p) > it.spec.airHeight + 20000 } && p.len() > g.sys.starRadius * 4) { g.pos.set(p); break }
+    }
+    g.input.test = "fuel"; run(0.2)
+    println("fuel test: ${(g.pos.dist(g.scene.stationPos) / 1000).toInt()} km from the station, can pulse ${g.canPulse()}")
+    val f0 = g.shipFuel
+    g.input.pulse = true; run(10.0)
+    check(g.pulsing && g.shipFuel < f0 - 0.02, "the pulse drive burns fuel (${(f0 * 100).toInt()}% to ${(g.shipFuel * 100).toInt()}%)")
+    if (g.pulsing) { g.input.pulse = true; run(3.0) }
+    g.input.test = "dry"; run(0.2)
+    val offered = g.takeEvents().contains("outoffuel")
+    check(g.shipFuel == 0.0 && !g.pulsing, "out of fuel")
+    g.input.pulse = true; run(0.2)
+    check(!g.pulsing, "no pulse drive without fuel")
+    check(g.warpBlocked().contains("fuel"), "no hyperdrive jump without fuel (${g.warpBlocked()})")
+    check(offered && g.cabOk().isEmpty(), "running dry out in space offers a fuel cab (${g.cabOk()})")
+    g.input.test = "credits"; run(0.1)
+    val cr0 = g.credits
+    g.input.cab = true; run(0.1)
+    val cab = g.cab
+    check(cab != null, "calls a fuel cab")
+    if (cab != null) {
+        var tc = 0.1; var dropDist = 0.0; var alongsideAt = -1.0; var fillSpeed = 0.0; var gone = -1.0; var minGap = 1e9
+        while (tc < 200 && g.cab != null) {
+            // Try to fly off and boost during the fill: the ship must hold still
+            if (cab.holding) { g.input.my = 1f; g.input.boost = true } else { g.input.my = 0f; g.input.boost = false }
+            g.step(dt); tc += dt
+            for (e in g.takeEvents()) when (e) {
+                "cabdrop" -> dropDist = cab.pos.dist(g.pos)
+                "cabhook" -> alongsideAt = tc
+            }
+            g.takeMessages()
+            if (cab.phase == FuelCab.Phase.FILLING) fillSpeed = maxOf(fillSpeed, g.speed)
+            if (cab.shown) minGap = minOf(minGap, cab.pos.dist(g.pos))
+        }
+        g.input.my = 0f; g.input.boost = false
+        println("fuel cab: dropped in ${(dropDist / 1000).toInt()} km off, alongside after ${alongsideAt.toInt()} s, closest ${minGap.toInt()} m, top speed while filling ${"%.1f".format(fillSpeed)}, gone after ${tc.toInt()} s; tank ${(g.shipFuel * 100).toInt()}%, paid ${cr0 - g.credits} cr")
+        check(dropDist > 5000, "it drops out of hyperspace kilometres away")
+        check(alongsideAt in 85.0..95.0, "it takes about a minute and a half to come alongside (${alongsideAt.toInt()} s)")
+        check(minGap > 15, "it never runs into you (${minGap.toInt()} m)")
+        check(fillSpeed < 1.0, "your ship holds still while the hose is connected")
+        check(g.shipFuel >= 0.999 && cr0 - g.credits == Game.CAB_PRICE, "it fills you up and charges ${Game.CAB_PRICE} cr")
+        check(g.cab == null && g.mode == Game.Mode.FLY, "then it jumps away")
+        g.input.pulse = true; run(0.5)
+        check(g.pulsing, "the pulse drive works again")
+        if (g.pulsing) { g.input.pulse = true; run(3.0) }
+    }
+    // A cab that's called and then left behind (you jump away) costs nothing
+    g.input.test = "dry"; run(0.2); g.takeEvents()
+    val cr1 = g.credits
+    g.input.cab = true; run(20.0)
+    g.input.test = "fuel"; run(0.1)
+    val away = Galaxy.inReach(g.system, g.jumpRange.toFloat()).firstOrNull { it != g.system && it != Galaxy.CORE }
+    if (away != null) {
+        g.startWarp(away); run(6.0)
+        check(g.cab == null && g.credits == cr1, "a cab you leave behind turns back, and costs nothing")
+    }
+    // The fuel level is saved
+    val gf = Game(FakeGpu(), { it.terrain.dispose() })
+    check(gf.load(g.save()) && kotlin.math.abs(gf.shipFuel - g.shipFuel) < 1e-6, "the tank's level is saved (${(g.shipFuel * 100).toInt()}%)")
+    // Docking fills the tank, at the station's price
+    g.combat.reset(); g.combat.heat = 0.0
+    g.input.test = "dry"; run(0.2)
+    val cr2 = g.credits
+    g.pos.set(g.scene.stationPos).add(g.scene.stationFwd, 900.0)
+    g.input.dock = true; run(8.0)
+    check(g.mode == Game.Mode.DOCKED && g.shipFuel >= 0.999 && cr2 - g.credits == Game.FUEL_PRICE.toInt(), "docking fills the tank (-${cr2 - g.credits} cr)")
+    g.input.undock = true; run(1.0)
+
+    println(if (problems == 0) "ALL GOOD" else "PROBLEMS: $problems")
+    println("systems in reach of home: ${Galaxy.inReach(Galaxy.home).size}")
+}

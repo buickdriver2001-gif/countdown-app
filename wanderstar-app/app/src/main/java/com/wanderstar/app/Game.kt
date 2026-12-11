@@ -730,6 +730,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val mvy = walkFwd.y * input.my + right.y * input.mx
         val mvz = walkFwd.z * input.my + right.z * input.mx
         walkPos.add(V3(mvx, mvy, mvz), sp * dt)
+        // Footsteps, at a walker's (or runner's) pace
+        val moving = sqrt(input.mx * input.mx + input.my * input.my.toDouble()).coerceAtMost(1.0)
+        if (onGround && moving > 0.2 && !wade) {
+            stepT += dt * moving * sp / 1.6
+            if (stepT >= 1) { stepT -= 1; event("step") }
+        } else stepT = 0.6
         // Jetpack and gravity
         val g = b.spec.gravity
         if (input.jet && fuel > 0) { walkVv += 17.0 * dt; fuel = max(0.0, fuel - dt / 4.5) } else if (onGround) fuel = min(1.0, fuel + dt / 2.5)
@@ -1175,6 +1181,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         say("Launch thrusters nearly dry: mine crystals to refuel them")
         return true
     }
+
+    private var stepT = 0.0
 
     // ---- Ship fuel, and the fuel cab ----
     /** The ship's tank (0..1): the pulse drive, the boost, cruising between the stars and hyperdrive jumps burn it. */

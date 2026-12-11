@@ -106,6 +106,7 @@ class MainActivity : Activity() {
         }
         root.addView(glView, FrameLayout.LayoutParams(-1, -1))
         hud = HudView(this, loop.input) { action(it) }
+        sound.loadSamples(this)
         applySettings()
         hud.loadLayout(prefs.getString("layout", "") ?: "")
         // (no buttons until the main menu's up and you've chosen to play)
@@ -130,6 +131,7 @@ class MainActivity : Activity() {
 
     private fun action(id: String) {
         val inp = loop.input
+        sound.sample("click", 0.5f)
         when (id) {
             "pulse" -> inp.pulse = true
             "land" -> inp.land = true
@@ -736,7 +738,7 @@ class MainActivity : Activity() {
         setPadding(0, dp(13f), 0, dp(13f))
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(5f), 0, dp(5f)) }
         isClickable = true
-        setOnClickListener { onClick() }
+        setOnClickListener { sound.sample("select", 0.45f); onClick() }
     }
 
     private fun chips(labels: List<String>, pick: (Int) -> Unit) = LinearLayout(this).apply {
@@ -845,7 +847,7 @@ class MainActivity : Activity() {
                 "land" -> { sound.land(); buzz(35) }
                 "scrape" -> buzz(25)
                 "jump" -> { sound.jump(); buzz(90) }
-                "dig", "build" -> buzz(8)
+                "dig", "build" -> { sound.sample("dig", 0.22f, 0.9f + (System.nanoTime() % 200) / 1000f); buzz(8) }
                 "laser" -> sound.laser(false)
                 "enemylaser" -> sound.laser(true)
                 "shieldhit" -> { sound.shieldHit(); buzz(15) }
@@ -854,20 +856,21 @@ class MainActivity : Activity() {
                 "boom" -> { sound.explode(); buzz(120) }
                 "pirates" -> { sound.alarm(); buzz(80) }
                 "battleship" -> { sound.alarm(); sound.jump(); buzz(300) }
-                "bigboom" -> { sound.explode(); sound.jump(); buzz(500) }
-                "thunder" -> { sound.jump(); buzz(60) }
-                "scan" -> { sound.shieldHit(); buzz(30) }
+                "bigboom" -> { if (!sound.sample("bigboom", 1f)) { sound.explode(); sound.jump() }; buzz(500) }
+                "thunder" -> { if (!sound.sample("thunder", 0.9f)) sound.jump(); buzz(60) }
+                "scan" -> { if (!sound.sample("scan", 0.6f)) sound.shieldHit(); buzz(30) }
+                "step" -> sound.step()
                 "outoffuel" -> { sound.alarm(); buzz(80); runOnUiThread { offerCab() } }
                 "cabcall" -> buzz(20)
                 "cabdrop", "cabjump" -> { sound.jump(); buzz(40) }
-                "cabhook", "cabfill" -> { sound.land(); buzz(30) }
+                "cabhook", "cabfill" -> { if (!sound.sample("hose", 0.8f)) sound.land(); buzz(30) }
                 "missile" -> { sound.missile(); buzz(40) }
                 "wormhole" -> { sound.jump(); sound.explode(); buzz(300) }
                 "destroyed" -> { sound.explode(); buzz(300) }
                 "mine" -> buzz(6)
-                "collect" -> buzz(30)
-                "reward" -> buzz(60)
-                "dock" -> { buzz(40); runOnUiThread { if (shown == null) openStation() } }
+                "collect" -> { sound.sample("collect", 0.6f); buzz(30) }
+                "reward" -> { sound.sample("reward", 0.7f); buzz(60) }
+                "dock" -> { sound.sample("dock", 0.8f); buzz(40); runOnUiThread { if (shown == null) openStation() } }
             }
             // What you hear
             val walking = g.mode == Game.Mode.WALK
