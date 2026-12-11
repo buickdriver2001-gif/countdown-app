@@ -24,6 +24,7 @@ fun main(args: Array<String>) {
     while (!r.initStep()) Thread.sleep(5)
     r.resize(1280, 720, 1f)
     val wantWeather = System.getenv("WEATHER")?.toIntOrNull()
+    System.getenv("CLOUDSTEPS")?.toIntOrNull()?.let { r.cloudSteps = it }
     if (System.getenv("GFX") == "1") { r.shadowSize = 2048; r.smoothEdges = true; r.airReflections = true; Foliage.reach = 1.4 }
     val kindWanted = System.getenv("KIND")?.let { k -> Kind.values().first { it.name == k } } ?: Kind.LUSH
     // The home system, or the first system with a planet of the wanted kind
@@ -113,7 +114,7 @@ fun setUp(v: String, s: Scene, b: Body) {
             s.camFrame.look(toP, n)
             s.fov = 1.1f
         }
-        "high", "low", "ground", "dusk", "noon" -> {
+        "high", "low", "ground", "dusk", "noon", "cloudview" -> {
             val deg = when (v) { "dusk" -> 86.0; "ground" -> 79.0; "noon" -> 35.0; "low" -> 70.0; else -> 66.0 }
             // Find land near the sea at about that sun angle
             var best = round(deg); var bestScore = -1e9
@@ -126,12 +127,18 @@ fun setUp(v: String, s: Scene, b: Body) {
             val g = b.world.groundRadius(best.x, best.y, best.z, 1.2f)
             val alt = when (v) { "high" -> 2600.0; "low" -> 260.0; else -> 1.8 }
             s.cam.set(b.pos).add(best, g + alt)
+            // (cloudview: CH cloud-layers' thicknesses above the layer's middle; -2 below it, 0 in it, 2 above it)
+            if (v == "cloudview") {
+                val span = (b.spec.airHeight * 0.22).coerceIn(150.0, 700.0)
+                s.cam.set(b.pos).add(best, b.R + b.spec.cloudHeight + span * (0.15 + (System.getenv("CH") ?: "2").toDouble()))
+                println("cloudview: ${"%.0f".format(span)} m thick layer, ${"%.0f".format(b.spec.cloudHeight)} m up; camera ${"%.0f".format(s.cam.dist(b.pos) - b.R)} m up (ground ${"%.0f".format(g - b.R)} m)")
+            }
             val up = best
             // Face the sun's side of the horizon, a little to the side of it
             val toward = V3(sun.x, sun.y, sun.z).add(up, -sun.dot(up)).norm()
             val side = V3().cross(toward, up).norm()
             val dir = V3(toward.x * 0.8 + side.x * 0.6, toward.y * 0.8 + side.y * 0.6, toward.z * 0.8 + side.z * 0.6)
-            val tilt = when (v) { "high" -> -0.35; "low" -> -0.18; else -> 0.04 }
+            val tilt = when (v) { "high" -> -0.35; "low" -> -0.18; "cloudview" -> (System.getenv("TILT") ?: "-0.1").toDouble(); else -> 0.04 }
             dir.add(up, tilt).norm()
             s.camFrame.look(dir, up)
             s.fov = 1.1f

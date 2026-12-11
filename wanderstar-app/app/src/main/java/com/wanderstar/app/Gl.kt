@@ -58,6 +58,8 @@ interface Gl {
     fun genRenderbuffer(): Int
     fun renderbufferStorage(rb: Int, format: Int, w: Int, h: Int)
     fun deleteRenderbuffer(id: Int)
+    /** Copies framebuffer [from]'s depth (sw x sh) into [to]'s (dw x dh, nearest), and leaves [to] bound for drawing. */
+    fun blitDepth(from: Int, to: Int, sw: Int, sh: Int, dw: Int, dh: Int)
 
     fun viewport(x: Int, y: Int, w: Int, h: Int)
     fun clearColor(r: Float, g: Float, b: Float, a: Float)

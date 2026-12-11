@@ -55,10 +55,10 @@ Done:
 - 0.21.1: the gas giant's "hard dark circle" and vanishing body: its pass set the near plane from the straight-line distance, but depth runs along the view, so off to the side the near plane cut the sphere's nearest part away. Near planes now allow for the screen's corners (Renderer.safeNear) for the giant, its rings, the star, the station, the battleship and planets seen from outside their air. Ringlets finer than a pixel fade to their average (no shimmer far off).
 - 0.22.0: a CAM button (top right, while flying): the chase camera, or free look, where the view stays wherever you drag it (remembered between games). Also fixed: after undocking (and after arriving from a cruise or a warp) the camera could stay facing backwards until you steered.
 - 0.23.0: dying, GTA-style in our own words: shot down, time sinks to a fifth of its speed, the colour drains to grey with the edges closing in, the camera draws back and circles the wreck, "SHIP DESTROYED" comes up on a dark band with what you lost; then dark, and you come round in the station's hangar. Blacking out on foot: the view slumps to the ground, "BLACKED OUT"; you come round by your ship. Test-build commands "shotdown" and "faint".
+- 0.24.0: truly volumetric clouds (cloudvol.frag): marched through a shell (a fifth of the air thick) in a half-size picture, stopping at the ground (its depth copied with Gl.blitDepth); the cloud map gives where, the height gives rounded bases and billowing tops, 3D noise wears the edges; light marched toward the sun for self-shadow, silver edges, powder. Steps by quality (Ultra 30, Sharp 22, Balanced 14; Smooth keeps the flat clouds, as do reflections and the view from far off, faded across).
 Still to do, in this order:
-1. Truly volumetric clouds (raymarched), not stacked layers. The user says the current ones still look like planes stacked on top of each other.
-2. Multiplayer (online, Firebase, 2 players, buddy commands): needs the database URL and web API key from the user.
-3. More CC0 models: creatures, plants, an astronaut (Kenney Space Kit has astronautA/B). Recorded sound loops.
+1. Multiplayer (online, Firebase, 2 players, buddy commands): needs the database URL and web API key from the user.
+2. More CC0 models: creatures, plants, an astronaut (Kenney Space Kit has astronautA/B). Recorded sound loops.
 
 ## Roadmap after models (in order the user asked)
 1. The Far Shore end goal (above).

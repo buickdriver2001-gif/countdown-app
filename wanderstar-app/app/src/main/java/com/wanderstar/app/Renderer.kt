@@ -28,6 +28,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     private lateinit var pTerrain: Prog
     private lateinit var pSky: Prog
     private lateinit var pClouds: Prog
+    private lateinit var pCloudVol: Prog
+    private lateinit var pCloudMix: Prog
     private lateinit var pRing: Prog
     private lateinit var pSun: Prog
     private lateinit var pStars: Prog
@@ -60,6 +62,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     @Volatile var airReflections = false
     /** Cloud decks drawn as this many layers (more look thicker, more like real volumes). */
     @Volatile var cloudLayers = 1
+    /** Volumetric clouds: steps through the cloud layer (0: off, the flat clouds instead). */
+    @Volatile var cloudSteps = 22
     // The weather's fog where you are, worked out each frame
     private val fogCol = FloatArray(3); private var fogDensity = 0f; private var weatherDark = 0f
     private var shadowTex = 0; private var shadowFb = 0; private var shadowMade = 0; private var noShadowTex = 0
@@ -85,6 +89,11 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     private var enc = 1f
     private var colorFormat = Gl.RGBA16F
     private var sceneFb = 0; private var sceneTex = 0; private var depthRb = 0
+    // The volumetric clouds' half-size picture, and the ground's depth copied for them to stop at
+    private var cloudFb = 0; private var cloudTex = 0; private var cloudDepthFb = 0; private var cloudDepthTex = 0
+    private var cloudW = 0; private var cloudH = 0
+    /** The current planet pass's near and far planes. */
+    private var passNear = 1f; private var passFar = 1000f
     private val bloomFb = IntArray(BLOOM); private val bloomTex = IntArray(BLOOM)
     private val bloomW = IntArray(BLOOM); private val bloomH = IntArray(BLOOM)
     var width = 1; private set
@@ -129,6 +138,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         when (initStage) {
             0 -> {
                 sceneFb = 0; sceneTex = 0; depthRb = 0
+                cloudFb = 0; cloudTex = 0; cloudDepthFb = 0; cloudDepthTex = 0
                 bloomFb.fill(0); bloomTex.fill(0)
                 skyCube = 0; skyFor = -1; skyFace = 0; starsVao = 0; starsVbo = 0; noiseCube = 0
                 shadowTex = 0; shadowFb = 0; shadowMade = 0; noShadowTex = 0
@@ -139,6 +149,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                 pTerrain = program("terrain.vert", "terrain.frag")
                 pSky = program("sphere.vert", "sky.frag")
                 pClouds = program("sphere.vert", "clouds.frag")
+                pCloudVol = program("sphere.vert", "cloudvol.frag")
+                pCloudMix = program("quad.vert", "cloudmix.frag")
             }
             1 -> {
                 pRing = program("ring.vert", "ring.frag")
@@ -242,6 +254,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         colorFormat = if (hdr) Gl.RGBA16F else Gl.RGB10_A2
         if (!makeScene()) { hdr = false; colorFormat = Gl.RGB10_A2; makeScene() }
         enc = if (hdr) 1f else 0.25f
+        makeCloudTargets()
         var bw = fbW; var bh = fbH
         for (i in 0 until BLOOM) {
             bw = max(1, bw / 2); bh = max(1, bh / 2)
@@ -266,6 +279,33 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.framebufferRenderbuffer(Gl.DEPTH_ATTACHMENT, depthRb)
         return gl.checkFramebufferStatus() == Gl.FRAMEBUFFER_COMPLETE
     }
+
+    /** The volumetric clouds' half-size picture (with room for how thick they are) and a depth copy the same size. */
+    private fun makeCloudTargets() {
+        if (cloudFb != 0) { gl.deleteFramebuffer(cloudFb); gl.deleteTexture(cloudTex); gl.deleteFramebuffer(cloudDepthFb); gl.deleteTexture(cloudDepthTex) }
+        cloudW = max(1, fbW / 2); cloudH = max(1, fbH / 2)
+        cloudTex = gl.genTexture()
+        gl.bindTexture(Gl.TEXTURE_2D, cloudTex)
+        if (hdr) gl.texImage2D(Gl.TEXTURE_2D, 0, Gl.RGBA16F, cloudW, cloudH, Gl.RGBA, Gl.HALF_FLOAT, null)
+        else gl.texImage2D(Gl.TEXTURE_2D, 0, Gl.RGBA8, cloudW, cloudH, Gl.RGBA, Gl.UNSIGNED_BYTE, null)
+        for ((k, v) in listOf(Gl.TEXTURE_MIN_FILTER to Gl.LINEAR, Gl.TEXTURE_MAG_FILTER to Gl.LINEAR, Gl.TEXTURE_WRAP_S to Gl.CLAMP_TO_EDGE, Gl.TEXTURE_WRAP_T to Gl.CLAMP_TO_EDGE)) gl.texParameteri(Gl.TEXTURE_2D, k, v)
+        cloudFb = gl.genFramebuffer()
+        gl.bindFramebuffer(cloudFb)
+        gl.framebufferTexture2D(Gl.COLOR_ATTACHMENT0, Gl.TEXTURE_2D, cloudTex, 0)
+        val okColour = gl.checkFramebufferStatus() == Gl.FRAMEBUFFER_COMPLETE
+        cloudDepthTex = gl.genTexture()
+        gl.bindTexture(Gl.TEXTURE_2D, cloudDepthTex)
+        gl.texImage2D(Gl.TEXTURE_2D, 0, Gl.DEPTH_COMPONENT24, cloudW, cloudH, Gl.DEPTH_COMPONENT, Gl.UNSIGNED_INT, null)
+        for ((k, v) in listOf(Gl.TEXTURE_MIN_FILTER to Gl.NEAREST, Gl.TEXTURE_MAG_FILTER to Gl.NEAREST, Gl.TEXTURE_WRAP_S to Gl.CLAMP_TO_EDGE, Gl.TEXTURE_WRAP_T to Gl.CLAMP_TO_EDGE)) gl.texParameteri(Gl.TEXTURE_2D, k, v)
+        cloudDepthFb = gl.genFramebuffer()
+        gl.bindFramebuffer(cloudDepthFb)
+        gl.framebufferTexture2D(Gl.DEPTH_ATTACHMENT, Gl.TEXTURE_2D, cloudDepthTex, 0)
+        val okDepth = gl.checkFramebufferStatus() == Gl.FRAMEBUFFER_COMPLETE
+        // (a phone that can't make them keeps the flat clouds)
+        cloudsOk = okColour && okDepth
+        gl.bindTexture(Gl.TEXTURE_2D, 0)
+    }
+    private var cloudsOk = false
 
     private fun colorTexture(w: Int, h: Int): Int {
         val t = gl.genTexture()
@@ -440,6 +480,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                 }
             }
             val far = (dist + b.reach * 1.02).toFloat()
+            passNear = near; passFar = max(far, near * 10f)
             M4.perspective(proj, s.fov, aspect, near, max(far, near * 10f))
             M4.mul(vp, proj, view)
             gl.depthMask(true)
@@ -847,7 +888,18 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     private fun drawClouds(s: Scene, b: Body, rx: Double, ry: Double, rz: Double, m: FloatArray, amb: FloatArray) {
         val sp = b.spec
         if (sp.cloudCover <= 0.01f) return
+        // Volumetric clouds near them; from far off (where they'd only look flat anyway) the flat layers, faded across
+        var vol = 0f
+        if (m === vp && cloudSteps > 0 && cloudsOk) {
+            val span = cloudSpan(b)
+            val top = b.R + sp.cloudHeight + span * 0.65
+            val above = sqrt(rx * rx + ry * ry + rz * rz) - top
+            vol = 1f - smoothF((span * 12).toFloat(), (span * 20).toFloat(), above.toFloat())
+            if (vol > 0.001f) drawVolClouds(s, b, rx, ry, rz, amb, vol)
+        }
+        if (vol > 0.999f) return
         gl.useProgram(pClouds.id)
+        gl.uniform1f(pClouds.u("uFade"), 1f - vol)
         gl.uniformMatrix4fv(pClouds.u("uVP"), m)
         val cr = b.R + sp.cloudHeight
         gl.uniform1f(pClouds.u("uScale"), cr.toFloat())
@@ -876,6 +928,69 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             gl.cullFace(Gl.BACK)
             gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
         }
+    }
+
+    /** How thick a planet's cloud layer is (metres): a fifth of its air or so. */
+    private fun cloudSpan(b: Body) = (b.spec.airHeight * 0.22).coerceIn(150.0, 700.0)
+
+    /**
+     * The volumetric clouds: the ground's depth copied (half size), the clouds marched into a half-size picture
+     * (cloudvol.frag), then laid over the scene, faded by [fade]. Leaves the state as drawPlanet had it.
+     */
+    private fun drawVolClouds(s: Scene, b: Body, rx: Double, ry: Double, rz: Double, amb: FloatArray, fade: Float) {
+        val sp = b.spec
+        val span = cloudSpan(b)
+        val cr = b.R + sp.cloudHeight
+        val rin = cr - span * 0.35; val rout = cr + span * 0.65
+        gl.blitDepth(sceneFb, cloudDepthFb, fbW, fbH, cloudW, cloudH)
+        gl.bindFramebuffer(cloudFb)
+        gl.viewport(0, 0, cloudW, cloudH)
+        gl.clearColor(0f, 0f, 0f, 0f)
+        gl.clear(Gl.COLOR_BUFFER_BIT)
+        gl.disable(Gl.DEPTH_TEST); gl.depthMask(false); gl.disable(Gl.BLEND)
+        // (from outside, the layer's near face; from inside it, all of it round you)
+        val camR = sqrt(rx * rx + ry * ry + rz * rz)
+        gl.enable(Gl.CULL_FACE); gl.cullFace(if (camR > rout * 1.004) Gl.BACK else Gl.FRONT)
+        val p = pCloudVol
+        gl.useProgram(p.id)
+        gl.uniformMatrix4fv(p.u("uVP"), vp)
+        gl.uniform1f(p.u("uScale"), (rout * 1.004).toFloat())
+        gl.uniform3f(p.u("uCenter"), rx.toFloat(), ry.toFloat(), rz.toFloat())
+        air(p, s, b, rx, ry, rz)
+        clouds(p, s, b)
+        gl.activeTexture(Gl.TEXTURE0 + 4); gl.bindTexture(Gl.TEXTURE_2D, cloudDepthTex)
+        gl.uniform1i(p.u("uDepth"), 4)
+        gl.activeTexture(Gl.TEXTURE0); gl.bindTexture(Gl.TEXTURE_2D, detailTex)
+        gl.uniform1i(p.u("uDetail"), 0)
+        gl.uniform1f(p.u("uNear"), passNear); gl.uniform1f(p.u("uFar"), passFar)
+        val f = s.camFrame.fwd
+        gl.uniform3f(p.u("uCamFwd"), f.x.toFloat(), f.y.toFloat(), f.z.toFloat())
+        gl.uniform1f(p.u("uRin"), rin.toFloat()); gl.uniform1f(p.u("uRout"), rout.toFloat())
+        val steps = cloudSteps.coerceIn(8, 64)
+        gl.uniform1i(p.u("uSteps"), steps)
+        gl.uniform1i(p.u("uLightSteps"), if (steps >= 20) 3 else 2)
+        gl.uniform3f(p.u("uCloudCol"), sp.cloudColor[0], sp.cloudColor[1], sp.cloudColor[2])
+        gl.uniform3f(p.u("uAmb"), amb[0], amb[1], amb[2])
+        gl.uniform3f(p.u("uNight"), 0.01f, 0.012f, 0.02f)
+        gl.uniform1f(p.u("uTime"), (s.time % 10000.0).toFloat())
+        gl.bindVertexArray(sphereVao)
+        gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
+        // Laid over the scene
+        gl.bindFramebuffer(sceneFb)
+        gl.viewport(0, 0, fbW, fbH)
+        gl.disable(Gl.CULL_FACE)
+        gl.enable(Gl.BLEND); gl.blendFunc(Gl.ONE, Gl.ONE_MINUS_SRC_ALPHA)
+        gl.useProgram(pCloudMix.id)
+        gl.activeTexture(Gl.TEXTURE0); gl.bindTexture(Gl.TEXTURE_2D, cloudTex)
+        gl.uniform1i(pCloudMix.u("uTex"), 0)
+        gl.uniform1f(pCloudMix.u("uFade"), fade)
+        gl.uniform1f(pCloudMix.u("uEnc"), enc)
+        gl.bindVertexArray(quadVao)
+        gl.drawArrays(Gl.TRIANGLES, 0, 3)
+        gl.bindVertexArray(0)
+        // (back as drawPlanet had it: depth tested, not written, blending over)
+        gl.enable(Gl.DEPTH_TEST); gl.depthFunc(Gl.LEQUAL)
+        gl.enable(Gl.CULL_FACE)
     }
 
     private fun skyColours(s: Scene, b: Body, rx: Double, ry: Double, rz: Double, zen: FloatArray, hor: FloatArray) {

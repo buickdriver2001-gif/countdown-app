@@ -263,7 +263,7 @@ class MainActivity : Activity() {
         col.addView(section("GRAPHICS"))
         qualityRow = chips(listOf("Smooth", "Balanced", "Sharp", "Ultra")) { quality = it; saveSettings() }
         col.addView(qualityRow)
-        col.addView(note("Ultra: real sun shadows, smoothed edges, the sky and clouds mirrored in the ship and the sea, the finest ground and plants further out. Sharp has the shadows and reflections with a little less detail. Balanced and Smooth run best on older phones (and use less battery). The game also eases off its resolution on its own if your phone can't keep up."))
+        col.addView(note("Ultra: real sun shadows, smoothed edges, the sky and clouds mirrored in the ship and the sea, the finest ground and plants further out, the most detailed 3D clouds. Sharp has the shadows and reflections with a little less detail. Balanced keeps the 3D clouds, simpler; Smooth has flat clouds. Balanced and Smooth run best on older phones (and use less battery). The game also eases off its resolution on its own if your phone can't keep up."))
         col.addView(section("STEERING"))
         col.addView(note("Pitch: which way to push the left stick to point the nose up."))
         invertRow = chips(listOf("Push up to climb", "Pull down to climb")) { invert = it == 1; saveSettings() }
@@ -866,6 +866,8 @@ class MainActivity : Activity() {
                 r.smoothEdges = quality >= 2
                 r.airReflections = quality >= 2
                 r.cloudLayers = when (quality) { 3 -> 3; 2 -> 2; else -> 1 }
+                // (volumetric clouds: more steps through them the higher the setting; the lowest keeps the flat ones)
+                r.cloudSteps = when (quality) { 3 -> 30; 2 -> 22; 1 -> 14; else -> 0 }
                 Foliage.reach = if (quality == 3) 1.4 else 1.0
                 r.resize(width, height, scale)
                 sinceChange = 0.0

@@ -195,6 +195,11 @@ while pos < len(data):
         gl.glBindRenderbuffer(0x8D41, rbs[r_]); gl.glRenderbufferStorage(0x8D41, fmt, w, h)
     elif o == 48:
         k = ri(); v = U(rbs.pop(k)); gl.glDeleteRenderbuffers(1, ctypes.byref(v))
+    elif o == 49:
+        fa = ri(); fb_ = ri(); sw = ri(); sh = ri(); dw = ri(); dh = ri()
+        gl.glBindFramebuffer(0x8CA8, fbs[fa]); gl.glBindFramebuffer(0x8CA9, fbs[fb_])
+        gl.glBlitFramebuffer(0, 0, sw, sh, 0, 0, dw, dh, 0x100, 0x2600)
+        gl.glBindFramebuffer(0x8D40, fbs[fb_])
     elif o == 50:
         x = ri(); y = ri(); w = ri(); h = ri(); gl.glViewport(x, y, w, h)
     elif o == 51:

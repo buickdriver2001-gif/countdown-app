@@ -7,8 +7,9 @@ uniform float uCloudR;      // radius of the cloud layer
 
 float cloudDensity(vec3 dir) {
     vec3 a = uCloudRot * dir;
-    vec4 n1 = texture(uNoiseCube, a);
-    vec4 n2 = texture(uNoiseCube, vec3(a.z, a.x, -a.y));
+    // (the cube has no smaller copies: level 0, which also makes it safe to read inside loops)
+    vec4 n1 = textureLod(uNoiseCube, a, 0.0);
+    vec4 n2 = textureLod(uNoiseCube, vec3(a.z, a.x, -a.y), 0.0);
     float base = n1.r * 0.62 + n2.g * 0.38;
     float detail = n1.b * 0.55 + n2.a * 0.45;
     float v = base * 0.78 + detail * 0.36 - 0.07;

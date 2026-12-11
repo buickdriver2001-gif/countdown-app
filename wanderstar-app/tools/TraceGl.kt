@@ -94,6 +94,7 @@ class TraceGl(path: String) : Gl {
     override fun genRenderbuffer(): Int { val k = id(); op(46); i(k); return k }
     override fun renderbufferStorage(rb: Int, format: Int, w: Int, h: Int) { op(47); i(rb); i(format); i(w); i(h) }
     override fun deleteRenderbuffer(id: Int) { op(48); i(id) }
+    override fun blitDepth(from: Int, to: Int, sw: Int, sh: Int, dw: Int, dh: Int) { op(49); i(from); i(to); i(sw); i(sh); i(dw); i(dh) }
 
     override fun viewport(x: Int, y: Int, w: Int, h: Int) { op(50); i(x); i(y); i(w); i(h) }
     override fun clearColor(r: Float, g: Float, b: Float, a: Float) { op(51); f(r); f(g); f(b); f(a) }

@@ -80,5 +80,11 @@ class AndroidGl : Gl {
     override fun drawElementsInstanced(mode: Int, count: Int, type: Int, offset: Int, instances: Int) = GLES30.glDrawElementsInstanced(mode, count, type, offset, instances)
     override fun extensions(): String = GLES30.glGetString(GLES30.GL_EXTENSIONS) ?: ""
     private val depthOnly = intArrayOf(GLES30.GL_DEPTH_ATTACHMENT)
+    override fun blitDepth(from: Int, to: Int, sw: Int, sh: Int, dw: Int, dh: Int) {
+        GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, from)
+        GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, to)
+        GLES30.glBlitFramebuffer(0, 0, sw, sh, 0, 0, dw, dh, GLES30.GL_DEPTH_BUFFER_BIT, GLES30.GL_NEAREST)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, to)
+    }
     override fun invalidateDepth() = GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 1, depthOnly, 0)
 }

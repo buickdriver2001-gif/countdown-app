@@ -9,6 +9,7 @@ uniform vec3 uNight;
 uniform float uBelow;       // 1 when the camera is under the clouds
 uniform sampler2D uDetail;
 uniform float uLayer;       // -1 bottom .. 0 middle .. 1 top of a thick cloud deck (layers drawn one over another)
+uniform float uFade;        // how much of them to show (they give way to the volumetric clouds close up)
 out vec4 frag;
 
 float hg(float c, float g) {
@@ -58,5 +59,5 @@ void main() {
     c *= 1.0 + 0.18 * uLayer;
     c = aerial(c, vCam, dist, 4);
     float a = pow(dens, 0.85) * 0.95;
-    frag = outColor(c * a, a);
+    frag = outColor(c * a, a) * uFade;
 }
