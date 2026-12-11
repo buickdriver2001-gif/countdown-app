@@ -12,6 +12,8 @@ import kotlin.math.sqrt
 
 /** What the player's thumbs are doing, written by the screen (UI thread) and read by the game (drawing thread). */
 class Input {
+    /** The LOCK button was tapped. */
+    @Volatile var lockBtn = false
     /** The test build's shortcuts (see [Game.testCommand]); null when there's none. */
     @Volatile var test: String? = null
     @Volatile var mx = 0f            // left stick, -1..1 (right +)
@@ -325,6 +327,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val crs = input.course
         if (crs != -1) { input.course = -1; setCourse(if (crs == -2) -1 else crs) }
         input.test?.let { input.test = null; testCommand(it) }
+        if (input.lockBtn) { input.lockBtn = false; if (mode == Mode.FLY) say(combat.toggleLock()) }
         val pick = input.ship
         if (pick >= 0) {
             input.ship = -1

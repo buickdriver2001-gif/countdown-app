@@ -285,20 +285,7 @@ class Combat(private val g: Game) {
     private fun targeting() {
         var l = lock
         if (l != null && (!l.alive || !lockable(l) || l.pos.dist(g.pos) > (if (l is WeakPoint) 13000.0 else 4000.0))) l = null
-        if (l == null) {
-            var best = 0.55
-            for (p in pirates) {
-                val a = angleTo(p.pos)
-                if (a < best && p.pos.dist(g.pos) < 2600) { best = a; l = p }
-            }
-            battleship?.let { bs ->
-                for (w in bs.weak) {
-                    if (!lockable(w)) continue
-                    val a = angleTo(w.pos)
-                    if (a < best * 0.6 && w.pos.dist(g.pos) < 11000) { best = a / 0.6; l = w }
-                }
-            }
-        }
+        // (nothing's locked on to until you tap LOCK, or a pirate's marker)
         lock = l
         if (l != null) {
             val lp = leadPoint(g.pos, g.vel, l.pos, l.vel, MY_BOLT)
@@ -310,6 +297,29 @@ class Combat(private val g: Game) {
 
     /** Locks on to [p] (picked by tapping its marker). */
     fun pick(p: Pirate) { if (p in pirates) lock = p }
+
+    /** The LOCK button: locks on to whatever's nearest your sight (a pirate, or a battleship's turret or reactor); tapped again, lets go. */
+    fun toggleLock(): String {
+        if (lock != null) { lock = null; leadOn = false; onTarget = false; return "Lock released" }
+        var best = 0.6; var l: Target? = null
+        for (p in pirates) {
+            val a = angleTo(p.pos)
+            if (a < best && p.pos.dist(g.pos) < 4000) { best = a; l = p }
+        }
+        battleship?.let { bs ->
+            for (w in bs.weak) {
+                if (!lockable(w)) continue
+                val a = angleTo(w.pos)
+                if (a < best && w.pos.dist(g.pos) < 12000) { best = a; l = w }
+            }
+        }
+        lock = l
+        return when (l) {
+            null -> "Nothing to lock on to: point your nose at a pirate and tap LOCK"
+            is WeakPoint -> if (l.reactor) "Locked on: the battleship's reactor" else "Locked on: a battleship turret"
+            else -> "Locked on"
+        }
+    }
 
     /** Can [t] be locked on to now? (A pirate still here; a turret still standing; the reactor once its shield's down.) */
     private fun lockable(t: Target): Boolean = when (t) {

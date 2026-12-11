@@ -138,6 +138,7 @@ class MainActivity : Activity() {
             "board" -> inp.board = true
             "swap" -> inp.swap = true
             "missile" -> inp.missile = true
+            "lock" -> inp.lockBtn = true
             "dock" -> inp.dock = true
             "undock" -> inp.undock = true
             "station" -> openStation()
@@ -922,6 +923,7 @@ class MainActivity : Activity() {
                 s.nav = g.nav
                 s.missile = (cb.missileCd / Combat.MISSILE_COOLDOWN).toFloat()
                 s.wanted = cb.heat.toFloat(); s.hunted = cb.huntT >= 0
+                s.lockOn = cb.lock != null
                 val bsx = cb.battleship
                 s.bsOn = bsx != null && bsx.dying < 0
                 if (bsx != null) { System.arraycopy(r.bsMark, 0, s.bsm, 0, 5); s.bsTurrets = bsx.turretsLeft; s.bsExposed = bsx.exposed }

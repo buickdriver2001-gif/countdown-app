@@ -61,6 +61,8 @@ class HudState {
     var bsOn = false
     var bsTurrets = 0
     var bsExposed = false
+    /** Something's locked on to. */
+    var lockOn = false
     val pm = FloatArray(20)
     val pShield = FloatArray(4)
     val pHull = FloatArray(4)
@@ -92,7 +94,7 @@ class HudState {
         shield = o.shield; hull = o.hull; shieldHit = o.shieldHit; hurt = o.hurt; pirates = o.pirates; locked = o.locked; leadOn = o.leadOn; onTarget = o.onTarget
         System.arraycopy(o.pm, 0, pm, 0, 20); System.arraycopy(o.pShield, 0, pShield, 0, 4); System.arraycopy(o.pHull, 0, pHull, 0, 4)
         System.arraycopy(o.lead, 0, lead, 0, 5); System.arraycopy(o.nose, 0, nose, 0, 5)
-        wanted = o.wanted; hunted = o.hunted; System.arraycopy(o.bsm, 0, bsm, 0, 5); bsOn = o.bsOn; bsTurrets = o.bsTurrets; bsExposed = o.bsExposed
+        wanted = o.wanted; hunted = o.hunted; System.arraycopy(o.bsm, 0, bsm, 0, 5); bsOn = o.bsOn; bsTurrets = o.bsTurrets; bsExposed = o.bsExposed; lockOn = o.lockOn
         for (i in 0 until count) { names[i] = o.names[i]; mx[i] = o.mx[i]; my[i] = o.my[i]; dist[i] = o.dist[i]; kind[i] = o.kind[i]; ax[i] = o.ax[i]; ay[i] = o.ay[i] }
     }
 }
@@ -201,6 +203,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
             Game.Mode.FLY -> {
                 want.add(Btn("fire", "FIRE", true))
                 want.add(Btn("missile", "MISSILE", false))
+                if (s.pirates > 0 || s.bsOn || s.lockOn) want.add(Btn("lock", if (s.lockOn) "UNLOCK" else "LOCK", false))
                 want.add(Btn("boost", "BOOST", true)); want.add(Btn("brake", "BRAKE", true))
                 if (s.canPulse || s.pulsing) want.add(Btn("pulse", if (s.pulsing) "STOP\nPULSE" else "PULSE", false))
                 if (s.canLand) want.add(Btn("land", "LAND", false))
@@ -810,9 +813,9 @@ class HudView(context: Context, private val input: Input, private val actions: (
 
     companion object {
         /** How many places there are for the main buttons. */
-        const val SPOTS = 6
+        const val SPOTS = 7
         /** Each spot's usual place: dp in from the right edge and up from the bottom. */
-        private val DEFAULT_SPOTS = arrayOf(floatArrayOf(62f, 70f), floatArrayOf(148f, 52f), floatArrayOf(70f, 158f), floatArrayOf(160f, 138f), floatArrayOf(236f, 60f), floatArrayOf(246f, 146f))
+        private val DEFAULT_SPOTS = arrayOf(floatArrayOf(62f, 70f), floatArrayOf(148f, 52f), floatArrayOf(70f, 158f), floatArrayOf(160f, 138f), floatArrayOf(236f, 60f), floatArrayOf(246f, 146f), floatArrayOf(152f, 226f))
         /** Which spot each button uses (buttons that never show at the same time share one). */
         private val SPOT_OF = mapOf(
             "fire" to 0, "takeoff" to 0, "station" to 0,
@@ -820,11 +823,11 @@ class HudView(context: Context, private val input: Input, private val actions: (
             "boost" to 2, "run" to 2,
             "brake" to 3, "swap" to 3,
             "pulse" to 4, "land" to 4, "board" to 4,
-            "dock" to 5)
-        private val EDIT_SPOTS = listOf("s0", "s1", "s2", "s3", "s4", "s5", "map", "pause")
+            "dock" to 5, "lock" to 6)
+        private val EDIT_SPOTS = listOf("s0", "s1", "s2", "s3", "s4", "s5", "s6", "map", "pause")
         /** What the arranging screen calls each spot. */
         private val SPOT_NAMES = mapOf(
             "s0" to "FIRE\nDIG", "s1" to "MISSILE\nJETPACK", "s2" to "BOOST\nRUN", "s3" to "BRAKE\nSWITCH",
-            "s4" to "PULSE\nLAND\nBOARD", "s5" to "DOCK", "map" to "MAP", "pause" to "MENU")
+            "s4" to "PULSE\nLAND\nBOARD", "s5" to "DOCK", "s6" to "LOCK", "map" to "MAP", "pause" to "MENU")
     }
 }
