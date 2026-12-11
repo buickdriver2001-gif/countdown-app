@@ -4,6 +4,20 @@ package com.wanderstar.app
 object Units {
     @Volatile var imperial = true
 
+    /** Light years, readably ("34 light years", "2.6 million light years", "1.2 quintillion light years"). */
+    fun ly(ly: Double): String {
+        fun big(v: Double, unit: String) = (if (v >= 100) "%.0f" else "%.1f").format(v) + " $unit light years"
+        return when {
+            ly >= 1e18 -> big(ly / 1e18, "quintillion")
+            ly >= 1e15 -> big(ly / 1e15, "quadrillion")
+            ly >= 1e12 -> big(ly / 1e12, "trillion")
+            ly >= 1e9 -> big(ly / 1e9, "billion")
+            ly >= 1e6 -> "%.1f million light years".format(ly / 1e6)
+            ly >= 10 -> "${ly.toInt()} light years"
+            else -> "%.1f light years".format(ly)
+        }
+    }
+
     /** A speed (metres a second). */
     fun speed(mps: Double): String = if (imperial) {
         val mph = mps * 2.236936

@@ -563,7 +563,7 @@ class MainActivity : Activity() {
             "Pirates attack now" to "pirates", "Wanted +1 star" to "star", "Battleship now (3 stars)" to "battleship",
             "Clear wanted level" to "clear", "+10,000 credits" to "credits", "Repair ship" to "repair",
             "Next weather" to "weather", "Fly out to space" to "space",
-            "Empty the fuel tank" to "dry", "Fill the fuel tank" to "fuel")) {
+            "Empty the fuel tank" to "dry", "Fill the fuel tank" to "fuel", "Go to the Rift (flying)" to "rift")) {
             col.addView(button(label) { loop.input.test = cmd; resume() })
         }
         col.addView(button("Back") { show(home()) })
@@ -695,6 +695,25 @@ class MainActivity : Activity() {
                 "You can also call one later with the FUEL CAB button.")
             .setPositiveButton("Call a fuel cab") { _, _ -> loop.input.cab = true }
             .setNegativeButton("Not now", null)
+            .create().apply { setCanceledOnTouchOutside(false); show() }
+    }
+
+    /** Through the Rift: where you are now, how far you've come, and how far is left (or, at the Far Shore, the journey's end). */
+    private fun showCrossing() {
+        if (isFinishing) return
+        val u = Universe.current
+        val far = Universe.toFarShore == 0
+        val title = if (far) "The Far Shore" else "Welcome to ${Universe.title()}"
+        val msg = if (far)
+            "You've crossed seven Rifts and come ${Units.ly(Universe.fromHome())} from where you began. Nobody has ever come further.\n\n" +
+            "This is the last universe: there's no Rift here, only ${Universe.COUNT} galaxies no one has ever seen. Your ship, credits and cargo came with you. Explore as long as you like."
+        else
+            "Universe ${u + 1} of ${Universe.UNIVERSES}: ${Units.ly(Universe.fromHome())} from home, with ${Universe.COUNT} new galaxies to explore.\n\n" +
+            "Your ship, credits and cargo came through with you. Somewhere out there is this universe's Rift (marked violet on the UNIVERSE map), " +
+            "the way on toward the Far Shore, ${Units.ly(Universe.fromHome(Universe.UNIVERSES - 1) - Universe.fromHome())} further."
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(title).setMessage(msg)
+            .setPositiveButton(if (far) "Keep exploring" else "Carry on", null)
             .create().apply { setCanceledOnTouchOutside(false); show() }
     }
 
@@ -909,6 +928,8 @@ class MainActivity : Activity() {
                 "cabhook", "cabfill" -> { if (!sound.sample("hose", 0.8f)) sound.land(); buzz(30) }
                 "missile" -> { sound.missile(); buzz(40) }
                 "wormhole" -> { sound.jump(); sound.explode(); buzz(300) }
+                // (through the Rift: a card for the new universe, or for the journey's end)
+                "crossed" -> { if (!sound.sample("reward", 0.8f)) sound.jump(); buzz(200); runOnUiThread { showCrossing() } }
                 "destroyed" -> { if (!sound.sample("bigboom", 1f)) sound.explode(); buzz(400) }
                 "blackout" -> { sound.hit(); buzz(250) }
                 "mine" -> buzz(6)
@@ -1043,7 +1064,7 @@ class MainActivity : Activity() {
                 if (g.mode == Game.Mode.FLY && n < 16 && g.sys.starKind == Galaxy.STAR_HOLE) {
                     val m = r.holeMark
                     s.code[n] = Game.NAV_HOLE
-                    s.names[n] = "Black hole"; s.kind[n] = "Horizon ${Units.dist(g.sys.starRadius)}"
+                    s.names[n] = if (g.sys.rift) "The Rift" else "Black hole"; s.kind[n] = "Horizon ${Units.dist(g.sys.starRadius)}"
                     s.mx[n] = m[0]; s.my[n] = m[1]; s.dist[n] = m[2]; s.ax[n] = m[3]; s.ay[n] = m[4]
                     n++
                 }
@@ -1137,6 +1158,7 @@ class MainActivity : Activity() {
             "Wanted level: shooting down pirates makes the pirate clans want you (the stars at the top). The more stars, the more often pirates come. At three stars they send a battleship, four kilometres long: it hunts you, launches fighters and follows you to other systems and galaxies. Shoot out four of its turrets to drop its reactor's shield, then destroy the glowing reactor at its stern for a huge bounty. Being wanted wears off if you keep out of fights (faster while docked), or pay it off at a station.",
             "Out in the systems: some stars are dwarfs (small white ones, dim brown ones). Many systems have a gas giant far out (no ground to land on: tap its marker to fly there), some an asteroid field to weave through, and now and then a vast glowing dust cloud fills much of a system.",
             "Black holes and other galaxies: every galaxy has a black hole at its heart (on the map). Fly close and its pull drags you in; boost away while you can. Fall through its event horizon and you're stretched out and thrown through a wormhole into another galaxy, chosen at random. Or open the map, switch to UNIVERSE, pick a galaxy and SET COURSE, then PULSE at the marker (or tap SUPER PULSE, twice as fast for half as much fuel again): it carries you across millions of light years in a few minutes. Your progress in each galaxy is kept.",
+            "The Far Shore: this universe is one of eight, each unimaginably far beyond the last, and the eighth is the Far Shore, about 1.2 quintillion light years from where you began. In every universe but the last, one galaxy's black hole is the Rift (violet, and marked on the UNIVERSE map). Fall through it and you cross into the next universe, with your ship, credits and cargo, but there's no way back, and what you found in the universe you left stays behind.",
             "Flying to another star: on the map, tap a star and SET COURSE (up to 200 light years). Out in space, aim at the gold course marker and engage PULSE: after a moment the interstellar cruise carries you there. Or tap SUPER PULSE: the ship lines itself up and crosses in about half the time, for half as much fuel again (the map shows both). Stop and you'll wait between the stars until you carry on. JUMP is quicker but only reaches as far as your hyperdrive.",
             "Trade stations: every system has one, near where you arrive. Pulse straight at it (or tap its marker to target it) and you'll drop out and dock by yourself; or fly up to it and tap DOCK to sell your cargo, buy goods, take on missions, buy ships and upgrade your hyperdrive. Prices differ from system to system.",
             "Missions: bring a station what it asks for, land on a world it wants surveyed, or carry a parcel to another system's station. Your current goal shows top left; mission systems are ringed in gold on the map.",

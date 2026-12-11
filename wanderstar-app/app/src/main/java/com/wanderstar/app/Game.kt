@@ -227,6 +227,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         for (b in scene.bodies) release(b)
         scene.bodies.clear()
         system = index
+        riftWarned = false
         visited.add(index)
         visitedCopy = HashSet(visited)
         val s = Galaxy.system(index)
@@ -265,7 +266,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** A new game: on the home system's lush world, landed near the sea in the late afternoon. */
     fun start() {
         combat.reset(); kills = 0
-        Galaxy.load(0); galaxy = 0; elsewhere.clear(); galaxiesSeen.clear(); galaxiesSeen.add(0)
+        // (back in the first universe)
+        if (Universe.current != 0) { Universe.load(0); Galaxy.reload(0) } else Galaxy.load(0)
+        galaxy = 0; elsewhere.clear(); galaxiesSeen.clear(); galaxiesSeen.add(0)
+        crossing = false; wormhole = false
         discovered.clear(); visited.clear(); foundFauna.clear()
         terraform.clear()
         course = -1; galaxyCourse = -1; cruise = 0.0; cruising = false
@@ -1144,7 +1148,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     }
     fun navName(): String = when {
         nav == NAV_STATION -> scene.stationName
-        nav == NAV_HOLE -> "the black hole"
+        nav == NAV_HOLE -> if (sys.rift) "the Rift" else "the black hole"
         nav == NAV_GIANT -> sys.giant?.name ?: ""
         nav in scene.bodies.indices -> scene.bodies[nav].spec.name
         else -> ""
@@ -1246,6 +1250,15 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             "fuel" -> { shipFuel = 1.0; say("Tank filled") }
             "faint" -> if (mode == Mode.WALK) { health = 0.0; hazard = 0.0 } else say("Get out of the ship first")
             "shotdown" -> if (mode == Mode.FLY) destroyed() else say("Take off first")
+            "rift" -> if (Universe.rift < 0) say("There's no Rift in the last universe") else if (mode != Mode.FLY) say("Take off first") else {
+                // Straight to the edge of the Rift's system (in its galaxy)
+                combat.leftSystem()
+                course = -1; galaxyCourse = -1; cruise = 0.0; cruising = false; pulsing = false
+                switchGalaxy(Universe.rift)
+                enter(Galaxy.CORE)
+                arrive()
+                say("At the Rift, in ${Galaxy.galaxyName}")
+            }
             "space" -> if (mode != Mode.FLY) say("Take off first") else {
                 val b = near ?: scene.bodies.first()
                 val up = V3(pos.x - b.pos.x, pos.y - b.pos.y, pos.z - b.pos.z).norm()
@@ -1808,8 +1821,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         say("Course set for ${Universe.name(g)}, ${lyText(courseLy())} away: out of the air, PULSE at the gold marker to cruise, or tap SUPER PULSE (twice as fast, half as much fuel again)." + fuelNote(courseLy()))
     }
 
-    /** Light years, readably ("34 light years", "2.6 million light years"). */
-    fun lyText(ly: Double) = if (ly >= 1e6) "%.1f million light years".format(ly / 1e6) else if (ly >= 10) "${ly.toInt()} light years" else "%.1f light years".format(ly)
+    /** Light years, readably ("34 light years", "2.6 million light years", "1.2 quintillion light years"). */
+    fun lyText(ly: Double) = Units.ly(ly)
 
     // ---- The black hole ----
     /** How far through the black hole's grip you are (0 outside it .. 1 at the event horizon): the stretching. */
@@ -1817,6 +1830,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private var wormhole = false
     private var wormholeTo = -1
     private var wormholeFrom = 0
+    /** Falling through the Rift into the next universe (not just another galaxy). */
+    private var crossing = false
+    /** Told about the Rift since arriving in this system. */
+    private var riftWarned = false
 
     /** Near a black hole: its pull drags the ship in; close in, the ship stretches; at the horizon, a wormhole. */
     private fun holePull(dt: Double) {
@@ -1824,7 +1841,13 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val d = pos.len()
         val reach = Rs * Galaxy.PULL_REACH
         if (d > reach) { stretchAmt = 0.0; return }
-        tip("hole", "A black hole! Its pull grows the closer you get; boost away while you can, or fall in and see where it takes you")
+        if (sys.rift && Universe.current < Universe.UNIVERSES - 1) {
+            if (!riftWarned) {
+                riftWarned = true
+                say("This is the Rift. Past its horizon lies ${Universe.title(Universe.current + 1)}, a whole new universe, and there's no way back: " +
+                    "what you've found in this one stays behind (your ship, credits and cargo come with you). Boost away if you're not ready")
+            }
+        } else tip("hole", "A black hole! Its pull grows the closer you get; boost away while you can, or fall in and see where it takes you")
         if (pulsing && d < Rs * HOLE_GRIP) { pulsing = false; say("The black hole's gravity drags you out of the pulse") }
         val pull = 3600.0 * (Rs / d) * (Rs / d)
         pos.add(V3(-pos.x / d, -pos.y / d, -pos.z / d), pull * dt)
@@ -1833,17 +1856,19 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (d < Rs * 1.3 && mode == Mode.FLY) enterWormhole()
     }
 
-    /** Through the event horizon: a wormhole to a galaxy picked at random. */
+    /** Through the event horizon: a wormhole to a galaxy picked at random (or, through the Rift, into the next universe). */
     private fun enterWormhole() {
         val r = Rng(System.nanoTime())
+        crossing = sys.rift && Universe.current < Universe.UNIVERSES - 1
         var g = r.int(Universe.COUNT)
         if (g == galaxy) g = (g + 1 + r.int(Universe.COUNT - 1)) % Universe.COUNT
+        if (crossing) g = 0
         wormhole = true; wormholeTo = g
         mode = Mode.WARP; t = 0.0; warpTarget = -1; warpLoaded = false; warpBoom = false
         pulsing = false; cruising = false
         combat.leftSystem()
         event("wormhole")
-        say("Torn through the event horizon...")
+        say(if (crossing) "Torn through the Rift..." else "Torn through the event horizon...")
     }
 
     /**
@@ -1947,11 +1972,11 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (!warpLoaded && t > 2.4) {
             warpLoaded = true
             if (wormhole) {
-                // Out the far end, in another galaxy altogether
+                // Out the far end, in another galaxy altogether (or, through the Rift, on the edge of the next universe's first)
                 val from = galaxy
-                switchGalaxy(wormholeTo)
+                if (crossing) crossUniverse() else switchGalaxy(wormholeTo)
                 val r = Rng(System.nanoTime())
-                warpTarget = r.int(Galaxy.COUNT - 1)
+                warpTarget = if (crossing) Galaxy.outskirts(r) else r.int(Galaxy.COUNT - 1)
                 enter(warpTarget)
                 arrive()
                 wormholeFrom = from
@@ -1963,7 +1988,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (t > 4.6) {
             mode = Mode.FLY; speed = 400.0; vel.set(frame.fwd).scale(400.0); pulseAmt = 0.0
             scene.warp = 0f; scene.flash = 0f
-            if (wormhole) {
+            if (wormhole && crossing) {
+                wormhole = false; crossing = false; stretchAmt = 0.0
+                say(if (Universe.toFarShore == 0) "You've reached the Far Shore, ${lyText(Universe.fromHome())} from where you began"
+                    else "Through the Rift: you're in ${Universe.title()}, ${lyText(Universe.fromHome())} from home")
+                event("crossed")
+            } else if (wormhole) {
                 wormhole = false; stretchAmt = 0.0
                 say("Through the wormhole: you're in ${Galaxy.galaxyName}, ${lyText(Universe.distance(wormholeFrom, galaxy) * 1e6)} from ${Universe.name(wormholeFrom)}")
             } else say("Arrived: ${sys.name} (${sys.planets.size} worlds)")
@@ -2060,6 +2090,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** Everything needed to carry on later, as plain text. */
     fun save(): String {
         val sb = StringBuilder("ws1\n")
+        sb.append("universe ").append(Universe.current).append('\n')
         sb.append("galaxy ").append(galaxy).append('\n')
         sb.append("sys ").append(system).append('\n')
         val b = near ?: scene.bodies.first()
@@ -2166,6 +2197,20 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         galaxiesSeen.add(g)
     }
 
+    /**
+     * Through the Rift into the next universe: its first galaxy, with the last universe's galaxies (and what you found
+     * in them) left behind for good. Your ship, credits, cargo and suit come with you.
+     */
+    private fun crossUniverse() {
+        elsewhere.clear(); galaxiesSeen.clear()
+        course = -1; galaxyCourse = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0
+        Universe.load(Universe.current + 1)
+        Galaxy.reload(0)
+        galaxy = 0
+        readLocal("", -1)
+        galaxiesSeen.add(0)
+    }
+
     /** Carries on from [text] (from [save]); false if it can't be read (then start a new game). */
     fun load(text: String): Boolean {
         try {
@@ -2173,7 +2218,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             for (line in text.lines()) { val p = line.trim().split(' '); if (p.size >= 2) kv[p[0]] = p.drop(1) }
             if (!text.startsWith("ws1")) return false
             val gx = (kv["galaxy"]?.getOrNull(0)?.toIntOrNull() ?: 0).coerceIn(0, Universe.COUNT - 1)
-            Galaxy.load(gx)
+            // The universe first (older saves are all in the first), then the galaxy in it
+            val uv = (kv["universe"]?.getOrNull(0)?.toIntOrNull() ?: 0).coerceIn(0, Universe.UNIVERSES - 1)
+            if (uv != Universe.current) { Universe.load(uv); Galaxy.reload(gx) } else Galaxy.load(gx)
+            crossing = false; wormhole = false
             galaxy = gx
             val s = kv["sys"]!![0].toInt()
             if (s !in 0 until Galaxy.COUNT) return false

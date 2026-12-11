@@ -208,8 +208,10 @@ fun setUp(v: String, s: Scene, b: Body) {
             s.camFrame.look(V3(f.x, f.y, f.z).add(up, -0.25).norm(), up)
             s.gun = true
         }
-        "hole" -> {
+        "hole", "rift" -> {
             setUp("space", s, b)
+            // (the Rift: the black hole in the galaxy that leads on to the next universe)
+            if (v == "rift") Galaxy.load(Universe.rift)
             s.system = Galaxy.system(Galaxy.CORE)
             val R = s.system!!.starRadius
             val dir = V3(1.0, 0.22, 0.35).norm()

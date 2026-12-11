@@ -59,6 +59,8 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         Color.rgb(240, 245, 255), Color.rgb(170, 200, 255), Color.rgb(160, 255, 185))
     private val CYAN = Color.rgb(110, 228, 255)
     private val GOLD = Color.rgb(255, 205, 110)
+    /** The Rift's colour (violet). */
+    private val RIFT = Color.rgb(196, 140, 255)
     private val mono = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(205, 240, 255); textSize = 11 * d; typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD); letterSpacing = 0.12f }
     private val title = Paint(mono).apply { color = Color.WHITE; textSize = 20 * d; letterSpacing = 0.2f }
     private val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(225, 235, 248); textSize = 12.5f * d; typeface = Typeface.create("sans-serif", Typeface.NORMAL) }
@@ -81,8 +83,8 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
 
     /** Room for every star of each colour in the galaxy you're in. */
     private fun sizePoints() {
-        if (ptsFor == Galaxy.index) return
-        ptsFor = Galaxy.index
+        if (ptsFor == Galaxy.key) return
+        ptsFor = Galaxy.key
         for (k in 0 until 6) pts[k] = FloatArray((0 until Galaxy.COUNT).count { Galaxy.starKind(it) == k } * 2 + 2)
     }
 
@@ -107,7 +109,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
         // Space dust behind everything, drifting a little as you look round
-        dust(Galaxy.index, this)?.let { b ->
+        dust(Galaxy.key, this)?.let { b ->
             m.reset()
             val k = max(w / b.width, h / b.height) * 1.25f
             m.postScale(k, k)
@@ -167,15 +169,17 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
                 if (++shownN > 40) break
             }
         }
-        // The black hole at the heart
+        // The black hole at the heart (violet, if it's the Rift)
         run {
+            val rift = Galaxy.isRift
             val bx = sx(Galaxy.CORE); val by = sy(Galaxy.CORE)
-            fill.color = Color.argb(150, 255, 150, 60); c.drawCircle(bx, by, 11 * d, fill)
+            fill.color = if (rift) Color.argb(160, 170, 90, 255) else Color.argb(150, 255, 150, 60); c.drawCircle(bx, by, 11 * d, fill)
             fill.color = Color.BLACK; c.drawCircle(bx, by, 7 * d, fill)
-            ring.color = Color.rgb(255, 190, 120); ring.alpha = 230; ring.strokeWidth = 1.4f * d
+            ring.color = if (rift) RIFT else Color.rgb(255, 190, 120); ring.alpha = 230; ring.strokeWidth = 1.4f * d
             c.drawOval(RectF(bx - 17 * d, by - 5 * d, bx + 17 * d, by + 5 * d), ring)
-            mono.textSize = 9.5f * d; mono.alpha = 220; mono.color = Color.rgb(255, 200, 140)
-            c.drawText("BLACK HOLE", bx + 20 * d, by + 4 * d, mono)
+            mono.textSize = 9.5f * d; mono.alpha = 220; mono.color = if (rift) RIFT else Color.rgb(255, 200, 140)
+            c.drawText(if (rift) "THE RIFT" else "BLACK HOLE", bx + 20 * d, by + 4 * d, mono)
+            if (rift) { mono.alpha = 170; mono.textSize = 8.5f * d; c.drawText("TO ${Universe.title(Universe.current + 1).uppercase()}", bx + 20 * d, by + 15 * d, mono) }
             mono.color = Color.rgb(205, 240, 255)
         }
         val hx = sx(here); val hy = sy(here)
@@ -345,6 +349,8 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         }
     }
 
+    private fun lyLabel(ly: Double) = Units.ly(ly).uppercase()
+
     private fun diamond(c: Canvas, x: Float, y: Float, r: Float, p: Paint) {
         path.reset(); path.moveTo(x, y - r); path.lineTo(x + r, y); path.lineTo(x, y + r); path.lineTo(x - r, y); path.close()
         c.drawPath(path, p)
@@ -375,7 +381,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             val r = (3f + Universe.size(g) * 3f) * d * (uScale / (6f * d)).coerceIn(0.6f, 3f)
             val hue = Universe.arms(g)
             // Its picture: a spiral (or a round glow), turned and tilted its own way
-            val sr = Rng(Rng.mix(0x5A1A7EL, g.toLong()))
+            val sr = Rng(Rng.mix(0x5A1A7EL, Universe.key(g).toLong()))
             val ang = sr.f() * 360f; val tilt = 0.35f + 0.65f * sr.f()
             val sz = r * 2.6f
             c.save(); c.translate(x, y); c.rotate(ang); c.scale(1f, tilt)
@@ -383,8 +389,24 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             c.drawBitmap(galaxySprite(hue.coerceIn(0, 6), hue % 4), null, spriteDst, spritePaint)
             c.restore()
             if (g in galaxiesSeen && g != galaxy) { ring.color = CYAN; ring.alpha = 150; ring.strokeWidth = 1.2f * d; c.drawCircle(x, y, r * 2.4f, ring) }
-            // (Names stay clear of the heading at the top and the hint along the bottom)
-            if (g != galaxy && (uScale > 9f * d || g == gSelected) && y > 66 * d && y < h - 36 * d) { mono.textSize = 9 * d; mono.alpha = 160; c.drawText(Universe.name(g).uppercase(), x + r * 2f, y + 3 * d, mono) }
+            // (Names stay clear of the heading at the top and the lines along the bottom)
+            if (g != galaxy && g != Universe.rift && (uScale > 9f * d || g == gSelected) && y > 66 * d && y < h - 50 * d) { mono.textSize = 9 * d; mono.alpha = 160; c.drawText(Universe.name(g).uppercase(), x + r * 2f, y + 3 * d, mono) }
+        }
+        // The Rift: always marked, however far out you look
+        val rg = Universe.rift
+        if (rg >= 0) {
+            val x = gx(rg); val y = gy(rg)
+            if (x > -40 && y > -40 && x < w + 40 && y < h + 40) {
+                ring.color = RIFT; ring.alpha = 230; ring.strokeWidth = 1.6f * d
+                c.drawCircle(x, y, 13 * d, ring); diamond(c, x, y, 19 * d, ring)
+                if (rg != galaxy && y > 66 * d && y < h - 50 * d) {
+                    mono.textSize = 9.5f * d; mono.color = RIFT; mono.alpha = 235
+                    c.drawText("THE RIFT", x + 22 * d, y - 1 * d, mono)
+                    mono.textSize = 8.5f * d; mono.alpha = 180
+                    c.drawText(Universe.name(rg).uppercase(), x + 22 * d, y + 10 * d, mono)
+                    mono.color = Color.rgb(205, 240, 255)
+                }
+            }
         }
         val hx = gx(galaxy); val hy = gy(galaxy)
         if (galaxyCourse >= 0) { dashed.color = GOLD; dashed.alpha = 220; c.drawLine(hx, hy, gx(galaxyCourse), gy(galaxyCourse), dashed) }
@@ -398,10 +420,16 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         c.drawText(Universe.name(galaxy).uppercase(), hx + hr, hy - 1 * d, mono)
         mono.alpha = 170; mono.textSize = 8.5f * d
         c.drawText("YOU ARE HERE", hx + hr, hy + 11 * d, mono)
-        c.drawText("THE UNIVERSE", 18 * d, 34 * d, title)
+        c.drawText(Universe.title().uppercase(), 18 * d, 34 * d, title)
         mono.alpha = 180; mono.textSize = 10 * d
-        c.drawText("${Universe.COUNT} GALAXIES  ·  ${galaxiesSeen.size} VISITED", 18 * d, 52 * d, mono)
-        mono.alpha = 140
+        c.drawText("UNIVERSE ${Universe.current + 1} OF ${Universe.UNIVERSES}  ·  ${Universe.COUNT} GALAXIES  ·  ${galaxiesSeen.size} VISITED", 18 * d, 52 * d, mono)
+        // The journey's end: how far, and how many Rifts still to cross
+        mono.textSize = 9.5f * d; mono.color = RIFT; mono.alpha = 210
+        val left = Universe.toFarShore
+        c.drawText(if (left == 0) "YOU'VE REACHED THE FAR SHORE, ${lyLabel(Universe.fromHome())} FROM HOME"
+            else "THE FAR SHORE: ${lyLabel(Universe.fromHome(Universe.UNIVERSES - 1) - Universe.fromHome())} ON  ·  $left ${if (left == 1) "RIFT" else "RIFTS"} TO CROSS", 18 * d, h - 34 * d, mono)
+        mono.color = Color.rgb(205, 240, 255)
+        mono.alpha = 140; mono.textSize = 10 * d
         c.drawText("TAP A GALAXY  ·  DRAG  ·  PINCH TO ZOOM", 18 * d, h - 18 * d, mono)
         closeRect.set(w - 104 * d, 16 * d, w - 16 * d, 50 * d)
         centreRect.set(w - 204 * d, 16 * d, w - 114 * d, 50 * d)
@@ -414,7 +442,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
 
     private fun universeCard(c: Canvas, w: Float, h: Float) {
         val g = gSelected
-        val cw = 290 * d; val ch = 210 * d
+        val cw = 290 * d; val ch = (if (g == Universe.rift) 227 else 210) * d
         val r = RectF(w - cw - 16 * d, max(64 * d, h - ch - 16 * d), w - 16 * d, h - 16 * d)
         cutPanel(c, r, Color.argb(232, 6, 14, 28))
         var y = r.top + 30 * d
@@ -427,7 +455,12 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         body.alpha = 230
         c.drawText("${Universe.shape(g)}", r.left + 16 * d, y, body); y += 17 * d
         c.drawText("About ${"%,d".format(Universe.stars(g))} star systems", r.left + 16 * d, y, body); y += 17 * d
-        c.drawText("Black hole at its heart: ${Units.dist(Universe.holeKm(g) * 1000.0).lowercase()} horizon", r.left + 16 * d, y, body); y += 17 * d
+        if (g == Universe.rift) {
+            body.color = RIFT; body.alpha = 235
+            c.drawText("At its heart: the Rift, the way into", r.left + 16 * d, y, body); y += 17 * d
+            c.drawText("${Universe.title(Universe.current + 1)} (and no way back)", r.left + 16 * d, y, body); y += 17 * d
+            body.color = Color.rgb(225, 235, 248); body.alpha = 230
+        } else { c.drawText("Black hole at its heart: ${Units.dist(Universe.holeKm(g) * 1000.0).lowercase()} horizon", r.left + 16 * d, y, body); y += 17 * d }
         if (g != galaxy) {
             c.drawText("Cruise there: about ${timeText(cruiseSeconds(mly * 1e6)).lowercase()} · ${(cruiseFuel(mly * 1e6) * 100).toInt()}% of a tank", r.left + 16 * d, y, body); y += 17 * d
             c.drawText("Super pulse: about ${timeText(cruiseSeconds(mly * 1e6) / Game.SUPER_SPEED).lowercase()} · ${(cruiseFuel(mly * 1e6) * Game.SUPER_BURN / Game.SUPER_SPEED * 100).toInt()}% of a tank", r.left + 16 * d, y, body)
@@ -569,8 +602,8 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
 
         /** The galaxy's glow: every star blurred into a soft density, coloured blue in the arms to warm in the core. */
         @Synchronized private fun glow(): Bitmap {
-            if (glowFor == Galaxy.index) glowBitmap?.let { return it }
-            glowFor = Galaxy.index
+            if (glowFor == Galaxy.key) glowBitmap?.let { return it }
+            glowFor = Galaxy.key
             var ext = 1f
             for (i in 0 until Galaxy.COUNT) ext = max(ext, max(kotlin.math.abs(Galaxy.x[i]), kotlin.math.abs(Galaxy.z[i])))
             ext = max(ext, 200f)

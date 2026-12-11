@@ -19,17 +19,23 @@ object Galaxy {
     /** How far a hyperdrive jump reaches, in light years. */
     const val JUMP_RANGE = 60f
 
-    /** One galaxy's stars, made from its number. */
+    /** One galaxy's stars, made from its number (in the universe you're in). */
     class Data(val index: Int) {
-        val seed = if (index == 0) BASE_SEED else Rng.mix(BASE_SEED, index * 7919L + 13)
+        /** The galaxy every game starts in (galaxy 0 of the first universe), made specially. */
+        private val first = Universe.home(index)
+        val seed = if (first) BASE_SEED else Rng.mix(Universe.baseSeed, index * 7919L + 13)
         private val shape = Rng(seed xor 0x6A1AL)
         /** Spiral arms (0: a round, armless galaxy), its size against the first one's, and its star count (with the core). */
-        val arms = if (index == 0) 4 else if (shape.chance(0.15f)) 0 else 2 + shape.int(5)
-        val size = if (index == 0) 1f else 0.6f + shape.f() * 1.1f
-        val count = (if (index == 0) 12000 else (6000 + shape.int(10000))) + 1
+        val arms = if (first) 4 else if (shape.chance(0.15f)) 0 else 2 + shape.int(5)
+        val size = if (first) 1f else 0.6f + shape.f() * 1.1f
+        val count = (if (first) 12000 else (6000 + shape.int(10000))) + 1
         /** The black hole's event horizon (metres): every galaxy's is its own size. */
-        val holeRadius = if (index == 0) 42_000.0 else 16_000.0 + shape.d() * 80_000.0
-        val name = if (index == 0) "Wanderer's Reach" else Universe.name(index)
+        val holeRadius = if (first) 42_000.0 else 16_000.0 + shape.d() * 80_000.0
+        val name = if (first) "Wanderer's Reach" else Universe.name(index)
+        /** This galaxy (in this universe) as one number, for things worked out once per galaxy. */
+        val key: Int = Universe.key(index)
+        /** Its heart is the Rift, the way into the next universe. */
+        val rift: Boolean = Universe.rift == index
         val x = FloatArray(count); val y = FloatArray(count); val z = FloatArray(count)
         val kind = IntArray(count)
 
@@ -80,12 +86,21 @@ object Galaxy {
     val y get() = d.y
     val z get() = d.z
     val galaxyName get() = d.name
+    /** This galaxy, in this universe, as one number (the galaxy's number in the first universe). */
+    val key: Int get() = d.key
+    /** This galaxy's black hole is the Rift. */
+    val isRift: Boolean get() = d.rift
     val arms get() = d.arms
     val holeRadius get() = d.holeRadius
 
     /** Switches to galaxy [g] (its systems, names and planets from then on). */
     @Synchronized fun load(g: Int) {
-        if (g == d.index) return
+        if (g == d.index && d.key == Universe.key(g)) return
+        reload(g)
+    }
+
+    /** Makes galaxy [g] afresh (after moving to another universe, where galaxy [g] is a different one). */
+    @Synchronized fun reload(g: Int) {
         d = Data(g)
         cache.clear(); homeCache = -1; worldCache = -1
     }
@@ -105,7 +120,7 @@ object Galaxy {
     fun starKind(i: Int) = d.kind[i]
     fun starColor(i: Int): FloatArray = STAR_COLORS[d.kind[i]]
     fun seedOf(i: Int) = Rng.mix(d.seed, i.toLong() + 1)
-    fun name(i: Int) = if (i == CORE) "Heart of ${d.name}" else Names.system(seedOf(i))
+    fun name(i: Int) = if (i == CORE) (if (d.rift) "The Rift" else "Heart of ${d.name}") else Names.system(seedOf(i))
     fun planetCount(i: Int): Int = Rng(seedOf(i)).let { 2 + it.int(5) }
 
     fun distance(a: Int, b: Int): Float {
@@ -167,23 +182,69 @@ object Galaxy {
 }
 
 /**
- * The universe: galaxies scattered through millions of light years, each a different distance from the next.
- * Positions are in millions of light years; galaxy 0 sits at the middle.
+ * The universe you're in: galaxies scattered through millions of light years, each a different distance from the
+ * next. Positions are in millions of light years; galaxy 0 sits at the middle. There are [UNIVERSES] universes, each
+ * unimaginably far beyond the last: in each (but the last) one galaxy's heart is a Rift, a black hole that tears you
+ * through into the next. The last is the Far Shore, the end of the journey.
  */
 object Universe {
     const val COUNT = 256
-    val x = FloatArray(COUNT); val y = FloatArray(COUNT); val z = FloatArray(COUNT)
+    const val UNIVERSES = 8
+    /** Light years from one universe to the next (the Far Shore lies seven out: about 1.2 quintillion from home). */
+    const val GAP_LY = 1.7e17
+    val TITLES = arrayOf("the Home Cosmos", "the Ember Deep", "the Glass Tide", "the Hollow Reach", "the Lattice",
+        "the Long Dark", "the Veil", "the Far Shore")
+    /** Which universe you're in (0: the one every game starts in). */
+    @Volatile var current = 0; private set
+    @Volatile var x = FloatArray(COUNT); private set
+    @Volatile var y = FloatArray(COUNT); private set
+    @Volatile var z = FloatArray(COUNT); private set
+    /** The galaxy whose heart is this universe's Rift (-1 in the last universe, which has none). */
+    @Volatile var rift = -1; private set
 
-    init {
-        val r = Rng(0x0DD5EEDL)
+    init { load(0) }
+
+    /** Moves to universe [u]: its galaxies (and, from then on, their stars, names and worlds). */
+    fun load(u: Int) {
+        val nx = FloatArray(COUNT); val ny = FloatArray(COUNT); val nz = FloatArray(COUNT)
+        val r = Rng(if (u == 0) 0x0DD5EEDL else Rng.mix(0x0DD5EEDL, u * 104729L + 7))
         for (g in 1 until COUNT) {
             // Clumped: some in groups close together, some far out on their own
             val rad = 1.2f + r.f().pow(0.6f) * 60f
             val a = r.f() * 2f * PI.toFloat()
             val e = (r.f() - 0.5f) * 1.4f
-            x[g] = cos(a) * cos(e) * rad; z[g] = sin(a) * cos(e) * rad; y[g] = sin(e) * rad * 0.5f
+            nx[g] = cos(a) * cos(e) * rad; nz[g] = sin(a) * cos(e) * rad; ny[g] = sin(e) * rad * 0.5f
         }
+        x = nx; y = ny; z = nz
+        current = u.coerceIn(0, UNIVERSES - 1)
+        rift = if (current >= UNIVERSES - 1) -1 else pickRift(current)
     }
+
+    /** The Rift's galaxy: a fair way out from where you arrive (18 to 45 million light years), always the same one. */
+    private fun pickRift(u: Int): Int {
+        val r = Rng(Rng.mix(0xF4A5E0L, u.toLong()))
+        var far = 1; var farD = -1f
+        repeat(2000) {
+            val g = 1 + r.int(COUNT - 1)
+            val d = distance(0, g)
+            if (d in 18f..45f) return g
+            if (d > farD) { farD = d; far = g }
+        }
+        return far
+    }
+
+    /** Galaxy [g] in this universe as one number (just [g] in the first universe). */
+    fun key(g: Int) = current * COUNT + g
+    /** Galaxy [g] is the one every game starts in. */
+    fun home(g: Int) = current == 0 && g == 0
+    /** The universe's name ("the Ember Deep"). */
+    fun title(u: Int = current) = TITLES[u.coerceIn(0, UNIVERSES - 1)]
+    /** How far it is from the universe you started in (light years). */
+    fun fromHome(u: Int = current) = u * GAP_LY
+    /** Universes still to cross to the Far Shore. */
+    val toFarShore get() = UNIVERSES - 1 - current
+    /** The seed this universe's galaxies are made from. */
+    val baseSeed get() = if (current == 0) Galaxy.BASE_SEED else Rng.mix(Galaxy.BASE_SEED, 0xC05305L + current * 7_777_777L)
 
     /** Millions of light years between two galaxies. */
     fun distance(a: Int, b: Int): Float {
@@ -192,28 +253,29 @@ object Universe {
     }
 
     fun name(g: Int): String {
-        if (g == 0) return "Wanderer's Reach"
-        val r = Rng(Rng.mix(0x6A1A7L, g.toLong()))
-        val word = Names.system(Rng.mix(0x7EA1L, g.toLong())).split(' ', '-')[0]
+        if (home(g)) return "Wanderer's Reach"
+        val u = current.toLong()
+        val r = Rng(Rng.mix(0x6A1A7L + u * 31L, g.toLong()))
+        val word = Names.system(Rng.mix(0x7EA1L + u * 131L, g.toLong())).split(' ', '-')[0]
         return word + " " + arrayOf("Spiral", "Cloud", "Wheel", "Drift", "Expanse", "Veil", "Crown", "Whorl", "Lantern", "Deep")[r.int(10)]
     }
 
     /** The galaxy's shape for the map (arms, 0 for a round one), without making its stars. */
     fun arms(g: Int): Int {
-        if (g == 0) return 4
-        val shape = Rng(Rng.mix(Galaxy.BASE_SEED, g * 7919L + 13) xor 0x6A1AL)
+        if (home(g)) return 4
+        val shape = Rng(Rng.mix(baseSeed, g * 7919L + 13) xor 0x6A1AL)
         return if (shape.chance(0.15f)) 0 else 2 + shape.int(5)
     }
 
     fun shape(g: Int): String = when (arms(g)) { 0 -> "Round (elliptical)"; else -> "${arms(g)}-armed spiral" }
 
     /** The galaxy's shape numbers, past its arms (drawn in the same order [Galaxy.Data] draws them). */
-    private fun shapeRng(g: Int) = Rng(Rng.mix(Galaxy.BASE_SEED, g * 7919L + 13) xor 0x6A1AL).also { if (!it.chance(0.15f)) it.int(5) }
+    private fun shapeRng(g: Int) = Rng(Rng.mix(baseSeed, g * 7919L + 13) xor 0x6A1AL).also { if (!it.chance(0.15f)) it.int(5) }
 
     /** Its size against the first galaxy's, its star systems, and its black hole's event horizon in km (as [Galaxy.Data] makes them). */
-    fun size(g: Int): Float { if (g == 0) return 1f; val r = shapeRng(g); return 0.6f + r.f() * 1.1f }
-    fun stars(g: Int): Int { if (g == 0) return 12000; val r = shapeRng(g); r.f(); return 6000 + r.int(10000) }
-    fun holeKm(g: Int): Int { if (g == 0) return 42; val r = shapeRng(g); r.f(); r.int(10000); return ((16_000.0 + r.d() * 80_000.0) / 1000).toInt() }
+    fun size(g: Int): Float { if (home(g)) return 1f; val r = shapeRng(g); return 0.6f + r.f() * 1.1f }
+    fun stars(g: Int): Int { if (home(g)) return 12000; val r = shapeRng(g); r.f(); return 6000 + r.int(10000) }
+    fun holeKm(g: Int): Int { if (home(g)) return 42; val r = shapeRng(g); r.f(); r.int(10000); return ((16_000.0 + r.d() * 80_000.0) / 1000).toInt() }
 }
 
 /** The kinds of world, each with its own ground, seas, skies and weather. */
@@ -241,6 +303,8 @@ class StarSystem(val index: Int) {
     val seed = Galaxy.seedOf(index)
     val name = Galaxy.name(index)
     val starKind = Galaxy.starKind(index)
+    /** Its black hole is the Rift, the way into the next universe. */
+    val rift = starKind == Galaxy.STAR_HOLE && Galaxy.isRift
     /** Some stars are dwarfs (from their own random draw, so nothing else about the system changes): 0 no, 1 a white dwarf, 2 a brown dwarf. */
     val dwarf: Int = if (starKind == Galaxy.STAR_HOLE) 0 else Rng(Rng.mix(seed, 0xD3A7F)).let { r ->
         when { starKind == Galaxy.STAR_WHITE && r.chance(0.35f) -> 1; starKind == Galaxy.STAR_RED && r.chance(0.4f) -> 2; r.chance(0.04f) -> 1; else -> 0 } }

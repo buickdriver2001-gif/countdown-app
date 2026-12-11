@@ -85,7 +85,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     private var detailTex = 0
     private var noiseCube = 0
     private var skyCube = 0
-    private var skyFor = -1
+    /** The system the sky was made for (by its seed: the same number in another galaxy is another system). */
+    private var skyFor = Long.MIN_VALUE
 
     // Scene buffer and the glow's chain of ever-smaller copies
     private var hdr = true
@@ -143,7 +144,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
                 sceneFb = 0; sceneTex = 0; depthRb = 0
                 cloudFb = 0; cloudTex = 0; cloudDepthFb = 0; cloudDepthTex = 0
                 bloomFb.fill(0); bloomTex.fill(0)
-                skyCube = 0; skyFor = -1; skyFace = 0; starsVao = 0; starsVbo = 0; noiseCube = 0
+                skyCube = 0; skyFor = Long.MIN_VALUE; skyFace = 0; starsVao = 0; starsVbo = 0; noiseCube = 0
                 shadowTex = 0; shadowFb = 0; shadowMade = 0; noShadowTex = 0
                 envAir = 0; envAirFb = 0; envAirFace = 0; envAirReady = false; envAirBody = null
                 Textures.prepare()
@@ -371,7 +372,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         ship.design = s.shipDesign
         val sys = s.system ?: return
         if (!ready || sceneFb == 0) return
-        if (skyFor != sys.index) makeSky(sys)
+        if (skyFor != sys.seed) makeSky(sys)
         for (b in s.bodies) if (b.lutTex == 0) b.lutTex = texture2D(Air.LUT_W, Air.LUT_H, b.air.lut, false, Gl.CLAMP_TO_EDGE)
         val cf = s.camFrame
         M4.view(view, cf.right, cf.up, cf.fwd)
@@ -1171,6 +1172,9 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.uniform3f(p.u("uCenter"), cx, cy, cz)
         gl.uniform1f(p.u("uTime"), (s.time % 10000.0).toFloat())
         gl.uniform1f(p.u("uEnc"), enc)
+        // (the Rift's gas burns violet and blue-white)
+        val rift = s.system?.rift == true
+        gl.uniform1f(p.u("uRift"), if (rift) 1f else 0f)
         gl.enable(Gl.BLEND); gl.blendFunc(Gl.ONE, Gl.ONE)
         gl.depthMask(false); gl.disable(Gl.CULL_FACE)
         gl.enable(Gl.DEPTH_TEST); gl.depthFunc(Gl.LEQUAL)
@@ -1203,7 +1207,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.uniform1f(pSun.u("uDisk"), 0.11f)
         gl.uniform1f(pSun.u("uGlow"), 0.5f)
         gl.uniform1f(pSun.u("uTime"), s.time.toFloat())
-        gl.uniform3f(pSun.u("uColor"), 0.5f, 0.35f, 0.25f)
+        if (rift) gl.uniform3f(pSun.u("uColor"), 0.36f, 0.24f, 0.62f) else gl.uniform3f(pSun.u("uColor"), 0.5f, 0.35f, 0.25f)
         gl.uniform1f(pSun.u("uEnc"), enc)
         gl.bindVertexArray(sunVao)
         gl.drawArrays(Gl.TRIANGLE_STRIP, 0, 4)
@@ -1687,7 +1691,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, Gl.FLOAT, false, 28, 12)
         gl.bindVertexArray(0)
         starCount = STARS
-        skyFor = sys.index
+        skyFor = sys.seed
         skyBuilding = -1
     }
 

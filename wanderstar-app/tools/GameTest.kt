@@ -668,6 +668,104 @@ fun main() {
         check(gb.scene.curtain < 0.01f, "and the screen's light again")
     }
 
+    // Across the universes: each one's Rift (a black hole in one of its galaxies) leads on to the next, one way, to the
+    // Far Shore. The first trip there is flown for real; the rest use the test build's shortcut to the Rift.
+    run {
+        val gr = Game(FakeGpu(), { it.terrain.dispose() })
+        gr.start()
+        val said = ArrayList<String>()
+        fun runR(sec: Double) { var tt = 0.0; while (tt < sec) { gr.step(dt); tt += dt; said.addAll(gr.takeMessages()) } }
+        runR(0.5)
+        check(Universe.current == 0 && Universe.rift > 0 && Galaxy.galaxyName == "Wanderer's Reach", "a new game starts in the first universe, which has a Rift (in ${Universe.name(Universe.rift)}, ${Units.ly(Universe.distance(0, Universe.rift) * 1e6)} out)")
+        val startSave = gr.save()
+        gr.input.takeOff = true; runR(2.6)
+        gr.input.test = "space"; runR(0.1)
+        gr.input.test = "fuel"; runR(0.1)
+        val rift0 = Universe.rift
+        gr.input.course = -1000 - rift0; runR(0.1)
+        gr.pos.set(gr.courseDir()).scale(gr.scene.bodies.maxOf { it.pos.len() + it.reach } + 60_000.0)
+        check(gr.galaxyCourse == rift0, "sets a course for the Rift's galaxy (${gr.lyText(gr.courseLeft())}, ${gr.cruiseTime().toInt()} s, ${(gr.cruiseFuel(gr.courseLeft()) * 100).toInt()}% of a tank)")
+        check(gr.cruiseFuel(gr.courseLeft()) < 0.97, "which one tank can reach")
+        var t = 0.0
+        while (t < 400 && gr.galaxy != rift0) {
+            if (gr.combat.jammed) gr.combat.reset()
+            gr.frame.look(gr.courseDir(), gr.frame.up)
+            if (!gr.pulsing && gr.canPulse()) gr.input.pulse = true
+            gr.step(dt); t += dt; said.addAll(gr.takeMessages())
+        }
+        check(gr.galaxy == rift0 && Galaxy.isRift && Galaxy.name(Galaxy.CORE) == "The Rift", "cruises to the Rift's galaxy (${t.toInt()} s)")
+        gr.input.test = "fuel"; runR(0.1)
+        gr.input.course = Galaxy.CORE; runR(0.1)
+        t = 0.0
+        while (t < 300 && gr.system != Galaxy.CORE) {
+            if (gr.combat.jammed) gr.combat.reset()
+            gr.frame.look(gr.courseDir(), gr.frame.up)
+            if (!gr.pulsing && gr.canPulse()) gr.input.pulse = true
+            gr.step(dt); t += dt; said.addAll(gr.takeMessages())
+        }
+        check(gr.system == Galaxy.CORE && gr.sys.rift, "and on to the Rift itself (${t.toInt()} s)")
+        // Into it (as with any black hole): warned first, then through into the next universe
+        fun fallIn(): Double {
+            gr.input.nav = Game.NAV_HOLE; runR(0.1)
+            val u0 = Universe.current; val g0 = gr.galaxy
+            var tt = 0.0
+            while (tt < 300 && Universe.current == u0 && gr.galaxy == g0) {
+                if (gr.combat.jammed) gr.combat.reset()
+                if (!gr.pulsing && gr.canPulse() && gr.mode == Game.Mode.FLY) gr.input.pulse = true
+                if (gr.mode == Game.Mode.FLY && !gr.pulsing) { gr.frame.look(V3(-gr.pos.x, -gr.pos.y, -gr.pos.z).norm(), gr.frame.up); gr.input.boost = true }
+                gr.step(dt); tt += dt; said.addAll(gr.takeMessages())
+            }
+            gr.input.boost = false
+            runR(5.0)
+            return tt
+        }
+        val credits0 = gr.credits
+        gr.takeEvents(); said.clear()
+        val ft = fallIn()
+        val ev = gr.takeEvents()
+        println("through the Rift after ${ft.toInt()} s: universe ${Universe.current + 1} (${Universe.title()}), galaxy ${gr.galaxy} (${Galaxy.galaxyName}), system ${gr.sys.name}")
+        check(said.any { it.startsWith("This is the Rift") } && said.any { it.startsWith("Torn through the Rift") }, "warned at the Rift, then torn through it")
+        check(Universe.current == 1 && gr.galaxy == 0 && gr.mode == Game.Mode.FLY && ev.contains("crossed") && said.any { it.startsWith("Through the Rift: you're in the Ember Deep") }, "into the next universe")
+        check(Galaxy.galaxyName != "Wanderer's Reach" && Galaxy.SEED != Galaxy.BASE_SEED && gr.galaxiesSeen == setOf(0) && gr.visited == setOf(gr.system) && gr.discovered.isEmpty(), "a whole new universe, the last one's finds left behind")
+        check(gr.credits == credits0, "your credits come with you")
+        // Saved in the new universe: it carries on there; the first save carries on back in the first
+        val crossedSave = gr.save()
+        val name1 = Galaxy.galaxyName; val sys1 = gr.system
+        val gl = Game(FakeGpu(), { it.terrain.dispose() })
+        check(gl.load(startSave) && Universe.current == 0 && Galaxy.galaxyName == "Wanderer's Reach" && Galaxy.SEED == Galaxy.BASE_SEED, "an old save loads back in the first universe (galaxy 0 there, not this one's)")
+        check(gl.load(crossedSave) && Universe.current == 1 && gl.galaxy == 0 && Galaxy.galaxyName == name1 && gl.system == sys1, "the new universe is saved and loads again")
+        // On through the rest (the test build's shortcut to each Rift), every one leading on
+        for (u in 1 until Universe.UNIVERSES - 1) {
+            gr.input.test = "fuel"; runR(0.1)
+            gr.input.test = "rift"; runR(0.2)
+            if (!(gr.sys.rift && Galaxy.isRift)) { check(false, "the shortcut finds universe ${u + 1}'s Rift"); break }
+            gr.takeEvents()
+            val tu = fallIn()
+            check(Universe.current == u + 1 && gr.galaxy == 0 && gr.takeEvents().contains("crossed"), "universe ${u + 1}'s Rift leads to universe ${u + 2} (${tu.toInt()} s)")
+        }
+        println("at the end: universe ${Universe.current + 1} of ${Universe.UNIVERSES}, ${Universe.title()}, ${Units.ly(Universe.fromHome())} from home")
+        check(Universe.toFarShore == 0 && Universe.rift == -1 && said.any { it.startsWith("You've reached the Far Shore, 1.2 quintillion light years") }, "the eighth universe is the Far Shore, 1.2 quintillion light years from home")
+        // No Rift there: its black holes are ordinary wormholes again (to another of its galaxies)
+        gr.input.test = "rift"; runR(0.1)
+        check(said.any { it.startsWith("There's no Rift in the last universe") }, "no Rift in the last universe")
+        gr.input.test = "fuel"; runR(0.1)
+        gr.input.course = Galaxy.CORE; runR(0.1)
+        t = 0.0
+        while (t < 300 && gr.system != Galaxy.CORE) {
+            if (gr.combat.jammed) gr.combat.reset()
+            gr.frame.look(gr.courseDir(), gr.frame.up)
+            if (!gr.pulsing && gr.canPulse()) gr.input.pulse = true
+            gr.step(dt); t += dt; said.addAll(gr.takeMessages())
+        }
+        check(gr.system == Galaxy.CORE && !gr.sys.rift, "the Far Shore's black hole isn't a Rift")
+        gr.takeEvents()
+        fallIn()
+        check(Universe.current == Universe.UNIVERSES - 1 && gr.galaxy != 0 && !gr.takeEvents().contains("crossed"), "and falling in throws you into another of its galaxies")
+        // A new game: back in the first universe
+        gr.start()
+        check(Universe.current == 0 && gr.galaxy == 0 && Galaxy.galaxyName == "Wanderer's Reach" && Galaxy.SEED == Galaxy.BASE_SEED, "a new game starts back in the first universe")
+    }
+
     println(if (problems == 0) "ALL GOOD" else "PROBLEMS: $problems")
     println("systems in reach of home: ${Galaxy.inReach(Galaxy.home).size}")
 }
