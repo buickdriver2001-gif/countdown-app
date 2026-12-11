@@ -846,6 +846,11 @@ class MainActivity : Activity() {
                 scale = maxOf(0.5f, scale - 0.1f); r.resize(width, height, scale); sinceChange = 0.0
             } else if (sinceChange > 8 && avg < 0.024 && scale < MAX_SCALE[quality] - 0.01f) {
                 scale = minOf(MAX_SCALE[quality], scale + 0.05f); r.resize(width, height, scale); sinceChange = 0.0
+            } else if (frames > 30 && sinceChange > 6 && avg > 0.05 && scale <= 0.5f && quality >= 2 && !paused && !atMenu) {
+                // Still struggling at the fewest pixels: ease the graphics down a step (for now; the setting stays as chosen)
+                quality -= 1
+                hud.message("Graphics eased to ${if (quality == 2) "Sharp" else "Balanced"} to keep things smooth (change it in Settings)")
+                sinceChange = 0.0
             }
             sinceSave += dt
             if (sinceSave > 5 || lastSave == null) { sinceSave = 0.0; lastSave = g.save() }
