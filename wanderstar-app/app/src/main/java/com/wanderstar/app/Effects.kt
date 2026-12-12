@@ -232,14 +232,16 @@ class Effects {
             when {
                 // A battleship's heavy bolt: a thick orange slug of plasma
                 b.big -> { len = 150.0; w = 16.0; head = 26.0; wake = 420.0; r = 1f; gc = 0.38f; bc = 0.08f; k = 3.2f }
-                // Yours: green
-                b.mine -> { len = 34.0; w = 1.9; head = 2.6; wake = 110.0; r = 0.25f; gc = 1f; bc = 0.42f; k = 3.4f }
-                // Pirates': red
-                else -> { len = 30.0; w = 1.9; head = 2.6; wake = 90.0; r = 1f; gc = 0.2f; bc = 0.1f; k = 3.4f }
+                // Yours: a thick white-cored beam
+                b.mine -> { len = 86.0; w = 4.2; head = 7.5; wake = 260.0; r = 0.35f; gc = 1f; bc = 0.55f; k = 6.2f }
+                // Pirates': a heavier red bolt
+                else -> { len = 64.0; w = 3.4; head = 5.5; wake = 180.0; r = 1f; gc = 0.22f; bc = 0.08f; k = 5.4f }
             }
             val tip = kotlin.math.min(head * 0.4, run)
             strip(x + dx * tip, y + dy * tip, z + dz * tip, x - dx * bk(len), y - dy * bk(len), z - dz * bk(len), w, r, gc, bc, -k * flick)
-            puff(x, y, z, head, r * 0.6f + 0.4f, gc * 0.6f + 0.4f, bc * 0.6f + 0.4f, 1.1f * flick, 0f, 0f, GLOW)
+            // A white-hot core down the middle, so the shot reads as a beam and not a thin line
+            strip(x + dx * tip, y + dy * tip, z + dz * tip, x - dx * bk(len * 0.72), y - dy * bk(len * 0.72), z - dz * bk(len * 0.72), w * 0.28, 1f, 1f, 1f, -k * 1.35f * flick)
+            puff(x, y, z, head, r * 0.45f + 0.55f, gc * 0.45f + 0.55f, bc * 0.45f + 0.55f, 2.4f * flick, 0f, 0f, GLOW)
             if (run > len * 0.6) strip(x - dx * len * 0.6, y - dy * len * 0.6, z - dz * len * 0.6, x - dx * bk(wake), y - dy * bk(wake), z - dz * bk(wake), w * 0.35, r, gc, bc, 0.45f)
         }
         // The flash at pirates' and turrets' guns as they fire
@@ -259,14 +261,14 @@ class Effects {
             }
         }
         // The flash at your cannon's muzzle as it fires
-        if (c.shotAge < 0.07 && s.shipShown) {
-            val k = (1.0 - c.shotAge / 0.07).toFloat()
+        if (c.shotAge < 0.12 && s.shipShown) {
+            val k = (1.0 - c.shotAge / 0.12).toFloat()
             val f = s.shipFrame
             val x = c.shotFrom.x - cx; val y = c.shotFrom.y - cy; val z = c.shotFrom.z - cz
-            strip(x - f.fwd.x * 0.5, y - f.fwd.y * 0.5, z - f.fwd.z * 0.5, x + f.fwd.x * 4.5, y + f.fwd.y * 4.5, z + f.fwd.z * 4.5, 1.1, 0.5f, 1f, 0.6f, 4f * k)
-            strip(x - f.right.x * 1.2, y - f.right.y * 1.2, z - f.right.z * 1.2, x + f.right.x * 1.2, y + f.right.y * 1.2, z + f.right.z * 1.2, 0.5, 0.8f, 1f, 0.85f, 3f * k)
-            strip(x - f.up.x * 1.0, y - f.up.y * 1.0, z - f.up.z * 1.0, x + f.up.x * 1.0, y + f.up.y * 1.0, z + f.up.z * 1.0, 0.45, 0.8f, 1f, 0.85f, 3f * k)
-            puff(x + f.fwd.x * 1.5, y + f.fwd.y * 1.5, z + f.fwd.z * 1.5, 3.2, 0.55f, 1f, 0.65f, 2.2f * k, 0f, 0f, GLOW)
+            strip(x - f.fwd.x * 0.4, y - f.fwd.y * 0.4, z - f.fwd.z * 0.4, x + f.fwd.x * 9.0, y + f.fwd.y * 9.0, z + f.fwd.z * 9.0, 2.4, 0.7f, 1f, 0.75f, 7f * k)
+            strip(x - f.right.x * 2.2, y - f.right.y * 2.2, z - f.right.z * 2.2, x + f.right.x * 2.2, y + f.right.y * 2.2, z + f.right.z * 2.2, 0.9, 0.9f, 1f, 0.9f, 5f * k)
+            strip(x - f.up.x * 1.8, y - f.up.y * 1.8, z - f.up.z * 1.8, x + f.up.x * 1.8, y + f.up.y * 1.8, z + f.up.z * 1.8, 0.8, 0.9f, 1f, 0.9f, 5f * k)
+            puff(x + f.fwd.x * 2.2, y + f.fwd.y * 2.2, z + f.fwd.z * 2.2, 7.5, 0.75f, 1f, 0.8f, 4.2f * k, 0f, 0f, GLOW)
         }
         for (m in c.missiles) {
             if (quads > MAX - 80) break
@@ -285,13 +287,15 @@ class Effects {
                 strip(nx, ny, nz, nx - dx * fc, ny - dy * fc, nz - dz * fc, 0.45, 1f, 0.85f, 0.55f, -4f * flick)
                 puff(nx, ny, nz, 2.4, 1f, 0.7f, 0.4f, 1.6f * flick, 0f, 0f, GLOW)
             }
-            // Its smoke trail: billowing out behind it, thin and hot near the motor, spreading as it cools
-            smokeTrail(m.trail, 0.0, cx, cy, cz, x - dx * (MISSILE_TAIL + 6.0), y - dy * (MISSILE_TAIL + 6.0), z - dz * (MISSILE_TAIL + 6.0))
+            // In air it leaves smoke. In space it leaves a thin hot exhaust, the way a missile actually looks out there.
+            val air = inAir(s, m.pos.x, m.pos.y, m.pos.z)
+            if (air) smokeTrail(m.trail, 0.0, cx, cy, cz, x - dx * (MISSILE_TAIL + 6.0), y - dy * (MISSILE_TAIL + 6.0), z - dz * (MISSILE_TAIL + 6.0))
+            else exhaustTrail(m.trail, 0.0, cx, cy, cz, x - dx * (MISSILE_TAIL + 2.0), y - dy * (MISSILE_TAIL + 2.0), z - dz * (MISSILE_TAIL + 2.0))
         }
-        // Smoke left by missiles that are gone, thinning and spreading
         for (sm in c.smokes) {
             val t = sm.trail[0]
-            smokeTrail(sm.trail, sm.age / Combat.SMOKE_LIFE, cx, cy, cz, t.x - cx, t.y - cy, t.z - cz)
+            if (inAir(s, t.x, t.y, t.z)) smokeTrail(sm.trail, sm.age / Combat.SMOKE_LIFE, cx, cy, cz, t.x - cx, t.y - cy, t.z - cz)
+            else exhaustTrail(sm.trail, sm.age / Combat.SMOKE_LIFE, cx, cy, cz, t.x - cx, t.y - cy, t.z - cz)
         }
         for (p in c.pirates) {
             if (quads > MAX - 40) break
@@ -333,6 +337,33 @@ class Effects {
     }
 
     private fun smooth(a: Double, b: Double, x: Double): Double { val k = ((x - a) / (b - a)).coerceIn(0.0, 1.0); return k * k * (3 - 2 * k) }
+
+    /** True when [x,y,z] (system coordinates) is inside a world's air. Space has none. */
+    private fun inAir(s: Scene, x: Double, y: Double, z: Double): Boolean {
+        for (b in s.bodies) {
+            if (!b.spec.hasAir) continue
+            val dx = x - b.pos.x; val dy = y - b.pos.y; val dz = z - b.pos.z
+            if (dx * dx + dy * dy + dz * dz < b.airTop * b.airTop) return true
+        }
+        return false
+    }
+
+    /** A missile in space: a thin white-hot streak that cools to orange, with no smoke. */
+    private fun exhaustTrail(trail: List<V3>, fade: Double, cx: Double, cy: Double, cz: Double, hx: Double, hy: Double, hz: Double) {
+        if (trail.isEmpty()) return
+        val gone = (1.0 - fade).coerceIn(0.0, 1.0).toFloat()
+        var px = hx; var py = hy; var pz = hz
+        val n = trail.size
+        for (i in 0 until n) {
+            val t = trail[i]
+            val qx = t.x - cx; val qy = t.y - cy; val qz = t.z - cz
+            val hot = (1.0 - (i + 0.5) / n).toFloat()
+            val w = (0.55 + 1.1 * (i + 0.5) / n) * (1.0 - fade * 0.7)
+            strip(px, py, pz, qx, qy, qz, w, 1f, 0.45f + 0.5f * hot, 0.12f + 0.5f * hot, (1.6f * hot + 0.25f) * gone)
+            if (i < 2) puff(qx, qy, qz, 1.2, 1f, 0.75f, 0.4f, 0.9f * hot * gone, 0f, 0f, GLOW)
+            px = qx; py = qy; pz = qz
+        }
+    }
 
     /**
      * A missile's smoke trail along [trail] (newest first, from the camera-relative point (hx, hy, hz) where it starts),
