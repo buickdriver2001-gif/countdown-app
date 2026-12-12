@@ -73,8 +73,9 @@ class HudState {
     var hazard = 1f; var life = 1f; var health = 1f; var hazardName = ""; var launchFuel = 1f; var scanCd = 0f
     /** The ship's tank (0..1); a fuel cab can be called; the cab's state (-1 none, else [FuelCab.Phase] ordinal), seconds till it's alongside, how full the fill. */
     var shipFuel = 1f; var cabCall = false; var cabPhase = -1; var cabEta = 0f; var cabFill = 0f
-    /** The nearest world (for the flight readout out of the air). */
+    /** The nearest world (for the flight readout out of the air), and how far you are from the star. */
     var nearName = ""
+    var starDist = 0.0
     var cabHeld = false
     /** The super pulse is on. */
     var superOn = false
@@ -111,7 +112,7 @@ class HudState {
         System.arraycopy(o.lead, 0, lead, 0, 5); System.arraycopy(o.nose, 0, nose, 0, 5)
         wanted = o.wanted; hunted = o.hunted; System.arraycopy(o.bsm, 0, bsm, 0, 5); bsOn = o.bsOn; bsTurrets = o.bsTurrets; bsExposed = o.bsExposed; lockOn = o.lockOn
         hazard = o.hazard; life = o.life; health = o.health; hazardName = o.hazardName; launchFuel = o.launchFuel; scanCd = o.scanCd
-        shipFuel = o.shipFuel; cabCall = o.cabCall; cabPhase = o.cabPhase; cabEta = o.cabEta; cabFill = o.cabFill; nearName = o.nearName; cabHeld = o.cabHeld; superOn = o.superOn
+        shipFuel = o.shipFuel; cabCall = o.cabCall; cabPhase = o.cabPhase; cabEta = o.cabEta; cabFill = o.cabFill; nearName = o.nearName; starDist = o.starDist; cabHeld = o.cabHeld; superOn = o.superOn
         for (i in 0 until count) { names[i] = o.names[i]; mx[i] = o.mx[i]; my[i] = o.my[i]; dist[i] = o.dist[i]; kind[i] = o.kind[i]; ax[i] = o.ax[i]; ay[i] = o.ay[i] }
     }
 }
@@ -469,11 +470,12 @@ class HudView(context: Context, private val input: Input, private val actions: (
             val dist = distText(s.altitude)
             val where = when {
                 s.inAir || s.altitude < 3000 -> "HEIGHT $dist"
-                s.nearName.isNotEmpty() && s.altitude < 5_000_000 -> "${s.nearName.uppercase()} $dist"
+                s.nearName.isNotEmpty() -> "${s.nearName.uppercase()} $dist"
                 else -> ""
             }
+            val fromStar = if (s.inAir || s.altitude < 3000) "" else "STAR ${distText(s.starDist)}"
             val txt = if (s.cruise > 0.05f) "${if (s.superOn) "SUPER PULSE" else "CRUISE"}  ·  ${lyShort(s.courseLy)} TO ${s.courseName.uppercase()}  ·  %d:%02d".format((s.courseEta / 60).toInt(), (s.courseEta % 60).toInt())
-                else "SPEED $sp" + (if (where.isNotEmpty()) "      $where" else "") + (if (s.pulsing) "      PULSE DRIVE ON" else "")
+                else "SPEED $sp" + (if (where.isNotEmpty()) "      $where" else "") + (if (fromStar.isNotEmpty()) "      $fromStar" else "") + (if (s.pulsing) "      PULSE DRIVE ON" else "")
             mono.textSize = 11 * d; mono.alpha = 235
             mono.textAlign = Paint.Align.CENTER
             val tw = mono.measureText(txt) / 2 + 16 * d
