@@ -49,6 +49,8 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     var cruiseFuel: (Double) -> Double = { 0.0 }
     private var selected = -1
     private var gSelected = -1
+    private var systemMap = false
+    private var planetSel = -1
     private var ux = 0f; private var uz = 0f; private var uScale = 0f
     // View: galaxy point at the screen's middle, and pixels per light year
     private var cx = 0f; private var cz = 0f; private var scale = 1f
@@ -96,7 +98,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         if (course >= n) course = -1
         canJump = jumpOk; whyNot = reason; selected = if (course >= 0) course else -1
         galaxy = galaxy.coerceIn(0, Universe.COUNT - 1)
-        universe = false; gSelected = if (galaxyCourse in 0 until Universe.COUNT) galaxyCourse else -1
+        universe = false; systemMap = false; planetSel = -1; gSelected = if (galaxyCourse in 0 until Universe.COUNT) galaxyCourse else -1
         ux = Universe.x[galaxy]; uz = Universe.z[galaxy]; uScale = 0f
         cx = Galaxy.x[here]; cz = Galaxy.z[here]
         scale = if (height > 0) height * 0.3f / range else 2f
@@ -121,6 +123,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             c.drawBitmap(b, m, glowPaint)
         }
         if (universe) { drawUniverse(c, w, h); return }
+        if (systemMap) { drawSystemMap(c, w, h); return }
         sizePoints()
         // The galaxy's glow: its arms and core, painted once
         val g = glow()
@@ -223,9 +226,9 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         ring.strokeWidth = 1.4f * d
 
         // Heading, legend, scale
-        c.drawText(Galaxy.galaxyName.uppercase(), 18 * d, 34 * d, title)
-        mono.alpha = 180; mono.textSize = 10 * d
-        c.drawText("GALAXY MAP  ·  ${"%,d".format(Galaxy.COUNT - 1)} STAR SYSTEMS  ·  ${visited.size} VISITED", 18 * d, 52 * d, mono)
+        MapUi.bar(c, d, w, 1, Galaxy.galaxyName.uppercase(),
+            "GALAXY MAP  ·  ${"%,d".format(Galaxy.COUNT - 1)} STAR SYSTEMS  ·  ${visited.size} VISITED")
+        closeRect.set(MapUi.closeR); centreRect.set(MapUi.centreR)
         var lx = 18 * d
         val ly = h - 40 * d
         for (k in 0 until 6) {
@@ -248,13 +251,6 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             c.drawText("${barLy.toInt()} LY", bx + bw / 2, byy - 6 * d, mono)
             mono.textAlign = Paint.Align.LEFT
         }
-        // Buttons
-        closeRect.set(w - 104 * d, 16 * d, w - 16 * d, 50 * d)
-        centreRect.set(w - 204 * d, 16 * d, w - 114 * d, 50 * d)
-        modeRect.set(w - 314 * d, 16 * d, w - 214 * d, 50 * d)
-        button(c, closeRect, "CLOSE", true)
-        button(c, centreRect, "CENTRE", true)
-        button(c, modeRect, "UNIVERSE", true, gold = true)
         if (selected >= 0) card(c, w, h)
     }
 
@@ -420,9 +416,9 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         c.drawText(Universe.name(galaxy).uppercase(), hx + hr, hy - 1 * d, mono)
         mono.alpha = 170; mono.textSize = 8.5f * d
         c.drawText("YOU ARE HERE", hx + hr, hy + 11 * d, mono)
-        c.drawText(Universe.title().uppercase(), 18 * d, 34 * d, title)
-        mono.alpha = 180; mono.textSize = 10 * d
-        c.drawText("UNIVERSE ${Universe.current + 1} OF ${Universe.UNIVERSES}  ·  ${Universe.COUNT} GALAXIES  ·  ${galaxiesSeen.size} VISITED", 18 * d, 52 * d, mono)
+        MapUi.bar(c, d, w, 0, Universe.title().uppercase(),
+            "UNIVERSE ${Universe.current + 1} OF ${Universe.UNIVERSES}  ·  ${Universe.COUNT} GALAXIES  ·  ${galaxiesSeen.size} VISITED")
+        closeRect.set(MapUi.closeR); centreRect.set(MapUi.centreR)
         // The journey's end: how far, and how many Rifts still to cross
         mono.textSize = 9.5f * d; mono.color = RIFT; mono.alpha = 210
         val left = Universe.toFarShore
@@ -431,12 +427,6 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         mono.color = Color.rgb(205, 240, 255)
         mono.alpha = 140; mono.textSize = 10 * d
         c.drawText("TAP A GALAXY  ·  DRAG  ·  PINCH TO ZOOM", 18 * d, h - 18 * d, mono)
-        closeRect.set(w - 104 * d, 16 * d, w - 16 * d, 50 * d)
-        centreRect.set(w - 204 * d, 16 * d, w - 114 * d, 50 * d)
-        modeRect.set(w - 314 * d, 16 * d, w - 214 * d, 50 * d)
-        button(c, closeRect, "CLOSE", true)
-        button(c, centreRect, "CENTRE", true)
-        button(c, modeRect, "GALAXY", true, gold = true)
         if (gSelected >= 0) universeCard(c, w, h)
     }
 
@@ -519,7 +509,10 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
 
     private fun tap(x: Float, y: Float) {
         if (closeRect.contains(x, y)) { onClose(); return }
-        if (modeRect.contains(x, y)) { universe = !universe; invalidate(); return }
+        if (MapUi.crumb[0].contains(x, y)) { universe = true; systemMap = false; invalidate(); return }
+        if (MapUi.crumb[1].contains(x, y)) { universe = false; systemMap = false; invalidate(); return }
+        if (MapUi.crumb[2].contains(x, y)) { universe = false; systemMap = true; planetSel = -1; invalidate(); return }
+        if (systemMap) { tapSystemMap(x, y); return }
         if (universe) { tapUniverse(x, y); return }
         if (centreRect.contains(x, y)) { cx = Galaxy.x[here]; cz = Galaxy.z[here]; invalidate(); return }
         if (selected >= 0 && jumpRect.contains(x, y)) {
@@ -539,6 +532,27 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             if (dd < bd) { bd = dd; best = i }
         }
         selected = best
+        invalidate()
+    }
+
+
+    private fun drawSystemMap(c: Canvas, w: Float, h: Float) {
+        val idx = if (selected >= 0) selected else here
+        val sys = Galaxy.system(idx)
+        MapUi.drawSystem(c, w, h, d, sys, idx == here, planetSel, idx == course, idx != here)
+        closeRect.set(MapUi.closeR)
+        centreRect.set(MapUi.centreR)
+    }
+
+    private fun tapSystemMap(x: Float, y: Float) {
+        if (centreRect.contains(x, y)) { planetSel = -1; invalidate(); return }
+        val idx = if (selected >= 0) selected else here
+        if (planetSel != -1 && idx != here && MapUi.courseR.contains(x, y)) {
+            if (idx == course) { course = -1; onCourse(-2) } else { course = idx; galaxyCourse = -1; onCourse(idx) }
+            invalidate(); return
+        }
+        val hit = MapUi.hit(x, y, d)
+        planetSel = if (hit == -999) -1 else hit
         invalidate()
     }
 
