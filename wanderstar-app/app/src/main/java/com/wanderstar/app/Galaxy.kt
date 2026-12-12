@@ -372,16 +372,15 @@ class StarSystem(val index: Int) {
             else { PlanetSpec.hsv(0.5f + h * 0.15f, 0.25f + e.f() * 0.3f, 0.85f, a); PlanetSpec.hsv(0.55f + h * 0.12f, 0.45f + e.f() * 0.3f, 0.6f, b) }
             GiantSpec(gx, gx * tiltX + gz * tiltZ, gz, 38_000.0 + e.d() * 30_000.0, a, b, e.f() * 100f, e.chance(0.55f), "$name Major")
         } else null
-        belt = if (starKind != Galaxy.STAR_HOLE && e.chance(0.92f)) {
+        belt = if (starKind != Galaxy.STAR_HOLE && e.chance(0.42f)) {
             // A circular meteor field between the worlds, the way the asteroid belt sits between the planets
             val inner = list.filter { !it.moon }.map { kotlin.math.sqrt(it.x * it.x + it.z * it.z) }.sorted()
             val k = e.int(inner.size)
             val r0 = if (k + 1 < inner.size) (inner[k] + inner[k + 1]) / 2 else inner[k] + 90_000.0
             BeltSpec(r0, 70_000.0 + e.d() * 110_000.0, 22_000.0 + e.d() * 24_000.0, Rng.mix(seed, 0xBE17))
         } else null
-        // (a vast glowing dust cloud in nearly half of all systems)
-        // A cloud of meteorites between the worlds (most systems have one)
-        meteors = if (starKind != Galaxy.STAR_HOLE && e.chance(0.92f)) {
+        // A cloud of meteorites in some systems, not most
+        meteors = if (starKind != Galaxy.STAR_HOLE && e.chance(0.48f)) {
             val worlds = list.filter { !it.moon }
             val host = worlds[e.int(worlds.size)]
             val ang = e.d() * 2 * PI
@@ -414,7 +413,7 @@ class StarSystem(val index: Int) {
             clouds
         }
         val outer = Rng(Rng.mix(seed, 0xB017))
-        kuiper = if (starKind == Galaxy.STAR_HOLE) null else {
+        kuiper = if (starKind == Galaxy.STAR_HOLE || !outer.chance(0.4f)) null else {
             val last = list.filter { !it.moon }.maxOf { kotlin.math.sqrt(it.x * it.x + it.z * it.z) }
             BeltSpec(last * (1.55 + outer.d() * 0.4) + 140_000.0, 90_000.0 + outer.d() * 120_000.0, 28_000.0 + outer.d() * 30_000.0, Rng.mix(seed, 0xB017))
         }
@@ -761,8 +760,8 @@ class PlanetSpec(
         mieG = 0.72f + r.f() * 0.12f
         if (!hasAir) { betaR.fill(0f); betaM = 0f; cloudCover = 0f }
         cloudHeight = airHeight * 0.5
-        // Rings on about one planet in five
-        if (!moon && r.chance(0.36f)) {
+        // Rings on some worlds only: about one in six, so many systems have none
+        if (!moon && r.chance(0.16f)) {
             rings = true
             ringInner = radius * (1.6 + r.d() * 0.4); ringOuter = ringInner + radius * (0.8 + r.d() * 1.2)
             val ax = (r.d() - 0.5) * 0.9; val az = (r.d() - 0.5) * 0.9
