@@ -4,9 +4,6 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
-import android.media.MediaCodec
-import android.media.MediaExtractor
-import android.media.MediaFormat
 import android.media.SoundPool
 import kotlin.math.PI
 import kotlin.math.sin
@@ -76,100 +73,30 @@ class Sound {
             }
             if (got.all { it.size > RATE / 2 }) loops = got.toTypedArray()
         } catch (_: Exception) { }
-        loadMusic(ctx)
+        // Copy the songs out in the background. Decoding them all here filled memory and the game never opened.
+        Thread({
+            try { prepareMusic(ctx) } catch (_: Throwable) {}
+        }, "music").apply { isDaemon = true }.start()
     }
 
-    /** Decodes the free music into the three banks (world, space, chase). A missing file is skipped. */
-    private fun loadMusic(ctx: Context) {
-        fun bank(names: Array<String>): Array<FloatArray> {
-            val out = ArrayList<FloatArray>()
-            for (n in names) decodeTrack(ctx, n)?.let { if (it.size > RATE) out.add(it) }
+    /** Copies the free songs to the cache so they can be streamed. Does not decode them. */
+    private fun prepareMusic(ctx: Context) {
+        fun bank(names: Array<String>): Array<java.io.File> {
+            val dir = java.io.File(ctx.cacheDir, "music").apply { mkdirs() }
+            val out = ArrayList<java.io.File>()
+            for (n in names) {
+                try {
+                    val f = java.io.File(dir, n.substringAfterLast('/'))
+                    if (!f.exists() || f.length() < 1000) ctx.assets.open(n).use { i -> f.outputStream().use { o -> i.copyTo(o) } }
+                    if (f.length() > 1000) out.add(f)
+                } catch (_: Throwable) {}
+            }
             return out.toTypedArray()
         }
         val planet = bank(arrayOf("music/planet_calm.ogg", "music/planet_heaven.ogg", "music/planet_ambient.ogg"))
         val space = bank(arrayOf("music/space_temple.ogg", "music/space_array.ogg"))
         val chase = bank(arrayOf("music/chase_battle.ogg", "music/chase_fight.ogg", "music/chase_shooter.mp3"))
-        if (planet.isNotEmpty() && space.isNotEmpty() && chase.isNotEmpty()) music.banks = arrayOf(planet, space, chase)
-    }
-
-    /** One recording, as mono samples at [RATE]. */
-    private fun decodeTrack(ctx: Context, asset: String): FloatArray? {
-        return try {
-            val f = java.io.File(ctx.cacheDir, asset.replace('/', '_'))
-            ctx.assets.open(asset).use { i -> f.outputStream().use { o -> i.copyTo(o) } }
-            val ex = MediaExtractor()
-            ex.setDataSource(f.absolutePath)
-            var ti = -1
-            var format: MediaFormat? = null
-            for (i in 0 until ex.trackCount) {
-                val mf = ex.getTrackFormat(i)
-                val mime = mf.getString(MediaFormat.KEY_MIME) ?: continue
-                if (mime.startsWith("audio/")) { ti = i; format = mf; break }
-            }
-            if (ti < 0 || format == null) { ex.release(); return null }
-            ex.selectTrack(ti)
-            val mime = format.getString(MediaFormat.KEY_MIME) ?: return null
-            val codec = MediaCodec.createDecoderByType(mime)
-            codec.configure(format, null, null, 0)
-            codec.start()
-            val info = MediaCodec.BufferInfo()
-            val pcm = ArrayList<Float>(RATE * 90)
-            var inRate = if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) format.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 44100
-            var channels = if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) format.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 1
-            var inDone = false
-            var outDone = false
-            while (!outDone) {
-                if (!inDone) {
-                    val inIx = codec.dequeueInputBuffer(8000)
-                    if (inIx >= 0) {
-                        val buf = codec.getInputBuffer(inIx)!!
-                        val n = ex.readSampleData(buf, 0)
-                        if (n < 0) {
-                            codec.queueInputBuffer(inIx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inDone = true
-                        } else {
-                            codec.queueInputBuffer(inIx, 0, n, ex.sampleTime, 0)
-                            ex.advance()
-                        }
-                    }
-                }
-                val outIx = codec.dequeueOutputBuffer(info, 8000)
-                if (outIx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    val of = codec.outputFormat
-                    if (of.containsKey(MediaFormat.KEY_SAMPLE_RATE)) inRate = of.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                    if (of.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) channels = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                } else if (outIx >= 0) {
-                    val buf = codec.getOutputBuffer(outIx)!!
-                    buf.position(info.offset)
-                    buf.limit(info.offset + info.size)
-                    buf.order(java.nio.ByteOrder.LITTLE_ENDIAN)
-                    val shorts = info.size / 2
-                    val ch = channels.coerceAtLeast(1)
-                    var i = 0
-                    while (i + ch <= shorts) {
-                        var sum = 0f
-                        for (c in 0 until ch) sum += buf.getShort().toFloat()
-                        pcm.add(sum / ch / 32768f)
-                        i += ch
-                    }
-                    codec.releaseOutputBuffer(outIx, false)
-                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outDone = true
-                } else if (inDone && outIx != MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    outDone = true
-                }
-            }
-            codec.stop(); codec.release(); ex.release()
-            if (pcm.isEmpty()) return null
-            if (inRate == RATE) return pcm.toFloatArray()
-            val n = (pcm.size.toLong() * RATE / inRate).toInt().coerceAtLeast(1)
-            FloatArray(n) { k ->
-                val x = k.toDouble() * inRate / RATE
-                val i0 = x.toInt().coerceIn(0, pcm.size - 1)
-                val i1 = (i0 + 1).coerceAtMost(pcm.size - 1)
-                val f = (x - i0).toFloat()
-                pcm[i0] * (1f - f) + pcm[i1] * f
-            }
-        } catch (_: Exception) { null }
+        if (planet.isNotEmpty() || space.isNotEmpty() || chase.isNotEmpty()) music.files = arrayOf(planet, space, chase)
     }
 
     /** Plays a recorded sound at [vol] (0..1) and [rate] (pitch, 0.5..2); false if it isn't loaded. */
@@ -220,6 +147,7 @@ class Sound {
         try { thread?.join(300) } catch (_: InterruptedException) {}
         try { track?.stop(); track?.release() } catch (_: Exception) {}
         track = null; thread = null
+        music.release()
     }
 
     private fun play(t: AudioTrack) {
