@@ -160,7 +160,7 @@ internal object MapUi {
 
         for ((i, p) in sys.planets.withIndex()) {
             val real = (p.radius * sc).toFloat()
-            val rad = real.coerceIn(4.4f * d, 36f * d)
+            val rad = real.coerceIn(4.4f * d, min(w, h) * 0.46f)
             var px = X(p.x); var py = Y(p.z)
             if (p.moon && p.parent in sys.planets.indices) {
                 val par = sys.planets[p.parent]
@@ -173,7 +173,7 @@ internal object MapUi {
                     px = qx + dx; py = qy + dy
                 }
                 ring.color = CYAN; ring.alpha = 80; ring.strokeWidth = 1f * d
-                c.drawLine(qx, qy, px, py, ring)
+                if (hypot(px - qx, py - qy) < span * 0.55f) c.drawLine(qx, qy, px, py, ring)
             }
             if (!seen(px, py) && i != planetSel) {
                 hits.add(Hit(px, py, rad + 6 * d, i))
@@ -204,7 +204,7 @@ internal object MapUi {
         }
         sys.giant?.let { g ->
             val gx = X(g.x); val gy = Y(g.z)
-            val rad = (g.radius * sc).toFloat().coerceIn(7f * d, 42f * d)
+            val rad = (g.radius * sc).toFloat().coerceIn(7f * d, min(w, h) * 0.46f)
             fill.color = Color.rgb((g.colA[0] * 255).toInt().coerceIn(0, 255), (g.colA[1] * 255).toInt().coerceIn(0, 255), (g.colA[2] * 255).toInt().coerceIn(0, 255))
             fill.alpha = 255
             c.drawCircle(gx, gy, rad, fill)
