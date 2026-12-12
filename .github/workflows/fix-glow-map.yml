@@ -7,10 +7,30 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Repair the patch script
+        run: |
+          python3 -c 'from pathlib import Path
+          p = Path("scripts/fix_glow_map.py")
+          out = []
+          for line in p.read_text().splitlines():
+              if "0.32.1" in line:
+                  line = "        versionName = " + chr(34) + "0.32.1" + chr(34)
+              elif "0.33.0" in line:
+                  line = "        versionName = " + chr(34) + "0.33.0" + chr(34)
+              elif "measureText(s +" in line and "maxW" in line:
+                  line = "        while (s.isNotEmpty() && p.measureText(s + " + chr(34) + "..." + chr(34) + ") > maxW) s = s.dropLast(1)"
+              elif "else s +" in line:
+                  line = "        return if (s.isEmpty()) " + chr(34) + "..." + chr(34) + " else s + " + chr(34) + "..." + chr(34)
+              out.append(line)
+          p.write_text("\n".join(out) + "\n")
+          import py_compile
+          py_compile.compile("scripts/fix_glow_map.py", doraise=True)
+          print("script ok")'
       - run: python3 scripts/fix_glow_map.py
       - run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add wanderstar-app/app/src/main/java/com/wanderstar/app/Effects.kt wanderstar-app/app/src/main/java/com/wanderstar/app/MapView.kt wanderstar-app/app/src/main/java/com/wanderstar/app/MapUi.kt wanderstar-app/app/build.gradle.kts
+          git diff --cached --stat
           git commit -m "Wanderstar 0.33.0: nozzle glow stays blue, system chart stays put"
           git push
