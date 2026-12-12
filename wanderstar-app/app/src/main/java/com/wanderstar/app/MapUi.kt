@@ -229,10 +229,6 @@ internal object MapUi {
             place = if (bname == "THE STAR") "YOU  \u00b7  $fromStar"
                 else if (at) "YOU  \u00b7  AT ${bname.uppercase()}  \u00b7  $fromStar"
                 else "YOU  \u00b7  ${Units.dist(best)} FROM ${bname.uppercase()}  \u00b7  $fromStar"
-            if (bname != "THE STAR") {
-                ring.color = Color.WHITE; ring.alpha = 140; ring.strokeWidth = 1.1f * d
-                c.drawLine(ux, uy, X(bx), Y(bz), ring)
-            }
             ring.color = Color.WHITE; ring.alpha = 255; ring.strokeWidth = 2f * d
             c.drawCircle(ux, uy, 5f * d, ring)
             fill.color = Color.WHITE
