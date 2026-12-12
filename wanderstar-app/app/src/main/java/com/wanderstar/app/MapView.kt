@@ -575,12 +575,12 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         sysScale = sysFit
     }
 
-    /** Galaxy, then the universe, then this system, then back. The button names the next one. */
+    /** System, then the galaxy, then the universe, then back to this system. The button names the next one. */
     private fun cycle() {
         when {
-            systemMap -> { systemMap = false; universe = true }
-            universe -> { universe = false; systemMap = false }
-            else -> { universe = false; systemMap = true; planetSel = -1; sysScale = 0f }
+            systemMap -> { systemMap = false; universe = false }
+            universe -> { universe = false; systemMap = true; planetSel = -1; sysScale = 0f }
+            else -> { universe = true; systemMap = false }
         }
         invalidate()
     }

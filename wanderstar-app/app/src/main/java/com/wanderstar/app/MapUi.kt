@@ -11,7 +11,7 @@ import kotlin.math.min
 
 /**
  * Map chrome and the solar-system chart.
- * One gold button cycles UNIVERSE, GALAXY and SYSTEM (it is labelled with where the next tap goes).
+ * One gold button steps up: SYSTEM goes to GALAXY, GALAXY goes to UNIVERSE, UNIVERSE comes back to this SYSTEM.
  * Hit targets are written into [closeR], [centreR], [modeR] and [courseR] each draw.
  */
 internal object MapUi {
@@ -48,7 +48,7 @@ internal object MapUi {
         dashed.pathEffect = android.graphics.DashPathEffect(floatArrayOf(7 * d, 6 * d), 0f)
     }
 
-    /** mode: 0 universe, 1 galaxy, 2 system. The gold button is the next map in the cycle. */
+    /** mode: 0 universe, 1 galaxy, 2 system. The gold button is the next map up. */
     fun bar(c: Canvas, d: Float, w: Float, mode: Int, heading: String, sub: String, centre: Boolean = true) {
         paints(d)
         val top = 16 * d
@@ -57,7 +57,7 @@ internal object MapUi {
         val gap = 8 * d
         if (centre) centreR.set(closeR.left - gap - 86 * d, top, closeR.left - gap, bot) else centreR.setEmpty()
         val anchor = if (centre) centreR.left else closeR.left
-        val next = when (mode) { 1 -> "SYSTEM"; 2 -> "UNIVERSE"; else -> "GALAXY" }
+        val next = when (mode) { 2 -> "GALAXY"; 1 -> "UNIVERSE"; else -> "SYSTEM" }
         modeR.set(anchor - gap - 112 * d, top, anchor - gap, bot)
         val edge = modeR.left - 12 * d
         title.textSize = 18 * d
