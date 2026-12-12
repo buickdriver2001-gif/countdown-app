@@ -379,7 +379,7 @@ class StarSystem(val index: Int) {
         } else null
         // (a vast glowing dust cloud in nearly half of all systems)
         // A cloud of meteorites between the worlds (most systems have one)
-        meteors = if (starKind != Galaxy.STAR_HOLE && e.chance(0.7f)) {
+        meteors = if (starKind != Galaxy.STAR_HOLE && e.chance(0.92f)) {
             val worlds = list.filter { !it.moon }
             val host = worlds[e.int(worlds.size)]
             val ang = e.d() * 2 * PI

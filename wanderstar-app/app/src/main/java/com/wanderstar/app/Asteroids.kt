@@ -1,7 +1,9 @@
 package com.wanderstar.app
 
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** One tumbling rock of an asteroid field: where (from the star), how big (metres), the axis it turns on and how fast. */
@@ -52,6 +54,7 @@ class Asteroids {
             if (m != null) rockInCloud(m, ix, iy, iz, x0, y0, z0, cam)
             for (p in rings) rockInRing(p, ix, iy, iz, x0, y0, z0, cam)
         }
+        halo(sys, cam)
         near.sortBy { it.pos.dist(cam) }
         while (near.size > MAX) near.removeAt(near.size - 1)
     }
@@ -74,10 +77,10 @@ class Asteroids {
         val dd = dx * dx + dy * dy + dz * dz
         if (dd > m.radius * m.radius) return
         val edge = 1.0 - sqrt(dd) / m.radius
-        if (r.d() > 0.42 * edge + 0.12) return
+        if (r.d() > 0.62 * edge + 0.22) return
         if (far(x, y, z, cam)) return
         val f = r.d()
-        add(x, y, z, 6.0 + 28.0 * f * f + (if (r.chance(0.03f)) 70.0 else 0.0), r, 0.45f + 0.35f * r.f())
+        add(x, y, z, 8.0 + 36.0 * f * f + (if (r.chance(0.04f)) 80.0 else 0.0), r, 0.45f + 0.35f * r.f())
     }
 
     /** Rocks and meteorites sitting in the ring's dust, on the ring's own plane. */
@@ -88,10 +91,58 @@ class Asteroids {
         val r = Rng(Rng.mix(p.seed xor 0x12A6L, ix * 73856093L xor iy * 19349663L xor iz * 83492791L))
         val x = x0 + (0.12 + 0.76 * r.d()) * CELL; val y = y0 + (0.12 + 0.76 * r.d()) * CELL; val z = z0 + (0.12 + 0.76 * r.d()) * CELL
         if (!ringHit(p, x, y, z)) return
-        if (r.d() > 0.62) return
+        if (r.d() > 0.84) return
         if (far(x, y, z, cam)) return
         val f = r.d()
         add(x, y, z, 4.0 + 22.0 * f * f + (if (r.chance(0.05f)) 55.0 else 0.0), r, 0.55f + 0.4f * r.f())
+    }
+
+    /** Bigger meteorites you can see before you're in among the small ones: a planet's ring, a giant's ring, a field. */
+    private fun halo(sys: StarSystem, cam: V3) {
+        for (p in sys.planets) if (p.rings) {
+            haloRing(p.x, p.y, p.z, p.ringInner, p.ringOuter, V3(p.ringNormal[0], p.ringNormal[1], p.ringNormal[2]), p.seed xor 0xA11, cam, 52, 28_000.0, 16.0, 110.0)
+        }
+        sys.giant?.let { g ->
+            if (g.rings) haloRing(g.x, g.y, g.z, g.radius * 1.4, g.radius * 2.25, GIANT_AXIS, g.seed.toRawBits().toLong() xor 0x61L, cam, 64, 100_000.0, 220.0, 1100.0)
+        }
+        val m = sys.meteors ?: return
+        val dx = cam.x - m.x; val dy = cam.y - m.y; val dz = cam.z - m.z
+        if (dx * dx + dy * dy + dz * dz > m.radius * m.radius * 2.2) return
+        val rng = Rng(m.seed xor 0x31)
+        repeat(48) {
+            val a = rng.d() * 6.283185; val b = rng.d() * 3.14159
+            val rad = m.radius * (0.15 + 0.8 * rng.d())
+            val x = m.x + cos(a) * sin(b) * rad
+            val y = m.y + cos(b) * rad * 0.35
+            val z = m.z + sin(a) * sin(b) * rad
+            val f = rng.d()
+            val ex = x - cam.x; val ey = y - cam.y; val ez = z - cam.z
+            if (ex * ex + ey * ey + ez * ez > 24_000.0 * 24_000.0) return@repeat
+            add(x, y, z, 18.0 + 80.0 * f * f, rng, 0.5f + 0.4f * rng.f())
+        }
+    }
+
+    /** Meteorites sitting in a ring, large enough to read as a ring of rock from a way off. */
+    private fun haloRing(cx: Double, cy: Double, cz: Double, inner: Double, outer: Double, axis: V3, seed: Long, cam: V3, n: Int, reach: Double, minS: Double, maxS: Double) {
+        val dx = cam.x - cx; val dy = cam.y - cy; val dz = cam.z - cz
+        if (dx * dx + dy * dy + dz * dz > (outer + reach) * (outer + reach)) return
+        val up = if (abs(axis.y) < 0.85) V3(0.0, 1.0, 0.0) else V3(1.0, 0.0, 0.0)
+        val u = V3().cross(axis, up).norm()
+        val v = V3().cross(u, axis).norm()
+        val rng = Rng(seed)
+        repeat(n) {
+            val ang = rng.d() * 6.283185
+            val rad = inner + (outer - inner) * (0.06 + 0.88 * rng.d())
+            val lift = (rng.d() - 0.5) * (outer - inner) * 0.035
+            val ca = cos(ang); val sa = sin(ang)
+            val x = cx + (u.x * ca + v.x * sa) * rad + axis.x * lift
+            val y = cy + (u.y * ca + v.y * sa) * rad + axis.y * lift
+            val z = cz + (u.z * ca + v.z * sa) * rad + axis.z * lift
+            val f = rng.d()
+            val ex = x - cam.x; val ey = y - cam.y; val ez = z - cam.z
+            if (ex * ex + ey * ey + ez * ez > reach * reach) return@repeat
+            add(x, y, z, minS + (maxS - minS) * f * f, rng, 0.55f + 0.4f * rng.f())
+        }
     }
 
     private fun ringHit(p: PlanetSpec, x: Double, y: Double, z: Double): Boolean {
@@ -117,6 +168,7 @@ class Asteroids {
     companion object {
         const val CELL = 650.0
         const val REACH = 5000.0
-        const val MAX = 180
+        const val MAX = 280
+        private val GIANT_AXIS = V3(0.18, 1.0, 0.1).norm()
     }
 }
