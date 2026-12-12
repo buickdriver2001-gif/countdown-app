@@ -287,6 +287,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         deathT = -1.0; scene.death = 0f
         synchronized(lock) {
             creditsN = 250; cargo.fill(0); owned.fill(false); owned[0] = true; rangeLevel = 0; round = 0
+            if (BuildConfig.TESTER) for (i in owned.indices) owned[i] = true
             missions.clear(); mined.clear()
         }
         design = 0
@@ -1287,6 +1288,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             "battleship" -> { combat.heat = maxOf(combat.heat, Combat.BS_STARS.toDouble()); combat.huntT = if (space) 0.01 else 5.0; say(if (space) "A battleship is on its way" else "A battleship will come once you're in space") }
             "clear" -> { combat.clearRecord(); say("Wanted level cleared") }
             "credits" -> { synchronized(lock) { creditsN += 10_000 }; say("+10,000 credits") }
+            "ships" -> { synchronized(lock) { for (i in owned.indices) owned[i] = true }; say("Every ship is yours") }
             "repair" -> { combat.repair(); say("Ship repaired") }
             "weather" -> { weatherShift += Weather.SPELL; weatherBase = 0f; scene.weatherAmt = 0f; say("The weather changes") }
             "dry" -> { shipFuel = 0.0; dryWarned = false; if (mode == Mode.FLY) runDry() else say("Tank emptied") }
@@ -2446,6 +2448,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 kv["owned"]?.getOrNull(0)?.split(',')?.forEachIndexed { i, v -> if (i < owned.size && v == "1") owned[i] = true }
                 // Only ships actually bought (the starter aside): anything else goes back to the Kestrel
                 if (!owned[design]) design = 0
+                if (BuildConfig.TESTER) for (i in owned.indices) owned[i] = true
                 rangeLevel = (kv["range"]?.getOrNull(0)?.toIntOrNull() ?: 0).coerceIn(0, Trade.RANGE.size - 1)
             }
             toolBuild = kv["tool"]?.getOrNull(0) == "1"

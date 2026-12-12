@@ -613,7 +613,7 @@ class MainActivity : Activity() {
             "Line up every animal" to "animals", "Line up every plant and rock" to "plants", "Clear the model rows" to "clearmodels",
             "Next planet type" to "worlds", "Fly into a dust cloud" to "dust", "Next weather" to "weather",
             "Pirates attack now" to "pirates", "Wanted +1 star" to "star", "Battleship now (3 stars)" to "battleship",
-            "Clear wanted level" to "clear", "+10,000 credits" to "credits", "Repair ship" to "repair",
+            "Clear wanted level" to "clear", "+10,000 credits" to "credits", "Unlock every ship" to "ships", "Repair ship" to "repair",
             "Fly out to space" to "space",
             "Empty the fuel tank" to "dry", "Fill the fuel tank" to "fuel", "Go to the Rift (flying)" to "rift")) {
             col.addView(button(label) { loop.input.test = cmd; resume() })
