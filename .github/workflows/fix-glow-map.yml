@@ -1,0 +1,16 @@
+name: Apply glow and map fixes
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/fix_glow_map.py
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add wanderstar-app/app/src/main/java/com/wanderstar/app/Effects.kt wanderstar-app/app/src/main/java/com/wanderstar/app/MapView.kt wanderstar-app/app/src/main/java/com/wanderstar/app/MapUi.kt wanderstar-app/app/build.gradle.kts
+          git commit -m "Wanderstar 0.33.0: nozzle glow stays blue, system chart stays put"
+          git push
