@@ -57,15 +57,15 @@ void main() {
         // where that light catches the inner flaps, and only a faint bloom past the metal.
         float n = vnoise(q * 5.5 + vec2(seed * 8.0, age));
         float flick = 0.93 + 0.07 * n;
-        float core = exp(-r * r * 16.0);
-        float body = exp(-r * r * 2.5);
-        float lip = exp(-((r - 0.56) * 10.0) * ((r - 0.56) * 10.0));
-        float bloom = exp(-r * 1.2) * (1.0 - smoothstep(0.62, 1.0, r));
-        vec3 tint = max(vCol.rgb, vec3(0.22, 0.5, 1.0));
-        vec3 col = mix(tint, vec3(0.62, 0.86, 1.0), clamp(body, 0.0, 1.0));
-        col = mix(col, vec3(1.0), core);
-        col += vec3(0.5, 0.82, 1.0) * lip;
-        float k = (body * 0.85 + core * 1.8 + lip * 1.2 + bloom * 0.16) * flick;
+        float core = exp(-r * r * 40.0);
+        float body = exp(-r * r * 3.2);
+        float lip = exp(-((r - 0.62) * 14.0) * ((r - 0.62) * 14.0));
+        float bloom = exp(-r * 2.4) * (1.0 - smoothstep(0.55, 0.85, r));
+        vec3 tint = vec3(0.15, 0.45, 1.0);
+        vec3 col = tint * (0.55 + body);
+        col = mix(col, vec3(0.75, 0.9, 1.0), core * 0.65);
+        col += vec3(0.35, 0.7, 1.0) * lip * 0.8;
+        float k = (body * 0.7 + core * 0.9 + lip * 0.85 + bloom * 0.08) * flick;
         k *= 1.0 - smoothstep(0.9, 1.0, r);
         frag = outColor(col * k * vCol.a, 0.0);
     }

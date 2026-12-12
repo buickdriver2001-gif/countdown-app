@@ -168,9 +168,9 @@ class Effects {
             val nr = ship.nozzleRadius(e)
             // One sprite in the mouth. The shader draws the white core, the blue, and the lip.
             val back = nr * 0.55
-            val throat = (2.2f + 0.55f * s.engine + 0.9f * s.boost) * flick
+            val throat = (1.35f + 0.35f * s.engine + 0.5f * s.boost) * flick
             val phase = ((s.time * 0.07) % 1.0).toFloat()
-            puff(px - f.fwd.x * back, py - f.fwd.y * back, pz - f.fwd.z * back, nr * 2.05,
+            puff(px - f.fwd.x * back, py - f.fwd.y * back, pz - f.fwd.z * back, nr * 1.35,
                 0.25f, 0.55f, 1f, throat, phase, 0f, NOZZLE)
         }
     }
@@ -232,18 +232,16 @@ class Effects {
             val len: Double; val w: Double; val head: Double; val wake: Double
             val r: Float; val gc: Float; val bc: Float; val k: Float
             when {
-                // A battleship's heavy bolt: a thick orange slug of plasma
-                b.big -> { len = 150.0; w = 16.0; head = 26.0; wake = 420.0; r = 1f; gc = 0.38f; bc = 0.08f; k = 3.2f }
-                // Yours: a thick white-cored beam
-                b.mine -> { len = 86.0; w = 4.2; head = 7.5; wake = 260.0; r = 0.35f; gc = 1f; bc = 0.55f; k = 6.2f }
-                // Pirates': a heavier red bolt
-                else -> { len = 64.0; w = 3.4; head = 5.5; wake = 180.0; r = 1f; gc = 0.22f; bc = 0.08f; k = 5.4f }
+                // A battleship's heavy bolt: a thick orange slug, still a bolt
+                b.big -> { len = 36.0; w = 2.6; head = 2.2; wake = 70.0; r = 1f; gc = 0.42f; bc = 0.06f; k = 2.2f }
+                // Yours: a short green bolt, the way a blaster shot reads, not a white blob
+                b.mine -> { len = 22.0; w = 0.72; head = 1.1; wake = 28.0; r = 0.15f; gc = 1f; bc = 0.2f; k = 1.7f }
+                // Pirates': a short red bolt
+                else -> { len = 18.0; w = 0.65; head = 1.0; wake = 22.0; r = 1f; gc = 0.12f; bc = 0.05f; k = 1.7f }
             }
-            val tip = kotlin.math.min(head * 0.4, run)
+            val tip = kotlin.math.min(head * 0.35, run)
             strip(x + dx * tip, y + dy * tip, z + dz * tip, x - dx * bk(len), y - dy * bk(len), z - dz * bk(len), w, r, gc, bc, -k * flick)
-            // A white-hot core down the middle, so the shot reads as a beam and not a thin line
-            strip(x + dx * tip, y + dy * tip, z + dz * tip, x - dx * bk(len * 0.72), y - dy * bk(len * 0.72), z - dz * bk(len * 0.72), w * 0.28, 1f, 1f, 1f, -k * 1.35f * flick)
-            puff(x, y, z, head, r * 0.45f + 0.55f, gc * 0.45f + 0.55f, bc * 0.45f + 0.55f, 2.4f * flick, 0f, 0f, GLOW)
+            strip(x + dx * tip, y + dy * tip, z + dz * tip, x - dx * bk(len * 0.85), y - dy * bk(len * 0.85), z - dz * bk(len * 0.85), w * 0.28, r, gc, bc, -k * 1.15f * flick)
             if (run > len * 0.6) strip(x - dx * len * 0.6, y - dy * len * 0.6, z - dz * len * 0.6, x - dx * bk(wake), y - dy * bk(wake), z - dz * bk(wake), w * 0.35, r, gc, bc, 0.45f)
         }
         // The flash at pirates' and turrets' guns as they fire
@@ -251,7 +249,7 @@ class Effects {
             if (p.shotAge > 0.09) continue
             val fl = (1.0 - p.shotAge / 0.09).toFloat()
             val f = p.frame
-            puff(p.pos.x - cx + f.fwd.x * 6.0, p.pos.y - cy + f.fwd.y * 6.0, p.pos.z - cz + f.fwd.z * 6.0, 5.0, 1f, 0.45f, 0.25f, 2.2f * fl, 0f, 0f, GLOW)
+            puff(p.pos.x - cx + f.fwd.x * 6.0, p.pos.y - cy + f.fwd.y * 6.0, p.pos.z - cz + f.fwd.z * 6.0, 1.4, 1f, 0.2f, 0.08f, 1.6f * fl, 0f, 0f, GLOW)
         }
         c.battleship?.let { bs ->
             for (w in bs.weak) {
@@ -267,10 +265,7 @@ class Effects {
             val k = (1.0 - c.shotAge / 0.12).toFloat()
             val f = s.shipFrame
             val x = c.shotFrom.x - cx; val y = c.shotFrom.y - cy; val z = c.shotFrom.z - cz
-            strip(x - f.fwd.x * 0.4, y - f.fwd.y * 0.4, z - f.fwd.z * 0.4, x + f.fwd.x * 9.0, y + f.fwd.y * 9.0, z + f.fwd.z * 9.0, 2.4, 0.7f, 1f, 0.75f, 7f * k)
-            strip(x - f.right.x * 2.2, y - f.right.y * 2.2, z - f.right.z * 2.2, x + f.right.x * 2.2, y + f.right.y * 2.2, z + f.right.z * 2.2, 0.9, 0.9f, 1f, 0.9f, 5f * k)
-            strip(x - f.up.x * 1.8, y - f.up.y * 1.8, z - f.up.z * 1.8, x + f.up.x * 1.8, y + f.up.y * 1.8, z + f.up.z * 1.8, 0.8, 0.9f, 1f, 0.9f, 5f * k)
-            puff(x + f.fwd.x * 2.2, y + f.fwd.y * 2.2, z + f.fwd.z * 2.2, 7.5, 0.75f, 1f, 0.8f, 4.2f * k, 0f, 0f, GLOW)
+            strip(x - f.fwd.x * 0.4, y - f.fwd.y * 0.4, z - f.fwd.z * 0.4, x + f.fwd.x * 6.0, y + f.fwd.y * 6.0, z + f.fwd.z * 6.0, 0.45, 0.2f, 1f, 0.25f, 2.4f * k)
         }
         for (m in c.missiles) {
             if (quads > MAX - 80) break

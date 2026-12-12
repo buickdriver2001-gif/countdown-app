@@ -123,7 +123,7 @@ class Sound {
     fun hit() { if (!sample("hit", 0.7f)) queue.add(V_HIT) }
     fun explode() { if (!sample("explode", 0.9f)) queue.add(V_BOOM) }
     fun alarm() { queue.add(V_ALARM) }
-    fun missile() { sample("missile", 0.95f) }
+    fun missile() { if (!sample("missile", 1f)) queue.add(V_MISSILE) }
 
     fun start() {
         if (running) return
