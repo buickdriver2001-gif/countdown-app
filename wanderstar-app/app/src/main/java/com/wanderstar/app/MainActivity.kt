@@ -147,6 +147,7 @@ class MainActivity : Activity() {
             "land" -> inp.land = true
             "takeoff" -> inp.takeOff = true
             "exit" -> inp.exit = true
+            "eva" -> inp.exit = true
             "board" -> inp.board = true
             "swap" -> inp.swap = true
             "missile" -> inp.missile = true
@@ -1052,6 +1053,9 @@ class MainActivity : Activity() {
                 s.canBoard = g.canBoard()
                 s.aboardCv = g.aboardCorvette
                 s.canCall = g.canCallCorvette()
+                s.canExit = g.canSpacewalk()
+                s.spacewalk = g.spacewalking
+                s.tetherM = g.tetherMetres()
                 s.credits = g.credits; s.cargoUsed = g.cargoUsed; s.cargoCap = g.capacity
                 s.goal = g.goalText()
                 s.courseOn = g.courseOn
@@ -1218,7 +1222,7 @@ class MainActivity : Activity() {
 
         private val HOW = listOf(
             "Wanderstar is a galaxy of ${"%,d".format(Galaxy.COUNT)} star systems, every planet and moon a whole world you can fly down to, land on and walk around. Each is made fresh from the galaxy's seed: oceans, deserts, frozen wastes, lava worlds, toxic swamps and stranger places.",
-            "Flying: drag the left side of the screen to steer (a stick appears under your thumb). Hold BOOST to go faster and BRAKE to slow down. Drag the right side to look round the ship: the view swings back behind it when you let go, or tap CAM (top right) for free look, where it stays wherever you leave it.",
+            "Flying: drag the left side of the screen to steer (a stick appears under your thumb). Hold BOOST to go faster and BRAKE to slow down. Drag the right side to look round the ship: the view swings back behind it when you let go, or tap CAM (top right) for free look, where it stays wherever you leave it. Out in space, with the pulse drive off, EXIT climbs out on a tether. It stops you at 100 m. Fly back to the hatch and tap BOARD.",
             "Personal battleship: a capital ship (a free model, the Imperial) is parked in the system, marked YOUR SHIP. Fly within a couple of miles, slow down, and tap BOARD. The small ship swings in and slides into the bay, and you fly the battleship. LAUNCH puts you back in the small ship. CALL brings the battleship to you.",
             "Landing: fly low (under about 300 m) and not too fast, and LAND appears. The ship sets itself down. GET OUT to walk; TAKE OFF to lift off again.",
             "On foot: the left side walks, the right side looks. Hold JETPACK to fly up for a moment (it refills on the ground) and RUN to go faster. Walk back to the ship and tap BOARD.",

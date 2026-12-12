@@ -61,6 +61,7 @@ class Effects {
         if (s.heat > 0.01f && s.shipShown) flames(s)
         if (s.warp > 0.01f) tunnel(s)
         if (s.gun && s.beam > 0.01f) beam(s)
+        if (s.tether) tether(s)
         s.combat?.let { combat(s, it, ship) }
         s.cab?.let { cabFx(s, it) }
         if (np > 0) drawPuffs(gl, pp, vp, s, enc)
@@ -534,6 +535,23 @@ class Effects {
             strip(bx, by, bz, bx + sx * sl - tx * 0.3, by + sy * sl - ty * 0.3, bz + sz * sl - tz * 0.3, 0.02,
                 0.7f + 0.3f * r, 0.7f + 0.3f * g, 0.6f + 0.4f * b, k * 3f)
         }
+    }
+
+    /** The spacewalk line: a soft glow and a bright core, from the hatch to the suit. */
+    private fun tether(s: Scene) {
+        val ax = s.tetherFrom.x - s.cam.x; val ay = s.tetherFrom.y - s.cam.y; val az = s.tetherFrom.z - s.cam.z
+        var bx = s.tetherTo.x - s.cam.x; var by = s.tetherTo.y - s.cam.y; var bz = s.tetherTo.z - s.cam.z
+        val dx = bx - ax; val dy = by - ay; val dz = bz - az
+        val len = sqrt(dx * dx + dy * dy + dz * dz)
+        if (len < 0.4) return
+        // Keep the near end out of the eyes
+        val pull = min(1.4, len * 0.2)
+        bx -= dx / len * pull; by -= dy / len * pull; bz -= dz / len * pull
+        val taut = (len / Game.TETHER).coerceIn(0.0, 1.0).toFloat()
+        val w = max(0.05, len * 0.004)
+        val pulse = 0.85f + 0.15f * kotlin.math.sin(s.time * 6.0).toFloat()
+        strip(ax, ay, az, bx, by, bz, w * 2.4, 0.15f, 0.45f + 0.25f * taut, 0.7f, (0.28f + 0.35f * taut) * pulse)
+        strip(ax, ay, az, bx, by, bz, w * 0.45, 0.55f, 0.9f, 1f, (1.15f + 0.6f * taut) * pulse)
     }
 
     private fun streaks(s: Scene) {

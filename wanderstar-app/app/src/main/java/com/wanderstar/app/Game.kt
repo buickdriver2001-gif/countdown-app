@@ -229,6 +229,11 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private val cvPos = V3()
     private val cvFrame = Frame()
     private val cvFrom = V3()
+    /** Out of the ship in space. The line runs from [tetherAt] and stops at [TETHER] metres. */
+    private var eva = false
+    private val tetherAt = V3()
+    val spacewalking get() = eva
+    fun tetherMetres(): Double = if (eva) walkPos.dist(tetherAt) else 0.0
 
     // ---- Setting up ----
 
@@ -296,6 +301,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         cab = null; scene.cab = null; dryWarned = false
         hangarT = 0.0; leaveT = -1.0; curtainOut = 0.0; scene.hangar = false; scene.curtain = 0f
         aboard = false; cvSys = -1; cvDockT = -1.0
+        eva = false
         deathT = -1.0; scene.death = 0f
         synchronized(lock) {
             creditsN = 250; cargo.fill(0); owned.fill(false); owned[0] = true; rangeLevel = 0; round = 0
@@ -458,7 +464,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.corvetteFly = aboard
         scene.corvetteParked = !aboard && cvSys == system && mode != Mode.WARP
         if (!aboard) { scene.corvettePos.set(cvPos); scene.corvetteFrame.look(cvFrame.fwd, cvFrame.up) }
-        scene.gun = mode == Mode.WALK
+        scene.tether = eva
+        if (eva) {
+            scene.tetherFrom.set(tetherAt)
+            scene.tetherTo.set(walkPos).add(frame.up, 1.05)
+        }
+        scene.gun = mode == Mode.WALK && !eva
         if (mode != Mode.WALK) scene.beam = 0f
         scene.gunBuild = toolBuild
         clearOneOffs()
@@ -525,6 +536,9 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     fun canBoard(): Boolean = mode == Mode.FLY && !aboard && !pulsing && cvDockT < 0 && cvSys == system && speed < 340 && pos.dist(cvPos) < 2400
     /** CALL brings the corvette here when it isn't already close. */
     fun canCallCorvette(): Boolean = mode == Mode.FLY && !aboard && cvDockT < 0 && !canBoard() && (cvSys != system || pos.dist(cvPos) > 15000)
+    /** Out in space, not pulsing: you can climb out on the tether. */
+    fun canSpacewalk(): Boolean = mode == Mode.FLY && !pulsing && cvDockT < 0 && deathT < 0 &&
+        scene.bodies.all { it.altitude(pos) > it.spec.airHeight + 500 }
 
     /** Why a hyperdrive jump can't start right now ("" if it can). */
     fun warpBlocked(): String = when {
@@ -542,6 +556,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private fun fly(b: Body, dt: Double) {
         if (input.cvLaunch && aboard) launchFromCorvette()
         if (input.cvCall && !aboard && cvDockT < 0) summonCorvette()
+        if (input.exit && canSpacewalk()) { startSpacewalk(); return }
         if (input.cvDock && canBoard()) { pulsing = false; cvDockT = 0.0; cvFrom.set(pos); say("Docking with your battleship") }
         if (cvDockT >= 0) { easeIntoBay(dt); return }
         val up = V3(pos.x - b.pos.x, pos.y - b.pos.y, pos.z - b.pos.z).norm()
@@ -876,6 +891,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     // ---- Walking ----
 
     private fun walk(b: Body, dt: Double) {
+        if (eva) { spacewalk(dt); return }
         scene.engine = 0f; scene.boost = 0f
         val up = V3(walkPos.x - b.pos.x, walkPos.y - b.pos.y, walkPos.z - b.pos.z).norm()
         // Look round with the drag
@@ -1390,7 +1406,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val b = scene.bodies.firstOrNull { it.spec.kind == k && !it.spec.moon }
             ?: scene.bodies.firstOrNull { it.spec.kind == k }
         if (b == null) { say("No ${k.label} in this system"); return }
-        if (mode == Mode.WALK) mode = Mode.FLY
+        if (mode == Mode.WALK) { eva = false; mode = Mode.FLY }
         pulsing = false; cruising = false
         val up = V3(b.pos.x, b.pos.y, b.pos.z)
         if (up.len() < 1.0) up.set(0.0, 1.0, 0.0) else up.norm()
@@ -1812,6 +1828,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** Shot down: the ship blows apart, the world slows, the colour drains away (see [deathStep]); then you're towed in. */
     internal fun destroyed() {
         if (deathT >= 0) return
+        eva = false
         deathT = 0.0; deathKind = 0
         deathAt.set(pos); deathFrame.set(frame)
         pulsing = false; cruising = false; cruiseCharge = 0.0
@@ -1885,10 +1902,19 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** After blacking out on foot: you come round by your ship, having lost half of what you carried. */
     private fun cameRound() {
         synchronized(lock) { for (i in cargo.indices) cargo[i] /= 2 }
-        mode = Mode.LANDED; orbitYaw = 3.0; orbitPitch = 0.3
         health = 0.5; hazard = 0.5; life = 0.5; warned = 0
         curtainOut = 1.0; scene.curtain = 1f
-        say("You blacked out and came round back at your ship. Half your cargo was lost")
+        if (eva) {
+            eva = false
+            mode = Mode.FLY
+            speed = 0.0
+            vel.set(0.0, 0.0, 0.0)
+            snapCamera()
+            say("You blacked out and came round back in the cockpit. Half your cargo was lost")
+        } else {
+            mode = Mode.LANDED; orbitYaw = 3.0; orbitPitch = 0.3
+            say("You blacked out and came round back at your ship. Half your cargo was lost")
+        }
     }
 
     // ---- Flying between the stars ----
@@ -2164,7 +2190,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     }
 
     /** Can the walker get back in? */
-    fun nearShip(): Boolean = mode == Mode.WALK && walkPos.dist(pos) < 10
+    fun nearShip(): Boolean = mode == Mode.WALK && if (eva) walkPos.dist(tetherAt) < 16.0 else walkPos.dist(pos) < 10
 
     // ---- Hyperdrive ----
 
@@ -2245,6 +2271,15 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val cam = scene.cam
         val cf = scene.camFrame
         shake = max(0.0, shake - dt * 1.5)
+        if (mode == Mode.WALK && eva) {
+            val up = frame.up
+            cam.set(walkPos).add(up, 1.65)
+            val right = V3().cross(walkFwd, up).norm()
+            val f = rotateAbout(walkFwd, right, walkPitch)
+            cf.look(f, up)
+            scene.fov = 1.15f
+            return
+        }
         if (mode == Mode.WALK) {
             val up = V3(walkPos.x - b.pos.x, walkPos.y - b.pos.y, walkPos.z - b.pos.z).norm()
             cam.set(walkPos).add(up, 1.7)
@@ -2318,7 +2353,11 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val b = near ?: scene.bodies.first()
         sb.append("body ").append(b.spec.index).append('\n')
         // Saved relative to the nearest planet (in case orbits are ever added) and as landed or flying
-        val m = when (mode) { Mode.WALK, Mode.LANDED, Mode.LANDING -> "landed"; else -> "fly" }
+        val m = when {
+            eva -> "fly"
+            mode == Mode.WALK || mode == Mode.LANDED || mode == Mode.LANDING -> "landed"
+            else -> "fly"
+        }
         sb.append("mode ").append(m).append('\n')
         fun v(n: String, x: V3) = sb.append(n).append(' ').append(x.x - b.pos.x).append(' ').append(x.y - b.pos.y).append(' ').append(x.z - b.pos.z).append('\n')
         fun d(n: String, x: V3) = sb.append(n).append(' ').append(x.x).append(' ').append(x.y).append(' ').append(x.z).append('\n')
@@ -2529,6 +2568,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 if (aboard) { cvPos.set(pos); cvFrame.look(frame.fwd, frame.up); cvSys = system }
             }
             if (cvSys < 0) parkCorvette()
+            eva = false
             return true
         } catch (_: Exception) {
             return false
@@ -2593,6 +2633,91 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         speed = 60.0
         vel.set(frame.fwd).scale(speed)
         say("Launched the ${ship.name} alongside. The battleship holds here.")
+    }
+
+    /** Climb out beside the ship. It holds still. The tether is tied to that hatch. */
+    private fun startSpacewalk() {
+        pulsing = false
+        speed = 0.0
+        vel.set(0.0, 0.0, 0.0)
+        pulseAmt = 0.0
+        cruiseAmt = 0.0
+        superAmt = 0.0
+        val sc = if (aboard) CV_SCALE.toDouble() else 1.0
+        val out = if (aboard) 9.8 * sc + 8.0 else 8.0
+        val lift = if (aboard) 4.0 else 1.5
+        tetherAt.set(pos).add(frame.right, out).add(frame.up, lift)
+        walkPos.set(tetherAt)
+        walkFwd.set(frame.fwd)
+        walkPitch = 0.0
+        eva = true
+        mode = Mode.WALK
+        fuel = 1.0
+        say("Out on the tether. It holds at 100 m. BOARD when you're back at the hatch.")
+    }
+
+    /** Back in the cockpit, ship still where you left it. */
+    private fun endSpacewalk() {
+        eva = false
+        mode = Mode.FLY
+        speed = 0.0
+        vel.set(0.0, 0.0, 0.0)
+        snapCamera()
+        say(if (aboard) "Back at the battleship's helm." else "Back aboard the ${ship.name}.")
+    }
+
+    /** Float where you're looking. The line, and the hull, stop you. */
+    private fun spacewalk(dt: Double) {
+        scene.engine = 0.15f
+        scene.boost = 0f
+        val up = frame.up
+        walkFwd.set(rotateAbout(walkFwd, up, -look[0] * 0.0045))
+        walkFwd.add(up, -walkFwd.dot(up))
+        if (walkFwd.len() < 1e-4) walkFwd.set(frame.fwd)
+        walkFwd.norm()
+        walkPitch = clampD(walkPitch - look[1] * 0.0045, -1.35, 1.35)
+        val right = V3().cross(walkFwd, up).norm()
+        val lookDir = rotateAbout(walkFwd, right, walkPitch).norm()
+        val sp = (if (input.boost) 14.0 else 8.0)
+        walkPos.add(lookDir, input.my.toDouble() * sp * dt)
+        walkPos.add(right, input.mx.toDouble() * sp * dt)
+        if (input.jet) walkPos.add(lookDir, 6.0 * dt)
+        keepClearOfHull()
+        val dx = walkPos.x - tetherAt.x; val dy = walkPos.y - tetherAt.y; val dz = walkPos.z - tetherAt.z
+        val d = sqrt(dx * dx + dy * dy + dz * dz)
+        if (d > TETHER) walkPos.set(tetherAt.x + dx * TETHER / d, tetherAt.y + dy * TETHER / d, tetherAt.z + dz * TETHER / d)
+        keepClearOfHull()
+        if (input.board) {
+            if (walkPos.dist(tetherAt) < 16.0) endSpacewalk()
+            else say("Follow the tether back to the hatch to climb in")
+        }
+        scene.vel.set(0.0, 0.0, 0.0)
+    }
+
+    /** Don't float through the hull you just left. */
+    private fun keepClearOfHull() {
+        if (aboard) {
+            val f = frame
+            val dx = walkPos.x - pos.x; val dy = walkPos.y - pos.y; val dz = walkPos.z - pos.z
+            val lx = -(dx * f.right.x + dy * f.right.y + dz * f.right.z)
+            val ly = dx * f.up.x + dy * f.up.y + dz * f.up.z
+            val lz = dx * f.fwd.x + dy * f.fwd.y + dz * f.fwd.z
+            val sc = CV_SCALE.toDouble()
+            val hx = 9.8 * sc + 3.0; val hy = 6.6 * sc + 3.0; val hz = 50.0 * sc + 3.0
+            if (abs(lx) >= hx || abs(ly) >= hy || abs(lz) >= hz) return
+            val px = hx - abs(lx); val py = hy - abs(ly); val pz = hz - abs(lz)
+            val dir = when {
+                px <= py && px <= pz -> V3(-f.right.x, -f.right.y, -f.right.z).scale(if (lx >= 0) 1.0 else -1.0)
+                py <= pz -> V3(f.up.x, f.up.y, f.up.z).scale(if (ly >= 0) 1.0 else -1.0)
+                else -> V3(f.fwd.x, f.fwd.y, f.fwd.z).scale(if (lz >= 0) 1.0 else -1.0)
+            }
+            walkPos.add(dir, min(px, min(py, pz)) + 0.4)
+        } else {
+            val dx = walkPos.x - pos.x; val dy = walkPos.y - pos.y; val dz = walkPos.z - pos.z
+            val d = sqrt(dx * dx + dy * dy + dz * dz)
+            if (d < 7.5 && d > 1e-4) walkPos.add(V3(dx, dy, dz), (7.5 - d) / d)
+            else if (d <= 1e-4) walkPos.add(frame.right, 7.5)
+        }
     }
 
     /** Drops the corvette out a little way ahead, so you can fly into its bay. */
@@ -2679,6 +2804,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         /** The station's size (as a sphere ships keep out of), how near to dock, and where docked ships wait. */
         const val STATION_R = 95.0
         const val DOCK_RANGE = 1200.0
+        /** How far a spacewalk tether reaches (metres). */
+        const val TETHER = 100.0
         /** The corvette's hull, times the battleship mesh (100 units long): about 220 metres. */
         const val CV_SCALE = 2.2f
         const val BAY = 130.0

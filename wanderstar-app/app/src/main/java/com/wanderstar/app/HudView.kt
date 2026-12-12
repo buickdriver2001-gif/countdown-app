@@ -36,6 +36,10 @@ class HudState {
     var canBoard = false
     var aboardCv = false
     var canCall = false
+    /** Out in space, EXIT climbs out on the tether. */
+    var canExit = false
+    var spacewalk = false
+    var tetherM = 0.0
     var credits = 0
     var cargoUsed = 0
     var cargoCap = 0
@@ -114,7 +118,7 @@ class HudState {
     fun copyFrom(o: HudState) {
         mode = o.mode; freeLook = o.freeLook; deathShown = o.deathShown; deathTitle = o.deathTitle; deathLine = o.deathLine; systemName = o.systemName; planetName = o.planetName; planetKind = o.planetKind; weather = o.weather
         speed = o.speed; altitude = o.altitude; inAir = o.inAir; canLand = o.canLand; canPulse = o.canPulse
-        canDock = o.canDock; canBoard = o.canBoard; aboardCv = o.aboardCv; canCall = o.canCall; courseOn = o.courseOn; courseName = o.courseName; courseLy = o.courseLy; courseEta = o.courseEta; cruise = o.cruise; courseProgress = o.courseProgress
+        canDock = o.canDock; canBoard = o.canBoard; aboardCv = o.aboardCv; canCall = o.canCall; canExit = o.canExit; spacewalk = o.spacewalk; tetherM = o.tetherM; courseOn = o.courseOn; courseName = o.courseName; courseLy = o.courseLy; courseEta = o.courseEta; cruise = o.cruise; courseProgress = o.courseProgress
         System.arraycopy(o.cMark, 0, cMark, 0, 5); credits = o.credits; cargoUsed = o.cargoUsed; cargoCap = o.cargoCap; goal = o.goal
         pulsing = o.pulsing; nearShip = o.nearShip; toolBuild = o.toolBuild; fuel = o.fuel; found = o.found; heat = o.heat; count = o.count
         system = o.system; warpBlocked = o.warpBlocked; visited = o.visited
@@ -247,6 +251,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 // A course set to another star (or galaxy): one tap lines up and crosses the light years
                 if (s.courseOn && !s.superOn && (s.canPulse || s.pulsing) && !s.inAir) want.add(Btn("superpulse", "SUPER\nPULSE", false))
                 if (s.canLand) want.add(Btn("land", "LAND", false))
+                if (s.canExit) want.add(Btn("eva", "EXIT", false))
                 if (s.canDock) want.add(Btn("dock", "DOCK", false))
                 if (s.aboardCv) want.add(Btn("cvlaunch", "LAUNCH", false))
                 else if (s.canBoard) want.add(Btn("cvdock", "BOARD", false))
@@ -261,11 +266,17 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 if (s.shipFuel < 0.97f) want.add(Btn("refuel", "REFUEL", false))
             }
             Game.Mode.WALK -> {
-                want.add(Btn("fire", if (s.toolBuild) "BUILD" else "DIG", true))
-                want.add(Btn("jet", "JETPACK", true)); want.add(Btn("run", "RUN", true))
-                want.add(Btn("swap", if (s.toolBuild) "SWITCH\nTO DIG" else "SWITCH\nTO BUILD", false))
-                if (s.nearShip) want.add(Btn("board", "BOARD", false))
-                want.add(Btn("scan", "SCAN", false))
+                if (s.spacewalk) {
+                    want.add(Btn("jet", "THRUST", true))
+                    want.add(Btn("run", "FAST", true))
+                    if (s.nearShip) want.add(Btn("board", "BOARD", false))
+                } else {
+                    want.add(Btn("fire", if (s.toolBuild) "BUILD" else "DIG", true))
+                    want.add(Btn("jet", "JETPACK", true)); want.add(Btn("run", "RUN", true))
+                    want.add(Btn("swap", if (s.toolBuild) "SWITCH\nTO DIG" else "SWITCH\nTO BUILD", false))
+                    if (s.nearShip) want.add(Btn("board", "BOARD", false))
+                    want.add(Btn("scan", "SCAN", false))
+                }
             }
             else -> {}
         }
@@ -546,6 +557,16 @@ class HudView(context: Context, private val input: Input, private val actions: (
         } else if (s.mode == Game.Mode.WALK) {
             fill.color = Color.argb(170, 170, 240, 255); c.drawCircle(w / 2, h / 2, 2.2f * d, fill)
             accent.alpha = 110; c.drawCircle(w / 2, h / 2, 8 * d, accent)
+            if (s.spacewalk) {
+                mono.textAlign = Paint.Align.CENTER
+                mono.textSize = 11 * d
+                mono.color = if (s.tetherM > 92.0) Color.rgb(255, 170, 90) else Color.rgb(140, 220, 255)
+                mono.alpha = 230
+                c.drawText("TETHER ${s.tetherM.toInt()} / 100 m", w / 2, h - 28 * d, mono)
+                mono.textAlign = Paint.Align.LEFT
+                mono.color = Color.rgb(205, 240, 255)
+                mono.alpha = 255
+            }
         }
         // Messages: a small feed down the left, under the panel, each fading after a few seconds
         val now = SystemClock.uptimeMillis()
@@ -998,6 +1019,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
             "brake" to 3, "swap" to 3,
             "pulse" to 4, "land" to 4, "board" to 4,
             "scan" to 5, "superpulse" to 5,
+            "eva" to 6,
             "lock" to 8,
             "cvdock" to 7, "cvlaunch" to 7, "cvcall" to 7,
             "dock" to 9, "cab" to 9,
@@ -1008,7 +1030,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
         /** What the arranging screen calls each spot. */
         private val SPOT_NAMES = mapOf(
             "s0" to "FIRE\nDIG", "s1" to "MISSILE\nJETPACK", "s2" to "BOOST\nRUN\nREFUEL", "s3" to "BRAKE\nSWITCH",
-            "s4" to "PULSE\nLAND\nBOARD", "s5" to "SCAN\nSUPER PULSE", "s6" to "EXTRA",
+            "s4" to "PULSE\nLAND\nBOARD", "s5" to "SCAN\nSUPER PULSE", "s6" to "EXIT",
             "s7" to "YOUR SHIP\nBOARD\nLAUNCH", "s8" to "LOCK", "s9" to "DOCK\nFUEL CAB", "s10" to "EXTRA",
             "map" to "MAP", "pause" to "MENU", "cam" to "CAM")
     }

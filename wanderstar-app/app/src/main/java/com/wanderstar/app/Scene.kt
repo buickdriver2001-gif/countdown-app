@@ -69,6 +69,10 @@ class Scene {
     /** The ship is close enough to the ground (or the walker is out) that it must hide behind hills properly. */
     var shipNearGround = false
     var onFoot = false
+    /** A spacewalk tether, from the ship to the player (world positions). */
+    var tether = false
+    val tetherFrom = V3()
+    val tetherTo = V3()
 
     // Effects
     var pulse = 0f          // pulse drive, 0..1
