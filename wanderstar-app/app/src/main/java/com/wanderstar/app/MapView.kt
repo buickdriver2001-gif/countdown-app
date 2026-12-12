@@ -90,15 +90,16 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         for (k in 0 until 6) pts[k] = FloatArray((0 until Galaxy.COUNT).count { Galaxy.starKind(it) == k } * 2 + 2)
     }
 
-    /** Opens centred on where you are, zoomed so the hyperdrive's reach fills a good part of the screen. */
+    /** Opens on the system you're in. The galaxy view stays centred on you, zoomed to the hyperdrive's reach. */
     fun open(at: Int, seen: Set<Int>, jumpOk: Boolean, reason: String) {
         // (Only indices of this galaxy's stars, in case it changed a moment ago)
         val n = Galaxy.COUNT
         here = at.coerceIn(0, n - 1); visited = seen.filter { it in 0 until n }.toSet(); goals = goals.filter { it in 0 until n }.toSet()
         if (course >= n) course = -1
-        canJump = jumpOk; whyNot = reason; selected = if (course >= 0) course else -1
+        canJump = jumpOk; whyNot = reason; selected = -1
         galaxy = galaxy.coerceIn(0, Universe.COUNT - 1)
-        universe = false; systemMap = false; planetSel = -1; gSelected = if (galaxyCourse in 0 until Universe.COUNT) galaxyCourse else -1
+        // Open on this system: you're already in it. Galaxy and universe are a tap away.
+        universe = false; systemMap = true; planetSel = -1; gSelected = if (galaxyCourse in 0 until Universe.COUNT) galaxyCourse else -1
         ux = Universe.x[galaxy]; uz = Universe.z[galaxy]; uScale = 0f
         cx = Galaxy.x[here]; cz = Galaxy.z[here]
         scale = if (height > 0) height * 0.3f / range else 2f
