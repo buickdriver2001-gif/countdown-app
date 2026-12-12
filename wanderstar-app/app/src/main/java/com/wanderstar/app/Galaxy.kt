@@ -30,11 +30,11 @@ object Galaxy {
         val size0 = if (first) 1f else 0.6f + shape.f() * 1.1f
         val count0 = (if (first) 12000 else (6000 + shape.int(10000))) + 1
         val hole0 = if (first) 42_000.0 else 16_000.0 + shape.d() * 80_000.0
-        val arms = RealSky.arms(index) ?: arms0
-        val size = RealSky.size(index) ?: size0
-        val count = (RealSky.stars(index) ?: (count0 - 1)) + 1
-        val holeRadius = if (RealSky.fact(index) != null) hole0 * 0.7 else hole0
-        val name = RealSky.galaxyName(index) ?: if (first) "Milky Way" else Universe.name(index)
+        val arms: Int = RealSky.arms(index) ?: arms0
+        val size: Float = RealSky.size(index) ?: size0
+        val count: Int = (RealSky.stars(index) ?: (count0 - 1)) + 1
+        val holeRadius: Double = if (RealSky.fact(index) != null) hole0 * 0.7 else hole0
+        val name: String = RealSky.galaxyName(index) ?: if (first) "Milky Way" else Universe.name(index)
         /** This galaxy (in this universe) as one number, for things worked out once per galaxy. */
         val key: Int = Universe.key(index)
         /** Its heart is the Rift, the way into the next universe. */
@@ -89,13 +89,13 @@ object Galaxy {
     val x get() = d.x
     val y get() = d.y
     val z get() = d.z
-    val galaxyName get() = d.name
+    val galaxyName: String get() = d.name
     /** This galaxy, in this universe, as one number (the galaxy's number in the first universe). */
     val key: Int get() = d.key
     /** This galaxy's black hole is the Rift. */
     val isRift: Boolean get() = d.rift
-    val arms get() = d.arms
-    val holeRadius get() = d.holeRadius
+    val arms: Int get() = d.arms
+    val holeRadius: Double get() = d.holeRadius
 
     /** Switches to galaxy [g] (its systems, names and planets from then on). */
     @Synchronized fun load(g: Int) {
