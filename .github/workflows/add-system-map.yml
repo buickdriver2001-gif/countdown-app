@@ -1,0 +1,33 @@
+name: add-system-map
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Patch MapView
+        run: |
+          set -euo pipefail
+          python3 scripts/patch_map.py
+          python3 - << 'PY'
+          from pathlib import Path
+          m = Path("wanderstar-app/app/src/main/java/com/wanderstar/app/MapView.kt").read_text()
+          u = Path("wanderstar-app/app/src/main/java/com/wanderstar/app/MapUi.kt").read_text()
+          assert m.count("{") == m.count("}"), (m.count("{"), m.count("}"))
+          assert u.count("{") == u.count("}"), (u.count("{"), u.count("}"))
+          assert "fun drawSystemMap" in m
+          assert "fun drawSystem" in u
+          assert "MapUi.bar" in m
+          print("ok", len(m), len(u))
+          PY
+          git config user.name "buickdriver2001-gif"
+          git config user.email "buickdriver2001@gmail.com"
+          git add wanderstar-app/app/src/main/java/com/wanderstar/app/MapView.kt
+          git commit -m "Add solar system map and UNIVERSE/GALAXY/SYSTEM map chrome"
+          git push origin HEAD:main
