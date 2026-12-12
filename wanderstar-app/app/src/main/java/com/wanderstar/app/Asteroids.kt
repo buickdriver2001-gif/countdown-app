@@ -25,11 +25,11 @@ class Asteroids {
 
     fun update(sys: StarSystem, cam: V3, time: Double) {
         val b = sys.belt
-        val k = sys.kuiper
+        val kuiperBelt = sys.kuiper
         val m = sys.meteors
         val rings = sys.planets.filter { it.rings }
         val giantRing = sys.giant?.rings == true
-        if (b == null && k == null && m == null && rings.isEmpty() && !giantRing) {
+        if (b == null && kuiperBelt == null && m == null && rings.isEmpty() && !giantRing) {
             near.clear(); close.clear(); inside = false; inMeteors = false; inRing = false; return
         }
         inside = false; inMeteors = false; inRing = false
@@ -37,9 +37,9 @@ class Asteroids {
             val rr = sqrt(cam.x * cam.x + cam.z * cam.z)
             inside = abs(rr - b.radius) < b.halfWidth && abs(cam.y) < b.halfHeight
         }
-        if (!inside && k != null) {
+        if (!inside && kuiperBelt != null) {
             val rr = sqrt(cam.x * cam.x + cam.z * cam.z)
-            inside = abs(rr - k.radius) < k.halfWidth && abs(cam.y) < k.halfHeight
+            inside = abs(rr - kuiperBelt.radius) < kuiperBelt.halfWidth && abs(cam.y) < kuiperBelt.halfHeight
         }
         if (m != null) {
             val dx = cam.x - m.x; val dy = cam.y - m.y; val dz = cam.z - m.z
@@ -59,7 +59,7 @@ class Asteroids {
                 val ix = ix0 + i; val iy = iy0 + j; val iz = iz0 + k
                 val x0 = ix * CELL; val y0 = iy * CELL; val z0 = iz * CELL
                 if (b != null) rockInBelt(b, ix, iy, iz, x0, y0, z0, cam)
-                if (k != null) rockInBelt(k, ix, iy, iz, x0, y0, z0, cam)
+                if (kuiperBelt != null) rockInBelt(kuiperBelt, ix, iy, iz, x0, y0, z0, cam)
                 if (m != null) rockInCloud(m, ix, iy, iz, x0, y0, z0, cam)
                 for (p in rings) rockInRing(p, ix, iy, iz, x0, y0, z0, cam)
             }
