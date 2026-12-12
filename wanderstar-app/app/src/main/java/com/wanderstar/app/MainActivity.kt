@@ -606,11 +606,13 @@ class MainActivity : Activity() {
     /** The test build's tools: set things up at once to try them out. Each one closes the menu and carries on. */
     private fun buildTest() = panel { col ->
         col.addView(heading("Test tools"))
-        col.addView(note("Only in the test build. Pirates, battleships and fuel cabs need you out in space (away from the station). To try the fuel cab: Fly out to space, then Empty the fuel tank."))
+        col.addView(note("Only in the test build. Land to line the models up. Pirates and the dust cloud need you flying, away from a station."))
         for ((label, cmd) in listOf(
+            "Line up every animal" to "animals", "Line up every plant and rock" to "plants", "Clear the model rows" to "clearmodels",
+            "Next planet type" to "worlds", "Fly into a dust cloud" to "dust", "Next weather" to "weather",
             "Pirates attack now" to "pirates", "Wanted +1 star" to "star", "Battleship now (3 stars)" to "battleship",
             "Clear wanted level" to "clear", "+10,000 credits" to "credits", "Repair ship" to "repair",
-            "Next weather" to "weather", "Fly out to space" to "space",
+            "Fly out to space" to "space",
             "Empty the fuel tank" to "dry", "Fill the fuel tank" to "fuel", "Go to the Rift (flying)" to "rift")) {
             col.addView(button(label) { loop.input.test = cmd; resume() })
         }

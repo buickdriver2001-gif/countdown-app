@@ -39,6 +39,8 @@ class Creature(val species: Species, val pos: V3, val heading: V3) {
      *  (0 standing, 1 on the move: they blend across). */
     var animT = 0.0
     var move = 0.0
+    /** Stood in the test lineup: the game does not walk it off. */
+    var pinned = false
 }
 
 /**
@@ -48,6 +50,8 @@ class Creature(val species: Species, val pos: V3, val heading: V3) {
 class Fauna(private val body: Body) {
     val species: List<Species>
     val near = ArrayList<Creature>()
+    /** The test build's row of every animal model. */
+    val gallery = ArrayList<Creature>()
     private val cells = HashMap<Long, ArrayList<Creature>>()
 
     init {
@@ -169,11 +173,16 @@ class Fauna(private val body: Body) {
      * wandering, fleeing from you if you're close on foot ([onFoot]) or low in the ship.
      */
     fun update(dt: Double, player: V3, onFoot: Boolean) {
-        if (species.isEmpty()) return
+        if (species.isEmpty() && gallery.isEmpty()) return
         val R = body.R
         val pl = player.len()
         // Only near the ground
-        if (pl - R > 800) { cells.clear(); near.clear(); return }
+        if (pl - R > 800) {
+            cells.clear(); near.clear()
+            if (gallery.isNotEmpty()) near.addAll(gallery)
+            return
+        }
+        if (species.isEmpty()) { near.clear(); near.addAll(gallery); return }
         val ix0 = floor(player.x / CELL).toLong(); val iy0 = floor(player.y / CELL).toLong(); val iz0 = floor(player.z / CELL).toLong()
         val want = HashSet<Long>()
         for (i in -2..2) for (j in -2..2) for (k in -2..2) {
@@ -190,6 +199,7 @@ class Fauna(private val body: Body) {
         cells.keys.retainAll(want)
         near.clear()
         for (l in cells.values) near.addAll(l)
+        near.addAll(gallery)
         val w = body.world
         for (c in near) {
             val s = c.species
@@ -257,6 +267,33 @@ class Fauna(private val body: Body) {
         }
         return out
     }
+
+    /** Lines every animal model up in front of [at] (planet-relative) so the test build can look at them. */
+    fun lineUp(at: V3) {
+        gallery.clear()
+        val models = arrayOf("cow", "horse", "zebra", "wolf", "dog", "cat", "sheep", "pig", "llama", "bat", "dragon")
+        val up = V3(at.x, at.y, at.z).norm()
+        var right = V3().cross(up, V3(0.0, 1.0, 0.0))
+        if (right.len() < 0.2) right = V3().cross(up, V3(1.0, 0.0, 0.0))
+        right = right.norm()
+        val fwd = V3().cross(right, up).norm()
+        val w = body.world
+        for (i in models.indices) {
+            val name = models[i]
+            val plan = when (name) { "sheep", "pig", "llama" -> HOPPER; "bat", "dragon" -> FLYER; else -> QUAD }
+            val sp = Species(200 + i, name, plan, 1.3f, floatArrayOf(0.55f, 0.42f, 0.28f), floatArrayOf(0.9f, 0.84f, 0.72f),
+                0.0, 1, 1.2f, 0.7f, 0.55f, 0.35f, 0.22f, 0.45f, false, i.toLong())
+            sp.model = name
+            val spot = V3(at.x, at.y, at.z).add(fwd, 16.0).add(right, (i - models.size / 2.0) * 5.5)
+            val dir = spot.norm()
+            val h = w.height(dir.x, dir.y, dir.z, 1.2f).toDouble()
+            val lift = if (plan == FLYER) 4.0 else 0.0
+            spot.set(dir).scale(body.R + h + lift)
+            gallery.add(Creature(sp, spot, V3(fwd.x, fwd.y, fwd.z)).also { it.pinned = true })
+        }
+    }
+
+    fun clearLine() { gallery.clear() }
 
     companion object {
         const val QUAD = 0; const val BIPED = 1; const val HOPPER = 2; const val FLYER = 3

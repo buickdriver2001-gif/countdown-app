@@ -24,6 +24,8 @@ class Foliage(private val body: Body) {
 
     @Volatile private var done: Set? = null
     @Volatile var busy = false; private set
+    /** The test build is showing one of every plant: don't replace that row until it's cleared. */
+    @Volatile var hold = false
     private var lastX = Double.NaN; private var lastY = 0.0; private var lastZ = 0.0
     private var version = -1
 
@@ -40,6 +42,7 @@ class Foliage(private val body: Body) {
     fun update(gl: Gl, cx: Double, cy: Double, cz: Double, altitude: Double, ship: V3?, editVersion: Int) {
         val f = done
         if (f != null) { done = null; upload(gl, f) }
+        if (hold) return
         if (busy || altitude > MAX_ALT) return
         val moved = if (lastX.isNaN()) 1e9 else sqrt((cx - lastX) * (cx - lastX) + (cy - lastY) * (cy - lastY) + (cz - lastZ) * (cz - lastZ))
         if (moved < STEP && editVersion == version) return
@@ -79,6 +82,42 @@ class Foliage(private val body: Body) {
 
     /** The graphics card's buffers are gone (the app was away): start again. */
     fun lost() { vbo.fill(0); counts.fill(0); hasSet = false; lastX = Double.NaN }
+
+    /** One of every plant and rock, in a row ahead of the camera (planet-relative). */
+    fun lineUp(cx: Double, cy: Double, cz: Double) {
+        val R = body.R
+        val l = sqrt(cx * cx + cy * cy + cz * cz).coerceAtLeast(1.0)
+        val ux = cx / l; val uy = cy / l; val uz = cz / l
+        val oh = world.height(ux, uy, uz, 2f).toDouble()
+        val ox = ux * (R + oh); val oy = uy * (R + oh); val oz = uz * (R + oh)
+        val up = V3(ux, uy, uz)
+        var right = V3().cross(up, V3(0.0, 1.0, 0.0))
+        if (right.len() < 0.2) right = V3().cross(up, V3(1.0, 0.0, 0.0))
+        right = right.norm()
+        val fwd = V3().cross(right, up).norm()
+        val kinds = intArrayOf(FloraModel.TREE, FloraModel.PINE, FloraModel.BIRCH, FloraModel.PALM, FloraModel.SNOWPINE,
+            FloraModel.DEAD, FloraModel.CACTUS, FloraModel.FUNGUS, FloraModel.SPIRE, FloraModel.BUSH,
+            FloraModel.FLOWERS, FloraModel.BERRIES, FloraModel.GRASS, FloraModel.ROCK)
+        val data = Array(FloraModel.COUNT) { FloatArray(0) }
+        val n = IntArray(FloraModel.COUNT)
+        val tint = FloraModel.tint(spec, FloraModel.TREE)
+        for (i in kinds.indices) {
+            val spot = V3(ox, oy, oz).add(fwd, 22.0).add(right, (i - kinds.size / 2.0) * 8.0)
+            val dir = spot.norm()
+            val h = world.height(dir.x, dir.y, dir.z, 1.2f).toDouble()
+            val x = dir.x * (R + h); val y = dir.y * (R + h); val z = dir.z * (R + h)
+            val arr = FloatArray(INST)
+            arr[0] = (x - ox).toFloat(); arr[1] = (y - oy).toFloat(); arr[2] = (z - oz).toFloat(); arr[3] = 1.3f
+            arr[4] = dir.x.toFloat(); arr[5] = dir.y.toFloat(); arr[6] = dir.z.toFloat(); arr[7] = 0f
+            arr[8] = tint[0]; arr[9] = tint[1]; arr[10] = tint[2]
+            data[kinds[i]] = arr
+            n[kinds[i]] = 1
+        }
+        done = Set(ox, oy, oz, data, n)
+        hold = true
+    }
+
+    fun clearLine() { hold = false; lastX = Double.NaN }
 
     // ---- Where things grow (background thread) ----
 

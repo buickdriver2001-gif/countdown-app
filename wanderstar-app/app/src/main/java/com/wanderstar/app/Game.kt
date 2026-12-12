@@ -1268,6 +1268,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     internal fun combatSay(m: String) = say(m)
     /** Test build: shifts the weather on (each step, one spell further). */
     private var weatherShift = 0.0
+    /** Test build: which world type to visit next. */
+    private var worldPick = 0
 
     /** The test build's shortcuts. */
     private fun testCommand(c: String) {
@@ -1300,7 +1302,62 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 frame.look(V3().cross(up, frame.right).norm().let { if (it.len() < 0.5) frame.fwd else it }, up)
                 say("Out in space")
             }
+            "animals" -> lineup(true)
+            "plants" -> lineup(false)
+            "clearmodels" -> {
+                val b = near
+                if (b == null) say("Get close to a world first") else {
+                    b.fauna?.clearLine(); b.foliage?.clearLine(); say("Model rows cleared")
+                }
+            }
+            "worlds" -> nextWorld()
+            "dust" -> {
+                val cloud = scene.system?.dust?.minByOrNull { pos.dist(V3(it.x, it.y, it.z)) }
+                if (cloud == null) say("This system has no dust clouds")
+                else if (mode != Mode.FLY) say("Take off first")
+                else {
+                    pulsing = false; cruising = false
+                    pos.set(cloud.x, cloud.y, cloud.z)
+                    say("Inside a dust cloud")
+                }
+            }
         }
+    }
+
+    /** The world under you, close enough to stand the models on. */
+    private fun lineup(animals: Boolean) {
+        val b = near
+        if (b == null || b.altitude(pos) > 600) { say("Land, or fly low over a world, first"); return }
+        val rel = V3(pos.x - b.pos.x, pos.y - b.pos.y, pos.z - b.pos.z)
+        if (animals) {
+            val f = b.fauna ?: Fauna(b).also { b.fauna = it }
+            f.lineUp(rel)
+            say("Every animal is lined up ahead. Get out and walk up to them.")
+        } else {
+            val f = b.foliage ?: Foliage(b).also { b.foliage = it }
+            f.lineUp(rel.x, rel.y, rel.z)
+            say("Every plant and rock is lined up ahead.")
+        }
+    }
+
+    /** Puts you low over the next kind of world in this system, so you can see what grows there. */
+    private fun nextWorld() {
+        if (mode == Mode.WARP || mode == Mode.DOCKED) { say("Not while you're travelling"); return }
+        val kinds = Kind.values()
+        val k = kinds[worldPick % kinds.size]
+        worldPick++
+        val b = scene.bodies.firstOrNull { it.spec.kind == k && !it.spec.moon }
+            ?: scene.bodies.firstOrNull { it.spec.kind == k }
+        if (b == null) { say("No ${k.label} in this system"); return }
+        if (mode == Mode.WALK) mode = Mode.FLY
+        pulsing = false; cruising = false
+        val up = V3(b.pos.x, b.pos.y, b.pos.z)
+        if (up.len() < 1.0) up.set(0.0, 1.0, 0.0) else up.norm()
+        val h = b.world.height(up.x, up.y, up.z, 2f).toDouble()
+        pos.set(b.pos).add(up, b.R + h + 350)
+        val nose = V3(-up.x, -up.y, -up.z)
+        frame.look(nose, V3(0.0, 1.0, 0.0))
+        say("${b.spec.name}: ${k.label}. ${b.spec.weather}")
     }
 
     /** The asteroid field's rocks near you. */
@@ -1612,6 +1669,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (mode != Mode.WALK) return
         for (c in f.near) {
             if (c.pos.dist(rel) > 18 + c.species.size * 3) continue
+            if (c.pinned) continue
             val key = "$system:${b.spec.index}:${c.species.index}"
             if (foundFauna.add(key)) {
                 val reward = (120 + c.species.size * 90).toInt()
