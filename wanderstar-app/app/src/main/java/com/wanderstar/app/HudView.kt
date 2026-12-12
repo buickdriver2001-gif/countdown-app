@@ -32,6 +32,10 @@ class HudState {
     var inAir = false
     var canLand = false
     var canDock = false
+    /** The corvette: you can dock in its bay, its helm is yours, or you can call it in. */
+    var canBoard = false
+    var aboardCv = false
+    var canCall = false
     var credits = 0
     var cargoUsed = 0
     var cargoCap = 0
@@ -110,7 +114,7 @@ class HudState {
     fun copyFrom(o: HudState) {
         mode = o.mode; freeLook = o.freeLook; deathShown = o.deathShown; deathTitle = o.deathTitle; deathLine = o.deathLine; systemName = o.systemName; planetName = o.planetName; planetKind = o.planetKind; weather = o.weather
         speed = o.speed; altitude = o.altitude; inAir = o.inAir; canLand = o.canLand; canPulse = o.canPulse
-        canDock = o.canDock; courseOn = o.courseOn; courseName = o.courseName; courseLy = o.courseLy; courseEta = o.courseEta; cruise = o.cruise; courseProgress = o.courseProgress
+        canDock = o.canDock; canBoard = o.canBoard; aboardCv = o.aboardCv; canCall = o.canCall; courseOn = o.courseOn; courseName = o.courseName; courseLy = o.courseLy; courseEta = o.courseEta; cruise = o.cruise; courseProgress = o.courseProgress
         System.arraycopy(o.cMark, 0, cMark, 0, 5); credits = o.credits; cargoUsed = o.cargoUsed; cargoCap = o.cargoCap; goal = o.goal
         pulsing = o.pulsing; nearShip = o.nearShip; toolBuild = o.toolBuild; fuel = o.fuel; found = o.found; heat = o.heat; count = o.count
         system = o.system; warpBlocked = o.warpBlocked; visited = o.visited
@@ -244,6 +248,9 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 if (s.courseOn && !s.superOn && (s.canPulse || s.pulsing) && !s.inAir) want.add(Btn("superpulse", "SUPER\nPULSE", false))
                 if (s.canLand) want.add(Btn("land", "LAND", false))
                 if (s.canDock) want.add(Btn("dock", "DOCK", false))
+                if (s.aboardCv) want.add(Btn("cvlaunch", "LAUNCH", false))
+                else if (s.canBoard) want.add(Btn("cvdock", "DOCK", false))
+                else if (s.canCall) want.add(Btn("cvcall", "CALL", false))
                 if (s.cabCall) want.add(Btn("cab", "FUEL\nCAB", false))
                 want.add(Btn("scan", "SCAN", false))
                 want.add(Btn("cam", if (s.freeLook) "FREE\nLOOK" else "CAM", false))
@@ -417,7 +424,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
             val x = s.mx[i] * w; val y = s.my[i] * h
             val targeted = s.code[i] == s.nav && s.nav >= 0
             if (x.isNaN() || x < 0 || x > w || y < 0 || y > h) {
-                if (targeted || (s.mode == Game.Mode.FLY && !s.inAir) || (s.mode == Game.Mode.WALK && s.names[i] == SHIP_MARK)) {
+                if (targeted || s.names[i] == "Corvette" || (s.mode == Game.Mode.FLY && !s.inAir) || (s.mode == Game.Mode.WALK && s.names[i] == SHIP_MARK)) {
                     if (targeted) accent.color = Color.rgb(255, 205, 110)
                     edgeArrow(c, w, h, s.ax[i], s.ay[i], (if (targeted) "TARGET · " else "") + (s.names[i] ?: ""))
                     accent.color = CYAN
@@ -979,7 +986,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
             "boost" to 2, "run" to 2,
             "brake" to 3, "swap" to 3,
             "pulse" to 4, "land" to 4, "board" to 4,
-            "dock" to 5, "scan" to 5, "cab" to 5, "superpulse" to 5, "refuel" to 2, "lock" to 6)
+            "dock" to 5, "cvdock" to 5, "cvlaunch" to 5, "cvcall" to 5, "scan" to 5, "cab" to 5, "superpulse" to 5, "refuel" to 2, "lock" to 6)
         private val EDIT_SPOTS = listOf("s0", "s1", "s2", "s3", "s4", "s5", "s6", "map", "pause", "cam")
         /** The small buttons along the top. */
         private val TOP = listOf("map", "pause", "cam")

@@ -57,6 +57,12 @@ class Scene {
     var shipShown = false
     val shipPos = V3()
     val shipFrame = Frame()
+    /** The helm is the corvette's (draw that hull instead of the small ship). */
+    var corvetteFly = false
+    /** The corvette is parked in this system, and where. */
+    var corvetteParked = false
+    val corvettePos = V3()
+    val corvetteFrame = Frame()
     var gear = 1f           // landing legs: 0 up .. 1 down
     var engine = 0f         // 0 idle .. 1 full thrust (glow and flame)
     var boost = 0f

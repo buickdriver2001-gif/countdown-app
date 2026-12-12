@@ -60,9 +60,12 @@ class Input {
     @Volatile var freeLook = false
     /** A star system to fly to (set from the map; -2 clears the course). */
     @Volatile var course = -1
-    /** Dock at the station / leave it. */
+    /** Dock at the station / leave it. Dock the corvette, launch the small ship, or call the corvette here. */
     @Volatile var dock = false
     @Volatile var undock = false
+    @Volatile var cvDock = false
+    @Volatile var cvLaunch = false
+    @Volatile var cvCall = false
 }
 
 /** A crystal deposit on the ground (planet-relative), mined with the terrain tool. */
@@ -219,6 +222,13 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private var hangarAng = 0.0
     private val dockFrom = V3()
     private val dockFwd = V3()
+    /** Your corvette: where it's parked, which system, and whether its helm is yours. cvDockT is 0..1 while the small ship eases into the bay. */
+    private var aboard = false
+    private var cvSys = -1
+    private var cvDockT = -1.0
+    private val cvPos = V3()
+    private val cvFrame = Frame()
+    private val cvFrom = V3()
 
     // ---- Setting up ----
 
@@ -247,6 +257,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.stationName = Trade.stationName(s.index)
         // (its design: the same for this system every time)
         scene.stationKind = ShipModel.stationKind(s)
+        if (aboard) cvSys = index else if (cvSys < 0) parkCorvette()
         if (aimSystem == index && aimNav >= 0) {
             nav = aimNav
             val aimed = navName()
@@ -284,6 +295,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         hazard = 1.0; life = 1.0; health = 1.0; launchFuel = 1.0; shipFuel = 1.0; warned = 0
         cab = null; scene.cab = null; dryWarned = false
         hangarT = 0.0; leaveT = -1.0; curtainOut = 0.0; scene.hangar = false; scene.curtain = 0f
+        aboard = false; cvSys = -1; cvDockT = -1.0
         deathT = -1.0; scene.death = 0f
         synchronized(lock) {
             creditsN = 250; cargo.fill(0); owned.fill(false); owned[0] = true; rangeLevel = 0; round = 0
@@ -442,6 +454,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (courseOn) scene.courseDir.set(courseDir())
         if (flashT > 0) { flashT = max(0.0, flashT - dt); if (mode != Mode.WARP) scene.flash = (flashT / 0.6).toFloat() }
         scene.shipDesign = design
+        if (aboard) { cvPos.set(pos); cvFrame.look(frame.fwd, frame.up); cvSys = system }
+        scene.corvetteFly = aboard
+        scene.corvetteParked = !aboard && cvSys == system && mode != Mode.WARP
+        if (!aboard) { scene.corvettePos.set(cvPos); scene.corvetteFrame.look(cvFrame.fwd, cvFrame.up) }
         scene.gun = mode == Mode.WALK
         if (mode != Mode.WALK) scene.beam = 0f
         scene.gunBuild = toolBuild
@@ -453,6 +469,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         input.pulse = false; input.land = false; input.takeOff = false; input.exit = false; input.board = false; input.swap = false; input.scan = false
         input.cab = false; input.refuel = false; input.superPulse = false
         input.dock = false; input.undock = false
+        input.cvDock = false; input.cvLaunch = false; input.cvCall = false
     }
 
     private fun nearest(p: V3): Body {
@@ -495,11 +512,19 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** Can the pulse drive start? (out in space, clear of every planet's air) */
     fun canPulse(): Boolean = mode == Mode.FLY && !combat.jammed && scene.bodies.all { it.altitude(pos) > it.spec.airHeight + 3000 } &&
         !(sys.starKind == Galaxy.STAR_HOLE && pos.len() < sys.starRadius * HOLE_GRIP)
-    /** Can the ship set down here? (low over ground, not too fast) */
-    fun canLand(): Boolean = mode == Mode.FLY && !pulsing && altitude < 300 && speed < 160
+    /** Can the ship set down here? (low over ground, not too fast). The corvette stays in space. */
+    fun canLand(): Boolean = mode == Mode.FLY && !aboard && !pulsing && altitude < 300 && speed < 160
     fun canWarp(): Boolean = mode == Mode.FLY && !pulsing && scene.bodies.all { it.altitude(pos) > it.spec.airHeight + 1500 }
-    /** Close enough to the trade station, and slow enough, to dock? */
-    fun canDock(): Boolean = mode == Mode.FLY && !pulsing && pos.dist(scene.stationPos) < DOCK_RANGE && speed < 260
+    /** Close enough to the trade station, and slow enough, to dock? (Not while the corvette's helm is yours.) */
+    fun canDock(): Boolean = mode == Mode.FLY && !aboard && !pulsing && pos.dist(scene.stationPos) < DOCK_RANGE && speed < 260
+    /** The corvette is parked in this system and you're in the small ship. */
+    fun corvetteParked(): Boolean = !aboard && cvSys == system
+    val aboardCorvette get() = aboard
+    fun corvetteAt(): V3 = cvPos
+    /** Slow, in the bay at the stern: DOCK takes the corvette's helm. */
+    fun canBoard(): Boolean = mode == Mode.FLY && !aboard && !pulsing && cvDockT < 0 && cvSys == system && speed < 80 && pos.dist(bayPoint()) < 80
+    /** CALL brings the corvette here when it isn't already close. */
+    fun canCallCorvette(): Boolean = mode == Mode.FLY && !aboard && cvDockT < 0 && !canBoard() && (cvSys != system || pos.dist(cvPos) > 15000)
 
     /** Why a hyperdrive jump can't start right now ("" if it can). */
     fun warpBlocked(): String = when {
@@ -515,13 +540,17 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     }
 
     private fun fly(b: Body, dt: Double) {
+        if (input.cvLaunch && aboard) launchFromCorvette()
+        if (input.cvCall && !aboard && cvDockT < 0) summonCorvette()
+        if (cvDockT >= 0) { easeIntoBay(dt); return }
+        if (input.cvDock && canBoard()) { cvDockT = 0.0; cvFrom.set(pos); say("Docking in the corvette's bay") }
         val up = V3(pos.x - b.pos.x, pos.y - b.pos.y, pos.z - b.pos.z).norm()
         val lowish = b.altitude(pos) < b.spec.airHeight * 2.5 + 1500
         // Steering: the stick pitches and turns; near a planet the ship banks into turns and levels itself
         val holdStill = cab?.holding == true
         val mx = if (holdStill) 0.0 else input.mx.toDouble(); val my = if (holdStill) 0.0 else input.my.toDouble()
         val sh = ship
-        val agility = (if (pulsing) 0.35 else 1.0) * sh.agility * input.steer
+        val agility = (if (pulsing) 0.35 else 1.0) * (if (aboard) 0.4 else 1.0) * sh.agility * input.steer
         frame.pitch(my * 1.15 * agility * dt)
         frame.yaw(-mx * 0.95 * agility * dt)
         // Hands off the stick: the pulse drive steers for its target (or the course's star); a lock chases its pirate
@@ -635,9 +664,9 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             val dx = pos.x - rk.pos.x; val dy = pos.y - rk.pos.y; val dz = pos.z - rk.pos.z
             val d = sqrt(dx * dx + dy * dy + dz * dz)
             if (d > rk.r + 400) break
-            if (d < rk.r * 0.92 + 7) {
+            if (d < rk.r * 0.92 + (if (aboard) 28.0 else 7.0)) {
                 val n = V3(dx / d, dy / d, dz / d)
-                pos.set(rk.pos).add(n, rk.r * 0.92 + 7.5)
+                pos.set(rk.pos).add(n, rk.r * 0.92 + (if (aboard) 30.0 else 7.5))
                 if (speed > 45) {
                     val blow = Combat.PIRATE_DAMAGE * (0.55 + (speed / 900.0).coerceAtMost(3.4)) * (0.65 + (rk.r / 120.0).coerceAtMost(1.3))
                     combat.strike(blow, V3(rk.pos.x, rk.pos.y, rk.pos.z).add(n, rk.r))
@@ -717,7 +746,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 accel = (if (speed > 1000 * sh.speed) 6000.0 else 220.0) * sh.speed
             }
         }
-        speed = if (speed < target) min(target, speed + accel * dt) else max(target, speed - accel * 1.4 * dt)
+        val pace = if (aboard) (if (pulsing) 0.75 else 0.58) else 1.0
+        speed = if (speed < target * pace) min(target * pace, speed + accel * dt) else max(target * pace, speed - accel * 1.4 * dt)
         pulseAmt += ((if (pulsing) 1.0 else 0.0) - pulseAmt) * min(1.0, dt * 2.5)
         // Coming into air too fast: it burns
         heat += ((if (inAir) clampD((speed - 340 * max(1.0, sh.speed.toDouble())) / 300, 0.0, 1.0) else 0.0) - heat) * min(1.0, dt * 3)
@@ -742,7 +772,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         }
 
         // Never through the ground: skim it instead
-        val clear = b.aboveGround(pos) - 2.2
+        val clear = b.aboveGround(pos) - (if (aboard) 18.0 else 2.2)
         if (clear < 0) {
             pos.add(up, -clear)
             val down = vel.dot(up)
@@ -764,8 +794,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             if (pulsing) { pulsing = false; say("Pulse drive stopped: too close to the station") }
             if (speed > 40) { shake = max(shake, 0.6); speed *= 0.6; if (scene.time - scrapeT > 0.6) { scrapeT = scene.time; event("scrape") } }
         }
-        if (sd < 7000) tip("station", "A trade station: fly up close and tap DOCK to sell what you've collected and take on missions")
+        if (sd < 7000 && !aboard) tip("station", "A trade station: fly up close and tap DOCK to sell what you've collected and take on missions")
         if (input.dock && canDock()) beginDock(pos.dist(scene.stationPos))
+        if (!aboard && cvSys == system) shoveOffCorvette()
+        if (canPulse() && corvetteParked()) tip("corvette", "Your corvette is in this system. Fly into the bay at its stern and tap DOCK to take the helm. CALL brings it to you, and LAUNCH puts you back in the small ship.")
         gear += ((if (altitude < 60 && speed < 40) 1.0 else 0.0) - gear) * min(1.0, dt * 2)
         // Hints, the first time each applies
         if (inAir && altitude < 1200) tip("land", "To land: fly low and slow, then tap LAND")
@@ -2230,8 +2262,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         orbitPitch = clampD(orbitPitch + look[1] * 0.006, if (free) -1.35 else min(-0.7, orbitPitch), if (free) 1.35 else max(1.2, orbitPitch))
         if (mode == Mode.FLY && !input.looking && !free) { orbitYaw *= exp(-2.5 * dt); orbitPitch *= exp(-2.5 * dt) }
         val planetUp = V3(pos.x - b.pos.x, pos.y - b.pos.y, pos.z - b.pos.z).norm()
-        val dist = when (mode) { Mode.LANDED, Mode.LANDING -> 19.0; else -> 17.0 + 5.0 * pulseAmt + min(6.0, speed / 120.0) }
-        val height = when (mode) { Mode.LANDED, Mode.LANDING -> 3.5; else -> 4.2 }
+        val dist = (when (mode) { Mode.LANDED, Mode.LANDING -> 19.0; else -> 17.0 + 5.0 * pulseAmt + min(6.0, speed / 120.0) }) * (if (aboard) 10.0 else 1.0)
+        val height = (when (mode) { Mode.LANDED, Mode.LANDING -> 3.5; else -> 4.2 }) * (if (aboard) 5.0 else 1.0)
         // Behind and above, turned by the orbit
         // The camera's own frame trails the ship's when flying
         val kl = 1 - exp(-(if (mode == Mode.FLY) 4.5 else 14.0) * dt)
@@ -2265,7 +2297,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val ca = b.aboveGround(cam)
         if (ca < 1.5) cam.add(V3(cam.x - b.pos.x, cam.y - b.pos.y, cam.z - b.pos.z).norm(), 1.5 - ca)
         // Look a little ahead of the ship
-        val aim = V3(pos.x - cam.x, pos.y - cam.y, pos.z - cam.z).add(frame.fwd, 6.0).add(frame.up, 1.0)
+        val aim = V3(pos.x - cam.x, pos.y - cam.y, pos.z - cam.z).add(frame.fwd, if (aboard) 30.0 else 6.0).add(frame.up, if (aboard) 4.0 else 1.0)
         val camUp = if (inAir || mode != Mode.FLY) V3(planetUp.x * 0.6 + frame.up.x * 0.4, planetUp.y * 0.6 + frame.up.y * 0.4, planetUp.z * 0.6 + frame.up.z * 0.4) else frame.up
         cf.look(aim.norm(), camUp)
         if (shake > 0.01) {
@@ -2294,6 +2326,13 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         d("fwd", if (mode == Mode.LANDING) toFrame.fwd else frame.fwd)
         d("up", if (mode == Mode.LANDING) toFrame.up else frame.up)
         sb.append("ship ").append(design).append('\n')
+        val cx = if (aboard) pos else cvPos
+        val cf = if (aboard) frame else cvFrame
+        sb.append("corvette ").append(if (aboard) system else cvSys).append(' ')
+            .append(cx.x).append(' ').append(cx.y).append(' ').append(cx.z).append(' ')
+            .append(cf.fwd.x).append(' ').append(cf.fwd.y).append(' ').append(cf.fwd.z).append(' ')
+            .append(cf.up.x).append(' ').append(cf.up.y).append(' ').append(cf.up.z).append(' ')
+            .append(if (aboard) 1 else 0).append('\n')
         if (galaxyCourse >= 0) sb.append("gcourse ").append(galaxyCourse).append(' ').append(cruise).append('\n')
         synchronized(lock) {
             sb.append("credits ").append(creditsN).append('\n')
@@ -2480,10 +2519,98 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 vel.set(frame.fwd).scale(60.0)
             }
             near = b
+            kv["corvette"]?.let { v ->
+                cvSys = v.getOrNull(0)?.toIntOrNull() ?: -1
+                if (v.size >= 10) {
+                    cvPos.set(v[1].toDouble(), v[2].toDouble(), v[3].toDouble())
+                    cvFrame.look(V3(v[4].toDouble(), v[5].toDouble(), v[6].toDouble()), V3(v[7].toDouble(), v[8].toDouble(), v[9].toDouble()))
+                }
+                aboard = v.getOrNull(10) == "1"
+                if (aboard) { cvPos.set(pos); cvFrame.look(frame.fwd, frame.up); cvSys = system }
+            }
+            if (cvSys < 0) parkCorvette()
             return true
         } catch (_: Exception) {
             return false
         }
+    }
+
+    /** Parks the corvette off to the side of this system's station, nose toward it. */
+    private fun parkCorvette() {
+        cvSys = system
+        val side = V3().cross(scene.stationFwd, scene.stationUp)
+        if (side.len() < 1e-6) side.set(1.0, 0.0, 0.0) else side.norm()
+        cvPos.set(scene.stationPos).add(scene.stationFwd, -3200.0).add(side, 1600.0)
+        cvFrame.look(scene.stationFwd, scene.stationUp)
+    }
+
+    /** The open bay at the stern, where the small ship settles. */
+    private fun bayPoint(): V3 {
+        val sc = CV_SCALE.toDouble()
+        return V3(cvPos.x, cvPos.y, cvPos.z).add(cvFrame.fwd, -40.0 * sc).add(cvFrame.up, -1.0 * sc)
+    }
+
+    /** The small ship eases into the bay, then the helm is the corvette's. */
+    private fun easeIntoBay(dt: Double) {
+        cvDockT = min(1.0, cvDockT + dt / 1.7)
+        val k = smooth(cvDockT)
+        val bay = bayPoint()
+        pos.set(cvFrom.x + (bay.x - cvFrom.x) * k, cvFrom.y + (bay.y - cvFrom.y) * k, cvFrom.z + (bay.z - cvFrom.z) * k)
+        blendFrames(frame, cvFrame, k, frame)
+        speed *= 0.85
+        vel.set(frame.fwd).scale(speed)
+        scene.engine = 0.45f
+        if (cvDockT >= 1.0) {
+            aboard = true
+            cvDockT = -1.0
+            pos.set(cvPos)
+            frame.look(cvFrame.fwd, cvFrame.up)
+            speed = min(speed, 70.0)
+            vel.set(frame.fwd).scale(speed)
+            say("Corvette helm. LAUNCH puts you back in the ${ship.name}")
+        }
+    }
+
+    /** Back in the small ship, just clear of the stern. The corvette stays where you left it. */
+    private fun launchFromCorvette() {
+        cvPos.set(pos); cvFrame.look(frame.fwd, frame.up); cvSys = system
+        aboard = false
+        val sc = CV_SCALE.toDouble()
+        pos.add(frame.fwd, -58.0 * sc).add(frame.up, -3.0 * sc)
+        speed = 90.0
+        vel.set(frame.fwd).scale(speed)
+        say("Launched the ${ship.name}. The corvette holds here.")
+    }
+
+    /** Drops the corvette out a little way ahead, so you can fly into its bay. */
+    private fun summonCorvette() {
+        cvSys = system
+        cvFrame.look(frame.fwd, frame.up)
+        cvPos.set(pos).add(frame.fwd, 1100.0).add(frame.up, 40.0)
+        say("Corvette dropping out ahead. Fly into the bay at its stern and tap DOCK.")
+    }
+
+    /** The small ship can't fly through the corvette's hull. The stern bay is left open. */
+    private fun shoveOffCorvette() {
+        val f = cvFrame
+        val dx = pos.x - cvPos.x; val dy = pos.y - cvPos.y; val dz = pos.z - cvPos.z
+        val lx = -(dx * f.right.x + dy * f.right.y + dz * f.right.z)
+        val ly = dx * f.up.x + dy * f.up.y + dz * f.up.z
+        val lz = dx * f.fwd.x + dy * f.fwd.y + dz * f.fwd.z
+        val sc = CV_SCALE.toDouble()
+        val hx = 9.8 * sc; val hy = 6.6 * sc; val hz = 50.0 * sc
+        if (lz < -hz * 0.7 && abs(lx) < hx * 0.5 && ly > -hy * 0.25 && ly < hy * 0.6) return
+        if (abs(lx) >= hx || abs(ly) >= hy || abs(lz) >= hz) return
+        val px = hx - abs(lx); val py = hy - abs(ly); val pz = hz - abs(lz)
+        val dir = when {
+            px <= py && px <= pz -> V3(-f.right.x, -f.right.y, -f.right.z).scale(if (lx >= 0) 1.0 else -1.0)
+            py <= pz -> V3(f.up.x, f.up.y, f.up.z).scale(if (ly >= 0) 1.0 else -1.0)
+            else -> V3(f.fwd.x, f.fwd.y, f.fwd.z).scale(if (lz >= 0) 1.0 else -1.0)
+        }
+        pos.add(dir, min(px, min(py, pz)) + 1.5)
+        val into = vel.dot(dir)
+        if (into < 0) vel.add(dir, -into)
+        if (speed > 40) { speed *= 0.7; shake = max(shake, 0.35) }
     }
 
     private fun smooth(x: Double): Double { val c = clampD(x, 0.0, 1.0); return c * c * (3 - 2 * c) }
@@ -2539,6 +2666,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         /** The station's size (as a sphere ships keep out of), how near to dock, and where docked ships wait. */
         const val STATION_R = 95.0
         const val DOCK_RANGE = 1200.0
+        /** The corvette's hull, times the battleship mesh (100 units long): about 220 metres. */
+        const val CV_SCALE = 2.2f
         const val BAY = 130.0
         /** Going into the hangar (seconds), how far on into the bay the ship glides as the screen goes dark (metres),
          *  going dark to leave, lightening outside, and how fast the camera drifts round the ship inside. */

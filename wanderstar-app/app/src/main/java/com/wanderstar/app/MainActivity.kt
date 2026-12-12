@@ -157,6 +157,9 @@ class MainActivity : Activity() {
             "refuel" -> inp.refuel = true
             "dock" -> inp.dock = true
             "undock" -> inp.undock = true
+            "cvdock" -> inp.cvDock = true
+            "cvlaunch" -> inp.cvLaunch = true
+            "cvcall" -> inp.cvCall = true
             "station" -> openStation()
             "map" -> openMap()
             "pause" -> pauseGame()
@@ -1045,6 +1048,9 @@ class MainActivity : Activity() {
                 s.inAir = g.inAir
                 s.canLand = g.canLand()
                 s.canDock = g.canDock()
+                s.canBoard = g.canBoard()
+                s.aboardCv = g.aboardCorvette
+                s.canCall = g.canCallCorvette()
                 s.credits = g.credits; s.cargoUsed = g.cargoUsed; s.cargoCap = g.capacity
                 s.goal = g.goalText()
                 s.courseOn = g.courseOn
@@ -1191,6 +1197,15 @@ class MainActivity : Activity() {
                     s.mx[n] = m[0]; s.my[n] = m[1]; s.dist[n] = m[2]; s.ax[n] = m[3]; s.ay[n] = m[4]
                     n++
                 }
+                if (g.mode == Game.Mode.FLY && n < 16 && g.corvetteParked()) {
+                    val tmp = FloatArray(5)
+                    val c = g.corvetteAt()
+                    r.project(c.x - g.scene.cam.x, c.y - g.scene.cam.y, c.z - g.scene.cam.z, tmp)
+                    s.code[n] = -1
+                    s.names[n] = "Corvette"; s.kind[n] = "Your ship · dock in the bay"
+                    s.mx[n] = tmp[0]; s.my[n] = tmp[1]; s.dist[n] = tmp[2]; s.ax[n] = tmp[3]; s.ay[n] = tmp[4]
+                    n++
+                }
                 s.count = n
             }
         }
@@ -1203,6 +1218,7 @@ class MainActivity : Activity() {
         private val HOW = listOf(
             "Wanderstar is a galaxy of ${"%,d".format(Galaxy.COUNT)} star systems, every planet and moon a whole world you can fly down to, land on and walk around. Each is made fresh from the galaxy's seed: oceans, deserts, frozen wastes, lava worlds, toxic swamps and stranger places.",
             "Flying: drag the left side of the screen to steer (a stick appears under your thumb). Hold BOOST to go faster and BRAKE to slow down. Drag the right side to look round the ship: the view swings back behind it when you let go, or tap CAM (top right) for free look, where it stays wherever you leave it.",
+            "Corvette: you have a big ship parked in the system (a marker named CORVETTE). Fly the small ship into the bay at its stern, slow down, and tap DOCK. You then fly the corvette. LAUNCH puts you back in the small ship and leaves the corvette where it is. CALL brings it to you if you've left it behind.",
             "Landing: fly low (under about 300 m) and not too fast, and LAND appears. The ship sets itself down. GET OUT to walk; TAKE OFF to lift off again.",
             "On foot: the left side walks, the right side looks. Hold JETPACK to fly up for a moment (it refills on the ground) and RUN to go faster. Walk back to the ship and tap BOARD.",
             "Terrain tool: on foot, hold DIG to blast a hole where you're looking, or tap SWITCH TO BUILD and hold BUILD to heap ground up. It never runs out. It won't work right next to your ship.",

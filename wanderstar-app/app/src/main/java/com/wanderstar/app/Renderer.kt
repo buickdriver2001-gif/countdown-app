@@ -495,6 +495,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             drawPlanet(s, b, rx, ry, rz, inAir === b, far)
             if (shipHere || (s.onFoot && s.near === b)) {
                 if (s.shipShown) drawShip(s, b)
+                if (s.corvetteParked) drawParkedCorvette(s, aspect, false)
                 if (s.onFoot) drawShip(s, b, what = DEPOSITS)
                 if (b.fauna != null) drawShip(s, b, what = CREATURES)
                 drawCombat(s, b)
@@ -524,11 +525,27 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             if (bsNear) drawShip(s, s.near, what = BATTLESHIP)
             if (s.rocks.isNotEmpty()) drawShip(s, null, what = ROCKS)
             if (s.shipShown) drawShip(s, s.near)
+            if (s.corvetteParked) drawParkedCorvette(s, aspect, false)
             drawCombat(s, s.near)
             fx.draw(gl, pFx, pPuff, vp, s, enc, ship)
         }
         gl.invalidateDepth()
         post(s)
+    }
+
+    /** The parked corvette, in the pass that's already set up, when it's near enough to share that depth range. */
+    private fun drawParkedCorvette(s: Scene, aspect: Float, clearDepth: Boolean) {
+        if (!s.corvetteParked) return
+        val dx = s.corvettePos.x - s.cam.x; val dy = s.corvettePos.y - s.cam.y; val dz = s.corvettePos.z - s.cam.z
+        val dist = sqrt(dx * dx + dy * dy + dz * dz)
+        if (dist > 7000 || !sphereVisible(dx, dy, dz, 160.0)) return
+        if (clearDepth) {
+            M4.perspective(proj, s.fov, aspect, 1f, (dist + 200).toFloat())
+            M4.mul(vp, proj, view)
+            gl.depthMask(true)
+            gl.clear(Gl.DEPTH_BUFFER_BIT)
+        }
+        drawShip(s, s.near, what = CORVETTE)
     }
 
     private fun mark(s: Scene, b: Body, rx: Double, ry: Double, rz: Double) = markInto(marks.getOrPut(b) { FloatArray(5) }, s, rx, ry, rz)
@@ -1397,7 +1414,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     }
 
     private fun drawShip(s: Scene, b: Body?, what: Int = SHIP, pirate: Pirate? = null) {
-        val at = when (what) { GUN, DEPOSITS, ROCKS, CREATURES, MISSILES -> s.cam; STATION -> s.stationPos; PIRATE -> pirate!!.pos; BATTLESHIP -> s.combat!!.battleship!!.pos; CAB -> s.cab!!.pos; else -> s.shipPos }
+        val at = when (what) { GUN, DEPOSITS, ROCKS, CREATURES, MISSILES -> s.cam; STATION -> s.stationPos; PIRATE -> pirate!!.pos; BATTLESHIP -> s.combat!!.battleship!!.pos; CAB -> s.cab!!.pos; CORVETTE -> s.corvettePos; else -> s.shipPos }
         val sunCol = sunAt(s, at, b?.takeIf { it.spec.hasAir && it.altitude(at) < it.spec.airHeight })
         // Light from the sky round the ship (or from nearly nothing, out in space)
         val amb = FloatArray(3); val gnd = FloatArray(3)
@@ -1426,7 +1443,9 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             BATTLESHIP -> { ship.drawBattleship(gl, pShip, vp, s, s.combat!!.battleship!!, sunDir, sunCol, amb, gnd, skyCube, enc); drawReactorShield(s) }
             DEPOSITS -> if (b != null) ship.drawDeposits(gl, pShip, vp, s, b, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
             CREATURES -> { val fa = b?.fauna; if (b != null && fa != null) ship.drawCreatures(gl, pShip, pSkin, vp, s, b, fa, sunDir, sunCol, amb, gnd, skyCube, enc) { x, y, z, r -> sphereVisible(x, y, z, r) } }
-            else -> ship.draw(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
+            CORVETTE -> ship.drawCorvette(gl, pShip, vp, s, s.corvettePos, s.corvetteFrame, sunDir, sunCol, amb, gnd, skyCube, enc)
+            else -> if (s.corvetteFly) ship.drawCorvette(gl, pShip, vp, s, s.shipPos, s.shipFrame, sunDir, sunCol, amb, gnd, skyCube, enc)
+                else ship.draw(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
         }
     }
 
@@ -1887,5 +1906,6 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         private const val CREATURES = 7
         private const val CAB = 8
         private const val MISSILES = 9
+        private const val CORVETTE = 10
     }
 }

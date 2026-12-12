@@ -50,7 +50,11 @@ class Effects {
      */
     fun draw(gl: Gl, p: Renderer.Prog, pp: Renderer.Prog, vp: FloatArray, s: Scene, enc: Float, ship: ShipModel) {
         buf.clear(); quads = 0; np = 0
-        if (s.shipShown) exhaust(s, ship)
+        if (s.shipShown) {
+            if (s.corvetteFly) corvetteExhaust(s, s.shipPos, s.shipFrame, s.engine)
+            else exhaust(s, ship)
+        }
+        if (s.corvetteParked) corvetteExhaust(s, s.corvettePos, s.corvetteFrame, 0.45f)
         streaks(s)
         weather(s)
         scanWave(s)
@@ -145,6 +149,26 @@ class Effects {
         v(ax - sx, ay - sy, az - sz, -1f, 0f); v(ax + sx, ay + sy, az + sz, 1f, 0f); v(bx + sx, by + sy, bz + sz, 1f, 1f)
         v(ax - sx, ay - sy, az - sz, -1f, 0f); v(bx + sx, by + sy, bz + sz, 1f, 1f); v(bx - sx, by - sy, bz - sz, -1f, 1f)
         quads++
+    }
+
+    /** The corvette's engines: two wide throats at the stern, blue like the small ships. */
+    private fun corvetteExhaust(s: Scene, at: V3, f: Frame, thrust: Float) {
+        val sc = Game.CV_SCALE.toDouble()
+        val bx = at.x - s.cam.x; val by = at.y - s.cam.y; val bz = at.z - s.cam.z
+        val len = (8.0 + 18.0 * thrust) * sc / 2.2
+        val flick = 0.9f + 0.1f * kotlin.math.sin(s.time * 30.0).toFloat()
+        val spots = arrayOf(floatArrayOf(7f, 0.4f, -47f), floatArrayOf(-7f, 0.4f, -47f))
+        for (n in spots) {
+            val px = bx - f.right.x * n[0] * sc + f.up.x * n[1] * sc + f.fwd.x * n[2] * sc
+            val py = by - f.right.y * n[0] * sc + f.up.y * n[1] * sc + f.fwd.y * n[2] * sc
+            val pz = bz - f.right.z * n[0] * sc + f.up.z * n[1] * sc + f.fwd.z * n[2] * sc
+            val k = (0.7f + 1.4f * thrust) * flick
+            val wide = 1.6 * sc
+            strip(px, py, pz, px - f.fwd.x * len, py - f.fwd.y * len, pz - f.fwd.z * len, 0.45 * wide, 0.35f, 0.65f, 1f, k * 1.6f)
+            val core = (4.5f + 2.2f * thrust) * flick
+            puff(px - f.fwd.x * 0.4, py - f.fwd.y * 0.4, pz - f.fwd.z * 0.4, wide * 0.9, 0.45f, 0.75f, 1f, core, 0f, 0f, NOZZLE)
+            puff(px - f.fwd.x * 1.2, py - f.fwd.y * 1.2, pz - f.fwd.z * 1.2, wide * 1.6, 0.35f, 0.6f, 1f, core * 0.35f, 0f, 0f, GLOW)
+        }
     }
 
     private fun exhaust(s: Scene, ship: ShipModel) {
