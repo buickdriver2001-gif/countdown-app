@@ -166,13 +166,12 @@ class Effects {
             strip(px, py, pz, px - f.fwd.x * len * 0.45, py - f.fwd.y * len * 0.45, pz - f.fwd.z * len * 0.45, 0.22 * wide,
                 gc[0], gc[1], gc[2], k * 2.2f)
             val nr = ship.nozzleRadius(e)
-            // Blue light sitting in the mouth of the engine, just clear of the metal so the hull doesn't hide it
-            val back = nr * 0.7
-            val throat = (2.6f + 0.7f * s.engine + 1.1f * s.boost) * flick
-            puff(px - f.fwd.x * back, py - f.fwd.y * back, pz - f.fwd.z * back, nr * 2.4,
-                0.28f, 0.62f, 1f, throat, 0f, 0f, NOZZLE)
-            puff(px - f.fwd.x * back, py - f.fwd.y * back, pz - f.fwd.z * back, nr * 3.6,
-                0.12f, 0.4f, 1f, throat * 0.55f, 0f, 0f, NOZZLE)
+            // One sprite in the mouth. The shader draws the white core, the blue, and the lip.
+            val back = nr * 0.55
+            val throat = (2.2f + 0.55f * s.engine + 0.9f * s.boost) * flick
+            val phase = ((s.time * 0.07) % 1.0).toFloat()
+            puff(px - f.fwd.x * back, py - f.fwd.y * back, pz - f.fwd.z * back, nr * 2.05,
+                0.25f, 0.55f, 1f, throat, phase, 0f, NOZZLE)
         }
     }
 
@@ -189,7 +188,7 @@ class Effects {
                 val pz = c.pos.z - cz - f.right.z * e[0] + f.up.z * e[1] + f.fwd.z * e[2]
                 val k = (0.5f + 2.2f * c.thrust.toFloat()) * flick
                 strip(px, py, pz, px - f.fwd.x * len, py - f.fwd.y * len, pz - f.fwd.z * len, 0.7, 1f, 0.55f, 0.2f, k * 1.3f)
-                puff(px - f.fwd.x * 0.4, py - f.fwd.y * 0.4, pz - f.fwd.z * 0.4, 0.95, 0.28f, 0.62f, 1f, 2.2f * flick, 0f, 0f, NOZZLE)
+                puff(px - f.fwd.x * 0.35, py - f.fwd.y * 0.35, pz - f.fwd.z * 0.35, 0.85, 0.25f, 0.55f, 1f, 2.0f * flick, ((s.time * 0.07) % 1.0).toFloat(), 0f, NOZZLE)
             }
         }
         // Hyperspace: a burst of light and a long streak along its way, big enough to catch the eye kilometres off
@@ -311,9 +310,8 @@ class Effects {
                 val pz = p.pos.z - cz - f.right.z * n[0] + f.up.z * n[1] + f.fwd.z * n[2]
                 val len = 4.0 + p.speed / 60.0
                 strip(px, py, pz, px - f.fwd.x * len, py - f.fwd.y * len, pz - f.fwd.z * len, 0.85 * n[3], d.glow[0], d.glow[1], d.glow[2], 1.8f)
-                val back = n[3] * 0.7
-                puff(px - f.fwd.x * back, py - f.fwd.y * back, pz - f.fwd.z * back, n[3] * 2.4, 0.28f, 0.62f, 1f, 2.4f, 0f, 0f, NOZZLE)
-                puff(px - f.fwd.x * back, py - f.fwd.y * back, pz - f.fwd.z * back, n[3] * 3.5, 0.12f, 0.4f, 1f, 1.1f, 0f, 0f, NOZZLE)
+                val back = n[3] * 0.55
+                puff(px - f.fwd.x * back, py - f.fwd.y * back, pz - f.fwd.z * back, n[3] * 2.05, 0.25f, 0.55f, 1f, 2.1f, ((s.time * 0.07) % 1.0).toFloat(), 0f, NOZZLE)
             }
         }
         val ux = s.camFrame.up.x; val uy = s.camFrame.up.y; val uz = s.camFrame.up.z

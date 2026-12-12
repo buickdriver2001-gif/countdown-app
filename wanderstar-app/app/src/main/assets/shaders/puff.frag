@@ -53,10 +53,20 @@ void main() {
         g *= 1.0 - smoothstep(0.75, 1.0, r);
         frag = outColor(vCol.rgb * g * vCol.a, 0.0);
     } else {
-        // The opening: blue light filling the mouth of the engine, bright in the middle.
-        float disc = 1.0 - smoothstep(0.78, 1.0, r);
-        float hot = exp(-r * r * 2.2);
-        vec3 energy = vCol.rgb * (1.35 + 1.1 * hot);
-        frag = outColor(energy * disc * vCol.a, 0.0);
+        // Looking down an engine: white plasma in the middle, blue around it, a bright ring
+        // where that light catches the inner flaps, and only a faint bloom past the metal.
+        float n = vnoise(q * 5.5 + vec2(seed * 8.0, age));
+        float flick = 0.93 + 0.07 * n;
+        float core = exp(-r * r * 16.0);
+        float body = exp(-r * r * 2.5);
+        float lip = exp(-((r - 0.56) * 10.0) * ((r - 0.56) * 10.0));
+        float bloom = exp(-r * 1.2) * (1.0 - smoothstep(0.62, 1.0, r));
+        vec3 tint = max(vCol.rgb, vec3(0.22, 0.5, 1.0));
+        vec3 col = mix(tint, vec3(0.62, 0.86, 1.0), clamp(body, 0.0, 1.0));
+        col = mix(col, vec3(1.0), core);
+        col += vec3(0.5, 0.82, 1.0) * lip;
+        float k = (body * 0.85 + core * 1.8 + lip * 1.2 + bloom * 0.16) * flick;
+        k *= 1.0 - smoothstep(0.9, 1.0, r);
+        frag = outColor(col * k * vCol.a, 0.0);
     }
 }
