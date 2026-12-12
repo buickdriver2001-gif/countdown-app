@@ -542,8 +542,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private fun fly(b: Body, dt: Double) {
         if (input.cvLaunch && aboard) launchFromCorvette()
         if (input.cvCall && !aboard && cvDockT < 0) summonCorvette()
-        if (cvDockT >= 0) { easeIntoBay(dt); return }
         if (input.cvDock && canBoard()) { pulsing = false; cvDockT = 0.0; cvFrom.set(pos); say("Docking with your battleship") }
+        if (cvDockT >= 0) { easeIntoBay(dt); return }
         val up = V3(pos.x - b.pos.x, pos.y - b.pos.y, pos.z - b.pos.z).norm()
         val lowish = b.altitude(pos) < b.spec.airHeight * 2.5 + 1500
         // Steering: the stick pitches and turns; near a planet the ship banks into turns and levels itself
@@ -2262,8 +2262,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         orbitPitch = clampD(orbitPitch + look[1] * 0.006, if (free) -1.35 else min(-0.7, orbitPitch), if (free) 1.35 else max(1.2, orbitPitch))
         if (mode == Mode.FLY && !input.looking && !free) { orbitYaw *= exp(-2.5 * dt); orbitPitch *= exp(-2.5 * dt) }
         val planetUp = V3(pos.x - b.pos.x, pos.y - b.pos.y, pos.z - b.pos.z).norm()
-        val dist = (when (mode) { Mode.LANDED, Mode.LANDING -> 19.0; else -> 17.0 + 5.0 * pulseAmt + min(6.0, speed / 120.0) }) * (if (aboard) 10.0 else if (cvDockT >= 0) 3.4 else 1.0)
-        val height = (when (mode) { Mode.LANDED, Mode.LANDING -> 3.5; else -> 4.2 }) * (if (aboard) 5.0 else if (cvDockT >= 0) 2.2 else 1.0)
+        val dist = (when (mode) { Mode.LANDED, Mode.LANDING -> 19.0; else -> 17.0 + 5.0 * pulseAmt + min(6.0, speed / 120.0) }) * (if (aboard) 10.0 else if (cvDockT >= 0) 5.5 else 1.0)
+        val height = (when (mode) { Mode.LANDED, Mode.LANDING -> 3.5; else -> 4.2 }) * (if (aboard) 5.0 else if (cvDockT >= 0) 3.0 else 1.0)
         // Behind and above, turned by the orbit
         // The camera's own frame trails the ship's when flying
         val kl = 1 - exp(-(if (mode == Mode.FLY) 4.5 else 14.0) * dt)

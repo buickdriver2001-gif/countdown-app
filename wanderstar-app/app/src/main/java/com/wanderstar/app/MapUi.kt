@@ -166,16 +166,16 @@ internal object MapUi {
             if (r > 1.0) orbitRing(c, view, focal, w, h, r, p.y, Color.argb(50, 140, 190, 210), d)
         }
 
-        // Far things first, so a near world sits in front of a far one
-        val nBody = sys.planets.size + 3
-        val ord = IntArray(nBody) { it }
+        // Far things first, so a near world sits in front of a far one.
+        val nBody = sys.planets.size + 4
         val dep = FloatArray(nBody)
         for (i in sys.planets.indices) dep[i] = if (place(sys.planets[i].x, sys.planets[i].y, sys.planets[i].z)) q.z else -1f
         val gi = sys.planets.size
         dep[gi] = sys.giant?.let { if (place(it.x, it.y, it.z)) q.z else -1f } ?: -1f
         dep[gi + 1] = if (you && stName.isNotEmpty() && place(stX, stY, stZ)) q.z else -1f
         dep[gi + 2] = if (you && place(shipX, shipY, shipZ)) q.z else -1f
-        ord.sortByDescending { dep[it] }
+        dep[gi + 3] = if (place(0.0, 0.0, 0.0)) q.z else -1f
+        val ord = (0 until nBody).sortedByDescending { dep[it] }
 
         var placeLine = "Tap a world, then set a course"
         for (id in ord) {
@@ -219,7 +219,7 @@ internal object MapUi {
                 if (planetSel == -3) brackets(c, d, q.x, q.y, 12 * d)
                 mono.alpha = 220; mono.textSize = 8.5f * d; mono.color = GOLD
                 c.drawText(stName.uppercase(), q.x + 10 * d, q.y + 3 * d, mono)
-            } else {
+            } else if (id == gi + 2) {
                 place(shipX, shipY, shipZ)
                 val ux = q.x; val uy = q.y
                 fun dist3(x: Double, y: Double, z: Double) = hypot(shipX - x, hypot(shipY - y, shipZ - z))
@@ -238,27 +238,26 @@ internal object MapUi {
                 c.drawCircle(ux, uy, 1.6f * d, fill)
                 mono.alpha = 230; mono.textSize = 8.5f * d; mono.color = Color.WHITE
                 c.drawText("YOU", ux + 8 * d, uy - 6 * d, mono)
-            }
-        }
-        // The star itself, this system's, in front of whatever is behind it
-        if (place(0.0, 0.0, 0.0)) {
-            val starRgb = rgbOf(sys.starColor)
-            val starR = if (sys.starKind == Galaxy.STAR_HOLE) (sys.starRadius.toFloat() * q.s).coerceIn(8f * d, min(w, h) * 0.2f)
-                else (sys.starRadius.toFloat() * q.s).coerceIn(7f * d, min(w, h) * 0.22f)
-            if (sys.starKind == Galaxy.STAR_HOLE) {
-                wash(c, q.x, q.y, starR * 3.2f, Color.rgb(120, 70, 255), 140)
-                ring.color = Color.rgb(210, 180, 255); ring.alpha = 200; ring.strokeWidth = 1.6f * d
-                c.drawCircle(q.x, q.y, starR * 1.15f, ring)
-                fill.shader = null; fill.color = Color.BLACK; fill.alpha = 255
-                c.drawCircle(q.x, q.y, starR * 0.62f, fill)
             } else {
-                wash(c, q.x, q.y, starR * 4.5f, starRgb, 200)
-                world(c, q.x, q.y, starR, starRgb, false)
-                fill.shader = null; fill.color = Color.rgb(255, 250, 236); fill.alpha = 255
-                c.drawCircle(q.x - starR * 0.22f, q.y - starR * 0.22f, starR * 0.28f, fill)
+                place(0.0, 0.0, 0.0)
+                val starRgb = rgbOf(sys.starColor)
+                val starR = if (sys.starKind == Galaxy.STAR_HOLE) (sys.starRadius.toFloat() * q.s).coerceIn(8f * d, min(w, h) * 0.2f)
+                    else (sys.starRadius.toFloat() * q.s).coerceIn(7f * d, min(w, h) * 0.22f)
+                if (sys.starKind == Galaxy.STAR_HOLE) {
+                    wash(c, q.x, q.y, starR * 3.2f, Color.rgb(120, 70, 255), 140)
+                    ring.color = Color.rgb(210, 180, 255); ring.alpha = 200; ring.strokeWidth = 1.6f * d
+                    c.drawCircle(q.x, q.y, starR * 1.15f, ring)
+                    fill.shader = null; fill.color = Color.BLACK; fill.alpha = 255
+                    c.drawCircle(q.x, q.y, starR * 0.62f, fill)
+                } else {
+                    wash(c, q.x, q.y, starR * 4.5f, starRgb, 200)
+                    world(c, q.x, q.y, starR, starRgb, false)
+                    fill.shader = null; fill.color = Color.rgb(255, 250, 236); fill.alpha = 255
+                    c.drawCircle(q.x - starR * 0.22f, q.y - starR * 0.22f, starR * 0.28f, fill)
+                }
+                hits.add(Hit(q.x, q.y, starR + 8 * d, -4))
+                if (planetSel == -4) brackets(c, d, q.x, q.y, starR + 8 * d)
             }
-            hits.add(Hit(q.x, q.y, starR + 8 * d, -4))
-            if (planetSel == -4) brackets(c, d, q.x, q.y, starR + 8 * d)
         }
         val goal = trackPoint(sys, if (you) tracked else if (onCourse) aimNav else -1, stX, stY, stZ, you && stName.isNotEmpty())
         if (you && goal != null && place(shipX, shipY, shipZ)) {

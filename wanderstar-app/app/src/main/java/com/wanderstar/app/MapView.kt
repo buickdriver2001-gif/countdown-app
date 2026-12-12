@@ -9,7 +9,9 @@ import android.graphics.DashPathEffect
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.view.MotionEvent
 import android.view.View
@@ -75,7 +77,10 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     private val gp = MapCam.P()
     private val gsx = FloatArray(18000)
     private val gsy = FloatArray(18000)
+    private val gz = FloatArray(18000)
     private val gok = BooleanArray(18000)
+    /** Stars close enough to draw as a lit sphere this frame (the rest stay points). */
+    private val starCand = ArrayList<Int>(256)
 
     private val pts = Array(6) { FloatArray(0) }
     private val starPaint = Array(6) { Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND } }
@@ -145,7 +150,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         for (i in 0 until n) {
             MapCam.project(gcam, Galaxy.x[i].toDouble(), Galaxy.y[i].toDouble(), Galaxy.z[i].toDouble(), focal, w, h, gp)
             gok[i] = gp.ok && gp.x > -30 && gp.y > -30 && gp.x < w + 30 && gp.y < h + 30
-            if (gok[i]) { gsx[i] = gp.x; gsy[i] = gp.y }
+            if (gok[i]) { gsx[i] = gp.x; gsy[i] = gp.y; gz[i] = gp.z }
         }
     }
 
@@ -170,38 +175,43 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         var step = 10f
         while (step * scale < 70 * d) step *= if (step.toString().startsWith("1")) 5f else 2f
         val dot = (1.6f * d).coerceAtLeast(1.2f)
+        val focal = min(w, h) * 0.92f
         val counts = IntArray(6)
-        val big = IntArray(80)
-        val bigZ = FloatArray(80)
-        var nb = 0
+        starCand.clear()
         for (i in 0 until Galaxy.COUNT) {
             if (i >= gok.size || !gok[i]) continue
             val k = Galaxy.starKind(i)
-            val rad = (if (k == Galaxy.STAR_HOLE) 1.6f else 0.38f) * (scale)
-            if (k >= 6 || rad < 3.2f * d) {
-                if (k < 6) { pts[k][counts[k] * 2] = gsx[i]; pts[k][counts[k] * 2 + 1] = gsy[i]; counts[k]++ }
-                continue
+            if (k >= 6) continue
+            val depth = gz[i].coerceAtLeast(1f)
+            val rad = starSpan(k) * focal / depth
+            if (rad < 1.8f * d) {
+                pts[k][counts[k] * 2] = gsx[i]; pts[k][counts[k] * 2 + 1] = gsy[i]; counts[k]++
+            } else starCand.add(i)
+        }
+        // Keep the nearest spheres. Farther ones that still read as large fall back to points.
+        if (starCand.size > 120) {
+            starCand.sortWith(compareBy { gz[it] })
+            while (starCand.size > 120) {
+                val i = starCand.removeAt(starCand.lastIndex)
+                val k = Galaxy.starKind(i)
+                if (k in 0..5) { pts[k][counts[k] * 2] = gsx[i]; pts[k][counts[k] * 2 + 1] = gsy[i]; counts[k]++ }
             }
-            if (nb < big.size) { big[nb] = i; bigZ[nb] = rad; nb++ }
         }
         for (k in 0 until 6) {
             starPaint[k].strokeWidth = (2.2f * d)
             starPaint[k].alpha = 230
             if (counts[k] > 0) c.drawPoints(pts[k], 0, counts[k] * 2, starPaint[k])
         }
-        for (j in 0 until nb) {
-            val i = big[j]
+        if (starCand.size > 1) starCand.sortWith(compareByDescending { gz[it] })
+        for (i in starCand) {
             val k = Galaxy.starKind(i)
             val col = Galaxy.starColor(i)
             val rgb = Color.rgb((col[0] * 255).toInt().coerceIn(0, 255), (col[1] * 255).toInt().coerceIn(0, 255), (col[2] * 255).toInt().coerceIn(0, 255))
-            val rad = bigZ[j].coerceAtMost(22f * d)
+            val rad = (starSpan(k) * focal / gz[i].coerceAtLeast(1f)).coerceIn(1.8f * d, 26f * d)
             fill.shader = null
-            fill.color = Color.argb(40, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
-            c.drawCircle(gsx[i], gsy[i], rad * 2.4f, fill)
-            fill.color = rgb; fill.alpha = 255
-            c.drawCircle(gsx[i], gsy[i], rad, fill)
-            fill.color = Color.rgb(255, 250, 240)
-            c.drawCircle(gsx[i] - rad * 0.25f, gsy[i] - rad * 0.25f, rad * 0.35f, fill)
+            fill.color = Color.argb(48, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+            c.drawCircle(gsx[i], gsy[i], rad * 2.3f, fill)
+            starSphere(c, gsx[i], gsy[i], rad, rgb)
         }
         if (scale > 1.2f) {
             var shownN = 0
@@ -299,6 +309,28 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             mono.textAlign = Paint.Align.LEFT
         }
         if (selected >= 0) card(c, w, h)
+    }
+
+    /** How big this kind of star reads on the galaxy chart, in light years. A blue giant is wider than a red dwarf. */
+    private fun starSpan(k: Int): Float = when (k) {
+        Galaxy.STAR_RED -> 0.20f
+        Galaxy.STAR_ORANGE -> 0.30f
+        Galaxy.STAR_YELLOW -> 0.38f
+        Galaxy.STAR_GREEN -> 0.42f
+        Galaxy.STAR_WHITE -> 0.58f
+        Galaxy.STAR_BLUE -> 0.92f
+        else -> 0.38f
+    }
+
+    /** A star as a lit sphere: bright on the upper left, its own colour through the middle, dark on the far side. */
+    private fun starSphere(c: Canvas, x: Float, y: Float, rad: Float, rgb: Int) {
+        val rr = Color.red(rgb); val gg = Color.green(rgb); val bb = Color.blue(rgb)
+        val hi = Color.rgb((rr + 55).coerceAtMost(255), (gg + 48).coerceAtMost(255), (bb + 32).coerceAtMost(255))
+        val sh = Color.rgb((rr * 0.2f).toInt(), (gg * 0.18f).toInt(), (bb * 0.24f).toInt())
+        fill.shader = RadialGradient(x - rad * 0.32f, y - rad * 0.36f, rad * 1.4f, intArrayOf(hi, rgb, sh), floatArrayOf(0f, 0.42f, 1f), Shader.TileMode.CLAMP)
+        fill.alpha = 255
+        c.drawCircle(x, y, rad, fill)
+        fill.shader = null
     }
 
     private fun card(c: Canvas, w: Float, h: Float) {
