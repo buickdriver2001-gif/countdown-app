@@ -2583,15 +2583,16 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         }
     }
 
-    /** Back in the small ship, just clear of the stern. The corvette stays where you left it. */
+    /** Back in the small ship, off the battleship's side, so flying on doesn't meet the hull. */
     private fun launchFromCorvette() {
         cvPos.set(pos); cvFrame.look(frame.fwd, frame.up); cvSys = system
         aboard = false
         val sc = CV_SCALE.toDouble()
-        pos.add(frame.fwd, -58.0 * sc).add(frame.up, -3.0 * sc)
-        speed = 90.0
+        // Starboard, clear of the hull. Same heading as the battleship, so ahead is open air.
+        pos.add(frame.right, 9.8 * sc + 36.0).add(frame.up, 4.0)
+        speed = 60.0
         vel.set(frame.fwd).scale(speed)
-        say("Launched the ${ship.name}. The battleship holds here.")
+        say("Launched the ${ship.name} alongside. The battleship holds here.")
     }
 
     /** Drops the corvette out a little way ahead, so you can fly into its bay. */
