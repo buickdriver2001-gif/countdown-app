@@ -161,20 +161,17 @@ class Effects {
             val py = by - f.right.y * n[0] + f.up.y * n[1] + f.fwd.y * n[2]
             val pz = bz - f.right.z * n[0] + f.up.z * n[1] + f.fwd.z * n[2]
             val ex = px - f.fwd.x * len; val ey = py - f.fwd.y * len; val ez = pz - f.fwd.z * len
-            // Blue jet plume. Wide enough to read behind the nacelle, not so hot it clips to white.
-            val plume = (1.05f + 0.55f * s.engine + 0.85f * s.boost) * flick
-            strip(px, py, pz, ex, ey, ez, 0.52 * wide, gc[0], gc[1], gc[2], plume)
-            strip(px, py, pz, px - f.fwd.x * len * 0.42, py - f.fwd.y * len * 0.42, pz - f.fwd.z * len * 0.42, 0.2 * wide,
-                0.12f + 0.88f * gc[0], 0.18f + 0.82f * gc[1], 0.32f + 0.68f * gc[2], plume * 1.2f)
+            // Blue jet plume. The old glow sprite was a pinpoint, so this is a real flame in the ship's colour.
+            val plume = (2.6f + 1.3f * s.engine + 1.8f * s.boost) * flick
+            strip(px, py, pz, ex, ey, ez, 0.9 * wide, gc[0], gc[1], gc[2], plume)
+            strip(px, py, pz, px - f.fwd.x * len * 0.5, py - f.fwd.y * len * 0.5, pz - f.fwd.z * len * 0.5, 0.38 * wide,
+                gc[0], gc[1], gc[2], plume * 1.35f)
             val nr = ship.nozzleRadius(e)
-            val core = (1.75f + 0.4f * s.engine + 0.6f * s.boost) * flick
-            // The rear face of the nacelle hides a sprite pushed up the throat. Sit the disc on the
-            // lip, in the plume, so it shows in the opening. It fades before the sprite edge, so the
-            // metal ring around the throat stays visible.
-            puff(px - f.fwd.x * 0.08, py - f.fwd.y * 0.08, pz - f.fwd.z * 0.08, nr * 1.25,
-                gc[0], gc[1], gc[2], core, 0f, 0f, GLOW)
-            puff(px - f.fwd.x * 0.02, py - f.fwd.y * 0.02, pz - f.fwd.z * 0.02, nr * 0.5,
-                0.08f + 0.92f * gc[0], 0.12f + 0.88f * gc[1], 0.2f + 0.8f * gc[2], core * 0.8f, 0f, 0f, GLOW)
+            // Flat disc in the throat (see puff.frag). Bright enough to read after the space exposure,
+            // still the design colour so the metal ring around it stays and it does not blow out white.
+            val core = (3.2f + 0.8f * s.engine + 1.1f * s.boost) * flick
+            puff(px - f.fwd.x * 0.06, py - f.fwd.y * 0.06, pz - f.fwd.z * 0.06, nr * 0.92,
+                gc[0], gc[1], gc[2], core, 0f, 0f, NOZZLE)
         }
     }
 
@@ -666,7 +663,7 @@ class Effects {
         const val MAX = 1600
         /** How many explosion sprites a frame can have, and their kinds (as in puff.frag). */
         const val PUFFS = 2400
-        const val FIRE = 0; const val SMOKE = 1; const val RING = 2; const val GLOW = 3
+        const val FIRE = 0; const val SMOKE = 1; const val RING = 2; const val GLOW = 3; const val NOZZLE = 4
         /** How far behind a missile's middle its motor's nozzle is (metres; the model's 2.5 m long). */
         const val MISSILE_TAIL = 1.25
         const val DUST = 220

@@ -47,10 +47,16 @@ void main() {
         float n = fbm(vec2(atan(vUV.y, vUV.x) * 3.0, seed * 5.0) + age);
         float band = 1.0 - smoothstep(0.0, 0.035 + 0.045 * age, abs(r - 0.9));
         frag = outColor(vCol.rgb * band * vCol.a * (0.5 + n), 0.0);
-    } else {
+    } else if (kind < 3.5) {
         // A glow: a hot core with a soft halo
         float g = exp(-r * r * 7.0) + 0.35 * exp(-r * 3.2);
         g *= 1.0 - smoothstep(0.75, 1.0, r);
         frag = outColor(vCol.rgb * g * vCol.a, 0.0);
+    } else {
+        // A jet throat: the given colour fills the opening and only softens at the rim.
+        // The middle is hotter, but the same hue, so it stays blue instead of clipping white.
+        float disc = 1.0 - smoothstep(0.72, 1.0, r);
+        float hot = exp(-r * r * 4.5);
+        frag = outColor(vCol.rgb * (disc * 0.85 + hot * 0.55) * vCol.a, 0.0);
     }
 }
