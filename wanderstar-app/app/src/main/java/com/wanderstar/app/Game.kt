@@ -1576,16 +1576,15 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.crystalGlow = if (scanAge < SCAN_SHOWS) (min(1.0, scanAge / 0.6) * min(1.0, (SCAN_SHOWS - scanAge) / 3.0)).toFloat() else 0f
         if (!input.scan) return
         input.scan = false
-        if (mode == Mode.WARP || mode == Mode.DOCKED) { say("Not while doing that"); return }
-        val b = near
-        if (b == null) { say("No world in range"); return }
-        val at = if (mode == Mode.WALK) walkPos else pos
-        val low = b.altitude(at) < (if (b.spec.hasAir) b.spec.airHeight + 2500 else 4000.0)
-        if (mode != Mode.WALK && !(mode == Mode.FLY && low)) { say("Fly lower, or get out, to scan"); return }
+        if (mode != Mode.WALK && mode != Mode.FLY) { say("Not while doing that"); return }
         if (scanCd > 0) { say("Scanner recharging: ${scanCd.toInt() + 1} s"); return }
+        val b = near
+        val at = if (mode == Mode.WALK) walkPos else pos
+        val low = b != null && b.altitude(at) < (if (b.spec.hasAir) b.spec.airHeight + 2500 else 4000.0)
         scanAge = 0.0; scanCd = SCAN_COOLDOWN; scanCentre.set(at)
         event("scan")
-        say(surveyWorld(b, at))
+        if (b != null && (mode == Mode.WALK || low)) say(surveyWorld(b, at))
+        else { survey = ""; surveyNote = ""; say("Scan: the worlds are marked. Tap one to track it") }
     }
 
     /** One scan, in the style of an analysis visor: tag the creatures in range, and one new plant of this world. */

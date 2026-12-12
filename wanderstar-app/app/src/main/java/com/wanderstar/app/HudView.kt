@@ -71,6 +71,8 @@ class HudState {
     var lockOn = false
     /** Survival: hazard protection, life support, health (0..1), what's wearing you down, launch fuel; the scanner's recharge (0 ready .. 1). */
     var hazard = 1f; var life = 1f; var health = 1f; var hazardName = ""; var launchFuel = 1f; var scanCd = 0f
+    /** Seconds since the last scan. World markers show while this is under 12. */
+    var scanAge = 99f
     /** The analysis visor, while a scan is still showing. */
     var survey = ""
     var surveyNote = ""
@@ -117,7 +119,7 @@ class HudState {
         System.arraycopy(o.pm, 0, pm, 0, 20); System.arraycopy(o.pShield, 0, pShield, 0, 4); System.arraycopy(o.pHull, 0, pHull, 0, 4)
         System.arraycopy(o.lead, 0, lead, 0, 5); System.arraycopy(o.nose, 0, nose, 0, 5)
         wanted = o.wanted; hunted = o.hunted; System.arraycopy(o.bsm, 0, bsm, 0, 5); bsOn = o.bsOn; bsTurrets = o.bsTurrets; bsExposed = o.bsExposed; lockOn = o.lockOn
-        hazard = o.hazard; life = o.life; health = o.health; hazardName = o.hazardName; launchFuel = o.launchFuel; scanCd = o.scanCd
+        hazard = o.hazard; life = o.life; health = o.health; hazardName = o.hazardName; launchFuel = o.launchFuel; scanCd = o.scanCd; scanAge = o.scanAge
         survey = o.survey; surveyNote = o.surveyNote; surveyOn = o.surveyOn
         shipFuel = o.shipFuel; cabCall = o.cabCall; cabPhase = o.cabPhase; cabEta = o.cabEta; cabFill = o.cabFill; nearName = o.nearName; starDist = o.starDist; cabHeld = o.cabHeld; superOn = o.superOn
         for (i in 0 until count) { names[i] = o.names[i]; mx[i] = o.mx[i]; my[i] = o.my[i]; dist[i] = o.dist[i]; span[i] = o.span[i]; kind[i] = o.kind[i]; ax[i] = o.ax[i]; ay[i] = o.ay[i] }
@@ -243,7 +245,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 if (s.canLand) want.add(Btn("land", "LAND", false))
                 if (s.canDock) want.add(Btn("dock", "DOCK", false))
                 if (s.cabCall) want.add(Btn("cab", "FUEL\nCAB", false))
-                if (s.inAir || s.altitude < 6000) want.add(Btn("scan", "SCAN", false))
+                want.add(Btn("scan", "SCAN", false))
                 want.add(Btn("cam", if (s.freeLook) "FREE\nLOOK" else "CAM", false))
             }
             Game.Mode.DOCKED -> { want.add(Btn("station", "STATION", false)); want.add(Btn("undock", "UNDOCK", false)) }
@@ -407,53 +409,46 @@ class HudView(context: Context, private val input: Input, private val actions: (
         val s = shown
         val w = width.toFloat(); val h = height.toFloat()
         if (s.deathShown > 0.001f) { deathScreen(c, s, w, h); postInvalidateOnAnimation(); return }
-        // World markers stay hidden until you tap the world. Then the marker shows, and tapping that tracks it.
+        // Markers stay hidden until a scan, except the one you're tracking: that one stays, on screen or as an arrow.
         if (s.system != peekSys) { peek = -2; peekSys = s.system }
         val markCount = if (s.mode == Game.Mode.DOCKED) 0 else s.count
         for (i in 0 until markCount) {
             if (!markShown(s, i)) continue
             val x = s.mx[i] * w; val y = s.my[i] * h
+            val targeted = s.code[i] == s.nav && s.nav >= 0
             if (x.isNaN() || x < 0 || x > w || y < 0 || y > h) {
-                // (off screen: an arrow at the edge out in space, and on foot for your ship after a scan)
-                if ((s.mode == Game.Mode.FLY && !s.inAir) || (s.mode == Game.Mode.WALK && s.names[i] == SHIP_MARK)) {
-                    val targeted = s.code[i] == s.nav && s.nav >= 0
+                if (targeted || (s.mode == Game.Mode.FLY && !s.inAir) || (s.mode == Game.Mode.WALK && s.names[i] == SHIP_MARK)) {
                     if (targeted) accent.color = Color.rgb(255, 205, 110)
                     edgeArrow(c, w, h, s.ax[i], s.ay[i], (if (targeted) "TARGET · " else "") + (s.names[i] ?: ""))
                     accent.color = CYAN
                 }
                 continue
             }
-            val station = s.names[i] == "Station"
-            val targeted = s.code[i] == s.nav && s.nav >= 0
             if (targeted) accent.color = Color.rgb(255, 205, 110)
-            accent.alpha = 220
-            if (station) diamond(c, x, y, 8 * d) else brackets(c, x, y, if (targeted) 13 * d else 9 * d)
+            accent.alpha = 230
+            brackets(c, x, y, if (targeted) 14 * d else 10 * d)
             if (targeted) {
                 mono.textSize = 9 * d; mono.alpha = 240; mono.color = Color.rgb(255, 205, 110)
-                c.drawText("TARGET", x + 15 * d, y - 15 * d, mono); mono.color = Color.rgb(200, 240, 255)
+                c.drawText("TARGET", x + 16 * d, y - 16 * d, mono); mono.color = Color.rgb(200, 240, 255)
                 accent.color = CYAN
             }
             val dist = distText(s.dist[i].toDouble())
             mono.alpha = 235; mono.textSize = 11 * d
-            c.drawText((s.names[i] ?: "").uppercase(), x + 15 * d, y - 2 * d, mono)
+            c.drawText((s.names[i] ?: "").uppercase(), x + 16 * d, y - 2 * d, mono)
             mono.alpha = 170; mono.textSize = 9.5f * d
-            c.drawText("${(s.kind[i] ?: "").uppercase()} · $dist", x + 15 * d, y + 10 * d, mono)
+            c.drawText("${(s.kind[i] ?: "").uppercase()} · $dist", x + 16 * d, y + 10 * d, mono)
         }
         // The course to another star
         if (s.courseOn && (s.mode == Game.Mode.FLY) && !s.inAir) {
             val x = s.cMark[0] * w; val y = s.cMark[1] * h
             val label = "${s.courseName.uppercase()} · ${lyShort(s.courseLy)}"
-            if (x.isNaN() || x < 0 || x > w || y < 0 || y > h) edgeArrow(c, w, h, s.cMark[3], s.cMark[4], "★ " + s.courseName)
+            if (x.isNaN() || x < 0 || x > w || y < 0 || y > h) edgeArrow(c, w, h, s.cMark[3], s.cMark[4], "COURSE · " + s.courseName)
             else {
                 accent.color = Color.rgb(255, 205, 110); accent.alpha = 230
-                c.drawCircle(x, y, 11 * d, accent)
-                for (k in 0 until 4) {
-                    val a = k * Math.PI.toFloat() / 2 + Math.PI.toFloat() / 4
-                    c.drawLine(x + kotlin.math.cos(a) * 14 * d, y + kotlin.math.sin(a) * 14 * d, x + kotlin.math.cos(a) * 20 * d, y + kotlin.math.sin(a) * 20 * d, accent)
-                }
+                brackets(c, x, y, 13 * d)
                 accent.color = CYAN
                 mono.alpha = 240; mono.textSize = 11 * d
-                c.drawText("COURSE  $label", x + 24 * d, y + 4 * d, mono)
+                c.drawText("COURSE  $label", x + 18 * d, y + 4 * d, mono)
             }
         }
         // Where you are: a panel top left with a lit edge
@@ -915,14 +910,17 @@ class HudView(context: Context, private val input: Input, private val actions: (
         return true
     }
 
-    /** A world (planet, moon, gas giant, black hole): no marker until you ask for it. */
+    /** A world, or the station: hidden until a scan, unless you're tracking it. */
     private fun worldMark(s: HudState, i: Int): Boolean {
         val c = s.code[i]
-        return c in 0 until Game.NAV_STATION || c == Game.NAV_HOLE || c == Game.NAV_GIANT
+        return c == Game.NAV_STATION || c in 0 until Game.NAV_STATION || c == Game.NAV_HOLE || c == Game.NAV_GIANT
     }
 
-    /** Shown on its own (the station, a scan), or because you tapped it, or because you're tracking it. */
-    private fun markShown(s: HudState, i: Int) = !worldMark(s, i) || s.code[i] == s.nav || s.code[i] == peek
+    /** A scan is still showing the worlds. */
+    private fun scanned(s: HudState) = s.scanAge < 12f
+
+    /** Shown because a scan is up, or because you're tracking it. Animals and crystals are only added during a scan. */
+    private fun markShown(s: HudState, i: Int) = (s.nav >= 0 && s.code[i] == s.nav) || !worldMark(s, i) || scanned(s)
 
     /** A tap at (x, y): a pirate there is locked on to; a planet or the station there becomes the target (tap again to clear). */
     private fun markerTap(x: Float, y: Float) {
@@ -945,23 +943,9 @@ class HudView(context: Context, private val input: Input, private val actions: (
             if (dd < bd) { bd = dd; best = i }
         }
         if (best >= 0) {
-            val c = s.code[best]
-            if (worldMark(s, best) && c == s.nav) peek = -2
-            actions("nav:$c")
+            actions("nav:${s.code[best]}")
             return
         }
-        // No marker under the finger: a tap on a world brings its marker up. A tap on empty sky puts it away.
-        if (s.mode != Game.Mode.FLY) return
-        var hit = -1; var hd = Float.MAX_VALUE
-        for (i in 0 until s.count) {
-            if (!worldMark(s, i) || markShown(s, i)) continue
-            val mx = s.mx[i] * w; val my = s.my[i] * h
-            if (mx.isNaN() || mx < -80 || mx > w + 80 || my < -80 || my > h + 80) continue
-            val rad = max(28 * d, s.span[i] * h)
-            val dd = hypot(mx - x, my - y)
-            if (dd < rad && dd < hd) { hd = dd; hit = i }
-        }
-        peek = if (hit >= 0) s.code[hit] else -2
     }
 
     private fun setHeld(id: String, on: Boolean) {
