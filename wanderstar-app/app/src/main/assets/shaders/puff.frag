@@ -53,10 +53,10 @@ void main() {
         g *= 1.0 - smoothstep(0.75, 1.0, r);
         frag = outColor(vCol.rgb * g * vCol.a, 0.0);
     } else {
-        // Engine energy: fills the nozzle, white-hot in the middle, the ship's colour at the rim.
-        float disc = 1.0 - smoothstep(0.84, 1.0, r);
-        float hot = exp(-r * r * 2.2);
-        vec3 energy = mix(vCol.rgb, vec3(0.93, 0.97, 1.0), clamp(hot, 0.0, 1.0));
-        frag = outColor(energy * (disc * 1.2 + hot * 0.55) * vCol.a, 0.0);
+        // The opening: the ship's blue throat light, filling the hole the flaps frame. It stays blue.
+        float disc = 1.0 - smoothstep(0.58, 0.98, r);
+        float hot = exp(-r * r * 3.2);
+        vec3 energy = vCol.rgb * (0.8 + 0.5 * hot);
+        frag = outColor(energy * disc * vCol.a, 0.0);
     }
 }

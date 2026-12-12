@@ -28,14 +28,17 @@ object Trade {
         Kind.LUSH, Kind.OCEAN -> 0
         Kind.DESERT, Kind.EXOTIC -> 1
         Kind.BARREN -> 2
-        Kind.VOLCANIC, Kind.TOXIC -> 3
-        Kind.FROZEN -> 4
+        Kind.VOLCANIC, Kind.TOXIC, Kind.SCORCHED -> 3
+        Kind.FROZEN, Kind.GLACIAL -> 4
+        Kind.MARSH -> 0
+        Kind.FUNGAL -> 1
     }
 
     /** The crystal that grows on a world. */
     fun crystal(k: Kind) = when (k) {
         Kind.LUSH -> 5; Kind.OCEAN -> 6; Kind.DESERT -> 7; Kind.FROZEN -> 8
-        Kind.VOLCANIC -> 9; Kind.BARREN -> 10; Kind.EXOTIC -> 11; Kind.TOXIC -> 12
+        Kind.VOLCANIC, Kind.SCORCHED -> 9; Kind.BARREN -> 10; Kind.EXOTIC, Kind.FUNGAL -> 11; Kind.TOXIC -> 12
+        Kind.MARSH -> 5; Kind.GLACIAL -> 8
     }
 
     fun hash01(a: Long): Double {

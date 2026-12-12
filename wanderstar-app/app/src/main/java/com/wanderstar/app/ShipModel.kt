@@ -1081,12 +1081,13 @@ class ShipModel {
             val a = 2 * PI.toFloat() * j / nv
             out[0] = x + cos(a) * rr; out[1] = y + sin(a) * rr; out[2] = zb + len * t
         }) { p, _ -> val t = (p[2] - zb) / len; if (t < 0.08f) darkMetal else if (t < 0.2f) metal else if (abs(p[1] - y) < r * 0.25f && t > 0.25f) accent else paint }
-        // Inside the nozzle: the glow
-        val c = b.vert(x, y, zb + 0.2f, 0f, 0f, -1f, glow.color, 0f, 0.6f, 1f)
+        // Inside the nozzle: blue light in the opening, whatever colour the rest of the ship is
+        val throat = Mat(floatArrayOf(0.22f, 0.58f, 1f), 0f, 0.55f, 1f)
+        val c = b.vert(x, y, zb + len * 0.92f, 0f, 0f, -1f, throat.color, 0f, 0.55f, 1f)
         val ring = IntArray(nv)
         for (j in 0 until nv) {
             val a = 2 * PI.toFloat() * j / nv
-            ring[j] = b.vert(x + cos(a) * r * 0.74f, y + sin(a) * r * 0.74f, zb + 0.03f, 0f, 0f, -1f, glow.color, 0f, 0.6f, 0.6f)
+            ring[j] = b.vert(x + cos(a) * r * 0.62f, y + sin(a) * r * 0.62f, zb + len * 0.78f, 0f, 0f, -1f, throat.color, 0f, 0.55f, 0.85f)
         }
         for (j in 0 until nv) b.tri(c, ring[(j + 1) % nv], ring[j])
         // A strut to the hull

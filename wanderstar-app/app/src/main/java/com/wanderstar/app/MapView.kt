@@ -320,6 +320,8 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         Kind.LUSH -> Color.rgb(110, 200, 110); Kind.OCEAN -> Color.rgb(80, 150, 230); Kind.DESERT -> Color.rgb(225, 190, 120)
         Kind.FROZEN -> Color.rgb(200, 230, 245); Kind.VOLCANIC -> Color.rgb(240, 100, 60); Kind.BARREN -> Color.rgb(150, 145, 140)
         Kind.EXOTIC -> Color.rgb(225, 120, 230); Kind.TOXIC -> Color.rgb(190, 225, 70)
+        Kind.SCORCHED -> Color.rgb(200, 80, 40); Kind.MARSH -> Color.rgb(90, 140, 70)
+        Kind.FUNGAL -> Color.rgb(170, 90, 190); Kind.GLACIAL -> Color.rgb(160, 220, 235)
     }
 
     /** A panel with two corners cut off, and a lit edge. */
