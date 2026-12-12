@@ -53,10 +53,10 @@ void main() {
         g *= 1.0 - smoothstep(0.75, 1.0, r);
         frag = outColor(vCol.rgb * g * vCol.a, 0.0);
     } else {
-        // A jet throat: the given colour fills the opening and only softens at the rim.
-        // The middle is hotter, but the same hue, so it stays blue instead of clipping white.
-        float disc = 1.0 - smoothstep(0.72, 1.0, r);
-        float hot = exp(-r * r * 4.5);
-        frag = outColor(vCol.rgb * (disc * 0.85 + hot * 0.55) * vCol.a, 0.0);
+        // Engine energy: fills the nozzle, white-hot in the middle, the ship's colour at the rim.
+        float disc = 1.0 - smoothstep(0.84, 1.0, r);
+        float hot = exp(-r * r * 2.2);
+        vec3 energy = mix(vCol.rgb, vec3(0.93, 0.97, 1.0), clamp(hot, 0.0, 1.0));
+        frag = outColor(energy * (disc * 1.2 + hot * 0.55) * vCol.a, 0.0);
     }
 }

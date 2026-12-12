@@ -161,17 +161,17 @@ class Effects {
             val py = by - f.right.y * n[0] + f.up.y * n[1] + f.fwd.y * n[2]
             val pz = bz - f.right.z * n[0] + f.up.z * n[1] + f.fwd.z * n[2]
             val ex = px - f.fwd.x * len; val ey = py - f.fwd.y * len; val ez = pz - f.fwd.z * len
-            // Blue jet plume. The old glow sprite was a pinpoint, so this is a real flame in the ship's colour.
-            val plume = (2.6f + 1.3f * s.engine + 1.8f * s.boost) * flick
-            strip(px, py, pz, ex, ey, ez, 0.9 * wide, gc[0], gc[1], gc[2], plume)
-            strip(px, py, pz, px - f.fwd.x * len * 0.5, py - f.fwd.y * len * 0.5, pz - f.fwd.z * len * 0.5, 0.38 * wide,
-                gc[0], gc[1], gc[2], plume * 1.35f)
+            val k = (0.6f + 1.7f * s.engine + 2.1f * s.boost) * flick
+            strip(px, py, pz, ex, ey, ez, 0.5 * wide, gc[0], gc[1], gc[2], k * 1.8f)
+            strip(px, py, pz, px - f.fwd.x * len * 0.48, py - f.fwd.y * len * 0.48, pz - f.fwd.z * len * 0.48, 0.22 * wide,
+                0.62f + 0.38f * gc[0], 0.75f + 0.25f * gc[1], 0.88f + 0.12f * gc[2], k * 2.8f)
             val nr = ship.nozzleRadius(e)
-            // Flat disc in the throat (see puff.frag). Bright enough to read after the space exposure,
-            // still the design colour so the metal ring around it stays and it does not blow out white.
-            val core = (3.2f + 0.8f * s.engine + 1.1f * s.boost) * flick
-            puff(px - f.fwd.x * 0.06, py - f.fwd.y * 0.06, pz - f.fwd.z * 0.06, nr * 0.92,
-                gc[0], gc[1], gc[2], core, 0f, 0f, NOZZLE)
+            // Big energy disc in the throat, white-hot in the middle and blue at the rim, like the older ships.
+            val core = (5.2f + 2.4f * s.engine + 3.0f * s.boost) * flick
+            val ox = px - f.fwd.x * 0.1; val oy = py - f.fwd.y * 0.1; val oz = pz - f.fwd.z * 0.1
+            puff(ox, oy, oz, nr * 1.35, gc[0], gc[1], gc[2], core, 0f, 0f, NOZZLE)
+            puff(ox - f.fwd.x * 0.2, oy - f.fwd.y * 0.2, oz - f.fwd.z * 0.2, nr * 2.4,
+                gc[0], gc[1], gc[2], core * 0.38f, 0f, 0f, GLOW)
         }
     }
 
