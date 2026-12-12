@@ -165,6 +165,18 @@ internal object MapUi {
             val r = hypot(p.x, p.z)
             if (r > 1.0) orbitRing(c, view, focal, w, h, r, p.y, Color.argb(50, 140, 190, 210), d)
         }
+        for ((i, g) in sys.giants.withIndex()) if (i > 0 && place(g.x, g.y, g.z)) {
+            val rad = (g.radius.toFloat() * q.s).coerceIn(6f * d, min(w, h) * 0.46f)
+            val gc = rgbOf(g.colA)
+            if (g.rings) drawWorldRing(c, view, focal, w, h, g.x, g.y, g.z, g.radius * 1.7, g.radius * 2.5, doubleArrayOf(0.15, 0.9, 0.1), gc, d)
+            world(c, q.x, q.y, rad, gc, true)
+            band(c, q.x, q.y, rad, rgbOf(g.colB))
+            val hit = -20 - i
+            hits.add(Hit(q.x, q.y, rad + 6 * d, hit))
+            if (planetSel == hit) brackets(c, d, q.x, q.y, rad + 8 * d)
+            mono.alpha = 210; mono.textSize = 9f * d; mono.color = Color.rgb(205, 240, 255)
+            if (q.y > 74 * d) c.drawText(g.name.uppercase(), q.x + rad + 4 * d, q.y + 3 * d, mono)
+        }
 
         // Far things first, so a near world sits in front of a far one.
         val nBody = sys.planets.size + 4
@@ -228,7 +240,7 @@ internal object MapUi {
                     val dd = dist3(x, y, z); if (dd < best) { best = dd; bname = name }
                 }
                 for (pl in sys.planets) consider(pl.x, pl.y, pl.z, pl.name)
-                sys.giant?.let { g -> consider(g.x, g.y, g.z, g.name) }
+                for (g in sys.giants) consider(g.x, g.y, g.z, g.name)
                 val fromStar = Units.dist(dist3(0.0, 0.0, 0.0)) + " FROM THE STAR"
                 placeLine = if (bname == "THE STAR") "YOU  ·  $fromStar"
                     else "YOU  ·  ${Units.dist(best)} FROM ${bname.uppercase()}  ·  $fromStar"
@@ -311,7 +323,8 @@ internal object MapUi {
             append(sys.starLabel.uppercase()); append("  ·  "); append(worlds)
             append(if (worlds == 1) " WORLD" else " WORLDS")
             if (moons > 0) append("  ·  $moons MOONS")
-            if (sys.giant != null) append("  ·  GAS GIANT")
+            if (sys.giants.size > 1) append("  ·  ${sys.giants.size} GAS GIANTS")
+            else if (sys.giant != null) append("  ·  GAS GIANT")
             if (sys.belt != null || sys.kuiper != null) append("  ·  METEOR BELT")
             if (sys.meteors != null) append("  ·  METEORS")
             append("  ·  DRAG TO TURN")
@@ -326,6 +339,12 @@ internal object MapUi {
             }
             -2 -> sys.giant?.let { g ->
                 card(c, d, w, h, g.name, if (g.rings) "GAS GIANT · RINGS" else "GAS GIANT", hypot(g.x, hypot(g.y, g.z)), "No ground to land on", away, you, Game.NAV_GIANT, tracked, onCourse, aimNav)
+            }
+            in -40..-21 -> {
+                val i = -planetSel - 20
+                sys.giants.getOrNull(i)?.let { g ->
+                    card(c, d, w, h, g.name, if (g.rings) "GAS GIANT · RINGS" else "GAS GIANT", hypot(g.x, hypot(g.y, g.z)), "No ground to land on", away, you, Game.NAV_GIANT + i, tracked, onCourse, aimNav)
+                }
             }
             -3 -> if (you && stName.isNotEmpty()) card(c, d, w, h, stName, "TRADE STATION", hypot(stX, hypot(stY, stZ)), "Dock to trade", away, you, Game.NAV_STATION, tracked, onCourse, aimNav)
             -4 -> if (sys.starKind == Galaxy.STAR_HOLE) card(c, d, w, h, if (sys.rift) "The Rift" else "Black hole", if (sys.rift) "THE WAY ON" else "BLACK HOLE", 0.0, if (sys.rift) "No way back" else "Its pull grows as you close in", away, you, Game.NAV_HOLE, tracked, onCourse, aimNav)
@@ -408,7 +427,7 @@ internal object MapUi {
 
     private fun trackPoint(sys: StarSystem, code: Int, stX: Double, stY: Double, stZ: Double, station: Boolean): DoubleArray? = when (code) {
         Game.NAV_STATION -> if (station) doubleArrayOf(stX, stY, stZ) else null
-        Game.NAV_GIANT -> sys.giant?.let { doubleArrayOf(it.x, it.y, it.z) }
+        in Game.NAV_GIANT until Game.NAV_GIANT + 8 -> sys.giants.getOrNull(code - Game.NAV_GIANT)?.let { doubleArrayOf(it.x, it.y, it.z) }
         Game.NAV_HOLE -> if (sys.starKind == Galaxy.STAR_HOLE) doubleArrayOf(0.0, 0.0, 0.0) else null
         Game.NAV_WORM -> Highways.mouth(sys.index)?.let { doubleArrayOf(it.x, it.y, it.z) }
         Game.NAV_LEVI -> if (Leviathans.has(sys.index)) Leviathans.anchor(sys.index).let { doubleArrayOf(it.x, it.y, it.z) } else null

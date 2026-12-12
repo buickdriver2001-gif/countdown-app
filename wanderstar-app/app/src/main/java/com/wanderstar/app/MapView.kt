@@ -650,7 +650,9 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
                         if (hypot(e.x - downX, e.y - downY) > 8 * d) moved = true
                         if (moved) {
                             sysYaw += dx * 0.007
-                            sysPitch = (sysPitch - dy * 0.007).coerceIn(0.12, 1.4)
+                            sysPitch -= dy * 0.007
+                            val turn = Math.PI * 2
+                            if (sysPitch > Math.PI) sysPitch -= turn else if (sysPitch < -Math.PI) sysPitch += turn
                         }
                     }
                     invalidate()
@@ -717,7 +719,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         val sys = Galaxy.system(chartIndex())
         var maxR = sys.starRadius * 8
         for (p in sys.planets) if (!p.moon) maxR = kotlin.math.max(maxR, hypot(p.x, hypot(p.y, p.z)))
-        sys.giant?.let { maxR = kotlin.math.max(maxR, hypot(it.x, hypot(it.y, it.z)) + it.radius) }
+        for (g in sys.giants) maxR = kotlin.math.max(maxR, hypot(g.x, hypot(g.y, g.z)) + g.radius)
         sys.belt?.let { maxR = kotlin.math.max(maxR, it.radius + it.halfWidth) }
         sys.kuiper?.let { maxR = kotlin.math.max(maxR, it.radius + it.halfWidth) }
         Highways.mouth(sys.index)?.let { maxR = kotlin.math.max(maxR, hypot(it.x, hypot(it.y, it.z))) }
@@ -931,7 +933,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
                 -4 -> Game.NAV_HOLE
                 -5 -> Game.NAV_WORM
                 -6 -> Game.NAV_LEVI
-                else -> planetSel
+                else -> if (planetSel <= -20) Game.NAV_GIANT + (-planetSel - 20) else planetSel
             }
             if (idx == here) {
                 if (nav == code) { nav = -1; onTrack(idx, -2) } else { nav = code; onTrack(idx, code) }

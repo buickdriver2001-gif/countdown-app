@@ -83,7 +83,6 @@ class MainActivity : Activity() {
     private var autoPilot = true
     /** The flying camera: free look (true) or the chase camera. */
     private var freeLook = false
-    private var msgs = 0             // 0 all, 1 important only, 2 off
     private var units = 0            // 0 imperial (mph, feet, miles), 1 metric (m/s, metres, km)
     private var stickSide = 0        // 0 stick on the left, 1 on the right
     private var btnSize = 1          // 0 small, 1 normal, 2 large
@@ -107,7 +106,6 @@ class MainActivity : Activity() {
         autoChase = prefs.getBoolean("chase", true)
         autoPilot = prefs.getBoolean("autopilot", true)
         freeLook = prefs.getBoolean("freeLook", false)
-        msgs = prefs.getInt("msgs", 0).coerceIn(0, 2)
         // (imperial in the United States and the few others that use it, metric everywhere else, until chosen)
         units = prefs.getInt("units", if (java.util.Locale.getDefault().country in setOf("US", "LR", "MM")) 0 else 1).coerceIn(0, 1)
         stickSide = prefs.getInt("stickSide", 0).coerceIn(0, 1)
@@ -466,7 +464,6 @@ class MainActivity : Activity() {
     private lateinit var stickRow: LinearLayout
     private lateinit var pilotRow: LinearLayout
     private lateinit var chaseRow: LinearLayout
-    private lateinit var msgRow: LinearLayout
     private lateinit var unitsRow: LinearLayout
     private lateinit var soundRow: LinearLayout
     private lateinit var sideRow: LinearLayout
@@ -509,10 +506,6 @@ class MainActivity : Activity() {
         col.addView(note("How speeds, heights and distances are shown."))
         unitsRow = chips(listOf("Imperial (mph, feet, miles)", "Metric (m/s, metres, km)")) { units = it; saveSettings() }
         col.addView(unitsRow)
-        col.addView(section("ON-SCREEN MESSAGES"))
-        col.addView(note("Short notes down the left of the screen. Important only keeps warnings, rewards and missions and drops tips and routine notes."))
-        msgRow = chips(listOf("All", "Important only", "Off")) { msgs = it; saveSettings() }
-        col.addView(msgRow)
         col.addView(section("LOOKING ROUND"))
         col.addView(note("How fast the view turns when you drag on the right side of the screen."))
         lookRow = chips(listOf("Slow", "Normal", "Fast")) { lookSpeed = it; saveSettings() }
@@ -825,7 +818,7 @@ class MainActivity : Activity() {
 
     private fun saveSettings() {
         prefs.edit().putInt("quality", quality).putBoolean("invert", invert).putInt("look", lookSpeed).putBoolean("sound", soundOn)
-            .putInt("steer", steer).putInt("stick", stick).putBoolean("chase", autoChase).putBoolean("autopilot", autoPilot).putInt("msgs", msgs).putInt("units", units)
+            .putInt("steer", steer).putInt("stick", stick).putBoolean("chase", autoChase).putBoolean("autopilot", autoPilot).putInt("units", units)
             .putInt("stickSide", stickSide).putInt("btnSize", btnSize).putInt("music", musicLvl).apply()
         applySettings()
         refreshChips()
@@ -833,7 +826,6 @@ class MainActivity : Activity() {
 
     private fun applySettings() {
         hud.invertPitch = invert
-        hud.messageMode = msgs
         Units.imperial = units == 0
         hud.stickR = when (stick) { 0 -> 44f; 2 -> 76f; else -> 58f }
         hud.stickRight = stickSide == 1
@@ -851,7 +843,7 @@ class MainActivity : Activity() {
     private fun refreshChips() {
         if (!::qualityRow.isInitialized) return
         mark(qualityRow, quality); mark(invertRow, if (invert) 1 else 0); mark(lookRow, lookSpeed); mark(soundRow, if (soundOn) 0 else 1)
-        mark(steerRow, steer); mark(stickRow, stick); mark(pilotRow, if (autoPilot) 0 else 1); mark(chaseRow, if (autoChase) 0 else 1); mark(msgRow, msgs)
+        mark(steerRow, steer); mark(stickRow, stick); mark(pilotRow, if (autoPilot) 0 else 1); mark(chaseRow, if (autoChase) 0 else 1)
         mark(sideRow, stickSide); mark(sizeRow, btnSize); mark(musicRow, musicLvl); mark(unitsRow, units)
     }
 
@@ -1143,7 +1135,7 @@ class MainActivity : Activity() {
             } else if (!paused) g.step(dt) else g.pausedView(dt)
             r.draw(g.scene)
             report(g, r)
-            for (m in g.takeMessages()) hud.message(m)
+            g.takeMessages()
             for (e in g.takeEvents()) when (e) {
                 "land" -> { sound.land(); buzz(35) }
                 "scrape" -> buzz(25)
@@ -1276,14 +1268,14 @@ class MainActivity : Activity() {
                 s.hazard = g.hazard.toFloat(); s.life = g.life.toFloat(); s.health = g.health.toFloat(); s.hazardName = g.hazardName
                 s.launchFuel = g.launchFuel.toFloat(); s.scanCd = (g.scanCd / Game.SCAN_COOLDOWN).toFloat(); s.scanAge = g.scanAge.toFloat()
                 s.survey = g.survey; s.surveyNote = g.surveyNote; s.surveyOn = g.scanAge < Game.SCAN_SHOWS && g.survey.isNotEmpty()
-                s.shipFuel = g.shipFuel.toFloat()
+                s.shipFuel = g.tank().toFloat()
                 s.nearName = b?.spec?.name ?: ""
                 val wp = if (g.mode == Game.Mode.WALK) g.walkPos else g.pos
                 s.starDist = wp.len()
                 s.cabHeld = g.cabHeld
                 s.superOn = g.superPulsing
                 val cabNow = g.cab
-                s.cabCall = cabNow == null && g.shipFuel < 0.1 && g.cabOk().isEmpty()
+                s.cabCall = cabNow == null && g.tank() < 0.1 && g.cabOk().isEmpty()
                 s.cabPhase = if (cabNow == null || cabNow.phase == FuelCab.Phase.GONE) -1 else cabNow.phase.ordinal
                 s.cabEta = cabNow?.eta?.toFloat() ?: 0f; s.cabFill = cabNow?.fill?.toFloat() ?: 0f
                 val bsx = cb.battleship
@@ -1324,14 +1316,17 @@ class MainActivity : Activity() {
                     n++
                 }
                 // The gas giant
-                val gsp = g.sys.giant
-                if (g.mode == Game.Mode.FLY && n < 16 && gsp != null && !g.inAir) {
-                    val m = r.giantMark
-                    s.code[n] = Game.NAV_GIANT
-                    s.names[n] = gsp.name; s.kind[n] = "Gas giant · no ground"
-                    s.mx[n] = m[0]; s.my[n] = m[1]; s.dist[n] = m[2]; s.ax[n] = m[3]; s.ay[n] = m[4]
-                    s.span[n] = (gsp.radius / m[2].toDouble().coerceAtLeast(1.0) / kotlin.math.tan(g.scene.fov / 2.0) * 0.5).toFloat()
-                    n++
+                if (g.mode == Game.Mode.FLY && !g.inAir) {
+                    val tmp = FloatArray(5)
+                    for ((i, gsp) in g.sys.giants.withIndex()) {
+                        if (n >= 16) break
+                        r.project(gsp.x - g.scene.cam.x, gsp.y - g.scene.cam.y, gsp.z - g.scene.cam.z, tmp)
+                        s.code[n] = Game.NAV_GIANT + i
+                        s.names[n] = gsp.name; s.kind[n] = "Gas giant · no ground"
+                        s.mx[n] = tmp[0]; s.my[n] = tmp[1]; s.dist[n] = tmp[2]; s.ax[n] = tmp[3]; s.ay[n] = tmp[4]
+                        s.span[n] = (gsp.radius / tmp[2].toDouble().coerceAtLeast(1.0) / kotlin.math.tan(g.scene.fov / 2.0) * 0.5).toFloat()
+                        n++
+                    }
                 }
                 // What the scanner found: animals (tap to analyse) and crystal deposits
                 val wb = g.near
@@ -1449,8 +1444,9 @@ class MainActivity : Activity() {
             "Wanderstar is a galaxy of ${"%,d".format(Galaxy.COUNT)} star systems, every planet and moon a whole world you can fly down to, land on and walk around. Each is made fresh from the galaxy's seed: oceans, deserts, frozen wastes, lava worlds, toxic swamps and stranger places.",
             "Flying: drag the left side of the screen to steer (a stick appears under your thumb). Hold BOOST to go faster and BRAKE to slow down. With nothing held, the ship creeps at 1 mph, so you can line up a dock. Hold BOOST and it climbs to the old cruising speed, then on to full boost. Drag the right side to look round the ship: the view swings back behind it when you let go, or tap CAM (top right) for free look, where it stays wherever you leave it. Out in space, with the pulse drive off, EXIT climbs out on a tether. It stops you at 100 m. Fly back to the hatch and tap BOARD.",
             "Play together: from the pause menu, one of you taps Play together and Host a room. Tell the other the 4-character code. They tap Join with that code. Up to 3 pilots. You see each other's ships in the same system. On the system map their mark moves as they fly. On the galaxy map it moves around their star, and slides to the next star while they cruise. On the universe map it moves around their galaxy, and slides across while they cross to another. The marks keep moving while the map is open. Tap Trade signal if you want to trade. Their marker says WANTS TO TRADE. Meet within about half a kilometre and tap TRADE. GIVE is free. SELL waits until they tap BUY.",
+            "The real sky: the galaxy you start in is the Milky Way. You wake on Earth, in the Solar System: Mercury, Venus, Earth and the Moon, Mars, the asteroid belt, Jupiter, Saturn, Uranus, Neptune and Pluto, in that order. The nearest stars (Proxima Centauri, Sirius, Vega and the others) sit at their real distances from the Sun. On the universe map, Andromeda is 2.5 million light years out, with the Magellanic Clouds close by and the other nearby galaxies where they really are. The rest of each galaxy is drawn smaller, so you can still cross it.",
             "Wormholes, the leviathan, and the scan: a violet WORMHOLE mark is in your system. Fly into the mouth and keep going. It loads the next system while you are still in the tunnel. Turn around to come back out. Some systems have a LEVIATHAN. It will not attack you. If a pirate battleship is chasing you near it, the leviathan fires and destroys the battleship. The first time you play, a button says SCAN FOR MYSTERIOUS MOVEMENT. Press it once. A gold course stays on a far system in this galaxy. It is not one of the three missions.",
-            "Personal battleship: a capital ship (a free model, the Imperial) is parked in the system, marked YOUR SHIP. Fly within a couple of miles, slow down, and tap BOARD. The small ship swings in and slides into the bay, and you fly the battleship. LAUNCH puts you back in the small ship. CALL brings the battleship to you.",
+            "Personal battleship: a capital ship (a free model, the Imperial) is parked in the system, marked YOUR SHIP. Fly up to the stern and slow down, then tap BOARD. It will not pull you in from far away. The battleship has its own fuel tank, so an empty starship does not empty it. LAUNCH puts you back in the small ship. CALL brings the battleship to you.",
             "Landing: fly low (under about 300 m) and not too fast, and LAND appears. The ship sets itself down. GET OUT to walk; TAKE OFF to lift off again.",
             "On foot: the left side walks, the right side looks. Hold JETPACK to fly up for a moment (it refills on the ground) and RUN to go faster. Walk back to the ship and tap BOARD.",
             "Terrain tool: on foot, hold DIG to blast a hole where you're looking, or tap SWITCH TO BUILD and hold BUILD to heap ground up. It never runs out. It won't work right next to your ship.",

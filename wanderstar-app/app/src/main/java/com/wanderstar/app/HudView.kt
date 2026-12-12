@@ -196,51 +196,8 @@ class HudView(context: Context, private val input: Input, private val actions: (
     private var stickId = -1; private var stickX = 0f; private var stickY = 0f; private var stickDx = 0f; private var stickDy = 0f
     private var lookId = -1; private var lookLastX = 0f; private var lookLastY = 0f
 
-    /** A short message in the feed: its text, what sort it is, when it came. */
-    private class Msg(val text: String, val kind: Int, val t0: Long)
-    private val messages = ArrayList<Msg>()
-    /** Which messages to show (settings): 0 all, 1 only important ones (danger, rewards, missions), 2 none. */
-    @Volatile var messageMode = 0
-
-    fun message(m: String) {
-        if (m.isBlank()) return
-        val tip = m.startsWith(Game.TIP)
-        val text = if (tip) m.substring(1) else m
-        val kind = when {
-            tip -> M_TIP
-            text.startsWith("Mission") || text.contains(" cr") || text.startsWith("Arrived") || text.startsWith("Now flying") -> M_GOOD
-            text.contains("pirate", true) || text.contains("shot down") || text.contains("Too close") || text.contains("jammed") || text.contains("star is ahead") -> M_DANGER
-            else -> M_INFO
-        }
-        if (messageMode == 2 || (messageMode == 1 && (kind == M_TIP || kind == M_INFO))) return
-        synchronized(messages) {
-            // (the same message again just refreshes it)
-            messages.removeAll { it.text == text }
-            messages.add(Msg(text, kind, SystemClock.uptimeMillis()))
-            while (messages.size > 3) messages.removeAt(0)
-        }
-    }
-
-    /** Splits [t] into at most two lines no wider than [w] (the second cut short with "…" if need be). */
-    private fun wrap(t: String, w: Float, p: Paint): List<String> {
-        if (p.measureText(t) <= w) return listOf(t)
-        val words = t.split(' ')
-        var first = ""
-        var i = 0
-        while (i < words.size) {
-            val next = if (first.isEmpty()) words[i] else first + " " + words[i]
-            if (p.measureText(next) > w && first.isNotEmpty()) break
-            first = next; i++
-        }
-        var second = words.drop(i).joinToString(" ")
-        if (second.isEmpty()) return listOf(first)
-        if (p.measureText(second) > w) {
-            while (second.isNotEmpty() && p.measureText("$second…") > w) second = second.dropLast(1)
-            second = second.trimEnd() + "…"
-        }
-        return listOf(first, second)
-    }
-
+    /** Kept so the rest of the game can report events. Nothing is drawn: the feed covered the scan button. */
+    fun message(@Suppress("UNUSED_PARAMETER") m: String) {}
 
     private fun layoutButtons() {
         val s = shown
@@ -467,9 +424,15 @@ class HudView(context: Context, private val input: Input, private val actions: (
             }
             val dist = distText(s.dist[i].toDouble())
             mono.alpha = 235; mono.textSize = 11 * d
-            c.drawText((s.names[i] ?: "").uppercase(), x + 16 * d, y - 2 * d, mono)
+            var nameY = y - 2 * d
+            var kindY = y + 10 * d
+            if (overGauges(x + 40 * d, nameY, w, h)) {
+                nameY = h - 122 * d
+                kindY = nameY + 12 * d
+            }
+            c.drawText((s.names[i] ?: "").uppercase(), x + 16 * d, nameY, mono)
             mono.alpha = 170; mono.textSize = 9.5f * d
-            c.drawText("${(s.kind[i] ?: "").uppercase()} · $dist", x + 16 * d, y + 10 * d, mono)
+            c.drawText("${(s.kind[i] ?: "").uppercase()} · $dist", x + 16 * d, kindY, mono)
         }
         // The course to another star
         if (s.courseOn && (s.mode == Game.Mode.FLY) && !s.inAir) {
@@ -575,33 +538,8 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 mono.alpha = 255
             }
         }
-        if (s.mode == Game.Mode.FLY || s.mode == Game.Mode.WALK || s.mode == Game.Mode.LANDED) mysteryButton(c, s, w)
+        if (s.mode == Game.Mode.FLY || s.mode == Game.Mode.WALK || s.mode == Game.Mode.LANDED) mysteryButton(c, s, w, h)
         else mysteryR.setEmpty()
-        // Messages: a small feed down the left, under the panel, each fading after a few seconds
-        val now = SystemClock.uptimeMillis()
-        synchronized(messages) {
-            messages.removeAll { now - it.t0 > (if (it.kind == M_TIP) 6500 else 4000) }
-            var my = 8 * d + (if (s.goal.isNotEmpty()) 100 * d else 84 * d) + 12 * d
-            mono.textSize = 10 * d
-            val maxW = min(250 * d, w * 0.34f)
-            for (m in messages) {
-                val life = if (m.kind == M_TIP) 6.5f else 4f
-                val age = (now - m.t0) / 1000f
-                val a = min(1f, min(age * 5f, (life - age) * 2f)).coerceIn(0f, 1f)
-                val lines = wrap(m.text, maxW, mono)
-                val bw = lines.maxOf { mono.measureText(it) } + 18 * d
-                val bh = lines.size * 13 * d + 8 * d
-                fill.color = Color.argb((120 * a).toInt(), 4, 12, 24)
-                c.drawRect(8 * d, my, 8 * d + bw, my + bh, fill)
-                fill.color = when (m.kind) { M_DANGER -> RED; M_GOOD -> Color.rgb(255, 205, 110); M_TIP -> Color.rgb(150, 160, 175); else -> CYAN }
-                fill.alpha = (230 * a).toInt()
-                c.drawRect(8 * d, my, 10.5f * d, my + bh, fill)
-                mono.alpha = (235 * a).toInt()
-                for ((li, ln) in lines.withIndex()) c.drawText(ln, 16 * d, my + 13 * d + li * 13 * d, mono)
-                my += bh + 4 * d
-            }
-            mono.alpha = 255
-        }
         // Thumbstick
         if (stickId >= 0) {
             line.alpha = 90; c.drawCircle(stickX, stickY, stickR * d, line)
@@ -678,8 +616,18 @@ class HudView(context: Context, private val input: Input, private val actions: (
     }
 
     private fun edgeArrow(c: Canvas, w: Float, h: Float, dx: Float, dy: Float, name: String) {
-        // On an oval just inside the screen's edge: a double chevron pointing outward
-        val x = w / 2 + dx * (w / 2 - 70 * d); val y = h / 2 + dy * (h / 2 - 46 * d)
+        // On an oval just inside the screen's edge: a double chevron pointing outward.
+        // The bottom is kept above the fuel, shield and hull, and the right side stays clear of the buttons.
+        val topInset = 64f * d
+        val botInset = if (shown.mode == Game.Mode.FLY || shown.mode == Game.Mode.WARP) 118f * d else 52f * d
+        val leftInset = 40f * d
+        val rightInset = 150f * d
+        val ix = if (dx >= 0f) rightInset else leftInset
+        val iy = if (dy >= 0f) botInset else topInset
+        var x = w / 2 + dx * (w / 2 - ix)
+        var y = h / 2 + dy * (h / 2 - iy)
+        val gaugeTop = h - 112f * d
+        if (overGauges(x, y, w, h)) y = gaugeTop
         val sz = 8 * d
         accent.alpha = 210
         for (k in 0..1) {
@@ -693,12 +641,20 @@ class HudView(context: Context, private val input: Input, private val actions: (
         }
         mono.alpha = 200; mono.textSize = 9.5f * d
         mono.textAlign = Paint.Align.CENTER
-        c.drawText(name.uppercase(), x - dx * 24 * d, y - dy * 24 * d + 4 * d, mono)
+        var lx = x - dx * 26 * d
+        var ly = y - dy * 18 * d + 4 * d
+        if (overGauges(lx, ly, w, h)) ly = gaugeTop - 6 * d
+        c.drawText(name.uppercase(), lx, ly, mono)
         mono.textAlign = Paint.Align.LEFT
     }
 
+    /** The fuel, shield and hull sit in the bottom middle. Marks must not be written through them. */
+    private fun overGauges(x: Float, y: Float, w: Float, h: Float): Boolean {
+        if (shown.mode != Game.Mode.FLY && shown.mode != Game.Mode.WARP) return false
+        return y > h - 108f * d && x > w / 2 - 250f * d && x < w / 2 + 190f * d
+    }
+
     private val RED = Color.rgb(255, 90, 70)
-    private val M_INFO = 0; private val M_TIP = 1; private val M_DANGER = 2; private val M_GOOD = 3
 
     /** Shield and hull bars, pirates' markers and health, the lock and its lead ring, the nose sight, and hit flashes. */
     /** Top middle: how wanted you are (five stars), and the battleship: its marker, or the warning that one's tracking you. */
@@ -781,7 +737,8 @@ class HudView(context: Context, private val input: Input, private val actions: (
             mono.textSize = 8.5f * d; mono.alpha = 210
             mono.textAlign = Paint.Align.RIGHT; c.drawText(name, bx - 6 * d, y + 5 * d, mono); mono.textAlign = Paint.Align.LEFT
         }
-        bar(by - 18 * d, s.shipFuel, if (s.shipFuel < 0.15f) RED else Color.argb(230, 255, 214, 90), if (s.shipFuel <= 0f) "FUEL · EMPTY" else "FUEL")
+        bar(by - 18 * d, s.shipFuel, if (s.shipFuel < 0.15f) RED else Color.argb(230, 255, 214, 90),
+            if (s.shipFuel <= 0f) (if (s.aboardCv) "BATTLESHIP · EMPTY" else "FUEL · EMPTY") else if (s.aboardCv) "BATTLESHIP FUEL" else "FUEL")
         bar(by - 9 * d, s.shield, Color.argb(230, 100, 210, 255), "SHIELD")
         bar(by, s.hull, if (s.hull < 0.3f) RED else Color.argb(230, 255, 170, 80), "HULL")
         // The fuel cab: on its way, alongside and filling, or done
@@ -957,12 +914,12 @@ class HudView(context: Context, private val input: Input, private val actions: (
     }
 
     /** One wide button, left side, until the player presses it. */
-    private fun mysteryButton(c: Canvas, s: HudState, w: Float) {
+    private fun mysteryButton(c: Canvas, s: HudState, w: Float, h: Float) {
         if (!s.mysteryScan) { mysteryR.setEmpty(); return }
         val bw = min(300f * d, w * 0.62f)
         val bh = 46f * d
         val left = 12f * d
-        val top = 108f * d
+        val top = h * 0.36f
         mysteryR.set(left, top, left + bw, top + bh)
         fill.color = Color.argb(210, 12, 28, 36)
         c.drawRoundRect(mysteryR, 8f * d, 8f * d, fill)
@@ -984,7 +941,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
     /** A world, or the station: hidden until a scan, unless you're tracking it. */
     private fun worldMark(s: HudState, i: Int): Boolean {
         val c = s.code[i]
-        return c == Game.NAV_STATION || c in 0 until Game.NAV_STATION || c == Game.NAV_HOLE || c == Game.NAV_GIANT
+        return c == Game.NAV_STATION || c in 0 until Game.NAV_STATION || c == Game.NAV_HOLE || c in Game.NAV_GIANT until Game.NAV_GIANT + 8
     }
 
     /** A scan is still showing the worlds. */

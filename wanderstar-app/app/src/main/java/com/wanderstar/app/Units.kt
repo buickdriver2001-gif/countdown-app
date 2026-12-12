@@ -1,5 +1,7 @@
 package com.wanderstar.app
 
+import kotlin.math.roundToInt
+
 /** How speeds, heights and distances are shown: mph, feet and miles (imperial), or m/s, metres and km. */
 object Units {
     @Volatile var imperial = true
@@ -21,8 +23,12 @@ object Units {
     /** A speed (metres a second). */
     fun speed(mps: Double): String = if (imperial) {
         val mph = mps * 2.236936
-        if (mph >= 10_000) "%,d MPH".format(mph.toLong()) else "${mph.toInt()} MPH"
-    } else if (mps >= 1000) "%.1f KM/S".format(mps / 1000) else "${mps.toInt()} M/S"
+        when {
+            mph >= 10_000 -> "%,d MPH".format(mph.toLong())
+            mph >= 10 -> "${mph.toInt()} MPH"
+            else -> "${mph.roundToInt()} MPH"
+        }
+    } else if (mps >= 1000) "%.1f KM/S".format(mps / 1000) else if (mps >= 10) "${mps.toInt()} M/S" else "${mps.roundToInt()} M/S"
 
     /** A distance (metres): feet then miles, or metres then km. */
     fun dist(m: Double): String = if (imperial) {

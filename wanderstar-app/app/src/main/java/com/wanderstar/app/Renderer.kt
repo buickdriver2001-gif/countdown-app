@@ -443,11 +443,16 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         if (bsh != null) { brx = bsh.pos.x - s.cam.x; bry = bsh.pos.y - s.cam.y; brz = bsh.pos.z - s.cam.z; bsDist = sqrt(brx * brx + bry * bry + brz * brz); markInto(bsMark, s, brx, bry, brz) }
         else bsMark[2] = -1f
         // The battleship: close by, it shares the ship's pass (so pirates and bolts pass behind it properly); far off, its own
-        val gsp = sys.giant
-        var grx = 0.0; var gry = 0.0; var grz = 0.0; var gDist = 0.0
-        if (gsp != null) { grx = gsp.x - s.cam.x; gry = gsp.y - s.cam.y; grz = gsp.z - s.cam.z; gDist = sqrt(grx * grx + gry * gry + grz * grz); markInto(giantMark, s, grx, gry, grz) }
-        else giantMark[2] = -1f
-        var giantDone = gsp == null || !sphereVisible(grx, gry, grz, gsp.radius * 2.4)
+        val gsList = sys.giants
+        val gDistA = DoubleArray(gsList.size)
+        val gDone = BooleanArray(gsList.size)
+        if (gsList.isEmpty()) giantMark[2] = -1f
+        else for (i in gsList.indices) {
+            val g = gsList[i]
+            val dx = g.x - s.cam.x; val dy = g.y - s.cam.y; val dz = g.z - s.cam.z
+            gDistA[i] = sqrt(dx * dx + dy * dy + dz * dz)
+            if (i == 0) markInto(giantMark, s, dx, dy, dz)
+        }
         val bsNear = bsh != null && bsDist < 16000
         var bsDone = bsh == null || bsNear || !sphereVisible(brx, bry, brz, Combat.BS_HALF_LEN * 1.05)
         val cmb = s.combat
@@ -471,7 +476,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             if (!starDone && starDist > dist) { drawStarPass(s, aspect, starDist); starDone = true }
             if (!stationDone && sDist > dist) { drawStationPass(s, aspect, sDist); stationDone = true }
             if (!bsDone && bsDist > dist) { drawBattleshipPass(s, aspect, bsDist); bsDone = true }
-            if (!giantDone && gDist > dist) { drawGiantPass(s, aspect, gDist); giantDone = true }
+            for (i in gsList.indices) if (!gDone[i] && gDistA[i] > dist) { drawGiantPass(s, aspect, gsList[i], gDistA[i]); gDone[i] = true }
             mark(s, b, rx, ry, rz)
             // Keep the patches up to date (the camera, planet-relative), seen or not
             for (k in 0 until 6) {
@@ -518,7 +523,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         }
         if (!starDone) drawStarPass(s, aspect, starDist)
         if (!stationDone) drawStationPass(s, aspect, sDist)
-        if (!giantDone) drawGiantPass(s, aspect, gDist)
+        for (i in gsList.indices) if (!gDone[i]) { drawGiantPass(s, aspect, gsList[i], gDistA[i]); gDone[i] = true }
         if (!bsDone) drawBattleshipPass(s, aspect, bsDist)
         if (!shipDone) {
             // (deeper when a battleship's close, so it shares the pass with the fighters round it)
@@ -1382,8 +1387,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     }
 
     /** The system's gas giant, if it has one, and its rings: its own pass with a depth range that fits it. */
-    private fun drawGiantPass(s: Scene, aspect: Float, dist: Double) {
-        val gs = s.system?.giant ?: return
+    private fun drawGiantPass(s: Scene, aspect: Float, gs: GiantSpec, dist: Double) {
         val reach = gs.radius * (if (gs.rings) 2.4 else 1.05)
         // (the nearest of it: the cloud tops, or the rings, which can be much nearer when you're among them)
         var closest = dist - gs.radius * 1.02

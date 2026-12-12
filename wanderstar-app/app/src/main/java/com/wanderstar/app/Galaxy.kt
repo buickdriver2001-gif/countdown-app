@@ -26,12 +26,15 @@ object Galaxy {
         val seed = if (first) BASE_SEED else Rng.mix(Universe.baseSeed, index * 7919L + 13)
         private val shape = Rng(seed xor 0x6A1AL)
         /** Spiral arms (0: a round, armless galaxy), its size against the first one's, and its star count (with the core). */
-        val arms = if (first) 4 else if (shape.chance(0.15f)) 0 else 2 + shape.int(5)
-        val size = if (first) 1f else 0.6f + shape.f() * 1.1f
-        val count = (if (first) 12000 else (6000 + shape.int(10000))) + 1
-        /** The black hole's event horizon (metres): every galaxy's is its own size. */
-        val holeRadius = if (first) 42_000.0 else 16_000.0 + shape.d() * 80_000.0
-        val name = if (first) "Wanderer's Reach" else Universe.name(index)
+        val arms0 = if (first) 4 else if (shape.chance(0.15f)) 0 else 2 + shape.int(5)
+        val size0 = if (first) 1f else 0.6f + shape.f() * 1.1f
+        val count0 = (if (first) 12000 else (6000 + shape.int(10000))) + 1
+        val hole0 = if (first) 42_000.0 else 16_000.0 + shape.d() * 80_000.0
+        val arms = RealSky.arms(index) ?: arms0
+        val size = RealSky.size(index) ?: size0
+        val count = (RealSky.stars(index) ?: (count0 - 1)) + 1
+        val holeRadius = if (RealSky.fact(index) != null) hole0 * 0.7 else hole0
+        val name = RealSky.galaxyName(index) ?: if (first) "Milky Way" else Universe.name(index)
         /** This galaxy (in this universe) as one number, for things worked out once per galaxy. */
         val key: Int = Universe.key(index)
         /** Its heart is the Rift, the way into the next universe. */
@@ -73,6 +76,7 @@ object Galaxy {
             }
             // The heart: a black hole
             x[stars] = 0f; y[stars] = 0f; z[stars] = 0f; kind[stars] = STAR_HOLE
+            if (first) RealSky.layStars(x, y, z, kind)
         }
     }
 
@@ -120,7 +124,7 @@ object Galaxy {
     fun starKind(i: Int) = d.kind[i]
     fun starColor(i: Int): FloatArray = STAR_COLORS[d.kind[i]]
     fun seedOf(i: Int) = Rng.mix(d.seed, i.toLong() + 1)
-    fun name(i: Int) = if (i == CORE) (if (d.rift) "The Rift" else "Heart of ${d.name}") else Names.system(seedOf(i))
+    fun name(i: Int) = RealSky.starName(i) ?: if (i == CORE) (if (d.rift) "The Rift" else "Heart of ${d.name}") else Names.system(seedOf(i))
     fun planetCount(i: Int): Int = Rng(seedOf(i)).let { 2 + it.int(5) }
 
     fun distance(a: Int, b: Int): Float {
@@ -216,6 +220,7 @@ object Universe {
             nx[g] = cos(a) * cos(e) * rad; nz[g] = sin(a) * cos(e) * rad; ny[g] = sin(e) * rad * 0.5f
         }
         x = nx; y = ny; z = nz
+        if (u == 0) RealSky.placeGalaxies(nx, ny, nz)
         current = u.coerceIn(0, UNIVERSES - 1)
         rift = if (current >= UNIVERSES - 1) -1 else pickRift(current)
     }
@@ -253,7 +258,8 @@ object Universe {
     }
 
     fun name(g: Int): String {
-        if (home(g)) return "Wanderer's Reach"
+        RealSky.galaxyName(g)?.let { return it }
+        if (home(g)) return "Milky Way"
         val u = current.toLong()
         val r = Rng(Rng.mix(0x6A1A7L + u * 31L, g.toLong()))
         val word = Names.system(Rng.mix(0x7EA1L + u * 131L, g.toLong())).split(' ', '-')[0]
@@ -262,6 +268,7 @@ object Universe {
 
     /** The galaxy's shape for the map (arms, 0 for a round one), without making its stars. */
     fun arms(g: Int): Int {
+        RealSky.arms(g)?.let { return it }
         if (home(g)) return 4
         val shape = Rng(Rng.mix(baseSeed, g * 7919L + 13) xor 0x6A1AL)
         return if (shape.chance(0.15f)) 0 else 2 + shape.int(5)
@@ -273,8 +280,8 @@ object Universe {
     private fun shapeRng(g: Int) = Rng(Rng.mix(baseSeed, g * 7919L + 13) xor 0x6A1AL).also { if (!it.chance(0.15f)) it.int(5) }
 
     /** Its size against the first galaxy's, its star systems, and its black hole's event horizon in km (as [Galaxy.Data] makes them). */
-    fun size(g: Int): Float { if (home(g)) return 1f; val r = shapeRng(g); return 0.6f + r.f() * 1.1f }
-    fun stars(g: Int): Int { if (home(g)) return 12000; val r = shapeRng(g); r.f(); return 6000 + r.int(10000) }
+    fun size(g: Int): Float { RealSky.size(g)?.let { return it }; if (home(g)) return 1f; val r = shapeRng(g); return 0.6f + r.f() * 1.1f }
+    fun stars(g: Int): Int { RealSky.stars(g)?.let { return it }; if (home(g)) return 12000; val r = shapeRng(g); r.f(); return 6000 + r.int(10000) }
     fun holeKm(g: Int): Int { if (home(g)) return 42; val r = shapeRng(g); r.f(); r.int(10000); return ((16_000.0 + r.d() * 80_000.0) / 1000).toInt() }
 }
 
@@ -310,15 +317,16 @@ class StarSystem(val index: Int) {
     /** Its black hole is the Rift, the way into the next universe. */
     val rift = starKind == Galaxy.STAR_HOLE && Galaxy.isRift
     /** Some stars are dwarfs (from their own random draw, so nothing else about the system changes): 0 no, 1 a white dwarf, 2 a brown dwarf. */
-    val dwarf: Int = if (starKind == Galaxy.STAR_HOLE) 0 else Rng(Rng.mix(seed, 0xD3A7F)).let { r ->
+    val dwarf: Int = RealSky.forcedDwarf(index) ?: if (starKind == Galaxy.STAR_HOLE) 0 else Rng(Rng.mix(seed, 0xD3A7F)).let { r ->
         when { starKind == Galaxy.STAR_WHITE && r.chance(0.35f) -> 1; starKind == Galaxy.STAR_RED && r.chance(0.4f) -> 2; r.chance(0.04f) -> 1; else -> 0 } }
     val starColor: FloatArray = when (dwarf) { 1 -> floatArrayOf(0.82f, 0.9f, 1.25f); 2 -> floatArrayOf(0.62f, 0.32f, 0.2f); else -> Galaxy.starColor(index) }
     /** What to call the star on the map. */
     val starLabel get() = when (dwarf) { 1 -> "White dwarf"; 2 -> "Brown dwarf"; else -> Galaxy.STAR_NAMES[starKind] }
     val starRadius: Double
     val planets: List<PlanetSpec>
-    /** The extras some systems have: a gas giant, an asteroid field, a vast dust cloud (null: none). */
-    val giant: GiantSpec?
+    /** Gas giants (the Solar System has four; most systems have one or none). [giant] is the first. */
+    val giants: List<GiantSpec>
+    val giant: GiantSpec? get() = giants.firstOrNull()
     val belt: BeltSpec?
     /** A second, farther ring of meteorites, past the last world, like a Kuiper belt. */
     val kuiper: BeltSpec?
@@ -328,6 +336,17 @@ class StarSystem(val index: Int) {
     val dust: List<NebulaSpec>
 
     init {
+        if (RealSky.isSol(index)) {
+            val sol = RealSky.sol(this)
+            starRadius = sol.starRadius
+            planets = sol.planets
+            giants = sol.giants
+            belt = sol.belt
+            kuiper = sol.kuiper
+            meteors = null
+            nebula = null
+            dust = emptyList()
+        } else {
         val r = Rng(seed)
         val count = 5 + r.int(4)
         starRadius = if (starKind == Galaxy.STAR_HOLE) Galaxy.holeRadius
@@ -361,7 +380,7 @@ class StarSystem(val index: Int) {
         planets = list
         // The extras, from their own random draws (the worlds above stay as they always were)
         val e = Rng(Rng.mix(seed, 0x6A5E7))
-        giant = if (e.chance(0.4f)) {
+        val oneGiant = if (e.chance(0.4f)) {
             val go = orbit + 160_000.0 + e.d() * 180_000.0
             val ga = e.d() * 2 * PI
             val gx = cos(ga) * go; val gz = sin(ga) * go
@@ -372,6 +391,7 @@ class StarSystem(val index: Int) {
             else { PlanetSpec.hsv(0.5f + h * 0.15f, 0.25f + e.f() * 0.3f, 0.85f, a); PlanetSpec.hsv(0.55f + h * 0.12f, 0.45f + e.f() * 0.3f, 0.6f, b) }
             GiantSpec(gx, gx * tiltX + gz * tiltZ, gz, 38_000.0 + e.d() * 30_000.0, a, b, e.f() * 100f, e.chance(0.55f), "$name Major")
         } else null
+        giants = listOfNotNull(oneGiant)
         belt = if (starKind != Galaxy.STAR_HOLE && e.chance(0.42f)) {
             // A circular meteor field between the worlds, the way the asteroid belt sits between the planets
             val inner = list.filter { !it.moon }.map { kotlin.math.sqrt(it.x * it.x + it.z * it.z) }.sorted()
@@ -416,6 +436,7 @@ class StarSystem(val index: Int) {
         kuiper = if (starKind == Galaxy.STAR_HOLE || !outer.chance(0.4f)) null else {
             val last = list.filter { !it.moon }.maxOf { kotlin.math.sqrt(it.x * it.x + it.z * it.z) }
             BeltSpec(last * (1.55 + outer.d() * 0.4) + 140_000.0, 90_000.0 + outer.d() * 120_000.0, 28_000.0 + outer.d() * 30_000.0, Rng.mix(seed, 0xB017))
+        }
         }
     }
 
@@ -514,6 +535,13 @@ class PlanetSpec(
             }
             val p = PlanetSpec(sys, index, seed, Names.planet(seed), kind, moon, parent, x, y, z, radius)
             p.setUp(r)
+            return p
+        }
+
+        /** A world with a chosen name and kind (the real Solar System). */
+        fun makeFixed(sys: StarSystem, index: Int, seed: Long, name: String, kind: Kind, moon: Boolean, parent: Int, x: Double, y: Double, z: Double, radius: Double): PlanetSpec {
+            val p = PlanetSpec(sys, index, seed, name, kind, moon, parent, x, y, z, radius)
+            p.setUp(Rng(seed))
             return p
         }
 
