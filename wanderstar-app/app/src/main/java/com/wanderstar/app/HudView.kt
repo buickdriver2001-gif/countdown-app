@@ -71,6 +71,10 @@ class HudState {
     var lockOn = false
     /** Survival: hazard protection, life support, health (0..1), what's wearing you down, launch fuel; the scanner's recharge (0 ready .. 1). */
     var hazard = 1f; var life = 1f; var health = 1f; var hazardName = ""; var launchFuel = 1f; var scanCd = 0f
+    /** The analysis visor, while a scan is still showing. */
+    var survey = ""
+    var surveyNote = ""
+    var surveyOn = false
     /** The ship's tank (0..1); a fuel cab can be called; the cab's state (-1 none, else [FuelCab.Phase] ordinal), seconds till it's alongside, how full the fill. */
     var shipFuel = 1f; var cabCall = false; var cabPhase = -1; var cabEta = 0f; var cabFill = 0f
     /** The nearest world (for the flight readout out of the air), and how far you are from the star. */
@@ -112,6 +116,7 @@ class HudState {
         System.arraycopy(o.lead, 0, lead, 0, 5); System.arraycopy(o.nose, 0, nose, 0, 5)
         wanted = o.wanted; hunted = o.hunted; System.arraycopy(o.bsm, 0, bsm, 0, 5); bsOn = o.bsOn; bsTurrets = o.bsTurrets; bsExposed = o.bsExposed; lockOn = o.lockOn
         hazard = o.hazard; life = o.life; health = o.health; hazardName = o.hazardName; launchFuel = o.launchFuel; scanCd = o.scanCd
+        survey = o.survey; surveyNote = o.surveyNote; surveyOn = o.surveyOn
         shipFuel = o.shipFuel; cabCall = o.cabCall; cabPhase = o.cabPhase; cabEta = o.cabEta; cabFill = o.cabFill; nearName = o.nearName; starDist = o.starDist; cabHeld = o.cabHeld; superOn = o.superOn
         for (i in 0 until count) { names[i] = o.names[i]; mx[i] = o.mx[i]; my[i] = o.my[i]; dist[i] = o.dist[i]; kind[i] = o.kind[i]; ax[i] = o.ax[i]; ay[i] = o.ay[i] }
     }
@@ -233,6 +238,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 if (s.canLand) want.add(Btn("land", "LAND", false))
                 if (s.canDock) want.add(Btn("dock", "DOCK", false))
                 if (s.cabCall) want.add(Btn("cab", "FUEL\nCAB", false))
+                if (s.inAir || s.altitude < 6000) want.add(Btn("scan", "SCAN", false))
                 want.add(Btn("cam", if (s.freeLook) "FREE\nLOOK" else "CAM", false))
             }
             Game.Mode.DOCKED -> { want.add(Btn("station", "STATION", false)); want.add(Btn("undock", "UNDOCK", false)) }
@@ -462,6 +468,27 @@ class HudView(context: Context, private val input: Input, private val actions: (
         mono.alpha = 220
         c.drawText("%,d CR   ·   CARGO %d/%d".format(s.credits, s.cargoUsed, s.cargoCap), 16 * d, ty, mono)
         if (s.goal.isNotEmpty()) { ty += 15 * d; mono.color = Color.rgb(255, 210, 120); c.drawText("◆ ${s.goal.uppercase()}", 16 * d, ty, mono); mono.color = Color.rgb(200, 240, 255) }
+        if (s.surveyOn && s.survey.isNotEmpty()) {
+            val x = min(268 * d, w * 0.46f)
+            val pw = min(250 * d, w - x - 16 * d)
+            val ph = 54 * d
+            fill.color = Color.argb(160, 4, 22, 18)
+            c.drawRect(x, 14 * d, x + pw, 14 * d + ph, fill)
+            val green = Color.rgb(130, 255, 196)
+            accent.color = green; accent.alpha = 230
+            c.drawLine(x, 14 * d, x + 16 * d, 14 * d, accent)
+            c.drawLine(x, 14 * d, x, 28 * d, accent)
+            c.drawLine(x + pw, 14 * d + ph, x + pw - 16 * d, 14 * d + ph, accent)
+            c.drawLine(x + pw, 14 * d + ph, x + pw, 14 * d + ph - 14 * d, accent)
+            mono.color = green; mono.alpha = 230; mono.textSize = 9 * d
+            c.drawText("ANALYSIS", x + 10 * d, 28 * d, mono)
+            mono.color = Color.WHITE; mono.textSize = 11 * d
+            c.drawText(s.survey, x + 10 * d, 44 * d, mono)
+            mono.color = Color.rgb(255, 214, 120); mono.textSize = 10 * d
+            c.drawText(s.surveyNote, x + 10 * d, 58 * d, mono)
+            accent.color = CYAN
+            mono.color = Color.rgb(200, 240, 255)
+        }
         // Flight readout, bottom middle: speed and height in brackets; the cruise's progress when crossing to a star
         if (s.mode == Game.Mode.FLY || s.mode == Game.Mode.WARP) {
             val cx = w / 2; val by = h - 26 * d

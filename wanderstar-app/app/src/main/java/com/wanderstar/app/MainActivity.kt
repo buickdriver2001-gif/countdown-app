@@ -1049,6 +1049,7 @@ class MainActivity : Activity() {
                 s.lockOn = cb.lock != null
                 s.hazard = g.hazard.toFloat(); s.life = g.life.toFloat(); s.health = g.health.toFloat(); s.hazardName = g.hazardName
                 s.launchFuel = g.launchFuel.toFloat(); s.scanCd = (g.scanCd / Game.SCAN_COOLDOWN).toFloat()
+                s.survey = g.survey; s.surveyNote = g.surveyNote; s.surveyOn = g.scanAge < Game.SCAN_SHOWS && g.survey.isNotEmpty()
                 s.shipFuel = g.shipFuel.toFloat()
                 s.nearName = b?.spec?.name ?: ""
                 val wp = if (g.mode == Game.Mode.WALK) g.walkPos else g.pos

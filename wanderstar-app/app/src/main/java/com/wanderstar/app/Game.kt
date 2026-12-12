@@ -278,7 +278,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (Universe.current != 0) { Universe.load(0); Galaxy.reload(0) } else Galaxy.load(0)
         galaxy = 0; elsewhere.clear(); galaxiesSeen.clear(); galaxiesSeen.add(0)
         crossing = false; wormhole = false
-        discovered.clear(); visited.clear(); foundFauna.clear()
+        discovered.clear(); visited.clear(); foundFauna.clear(); foundFlora.clear()
         terraform.clear()
         course = -1; galaxyCourse = -1; cruise = 0.0; cruising = false
         hazard = 1.0; life = 1.0; health = 1.0; launchFuel = 1.0; shipFuel = 1.0; warned = 0
@@ -1472,22 +1472,90 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     var scanAge = 99.0; private set
     var scanCd = 0.0; private set
     val scanCentre = V3()
+    /** What the analysis visor is showing: the world's tally, and the last thing uploaded. */
+    var survey = ""
+    var surveyNote = ""
 
     private fun scanStep(dt: Double) {
         scanAge += dt; scanCd = max(0.0, scanCd - dt)
         scene.scanAge = scanAge.toFloat(); scene.scanCentre.set(scanCentre)
-        // Crystals light up once the scan finds them, and dim again as its marks fade
         scene.crystalGlow = if (scanAge < SCAN_SHOWS) (min(1.0, scanAge / 0.6) * min(1.0, (SCAN_SHOWS - scanAge) / 3.0)).toFloat() else 0f
         if (!input.scan) return
         input.scan = false
-        if (mode != Mode.WALK) { say("Scan on foot"); return }
+        if (mode == Mode.WARP || mode == Mode.DOCKED) { say("Not while doing that"); return }
+        val b = near
+        if (b == null) { say("No world in range"); return }
+        val at = if (mode == Mode.WALK) walkPos else pos
+        val low = b.altitude(at) < (if (b.spec.hasAir) b.spec.airHeight + 2500 else 4000.0)
+        if (mode != Mode.WALK && !(mode == Mode.FLY && low)) { say("Fly lower, or get out, to scan"); return }
         if (scanCd > 0) { say("Scanner recharging: ${scanCd.toInt() + 1} s"); return }
-        scanAge = 0.0; scanCd = SCAN_COOLDOWN; scanCentre.set(walkPos)
+        scanAge = 0.0; scanCd = SCAN_COOLDOWN; scanCentre.set(at)
         event("scan")
-        val f = near?.fauna
-        val n = f?.near?.count { it.pos.dist(V3(walkPos.x - near!!.pos.x, walkPos.y - near!!.pos.y, walkPos.z - near!!.pos.z)) < SCAN_RANGE } ?: 0
-        say(if (n > 0) "Scan: $n creatures and the crystals nearby marked. Tap a creature's marker to analyse it" else "Scan: crystals nearby marked")
+        say(surveyWorld(b, at))
     }
+
+    /** One scan, in the style of an analysis visor: tag the creatures in range, and one new plant of this world. */
+    private fun surveyWorld(b: Body, at: V3): String {
+        val f = b.fauna ?: Fauna(b).also { b.fauna = it }
+        val rel = V3(at.x - b.pos.x, at.y - b.pos.y, at.z - b.pos.z)
+        if (b.spec.hasAir && b.altitude(at) < 800) f.update(0.0, rel, mode == Mode.WALK)
+        val range = if (mode == Mode.WALK) SCAN_RANGE else 450.0
+        var credits = 0
+        var newFauna = 0
+        var newFlora = 0
+        for (c in f.near) {
+            if (c.pos.dist(rel) > range) continue
+            val key = "$system:${b.spec.index}:${c.species.index}"
+            if (foundFauna.add(key)) {
+                credits += (120 + c.species.size * 90).toInt()
+                newFauna++
+            }
+        }
+        val kinds = floraKinds(b.spec)
+        for (k in kinds) {
+            val key = "$system:${b.spec.index}:$k"
+            if (foundFlora.add(key)) {
+                credits += 80
+                newFlora++
+                break
+            }
+        }
+        if (credits > 0) { synchronized(lock) { creditsN += credits }; event("reward") }
+        refreshSurvey(b)
+        surveyNote = when {
+            newFauna + newFlora == 0 -> "NOTHING NEW"
+            else -> "+$credits"
+        }
+        val faunaMax = f.species.size
+        return when {
+            faunaMax == 0 && kinds.isEmpty() -> "Scanner: nothing lives on ${b.spec.name}"
+            newFauna + newFlora == 0 -> "Already logged. $survey"
+            else -> "Uploaded ${listOfNotNull(if (newFauna > 0) "$newFauna fauna" else null, if (newFlora > 0) "$newFlora flora" else null).joinToString(", ")} (+$credits cr). $survey"
+        }
+    }
+
+    private fun floraKinds(spec: PlanetSpec): List<Int> {
+        val flora = FloraModel.floraOf(spec) ?: return emptyList()
+        val out = ArrayList<Int>()
+        for (k in flora.trees) if (!FloraModel.isFar(k) && k !in out) out.add(k)
+        for (k in flora.shrubs) if (k != FloraModel.ROCK && !FloraModel.isFar(k) && k !in out) out.add(k)
+        if (flora.grass && FloraModel.GRASS !in out) out.add(FloraModel.GRASS)
+        return out
+    }
+
+    private fun refreshSurvey(b: Body) {
+        val f = b.fauna
+        val faunaMax = f?.species?.size ?: 0
+        var faunaN = 0
+        if (f != null) for (sp in f.species) if ("$system:${b.spec.index}:${sp.index}" in foundFauna) faunaN++
+        val kinds = floraKinds(b.spec)
+        var floraN = 0
+        for (k in kinds) if ("$system:${b.spec.index}:$k" in foundFlora) floraN++
+        survey = "FAUNA $faunaN/$faunaMax   ·   FLORA $floraN/${kinds.size}"
+    }
+
+    /** The plants you've logged (system:world:kind). */
+    val foundFlora = HashSet<String>()
 
     /** Tapping a scanned creature's marker: analysed from afar (a new kind is yours). */
     private fun analyse(speciesIndex: Int) {
@@ -1500,6 +1568,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             synchronized(lock) { creditsN += reward }
             say("New creature discovered: ${sp.name} (+$reward cr)")
             event("reward")
+            refreshSurvey(b)
         } else say("${sp.name}: already in your discoveries")
     }
 
@@ -1521,6 +1590,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 synchronized(lock) { creditsN += reward }
                 say("New creature discovered: ${c.species.name} (+$reward cr)")
                 event("reward")
+                refreshSurvey(b)
             }
         }
     }
@@ -2147,6 +2217,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         sb.append("found ").append(discovered.joinToString(",")).append('\n')
         sb.append("visited ").append(visited.joinToString(",")).append('\n')
         if (foundFauna.isNotEmpty()) sb.append("fauna ").append(foundFauna.joinToString(",")).append('\n')
+        if (foundFlora.isNotEmpty()) sb.append("flora ").append(foundFlora.joinToString(",")).append('\n')
         if (course >= 0) sb.append("course ").append(course).append(' ').append(cruise).append('\n')
         synchronized(lock) {
             sb.append("round ").append(round).append('\n')
@@ -2176,8 +2247,9 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val kv = HashMap<String, List<String>>()
         for (line in text.lines()) { val p = line.trim().split(' '); if (p.size >= 2) kv[p[0]] = p.drop(1) }
         discovered.clear(); visited.clear(); terraform.clear(); editsSig = -1
-        foundFauna.clear()
+        foundFauna.clear(); foundFlora.clear()
         kv["fauna"]?.getOrNull(0)?.split(',')?.forEach { if (it.count { ch -> ch == ':' } == 2) foundFauna.add(it) }
+        kv["flora"]?.getOrNull(0)?.split(',')?.forEach { if (it.count { ch -> ch == ':' } == 2) foundFlora.add(it) }
         for (line in text.lines()) {
             if (!line.startsWith("edits ")) continue
             val p = line.trim().split(' ')
