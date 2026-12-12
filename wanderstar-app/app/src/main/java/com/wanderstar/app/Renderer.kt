@@ -417,6 +417,12 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             post(s)
             return
         }
+        if (s.tube > 0.5f) {
+            drawTube(s, aspect)
+            gl.invalidateDepth()
+            post(s)
+            return
+        }
         drawBackground(s, aspect, inAir, sunCam)
         drawNebula(s, aspect)
         drawDust(s, aspect)
@@ -530,8 +536,41 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             fx.draw(gl, pFx, pPuff, vp, s, enc, ship)
         }
         drawOtherPilots(s, aspect)
+        drawLeviathanPass(s, aspect)
         gl.invalidateDepth()
         post(s)
+    }
+
+    /** The wormhole: the ship and the tunnel, and none of the system behind it. */
+    private fun drawTube(s: Scene, aspect: Float) {
+        M4.perspective(proj, s.fov, aspect, 0.4f, 5000f)
+        M4.mul(vp, proj, view)
+        gl.depthMask(true)
+        gl.clear(Gl.DEPTH_BUFFER_BIT)
+        if (s.shipShown) drawShip(s, null)
+        fx.draw(gl, pFx, pPuff, vp, s, enc, ship)
+    }
+
+    /** The leviathan, in its own depth range so it still reads when it is far off. */
+    private fun drawLeviathanPass(s: Scene, aspect: Float) {
+        if (!s.leviathan) return
+        val dx = s.leviPos.x - s.cam.x
+        val dy = s.leviPos.y - s.cam.y
+        val dz = s.leviPos.z - s.cam.z
+        val dist = sqrt(dx * dx + dy * dy + dz * dz)
+        if (dist > 90_000 || dist < 8 || !sphereVisible(dx, dy, dz, 320.0)) return
+        val near = safeNear(dist - 300.0, s, aspect, 1.0)
+        val far = (dist + 500).toFloat().coerceAtLeast(near * 8f)
+        M4.perspective(proj, s.fov, aspect, near, far)
+        M4.mul(vp, proj, view)
+        gl.depthMask(true)
+        gl.clear(Gl.DEPTH_BUFFER_BIT)
+        val at = s.leviPos
+        val sunDir = V3(-at.x, -at.y, -at.z).norm()
+        val sunCol = sunAt(s, at, null)
+        val amb = floatArrayOf(0.04f, 0.05f, 0.07f)
+        val gnd = floatArrayOf(0.01f, 0.012f, 0.016f)
+        ship.drawLeviathan(gl, pSkin, vp, s, sunDir, sunCol, amb, gnd, skyCube, enc)
     }
 
     /** Other pilots in this system: each in their own depth range, so a ship far off still reads. */

@@ -259,6 +259,29 @@ internal object MapUi {
                 if (planetSel == -4) brackets(c, d, q.x, q.y, starR + 8 * d)
             }
         }
+        Highways.mouth(sys.index)?.let { m ->
+            if (place(m.x, m.y, m.z)) {
+                ring.color = Color.rgb(186, 140, 255); ring.alpha = 230; ring.strokeWidth = 1.8f * d
+                c.drawCircle(q.x, q.y, 9f * d, ring)
+                fill.shader = null; fill.color = Color.rgb(80, 40, 140); fill.alpha = 220
+                c.drawCircle(q.x, q.y, 4f * d, fill)
+                hits.add(Hit(q.x, q.y, 16f * d, -5))
+                if (planetSel == -5) brackets(c, d, q.x, q.y, 14f * d)
+                mono.alpha = 230; mono.textSize = 8.5f * d; mono.color = Color.rgb(210, 180, 255)
+                c.drawText("WORMHOLE", q.x + 12f * d, q.y + 3f * d, mono)
+            }
+        }
+        if (Leviathans.has(sys.index)) {
+            val a = Leviathans.anchor(sys.index)
+            if (place(a.x, a.y, a.z)) {
+                fill.shader = null; fill.color = Color.rgb(120, 230, 210); fill.alpha = 230
+                diamond(c, q.x, q.y, 6f * d)
+                hits.add(Hit(q.x, q.y, 16f * d, -6))
+                if (planetSel == -6) brackets(c, d, q.x, q.y, 14f * d)
+                mono.alpha = 230; mono.textSize = 8.5f * d; mono.color = Color.rgb(170, 255, 220)
+                c.drawText("LEVIATHAN", q.x + 12f * d, q.y + 3f * d, mono)
+            }
+        }
         val goal = trackPoint(sys, if (you) tracked else if (onCourse) aimNav else -1, stX, stY, stZ, you && stName.isNotEmpty())
         if (you && goal != null && place(shipX, shipY, shipZ)) {
             val ax = q.x; val ay = q.y
@@ -306,6 +329,13 @@ internal object MapUi {
             }
             -3 -> if (you && stName.isNotEmpty()) card(c, d, w, h, stName, "TRADE STATION", hypot(stX, hypot(stY, stZ)), "Dock to trade", away, you, Game.NAV_STATION, tracked, onCourse, aimNav)
             -4 -> if (sys.starKind == Galaxy.STAR_HOLE) card(c, d, w, h, if (sys.rift) "The Rift" else "Black hole", if (sys.rift) "THE WAY ON" else "BLACK HOLE", 0.0, if (sys.rift) "No way back" else "Its pull grows as you close in", away, you, Game.NAV_HOLE, tracked, onCourse, aimNav)
+            -5 -> Highways.mouth(sys.index)?.let { m ->
+                card(c, d, w, h, "Wormhole", "FLY THROUGH", hypot(m.x, hypot(m.y, m.z)), "Comes out at ${Galaxy.name(m.other)}. Fly back the same way.", away, you, Game.NAV_WORM, tracked, onCourse, aimNav)
+            }
+            -6 -> if (Leviathans.has(sys.index)) {
+                val a = Leviathans.anchor(sys.index)
+                card(c, d, w, h, "Leviathan", "NEUTRAL", hypot(a.x, hypot(a.y, a.z)), "It will not attack you. A pirate battleship is another story.", away, you, Game.NAV_LEVI, tracked, onCourse, aimNav)
+            }
         }
     }
 
@@ -380,6 +410,8 @@ internal object MapUi {
         Game.NAV_STATION -> if (station) doubleArrayOf(stX, stY, stZ) else null
         Game.NAV_GIANT -> sys.giant?.let { doubleArrayOf(it.x, it.y, it.z) }
         Game.NAV_HOLE -> if (sys.starKind == Galaxy.STAR_HOLE) doubleArrayOf(0.0, 0.0, 0.0) else null
+        Game.NAV_WORM -> Highways.mouth(sys.index)?.let { doubleArrayOf(it.x, it.y, it.z) }
+        Game.NAV_LEVI -> if (Leviathans.has(sys.index)) Leviathans.anchor(sys.index).let { doubleArrayOf(it.x, it.y, it.z) } else null
         in sys.planets.indices -> sys.planets[code].let { doubleArrayOf(it.x, it.y, it.z) }
         else -> null
     }

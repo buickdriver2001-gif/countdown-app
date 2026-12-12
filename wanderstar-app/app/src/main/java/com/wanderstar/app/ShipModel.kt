@@ -518,6 +518,27 @@ class ShipModel {
         for (j in 0 until n) out[j] = m[a + j] + (m[b + j] - m[a + j]) * fr
     }
 
+    /** The space leviathan: one skinned whale, already scaled, swimming on its Swim clip. */
+    fun drawLeviathan(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float) {
+        if (!s.leviathan) return
+        val an = animal(gl, "leviathan") ?: return
+        val clip = an.clips["Swim"] ?: an.clips.values.firstOrNull() ?: return
+        begin(gl, p, vp, s, s.cam, sunDir, sunCol, amb, gnd, 1f, env, enc, 0f)
+        sample(clip, an.bones, s.leviTime, pose)
+        val bones = p.u("uBones")
+        if (bones >= 0) gl.uniform4fv(bones, an.bones * 3, pose)
+        val tint = p.u("uTint")
+        if (tint >= 0) gl.uniform3f(tint, 0.72f, 0.86f, 1f)
+        val ta = p.u("uTintAmt")
+        if (ta >= 0) gl.uniform1f(ta, 0.25f)
+        val at = s.leviPos
+        M4.model(model, (at.x - s.cam.x).toFloat(), (at.y - s.cam.y).toFloat(), (at.z - s.cam.z).toFloat(), s.leviFrame, 1f)
+        gl.uniformMatrix4fv(p.u("uModel"), model)
+        gl.bindVertexArray(an.vao)
+        gl.drawElements(Gl.TRIANGLES, an.count, Gl.UNSIGNED_SHORT, 0)
+        gl.bindVertexArray(0)
+    }
+
     fun drawCreatures(gl: Gl, p: Renderer.Prog, ps: Renderer.Prog, vp: FloatArray, s: Scene, b: Body, fauna: Fauna, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float, visible: (Double, Double, Double, Double) -> Boolean) {
         if (fauna.near.isEmpty()) return
         // The made animals, moved by their bones

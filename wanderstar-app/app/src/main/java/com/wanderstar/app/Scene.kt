@@ -73,6 +73,17 @@ class Scene {
     var tether = false
     val tetherFrom = V3()
     val tetherTo = V3()
+    /** Inside a wormhole tube (the system is not drawn; the tunnel is). */
+    var tube = 0f
+    var tubeU = 0f
+    /** A leviathan in this system, and a beam from its mouth when a battleship is close. */
+    var leviathan = false
+    val leviPos = V3()
+    val leviFrame = Frame()
+    var leviTime = 0.0
+    var leviLaser = 0f
+    val leviMouth = V3()
+    val leviAim = V3()
 
     // Effects
     var pulse = 0f          // pulse drive, 0..1

@@ -79,6 +79,20 @@ class Shop(
     val offers: List<Trade.Mission>, val missions: List<Trade.Mission>, val owned: BooleanArray, val design: Int, val rangeLevel: Int,
 )
 
+/** What the trade screen says, in plain language. */
+class TradeMenu(
+    val partner: String,
+    val metres: Int,
+    val myCredits: Int,
+    val theirCredits: Int,
+    val mine: List<Pair<Int, Int>>,
+    val theirs: List<Pair<Int, Int>>,
+    val selling: String,
+    val buying: String,
+    val buyPrice: Int,
+    val canBuy: Boolean,
+)
+
 /**
  * The game: flying the ship through a system and down onto its planets, landing, walking, taking off, the
  * pulse drive between planets and the hyperdrive between stars. Runs on the drawing thread, one step a frame.
@@ -148,9 +162,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (system < 0) return
         val walking = mode == Mode.WALK
         val p = if (walking) walkPos else pos
+        val hold = synchronized(lock) { cargo.copyOf() }
         Room.share(Universe.current, galaxy, system, p.x, p.y, p.z,
             frame.fwd.x, frame.fwd.y, frame.fwd.z, frame.up.x, frame.up.y, frame.up.z,
-            design, aboard, walking && !eva, course, cruise, galaxyCourse)
+            design, aboard, walking && !eva, course, cruise, galaxyCourse, credits, hold)
         if (!Room.linked) { roomNames = ""; return }
         val n = Room.pilotNames()
         if (n == roomNames) return
@@ -254,6 +269,52 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     val spacewalking get() = eva
     fun tetherMetres(): Double = if (eva) walkPos.dist(tetherAt) else 0.0
 
+    /** Inside a wormhole. The tunnel is flown here; the next system loads part-way along. */
+    private var inTube = false
+    private var tubeU = 0.0
+    private var tubeFrom = -1
+    private var tubeTo = -1
+    private var tubeLoaded = false
+    private val tubeFwd = V3(0.0, 0.0, 1.0)
+    /** The mystery scan: done once, and the system it pinned in this galaxy. */
+    private var mysteryDone = false
+    private var mystery = -1
+    private var mysteryGalaxy = -1
+    /** The leviathan swims around its anchor. */
+    private val leviPos = V3()
+    private val leviFrame = Frame()
+    private var leviAng = 0.0
+    private var leviBeamT = 0.0
+    /** A sale waiting on the other pilot, and the sale they are offering us. */
+    private var offerRes = -1
+    private var offerPrice = 0
+    private var offerSeq = 0L
+    private var offerAt = 0L
+    private var theirFrom = ""
+    private var theirRes = -1
+    private var theirQty = 0
+    private var theirPrice = 0
+    private var theirSeq = 0L
+    private var gaveRes = -1
+    private var gaveQty = 0
+
+    /** The scanner button is up until it is pressed once. */
+    fun showMysteryScan() = !mysteryDone && !inTube && mode != Mode.WARP && mode != Mode.DOCKED
+
+    /** The other pilot close enough to trade with, if any. */
+    fun tradePartner(): Room.Pilot? {
+        if (!Room.linked || inTube) return null
+        val p0 = if (mode == Mode.WALK) walkPos else pos
+        var best: Room.Pilot? = null
+        var bestD = 900.0
+        for (p in Room.pilots()) {
+            if (p.universe != Universe.current || p.galaxy != galaxy || p.system != system) continue
+            val d = p0.dist(V3(p.x, p.y, p.z))
+            if (d < bestD) { bestD = d; best = p }
+        }
+        return best
+    }
+
     // ---- Setting up ----
 
     /** Goes to system [index] (leaving the one before), building its planets. */
@@ -290,6 +351,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         }
         deposits.clear(); depBody = null
         scene.deposits = deposits
+        if (Highways.introA < 0) pinIntro(index)
+        Leviathans.pinned = if (mysteryGalaxy == galaxy) mystery else -1
     }
 
     /** The planet ships arrive at in this system, and which way from it they come in. */
@@ -322,6 +385,11 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         aboard = false; cvSys = -1; cvDockT = -1.0
         eva = false
         deathT = -1.0; scene.death = 0f
+        inTube = false
+        Highways.introA = -1; Highways.introB = -1
+        mysteryDone = false; mystery = -1; mysteryGalaxy = -1
+        Leviathans.pinned = -1
+        clearTrade()
         synchronized(lock) {
             creditsN = 250; cargo.fill(0); owned.fill(false); owned[0] = true; rangeLevel = 0; round = 0
             if (BuildConfig.TESTER) for (i in owned.indices) owned[i] = true
@@ -431,7 +499,9 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         survival(b, dt)
         scanStep(dt)
         when (mode) {
-            Mode.FLY -> fly(b, dt)
+            Mode.FLY -> {
+                if (inTube) tubeFly(dt) else fly(b, dt)
+            }
             Mode.LANDING -> landing(b, dt)
             Mode.LANDED -> landed(b, dt)
             Mode.TAKEOFF -> takingOff(b, dt)
@@ -450,9 +520,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val inSpace = flying && scene.bodies.all { it.altitude(pos) > it.spec.airHeight + 500 }
         if (input.missile) { input.missile = false; if (flying) combat.launch() }
         cabStep(dt)
-        combat.step(dt, flying, inSpace, flying && input.fire, if (flying) cargoWorth() else 0, pos.dist(scene.stationPos) < 3500 || cab != null)
+        combat.step(dt, flying, inSpace && !inTube, flying && input.fire && !inTube, if (flying) cargoWorth() else 0, pos.dist(scene.stationPos) < 3500 || cab != null)
         if (mode == Mode.DOCKED) combat.repair()
         scene.combat = combat
+        if (mode == Mode.FLY && !inTube) tryEnterTube()
+        leviathanStep(dt)
+        tradeStep()
         // First time in a planet's air (or low over an airless one): it's discovered
         if (mode != Mode.WARP && (inAir || b.altitude(p) < 2500)) discover(b)
         camera(b, dt)
@@ -473,10 +546,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.cruise = cruiseAmt.toFloat()
         scene.superPulse = superAmt.toFloat()
         scene.cruiseProgress = cruise.toFloat()
-        scene.courseOn = courseOn
-        scene.courseTo = if (galaxyCourse >= 0) -1 else course
+        scene.courseOn = courseOn || mysteryHeading()
+        scene.courseTo = if (galaxyCourse >= 0) -1 else if (course >= 0) course else if (mysteryHeading()) mystery else -1
         scene.stretch = stretchAmt.toFloat()
-        if (courseOn) scene.courseDir.set(courseDir())
+        if (scene.courseOn) scene.courseDir.set(courseDir(if (course >= 0 || galaxyCourse >= 0) course else mystery))
+        scene.tube = if (inTube) 1f else 0f
+        scene.tubeU = tubeU.toFloat()
         if (flashT > 0) { flashT = max(0.0, flashT - dt); if (mode != Mode.WARP) scene.flash = (flashT / 0.6).toFloat() }
         scene.shipDesign = design
         if (aboard) { cvPos.set(pos); cvFrame.look(frame.fwd, frame.up); cvSys = system }
@@ -766,17 +841,27 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             }
             pulsing -> { target = PULSE_SPEED * sh.pulse; accel = 9000.0 * sh.pulse }
             inAir -> {
-                target = when { boosting -> 330.0 * sh.speed; input.brake -> if (altitude < 500) 0.0 else 30.0; else -> 95.0 * sh.speed }
+                val cruise = 95.0 * sh.speed
+                val fast = 330.0 * sh.speed
+                target = when {
+                    boosting && speed >= cruise * 0.92 -> fast
+                    boosting -> cruise
+                    input.brake -> if (altitude < 500) 0.0 else 8.0
+                    else -> IDLE_MPS
+                }
                 accel = (if (speed > 360 * sh.speed) 220.0 else 90.0) * sh.speed
             }
             else -> {
                 val lk = combat.lock
+                val cruise = 160.0 * sh.speed
+                val fast = 900.0 * sh.speed
                 target = when {
-                    boosting -> 900.0 * sh.speed
-                    input.brake -> 20.0
+                    boosting && speed >= cruise * 0.92 -> fast
+                    boosting -> cruise
+                    input.brake -> 0.0
                     // Chasing: keep a few hundred metres behind the pirate
                     chasing && lk != null -> (lk.vel.len() + (lk.pos.dist(pos) - (if (lk is WeakPoint) 2000.0 else 320.0)) * 0.9).coerceIn(60.0, 700.0 * sh.speed)
-                    else -> 160.0 * sh.speed
+                    else -> IDLE_MPS
                 }
                 accel = (if (speed > 1000 * sh.speed) 6000.0 else 220.0) * sh.speed
             }
@@ -1194,6 +1279,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     fun pausedView(dt: Double) {
         if (mode == Mode.DOCKED && dockT >= 1.0) hangarView(dt)
         shareRoom()
+        tradeStep()
     }
 
     // ---- The station's screens (called from the screen thread) ----
@@ -1254,6 +1340,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         nav == NAV_STATION -> scene.stationPos
         nav == NAV_HOLE -> V3(0.0, 0.0, 0.0)
         nav == NAV_GIANT -> sys.giant?.let { V3(it.x, it.y, it.z) }
+        nav == NAV_WORM -> Highways.mouth(system)?.let { V3(it.x, it.y, it.z) }
+        nav == NAV_LEVI -> if (Leviathans.has(system)) Leviathans.anchor(system) else null
         nav in scene.bodies.indices -> scene.bodies[nav].pos
         else -> null
     }
@@ -1261,6 +1349,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         nav == NAV_STATION -> scene.stationName
         nav == NAV_HOLE -> if (sys.rift) "the Rift" else "the black hole"
         nav == NAV_GIANT -> sys.giant?.name ?: ""
+        nav == NAV_WORM -> "the wormhole"
+        nav == NAV_LEVI -> "the leviathan"
         nav in scene.bodies.indices -> scene.bodies[nav].spec.name
         else -> ""
     }
@@ -1269,6 +1359,18 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (code == NAV_PILOT) return
         if (code >= NAV_FAUNA && code < NAV_FAUNA + 100) { analyse(code - NAV_FAUNA); return }
         if (code < 0 || code == nav) { if (nav >= 0) say("Target cleared"); nav = -1; return }
+        if (code == NAV_WORM) {
+            if (Highways.mouth(system) == null) return
+            nav = code
+            say("Target: the wormhole. Fly into the mouth. PULSE is not needed")
+            return
+        }
+        if (code == NAV_LEVI) {
+            if (!Leviathans.has(system)) return
+            nav = code
+            say("Target: the leviathan. It will not attack you")
+            return
+        }
         if (code != NAV_STATION && code != NAV_HOLE && code != NAV_GIANT && code !in scene.bodies.indices) return
         if (code == NAV_GIANT && sys.giant == null) return
         if (code == NAV_HOLE && sys.starKind != Galaxy.STAR_HOLE) return
@@ -1973,16 +2075,23 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     fun courseName(): String = when {
         galaxyCourse >= 0 -> Universe.name(galaxyCourse)
         course >= 0 -> Galaxy.name(course)
+        mysteryHeading() -> "Mysterious movement"
         else -> ""
     }
 
     /** Which way the course lies: the star (the sky's stars are where they really are), or the other galaxy. */
     fun courseDir(to: Int = course): V3 {
-        if (galaxyCourse >= 0 && to == course) {
+        if (galaxyCourse >= 0 && (to == course || to < 0)) {
             val g = galaxyCourse
             return V3((Universe.x[g] - Universe.x[galaxy]).toDouble(), (Universe.y[g] - Universe.y[galaxy]).toDouble(), (Universe.z[g] - Universe.z[galaxy]).toDouble()).norm()
         }
-        val dx = (Galaxy.x[to] - Galaxy.x[system]).toDouble(); val dy = (Galaxy.y[to] - Galaxy.y[system]).toDouble(); val dz = (Galaxy.z[to] - Galaxy.z[system]).toDouble()
+        val dest = when {
+            to >= 0 -> to
+            mysteryHeading() -> mystery
+            else -> -1
+        }
+        if (dest !in 0 until Galaxy.COUNT || dest == system) return V3(frame.fwd.x, frame.fwd.y, frame.fwd.z)
+        val dx = (Galaxy.x[dest] - Galaxy.x[system]).toDouble(); val dy = (Galaxy.y[dest] - Galaxy.y[system]).toDouble(); val dz = (Galaxy.z[dest] - Galaxy.z[system]).toDouble()
         return V3(dx, dy, dz).norm()
     }
 
@@ -1990,6 +2099,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private fun courseLy(): Double = when {
         galaxyCourse >= 0 -> Universe.distance(galaxy, galaxyCourse) * 1e6
         course >= 0 -> Galaxy.distance(system, course).toDouble()
+        mysteryHeading() -> Galaxy.distance(system, mystery).toDouble()
         else -> 0.0
     }
 
@@ -2014,7 +2124,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
 
     /** Out of any air, pulsing toward the course: the cruise starts, carries you there, then drops you at the edge. */
     private fun cruiseStep(dt: Double, inAir: Boolean) {
-        if (courseOn && pulsing && !inAir) {
+        val heading = courseOn || mysteryHeading()
+        if (heading && pulsing && !inAir && !inTube) {
             val al = frame.fwd.dot(courseDir())
             if (!cruising) {
                 if (al > cos(0.17)) {
@@ -2052,13 +2163,15 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** At the edge of the new system (in another galaxy, if that was the course), still pulsing, facing in. */
     private fun arriveByCruise() {
         combat.leftSystem()
-        val dir = courseDir()
+        val dir = courseDir(if (course >= 0 || galaxyCourse >= 0) course else mystery)
         val toGalaxy = galaxyCourse
+        val mysteryHop = toGalaxy < 0 && course < 0 && mysteryHeading()
         val to: Int
         if (toGalaxy >= 0) {
             switchGalaxy(toGalaxy)
             to = Galaxy.outskirts(Rng(System.nanoTime()))
-        } else to = course
+        } else if (course >= 0) to = course
+        else to = mystery
         enter(to)
         val edge = scene.bodies.maxOf { it.pos.len() + it.reach } + 60_000
         pos.set(dir).scale(-edge)
@@ -2066,7 +2179,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         snapCamera()
         speed = PULSE_SPEED * 0.5; vel.set(frame.fwd).scale(speed)
         pulsing = true; pulseFar = true
-        course = -1; galaxyCourse = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0
+        if (!mysteryHop) { course = -1; galaxyCourse = -1 }
+        cruise = 0.0; cruising = false; cruiseCharge = 0.0
         flashT = 0.6
         event("jump")
         say(if (toGalaxy >= 0) "Welcome to ${Galaxy.galaxyName}: arrived at ${sys.name}" else "Arrived: ${sys.name} (${sys.planets.size} worlds)")
@@ -2421,6 +2535,9 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (foundFauna.isNotEmpty()) sb.append("fauna ").append(foundFauna.joinToString(",")).append('\n')
         if (foundFlora.isNotEmpty()) sb.append("flora ").append(foundFlora.joinToString(",")).append('\n')
         if (course >= 0) sb.append("course ").append(course).append(' ').append(cruise).append('\n')
+        if (Highways.introA >= 0 && Highways.introB >= 0) sb.append("whintro ").append(Highways.introA).append(' ').append(Highways.introB).append('\n')
+        if (mystery >= 0) sb.append("mystery ").append(mysteryGalaxy).append(' ').append(mystery).append('\n')
+        sb.append("myscan ").append(if (mysteryDone) 1 else 0).append('\n')
         synchronized(lock) {
             sb.append("round ").append(round).append('\n')
             for (m in missions) sb.append("mission ").append(m.write()).append('\n')
@@ -2476,6 +2593,20 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         }
         course = kv["course"]?.getOrNull(0)?.toIntOrNull()?.takeIf { it in 0 until Galaxy.COUNT && it != here } ?: -1
         if (galaxyCourse < 0) cruise = if (course >= 0) (kv["course"]?.getOrNull(1)?.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 0.99) else 0.0
+        val wh = kv["whintro"]
+        val wa = wh?.getOrNull(0)?.toIntOrNull() ?: -1
+        val wb = wh?.getOrNull(1)?.toIntOrNull() ?: -1
+        if (wa in 0 until Galaxy.COUNT && wb in 0 until Galaxy.COUNT && wa != wb) {
+            Highways.introA = wa; Highways.introB = wb
+        } else {
+            Highways.introA = -1; Highways.introB = -1
+        }
+        val my = kv["mystery"]
+        mysteryGalaxy = my?.getOrNull(0)?.toIntOrNull() ?: -1
+        mystery = my?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 0 until Galaxy.COUNT } ?: -1
+        if (mysteryGalaxy != galaxy) { mystery = -1; mysteryGalaxy = -1 }
+        mysteryDone = kv["myscan"]?.getOrNull(0) == "1"
+        Leviathans.pinned = if (mystery >= 0) mystery else -1
         kv["found"]?.getOrNull(0)?.split(',')?.filter { it.isNotBlank() }?.let { discovered.addAll(it) }
         kv["visited"]?.getOrNull(0)?.split(',')?.mapNotNull { it.toIntOrNull() }?.filter { it in 0 until Galaxy.COUNT }?.let { visited.addAll(it) }
         visitedCopy = HashSet(visited)
@@ -2591,6 +2722,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             }
             if (cvSys < 0) parkCorvette()
             eva = false
+            inTube = false
             return true
         } catch (_: Exception) {
             return false
@@ -2773,6 +2905,304 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (speed > 40) { speed *= 0.7; shake = max(shake, 0.35) }
     }
 
+    /** The mystery course is on, and it is not the system you are already in. */
+    private fun mysteryHeading() = mystery >= 0 && mysteryGalaxy == galaxy && mystery != system && mystery in 0 until Galaxy.COUNT
+
+    /** The system the mystery scan pointed at, in this galaxy (-1 if none). */
+    fun mysterySystem() = if (mysteryHeading() || (mystery >= 0 && mysteryGalaxy == galaxy)) mystery else -1
+
+    /** Puts a wormhole in [sys] the first time this galaxy is visited, so there is always one to fly. */
+    private fun pinIntro(sys: Int) {
+        if (sys !in 0 until Galaxy.COUNT || Highways.introA >= 0) return
+        val existing = Highways.mouth(sys)
+        if (existing != null) {
+            Highways.introA = minOf(sys, existing.other)
+            Highways.introB = maxOf(sys, existing.other)
+            return
+        }
+        val rng = Rng(Rng.mix(Galaxy.SEED, sys.toLong() + 17))
+        var other = (sys + 48 + rng.int(140)) % Galaxy.COUNT
+        if (other == sys) other = (sys + 1) % Galaxy.COUNT
+        Highways.introA = minOf(sys, other)
+        Highways.introB = maxOf(sys, other)
+    }
+
+    /** Flies the tunnel. The far system loads part-way along, with no cut to black. */
+    private fun tubeFly(dt: Double) {
+        val mx = input.mx.toDouble(); val my = input.my.toDouble()
+        frame.pitch(my * 0.8 * dt)
+        frame.yaw(-mx * 0.7 * dt)
+        val along = frame.fwd.dot(tubeFwd).coerceIn(-1.0, 1.0)
+        val boosting = input.boost && shipFuel > 0
+        tubeU += (if (boosting) 0.085 else 0.038) * along * dt
+        if (boosting) {
+            shipFuel = max(0.0, shipFuel - BOOST_BURN * dt * fuelThrift())
+            speed += (160.0 * ship.speed - speed) * min(1.0, dt * 0.8)
+        } else speed += (IDLE_MPS - speed) * min(1.0, dt * 0.7)
+        if (speed < 0) speed = 0.0
+        pos.add(frame.fwd, speed * dt)
+        vel.set(frame.fwd).scale(speed)
+        pulsing = false; cruising = false
+        if (!tubeLoaded && tubeU > 0.42 && tubeTo != system && tubeTo in 0 until Galaxy.COUNT) {
+            combat.leftSystem()
+            enter(tubeTo)
+            tubeLoaded = true
+        }
+        if (tubeU >= 1.0) leaveTube(tubeTo)
+        else if (tubeU <= 0.0) leaveTube(tubeFrom)
+    }
+
+    private fun leaveTube(dest: Int) {
+        val sp = max(IDLE_MPS, min(speed, 80.0))
+        val going = dest.coerceIn(0, Galaxy.COUNT - 1)
+        if (going != system) {
+            combat.leftSystem()
+            enter(going)
+        }
+        val m = Highways.mouth(system)
+        val out = if (m != null) V3(m.x, m.y, m.z) else V3(0.0, 0.0, 1.0)
+        if (out.len() < 1.0) out.set(0.0, 0.0, 1.0) else out.norm()
+        if (m != null) pos.set(m.x, m.y, m.z).add(out, 2800.0) else pos.set(out).scale(200_000.0)
+        frame.look(out, if (abs(out.y) < 0.85) V3(0.0, 1.0, 0.0) else V3(1.0, 0.0, 0.0))
+        speed = sp
+        vel.set(frame.fwd).scale(speed)
+        inTube = false
+        tubeLoaded = false
+        scene.tube = 0f
+        snapCamera()
+        say(if (going == tubeFrom) "Back out of the wormhole" else "Out of the wormhole: ${sys.name}")
+    }
+
+    private fun tryEnterTube() {
+        if (inTube || eva || aboard || cvDockT >= 0 || inAir || mode != Mode.FLY) return
+        val m = Highways.mouth(system) ?: return
+        val mouth = V3(m.x, m.y, m.z)
+        val d = pos.dist(mouth)
+        if (d > Highways.MOUTH) return
+        val to = V3(mouth.x - pos.x, mouth.y - pos.y, mouth.z - pos.z)
+        if (d > 60 && to.len() > 1 && frame.fwd.dot(to.norm()) < 0.12) return
+        inTube = true
+        tubeU = 0.04
+        tubeFrom = system
+        tubeTo = m.other
+        tubeLoaded = false
+        tubeFwd.set(if (to.len() > 1) to.norm() else V3(frame.fwd.x, frame.fwd.y, frame.fwd.z))
+        pulsing = false
+        cruising = false
+        superOn = false
+        say("Wormhole. Fly through to ${Galaxy.name(m.other)}. Turn around to come back out here.")
+    }
+
+    /** Once, until pressed: pins a far system in this galaxy. The course stays after that. */
+    fun scanMystery() {
+        if (mysteryDone && mystery >= 0) return
+        mysteryDone = true
+        val rng = Rng(Rng.mix(Galaxy.SEED, 0x5C4A))
+        var best = (system + Galaxy.COUNT / 3) % Galaxy.COUNT
+        var bestD = -1f
+        repeat(30) {
+            val s = rng.int(Galaxy.COUNT)
+            if (s == system) return@repeat
+            val d = Galaxy.distance(system, s)
+            if (d in 35f..260f && d > bestD) { bestD = d; best = s }
+        }
+        if (best == system) best = (system + 40) % Galaxy.COUNT
+        if (bestD < 0) bestD = Galaxy.distance(system, best)
+        mystery = best
+        mysteryGalaxy = galaxy
+        Leviathans.pinned = best
+        say("Scanner locked on. Something huge is moving near ${Galaxy.name(best)}, ${bestD.toInt()} light years out. The gold course stays. It is not one of your missions.")
+    }
+
+    private fun leviathanStep(dt: Double) {
+        Leviathans.pinned = if (mysteryGalaxy == galaxy && mystery >= 0) mystery else -1
+        val on = !inTube && mode != Mode.WARP && Leviathans.has(system)
+        scene.leviathan = on
+        scene.leviLaser = 0f
+        if (!on) { leviBeamT = 0.0; return }
+        val a = Leviathans.anchor(system)
+        leviAng += dt * 0.12
+        val rad = 4200.0
+        leviPos.set(a.x + cos(leviAng) * rad, a.y + sin(leviAng * 0.65) * 700.0, a.z + sin(leviAng) * rad)
+        val fwd = V3(-sin(leviAng), 0.0, cos(leviAng))
+        leviFrame.look(fwd, V3(0.0, 1.0, 0.0))
+        scene.leviPos.set(leviPos)
+        scene.leviFrame.look(leviFrame.fwd, leviFrame.up)
+        scene.leviTime += dt
+        if (mode == Mode.FLY || mode == Mode.WALK) pushFromLeviathan()
+        val bs = combat.battleship
+        if (bs != null && bs.dying < 0) {
+            val mouth = V3(leviPos.x, leviPos.y, leviPos.z).add(leviFrame.fwd, 200.0)
+            if (mouth.dist(bs.pos) < 28_000) {
+                scene.leviLaser = 1f
+                scene.leviMouth.set(mouth)
+                scene.leviAim.set(bs.pos)
+                leviBeamT += dt
+                if (leviBeamT > 1.7) { combat.leviathanAte(); leviBeamT = 0.0 }
+            } else leviBeamT = 0.0
+        } else leviBeamT = 0.0
+    }
+
+    private fun pushFromLeviathan() {
+        val p = if (mode == Mode.WALK) walkPos else pos
+        val fwd = leviFrame.fwd
+        val along = (p.x - leviPos.x) * fwd.x + (p.y - leviPos.y) * fwd.y + (p.z - leviPos.z) * fwd.z
+        val c = along.coerceIn(-230.0, 230.0)
+        val cx = leviPos.x + fwd.x * c
+        val cy = leviPos.y + fwd.y * c
+        val cz = leviPos.z + fwd.z * c
+        var dx = p.x - cx; var dy = p.y - cy; var dz = p.z - cz
+        var d2 = dx * dx + dy * dy + dz * dz
+        val rad = 78.0
+        if (d2 >= rad * rad) return
+        if (d2 < 0.25) { dx = leviFrame.up.x; dy = leviFrame.up.y; dz = leviFrame.up.z; d2 = 1.0 }
+        val d = sqrt(d2)
+        val away = V3(dx / d, dy / d, dz / d)
+        p.add(away, rad - d + 1.5)
+        if (mode != Mode.WALK) {
+            val into = vel.dot(away)
+            if (into < 0) vel.add(away, -into)
+            if (speed > 40) speed *= 0.8
+        }
+    }
+
+    private fun clearTrade() {
+        offerRes = -1; offerPrice = 0; offerSeq = 0L
+        theirFrom = ""; theirRes = -1; theirQty = 0; theirPrice = 0; theirSeq = 0L
+        gaveRes = -1; gaveQty = 0
+    }
+
+    /** Asks the other pilots to meet for a trade, or stops asking. */
+    fun setTradeSignal(on: Boolean) {
+        Room.setWant(on)
+        say(if (on) "Trade signal on. Other pilots see a marker that says WANTS TO TRADE. Meet within half a kilometre."
+            else "Trade signal off")
+    }
+
+    /** What the trade screen shows. Null if nobody is close enough. */
+    fun tradeMenu(): TradeMenu? {
+        val who = tradePartner() ?: return null
+        val here = if (mode == Mode.WALK) walkPos else pos
+        val metres = here.dist(V3(who.x, who.y, who.z)).toInt()
+        return synchronized(lock) {
+            val mine = ArrayList<Pair<Int, Int>>()
+            for (i in cargo.indices) if (i < Trade.RES.size && cargo[i] > 0) mine.add(i to cargo[i])
+            val their = ArrayList<Pair<Int, Int>>()
+            for (i in who.cargo.indices) if (i < Trade.RES.size && who.cargo[i] > 0) their.add(i to who.cargo[i])
+            val selling = if (offerRes in Trade.RES.indices) "You are selling 1 ${Trade.RES[offerRes].name} for $offerPrice cr. Waiting for ${who.name} to tap BUY." else ""
+            val can = theirRes in Trade.RES.indices && theirFrom == who.id
+            val buying = if (can) "${who.name} is selling 1 ${Trade.RES[theirRes].name} for $theirPrice cr." else "${who.name} is not selling anything right now."
+            TradeMenu(who.name, metres, creditsN, who.credits, mine, their, selling, buying, if (can) theirPrice else 0, can)
+        }
+    }
+
+    fun giveTrade(res: Int): String {
+        val who = tradePartner() ?: return "Nobody is close enough. Stay within about half a kilometre."
+        if (res !in Trade.RES.indices) return "That isn't a material."
+        return synchronized(lock) {
+            if (cargo[res] < 1) return@synchronized "You don't have any ${Trade.RES[res].name}."
+            cargo[res] -= 1
+            gaveRes = res; gaveQty = 1
+            Room.postDeal('G', res, 1, 0)
+            "You gave 1 ${Trade.RES[res].name} to ${who.name}. It was free."
+        }
+    }
+
+    fun sellTrade(res: Int): String {
+        if (tradePartner() == null) return "Nobody is close enough. Stay within about half a kilometre."
+        if (res !in Trade.RES.indices) return "That isn't a material."
+        return synchronized(lock) {
+            if (cargo[res] < 1) return@synchronized "You don't have any ${Trade.RES[res].name}."
+            if (offerRes in cargo.indices) cargo[offerRes] += 1
+            cargo[res] -= 1
+            val price = Trade.sellPrice(system, res)
+            offerRes = res
+            offerPrice = price
+            offerAt = System.currentTimeMillis()
+            offerSeq = Room.postDeal('S', res, 1, price)
+            "Selling 1 ${Trade.RES[res].name} for $price cr. They have to tap BUY. You can cancel it."
+        }
+    }
+
+    fun cancelTrade(): String = synchronized(lock) {
+        if (offerRes !in Trade.RES.indices) return@synchronized "You are not selling anything."
+        cargo[offerRes] += 1
+        val name = Trade.RES[offerRes].name
+        Room.postDeal('C', offerRes, 1, offerPrice)
+        offerRes = -1
+        "Cancelled. 1 $name is back in your hold."
+    }
+
+    fun buyTrade(): String {
+        val who = tradePartner() ?: return "Nobody is close enough."
+        return synchronized(lock) {
+            if (theirRes !in Trade.RES.indices || theirFrom != who.id) return@synchronized "They are not selling anything right now."
+            if (creditsN < theirPrice) return@synchronized "That costs $theirPrice cr. You have $creditsN."
+            if (cargo.sum() + theirQty > capacity) return@synchronized "Your hold is full. Sell or give something first."
+            creditsN -= theirPrice
+            cargo[theirRes] += theirQty
+            val name = Trade.RES[theirRes].name
+            val price = theirPrice
+            Room.postDeal('B', theirRes, theirQty, theirPrice, theirSeq)
+            theirRes = -1
+            "You paid $price cr for 1 $name."
+        }
+    }
+
+    private fun tradeStep() {
+        if (offerRes >= 0 && System.currentTimeMillis() - offerAt > 45_000L) {
+            synchronized(lock) {
+                if (offerRes in cargo.indices) cargo[offerRes] += 1
+                offerRes = -1
+            }
+            say("Nobody bought it. The material is back in your hold.")
+        }
+        val deals = Room.takeDeals()
+        for (d in deals) applyDeal(d)
+    }
+
+    private fun applyDeal(d: Room.Deal) {
+        val who = Room.pilots().firstOrNull { it.id == d.from }?.name ?: "Another pilot"
+        if (d.res !in Trade.RES.indices) return
+        when (d.kind) {
+            'G' -> synchronized(lock) {
+                if (cargo.sum() + d.qty <= capacity) {
+                    cargo[d.res] += d.qty
+                    say("$who gave you ${d.qty} ${Trade.RES[d.res].name}.")
+                } else {
+                    Room.postDeal('R', d.res, d.qty, 0)
+                    say("$who tried to give you ${Trade.RES[d.res].name}, but your hold is full.")
+                }
+            }
+            'R' -> synchronized(lock) {
+                if (gaveRes == d.res) {
+                    cargo[d.res] += d.qty
+                    gaveRes = -1
+                    say("They had no room. Your ${Trade.RES[d.res].name} is back.")
+                }
+            }
+            'S' -> {
+                theirFrom = d.from
+                theirRes = d.res
+                theirQty = d.qty
+                theirPrice = d.price
+                theirSeq = d.seq
+                say("$who wants to sell 1 ${Trade.RES[d.res].name} for ${d.price} cr. Open TRADE and tap BUY.")
+            }
+            'B' -> synchronized(lock) {
+                if (offerRes >= 0 && d.seq == offerSeq && d.res == offerRes) {
+                    creditsN += offerPrice
+                    say("$who bought your ${Trade.RES[offerRes].name} for $offerPrice cr.")
+                    offerRes = -1
+                }
+            }
+            'C' -> if (theirFrom == d.from) {
+                theirRes = -1
+                say("$who cancelled the sale.")
+            }
+        }
+    }
+
     private fun smooth(x: Double): Double { val c = clampD(x, 0.0, 1.0); return c * c * (3 - 2 * c) }
 
     private fun blendFrames(a: Frame, b: Frame, t: Double, out: Frame) {
@@ -2794,8 +3224,14 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         const val NAV_GIANT = 3000
         /** Another pilot. Shown on the screen, not something you set a course to. */
         const val NAV_PILOT = 4000
+        /** The wormhole mouth in this system. */
+        const val NAV_WORM = 6000
+        /** The leviathan. */
+        const val NAV_LEVI = 7000
         /** Marker codes for scanned animals: this plus the species' number (tapping one analyses it). */
         const val NAV_FAUNA = 5000
+        /** Hands off the stick, the ship creeps at one mile an hour. Boost climbs to the old cruise, then to full. */
+        const val IDLE_MPS = 0.44704
         /** Fuel burnt a second: pulsing, cruising between the stars, boosting; a hyperdrive jump's share of a tank. */
         const val PULSE_BURN = 1.0 / 210
         const val CRUISE_BURN = 1.0 / 195

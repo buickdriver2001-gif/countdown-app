@@ -87,6 +87,9 @@ class HudState {
     var surveyOn = false
     /** The ship's tank (0..1); a fuel cab can be called; the cab's state (-1 none, else [FuelCab.Phase] ordinal), seconds till it's alongside, how full the fill. */
     var shipFuel = 1f; var cabCall = false; var cabPhase = -1; var cabEta = 0f; var cabFill = 0f
+    /** Close enough to another pilot to open the trade screen. The mystery scan is still waiting. */
+    var canTrade = false
+    var mysteryScan = false
     /** The nearest world (for the flight readout out of the air), and how far you are from the star. */
     var nearName = ""
     var starDist = 0.0
@@ -130,6 +133,7 @@ class HudState {
         hazard = o.hazard; life = o.life; health = o.health; hazardName = o.hazardName; launchFuel = o.launchFuel; scanCd = o.scanCd; scanAge = o.scanAge
         survey = o.survey; surveyNote = o.surveyNote; surveyOn = o.surveyOn
         shipFuel = o.shipFuel; cabCall = o.cabCall; cabPhase = o.cabPhase; cabEta = o.cabEta; cabFill = o.cabFill; nearName = o.nearName; starDist = o.starDist; cabHeld = o.cabHeld; superOn = o.superOn
+        canTrade = o.canTrade; mysteryScan = o.mysteryScan
         for (i in 0 until count) { names[i] = o.names[i]; mx[i] = o.mx[i]; my[i] = o.my[i]; dist[i] = o.dist[i]; span[i] = o.span[i]; kind[i] = o.kind[i]; ax[i] = o.ax[i]; ay[i] = o.ay[i] }
     }
 }
@@ -150,6 +154,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
     /** A world you tapped, so its marker is up. -2: none. Tracking is separate (the gold target). */
     private var peek = -2
     private var peekSys = -1
+    private val mysteryR = RectF()
     @Volatile var hidden = false
     /** Turns look-drag pixels into how far the view turns (settings). */
     @Volatile var lookSpeed = 1f
@@ -251,6 +256,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 // A course set to another star (or galaxy): one tap lines up and crosses the light years
                 if (s.courseOn && !s.superOn && (s.canPulse || s.pulsing) && !s.inAir) want.add(Btn("superpulse", "SUPER\nPULSE", false))
                 if (s.canLand) want.add(Btn("land", "LAND", false))
+                if (s.canTrade) want.add(Btn("trade", "TRADE", false))
                 if (s.canExit) want.add(Btn("eva", "EXIT", false))
                 if (s.canDock) want.add(Btn("dock", "DOCK", false))
                 if (s.aboardCv) want.add(Btn("cvlaunch", "LAUNCH", false))
@@ -275,6 +281,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
                     want.add(Btn("jet", "JETPACK", true)); want.add(Btn("run", "RUN", true))
                     want.add(Btn("swap", if (s.toolBuild) "SWITCH\nTO DIG" else "SWITCH\nTO BUILD", false))
                     if (s.nearShip) want.add(Btn("board", "BOARD", false))
+                    if (s.canTrade) want.add(Btn("trade", "TRADE", false))
                     want.add(Btn("scan", "SCAN", false))
                 }
             }
@@ -568,6 +575,8 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 mono.alpha = 255
             }
         }
+        if (s.mode == Game.Mode.FLY || s.mode == Game.Mode.WALK || s.mode == Game.Mode.LANDED) mysteryButton(c, s, w)
+        else mysteryR.setEmpty()
         // Messages: a small feed down the left, under the panel, each fading after a few seconds
         val now = SystemClock.uptimeMillis()
         synchronized(messages) {
@@ -888,6 +897,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val id = e.getPointerId(i); val x = e.getX(i); val y = e.getY(i)
+                if (shown.mysteryScan && mysteryR.contains(x, y)) { actions("mystery"); invalidate(); return true }
                 val b = buttons.firstOrNull { hypot(x - it.x, y - it.y) < it.r * 1.18f }
                 if (b != null) {
                     held[id] = b
@@ -944,6 +954,31 @@ class HudView(context: Context, private val input: Input, private val actions: (
         }
         invalidate()
         return true
+    }
+
+    /** One wide button, left side, until the player presses it. */
+    private fun mysteryButton(c: Canvas, s: HudState, w: Float) {
+        if (!s.mysteryScan) { mysteryR.setEmpty(); return }
+        val bw = min(300f * d, w * 0.62f)
+        val bh = 46f * d
+        val left = 12f * d
+        val top = 108f * d
+        mysteryR.set(left, top, left + bw, top + bh)
+        fill.color = Color.argb(210, 12, 28, 36)
+        c.drawRoundRect(mysteryR, 8f * d, 8f * d, fill)
+        accent.color = Color.rgb(120, 255, 210)
+        accent.alpha = 230
+        accent.style = Paint.Style.STROKE
+        c.drawRoundRect(mysteryR, 8f * d, 8f * d, accent)
+        accent.style = Paint.Style.STROKE
+        mono.textAlign = Paint.Align.CENTER
+        mono.color = Color.rgb(190, 255, 230)
+        mono.alpha = 255
+        mono.textSize = 11f * d
+        c.drawText("SCAN FOR MYSTERIOUS MOVEMENT", mysteryR.centerX(), mysteryR.centerY() + 4f * d, mono)
+        mono.textAlign = Paint.Align.LEFT
+        mono.color = Color.rgb(205, 240, 255)
+        accent.color = CYAN
     }
 
     /** A world, or the station: hidden until a scan, unless you're tracking it. */

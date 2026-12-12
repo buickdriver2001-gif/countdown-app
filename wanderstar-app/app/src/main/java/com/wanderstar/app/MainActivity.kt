@@ -55,6 +55,11 @@ class MainActivity : Activity() {
     private lateinit var discoveriesCol: LinearLayout
     private lateinit var menuPanel: FrameLayout
     private lateinit var togetherPanel: FrameLayout
+    private lateinit var tradePanel: FrameLayout
+    private lateinit var tradeCol: LinearLayout
+    private lateinit var tradeHead: TextView
+    private lateinit var tradeNote: TextView
+    private var tradeSig = ""
     private lateinit var roomStatus: TextView
     private lateinit var roomCode: TextView
     private lateinit var pilotName: EditText
@@ -138,7 +143,8 @@ class MainActivity : Activity() {
         discoveriesPanel = panel { col -> discoveriesCol = col }
         menuPanel = buildMenu()
         togetherPanel = buildTogether()
-        for (p in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel, discoveriesPanel, menuPanel, testPanel, togetherPanel)) root.addView(p, FrameLayout.LayoutParams(-1, -1))
+        tradePanel = buildTrade()
+        for (p in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel, discoveriesPanel, menuPanel, testPanel, togetherPanel, tradePanel)) root.addView(p, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         hideBars()
         LaunchFade.attach(this, "WANDERSTAR") { loop.ready }
@@ -168,6 +174,8 @@ class MainActivity : Activity() {
             "cvdock" -> inp.cvDock = true
             "cvlaunch" -> inp.cvLaunch = true
             "cvcall" -> inp.cvCall = true
+            "trade" -> openTrade()
+            "mystery" -> loop.game?.scanMystery()
             "station" -> openStation()
             "map" -> openMap()
             "pause" -> pauseGame()
@@ -198,6 +206,7 @@ class MainActivity : Activity() {
         map.galaxy = Galaxy.index
         map.galaxiesSeen = loop.game?.galaxiesSeen?.toSet() ?: setOf(0)
         map.galaxyCourse = loop.game?.galaxyCourse ?: -1
+        map.mysterySys = loop.game?.mysterySystem() ?: -1
         map.nav = loop.game?.nav ?: -1
         map.aimSystem = loop.game?.aimSystem ?: -1
         map.aimNav = loop.game?.aimNav ?: -1
@@ -264,7 +273,8 @@ class MainActivity : Activity() {
         if (p === menuPanel) fillMenu()
         if (p === discoveriesPanel) fillDiscoveries()
         if (p === togetherPanel) { paintRoom(); togetherPanel.post(roomTick) }
-        for (v in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel, discoveriesPanel, menuPanel, testPanel, togetherPanel)) v.visibility = if (v === p) View.VISIBLE else View.GONE
+        if (p === tradePanel) { tradeSig = ""; fillTrade(); tradePanel.post(tradeTick) }
+        for (v in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel, discoveriesPanel, menuPanel, testPanel, togetherPanel, tradePanel)) v.visibility = if (v === p) View.VISIBLE else View.GONE
         shown = p
         hud.hidden = p != null
     }
@@ -290,6 +300,98 @@ class MainActivity : Activity() {
                 paintRoom()
                 togetherPanel.postDelayed(this, 400)
             }
+        }
+    }
+
+    private val tradeTick: Runnable = object : Runnable {
+        override fun run() {
+            if (shown === tradePanel) {
+                fillTrade()
+                tradePanel.postDelayed(this, 700)
+            }
+        }
+    }
+
+    private fun openTrade() {
+        val g = loop.game ?: return
+        if (g.tradePartner() == null) {
+            hud.message("Get within about half a kilometre of the other pilot. If they are asking, their marker says WANTS TO TRADE.")
+            return
+        }
+        hud.releaseAll()
+        paused = true
+        show(tradePanel)
+    }
+
+    private fun buildTrade() = panel { col ->
+        tradeHead = heading("TRADING")
+        col.addView(tradeHead)
+        tradeNote = note("Meet within half a kilometre. GIVE is free. SELL puts one item up for a price. They have to tap BUY.")
+        col.addView(tradeNote)
+        tradeCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(tradeCol)
+        col.addView(button("Close") { show(null); paused = false })
+    }
+
+    private fun fillTrade() {
+        val g = loop.game
+        val menu = g?.tradeMenu()
+        if (g == null || menu == null) {
+            tradeHead.text = "NOBODY CLOSE ENOUGH"
+            tradeNote.text = "Fly to within about half a kilometre of the other pilot, then open TRADE again."
+            if (tradeSig != "none") {
+                tradeSig = "none"
+                tradeCol.removeAllViews()
+            }
+            return
+        }
+        tradeHead.text = "TRADING WITH ${menu.partner.uppercase()}"
+        tradeNote.text = "You are ${menu.metres} m apart. Your credits: ${menu.myCredits} cr. Their credits: ${menu.theirCredits} cr.\nGIVE hands them one item for free. SELL puts one item up. Nothing moves until they tap BUY, or you tap CANCEL."
+        val sig = buildString {
+            append(menu.myCredits); append('|'); append(menu.theirCredits); append('|')
+            append(menu.selling); append('|'); append(menu.buying); append('|')
+            for ((r, n) in menu.mine) append(r).append(':').append(n).append(',')
+            append('|')
+            for ((r, n) in menu.theirs) append(r).append(':').append(n).append(',')
+        }
+        if (sig == tradeSig) return
+        tradeSig = sig
+        tradeCol.removeAllViews()
+        tradeCol.addView(section("YOUR HOLD"))
+        if (menu.mine.isEmpty()) tradeCol.addView(card("You are not carrying any materials."))
+        else for ((res, n) in menu.mine) {
+            val name = Trade.RES[res].name
+            val price = Trade.sellPrice(g.system, res)
+            tradeCol.addView(card("$name  ·  you have $n"))
+            tradeCol.addView(chips(listOf("Give 1 free", "Sell 1 for $price cr")) { which ->
+                val msg = if (which == 0) g.giveTrade(res) else g.sellTrade(res)
+                hud.message(msg)
+                tradeSig = ""
+                fillTrade()
+            })
+        }
+        tradeCol.addView(section("${menu.partner.uppercase()}'S HOLD"))
+        if (menu.theirs.isEmpty()) tradeCol.addView(card("Their hold looks empty. They may still buy what you sell."))
+        else {
+            val line = menu.theirs.joinToString(", ") { (res, n) -> "${Trade.RES[res].name} × $n" }
+            tradeCol.addView(card("They are carrying: $line"))
+        }
+        tradeCol.addView(section("THE SALE"))
+        if (menu.selling.isNotEmpty()) {
+            tradeCol.addView(card(menu.selling))
+            tradeCol.addView(button("Cancel the sale") {
+                hud.message(g.cancelTrade())
+                tradeSig = ""
+                fillTrade()
+            })
+        }
+        tradeCol.addView(card(menu.buying))
+        if (menu.canBuy) {
+            tradeCol.addView(button("BUY FOR ${menu.buyPrice} cr", true) {
+                hud.message(g.buyTrade())
+                tradeSig = ""
+                fillTrade()
+            })
         }
     }
 
@@ -323,6 +425,13 @@ class MainActivity : Activity() {
         roomStatus.gravity = Gravity.CENTER
         col.addView(roomStatus)
         col.addView(button("Leave the room") { Room.leave(); paintRoom() })
+        col.addView(button("Trade signal on / off") {
+            val on = !Room.wantTrade
+            loop.game?.setTradeSignal(on) ?: Room.setWant(on)
+            paintRoom()
+            hud.message(if (on) "Trade signal on. Their screen shows WANTS TO TRADE." else "Trade signal off.")
+        })
+        col.addView(note("I WANT TO TRADE puts a marker on the other pilots that says WANTS TO TRADE. Fly to within about half a kilometre. A TRADE button appears. In the trade screen, GIVE is free and SELL waits until they tap BUY."))
         col.addView(button("Back") { show(pausePanel) })
     }
 
@@ -1131,6 +1240,8 @@ class MainActivity : Activity() {
                 s.canExit = g.canSpacewalk()
                 s.spacewalk = g.spacewalking
                 s.tetherM = g.tetherMetres()
+                s.canTrade = g.tradePartner() != null
+                s.mysteryScan = g.showMysteryScan()
                 s.credits = g.credits; s.cargoUsed = g.cargoUsed; s.cargoCap = g.capacity
                 s.goal = g.goalText()
                 s.courseOn = g.courseOn
@@ -1294,10 +1405,36 @@ class MainActivity : Activity() {
                         r.project(p.x - g.scene.cam.x, p.y - g.scene.cam.y, p.z - g.scene.cam.z, tmp)
                         s.code[n] = Game.NAV_PILOT
                         s.names[n] = p.name
-                        s.kind[n] = if (p.onFoot) "On foot" else "Pilot"
+                        s.kind[n] = when {
+                            p.want -> "Wants to trade"
+                            p.onFoot -> "On foot"
+                            else -> "Pilot"
+                        }
                         s.mx[n] = tmp[0]; s.my[n] = tmp[1]; s.dist[n] = tmp[2]; s.ax[n] = tmp[3]; s.ay[n] = tmp[4]
                         n++
                     }
+                }
+                if (n < 16 && g.mode != Game.Mode.DOCKED && g.mode != Game.Mode.WARP) {
+                    val mouth = Highways.mouth(g.system)
+                    if (mouth != null) {
+                        val tmp = FloatArray(5)
+                        r.project(mouth.x - g.scene.cam.x, mouth.y - g.scene.cam.y, mouth.z - g.scene.cam.z, tmp)
+                        s.code[n] = Game.NAV_WORM
+                        s.names[n] = "Wormhole"
+                        s.kind[n] = "Fly into it"
+                        s.mx[n] = tmp[0]; s.my[n] = tmp[1]; s.dist[n] = tmp[2]; s.ax[n] = tmp[3]; s.ay[n] = tmp[4]
+                        n++
+                    }
+                }
+                if (n < 16 && Leviathans.has(g.system) && g.mode != Game.Mode.DOCKED && g.mode != Game.Mode.WARP) {
+                    val a = g.scene.leviPos
+                    val tmp = FloatArray(5)
+                    r.project(a.x - g.scene.cam.x, a.y - g.scene.cam.y, a.z - g.scene.cam.z, tmp)
+                    s.code[n] = Game.NAV_LEVI
+                    s.names[n] = "Leviathan"
+                    s.kind[n] = "It will not attack you"
+                    s.mx[n] = tmp[0]; s.my[n] = tmp[1]; s.dist[n] = tmp[2]; s.ax[n] = tmp[3]; s.ay[n] = tmp[4]
+                    n++
                 }
                 s.count = n
             }
@@ -1310,8 +1447,9 @@ class MainActivity : Activity() {
 
         private val HOW = listOf(
             "Wanderstar is a galaxy of ${"%,d".format(Galaxy.COUNT)} star systems, every planet and moon a whole world you can fly down to, land on and walk around. Each is made fresh from the galaxy's seed: oceans, deserts, frozen wastes, lava worlds, toxic swamps and stranger places.",
-            "Flying: drag the left side of the screen to steer (a stick appears under your thumb). Hold BOOST to go faster and BRAKE to slow down. Drag the right side to look round the ship: the view swings back behind it when you let go, or tap CAM (top right) for free look, where it stays wherever you leave it. Out in space, with the pulse drive off, EXIT climbs out on a tether. It stops you at 100 m. Fly back to the hatch and tap BOARD.",
-            "Play together: from the pause menu, one of you taps Play together and Host a room. Tell the other the 4-character code. They tap Join with that code. Up to 3 pilots. You see each other's ships in the same system. On the system map their mark moves as they fly. On the galaxy map it moves around their star, and slides to the next star while they cruise. On the universe map it moves around their galaxy, and slides across while they cross to another. The marks keep moving while the map is open.",
+            "Flying: drag the left side of the screen to steer (a stick appears under your thumb). Hold BOOST to go faster and BRAKE to slow down. With nothing held, the ship creeps at 1 mph, so you can line up a dock. Hold BOOST and it climbs to the old cruising speed, then on to full boost. Drag the right side to look round the ship: the view swings back behind it when you let go, or tap CAM (top right) for free look, where it stays wherever you leave it. Out in space, with the pulse drive off, EXIT climbs out on a tether. It stops you at 100 m. Fly back to the hatch and tap BOARD.",
+            "Play together: from the pause menu, one of you taps Play together and Host a room. Tell the other the 4-character code. They tap Join with that code. Up to 3 pilots. You see each other's ships in the same system. On the system map their mark moves as they fly. On the galaxy map it moves around their star, and slides to the next star while they cruise. On the universe map it moves around their galaxy, and slides across while they cross to another. The marks keep moving while the map is open. Tap Trade signal if you want to trade. Their marker says WANTS TO TRADE. Meet within about half a kilometre and tap TRADE. GIVE is free. SELL waits until they tap BUY.",
+            "Wormholes, the leviathan, and the scan: a violet WORMHOLE mark is in your system. Fly into the mouth and keep going. It loads the next system while you are still in the tunnel. Turn around to come back out. Some systems have a LEVIATHAN. It will not attack you. If a pirate battleship is chasing you near it, the leviathan fires and destroys the battleship. The first time you play, a button says SCAN FOR MYSTERIOUS MOVEMENT. Press it once. A gold course stays on a far system in this galaxy. It is not one of the three missions.",
             "Personal battleship: a capital ship (a free model, the Imperial) is parked in the system, marked YOUR SHIP. Fly within a couple of miles, slow down, and tap BOARD. The small ship swings in and slides into the bay, and you fly the battleship. LAUNCH puts you back in the small ship. CALL brings the battleship to you.",
             "Landing: fly low (under about 300 m) and not too fast, and LAND appears. The ship sets itself down. GET OUT to walk; TAKE OFF to lift off again.",
             "On foot: the left side walks, the right side looks. Hold JETPACK to fly up for a moment (it refills on the ground) and RUN to go faster. Walk back to the ship and tap BOARD.",

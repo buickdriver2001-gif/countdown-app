@@ -54,6 +54,8 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     var galaxy = 0
     var galaxiesSeen: Set<Int> = setOf(0)
     var galaxyCourse = -1
+    /** The mystery scan's system, in this galaxy (-1 none). */
+    var mysterySys = -1
     /** Seconds of cruising for a number of light years (the game's own sum). */
     var cruiseSeconds: (Double) -> Double = { 10.0 }
     /** How much of a tank cruising so many light years burns. */
@@ -299,6 +301,19 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             dashed.color = GOLD; dashed.alpha = 220
             c.drawLine(hx, hy, sx(course), sy(course), dashed)
             ring.color = GOLD; c.drawCircle(sx(course), sy(course), dot + 7 * d, ring)
+        }
+        dashed.color = Color.rgb(176, 130, 255); dashed.alpha = 150
+        for ((a, b) in Highways.pairs()) {
+            if (a !in 0 until Galaxy.COUNT || b !in 0 until Galaxy.COUNT) continue
+            if (!gok[a] || !gok[b]) continue
+            c.drawLine(sx(a), sy(a), sx(b), sy(b), dashed)
+        }
+        if (mysterySys in 0 until Galaxy.COUNT && gok[mysterySys]) {
+            ring.color = Color.rgb(120, 255, 210); ring.alpha = 230; ring.strokeWidth = 1.6f * d
+            c.drawCircle(sx(mysterySys), sy(mysterySys), dot + 8 * d, ring)
+            mono.alpha = 220; mono.textSize = 8.5f * d; mono.color = Color.rgb(170, 255, 220)
+            c.drawText("MYSTERY", sx(mysterySys) + dot + 6 * d, sy(mysterySys) - 8 * d, mono)
+            mono.color = Color.rgb(205, 240, 255)
         }
         // The chosen star, and the way to it
         if (selected >= 0 && selected != here && selected != course) {
@@ -705,6 +720,11 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         sys.giant?.let { maxR = kotlin.math.max(maxR, hypot(it.x, hypot(it.y, it.z)) + it.radius) }
         sys.belt?.let { maxR = kotlin.math.max(maxR, it.radius + it.halfWidth) }
         sys.kuiper?.let { maxR = kotlin.math.max(maxR, it.radius + it.halfWidth) }
+        Highways.mouth(sys.index)?.let { maxR = kotlin.math.max(maxR, hypot(it.x, hypot(it.y, it.z))) }
+        if (Leviathans.has(sys.index)) {
+            val a = Leviathans.anchor(sys.index)
+            maxR = kotlin.math.max(maxR, hypot(a.x, hypot(a.y, a.z)))
+        }
         sysMax = maxR
         sysYaw = 0.5; sysPitch = 0.95
         sysDist = maxR * 2.15
@@ -754,7 +774,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         append(gyaw); append(','); append(gpitch); append(','); append(gdist); append('|')
         append(uyaw); append(','); append(upitch); append(','); append(udist); append('|')
         append(selected); append(','); append(gSelected); append('|')
-        append(here); append(','); append(course); append(','); append(galaxyCourse); append('|')
+        append(here); append(','); append(course); append(','); append(galaxyCourse); append(','); append(mysterySys); append('|')
         append(Galaxy.key); append(','); append(Universe.current); append('|')
         append(visited.size); append(','); append(goals.size); append(','); append(range); append('|')
         append(dustFor)
@@ -909,6 +929,8 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
                 -2 -> Game.NAV_GIANT
                 -3 -> Game.NAV_STATION
                 -4 -> Game.NAV_HOLE
+                -5 -> Game.NAV_WORM
+                -6 -> Game.NAV_LEVI
                 else -> planetSel
             }
             if (idx == here) {

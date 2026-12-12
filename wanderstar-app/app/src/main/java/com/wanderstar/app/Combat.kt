@@ -247,9 +247,82 @@ class Combat(private val g: Game) {
             }
         }
         for (p in pirates) fly(p, dt, safe)
+        unstick()
         targeting()
         if (fire && fireT <= 0) shoot()
         fireT -= dt
+    }
+
+    /** Hard separation after they move, so two ships cannot sit inside each other. */
+    private fun unstick() {
+        val n = pirates.size
+        val gap = 110.0
+        if (n >= 2) {
+            repeat(3) {
+                for (i in 0 until n) {
+                    val a = pirates[i]
+                    for (j in i + 1 until n) {
+                        val b = pirates[j]
+                        var dx = a.pos.x - b.pos.x
+                        var dy = a.pos.y - b.pos.y
+                        var dz = a.pos.z - b.pos.z
+                        var d2 = dx * dx + dy * dy + dz * dz
+                        if (d2 >= gap * gap) continue
+                        if (d2 < 1.0) {
+                            dx = 1.0; dy = 0.25 * (i + 1); dz = -0.4 * (j + 1)
+                            d2 = dx * dx + dy * dy + dz * dz
+                        }
+                        val d = sqrt(d2)
+                        val push = (gap - d) * 0.5 + 0.5
+                        val away = V3(dx / d, dy / d, dz / d)
+                        a.pos.add(away, push)
+                        b.pos.add(away, -push)
+                    }
+                }
+            }
+        }
+        val bs = battleship ?: return
+        if (bs.dying >= 0) return
+        val rad = 260.0
+        for (p in pirates) shoveOffSpine(bs, p.pos, rad)
+    }
+
+    /** Keeps a point outside the battleship's hull, along its length. */
+    private fun shoveOffSpine(bs: Battleship, pos: V3, rad: Double) {
+        val relx = pos.x - bs.pos.x
+        val rely = pos.y - bs.pos.y
+        val relz = pos.z - bs.pos.z
+        val along = relx * bs.frame.fwd.x + rely * bs.frame.fwd.y + relz * bs.frame.fwd.z
+        val c = along.coerceIn(-BS_HALF_LEN * 0.92, BS_HALF_LEN * 0.92)
+        val cx = bs.pos.x + bs.frame.fwd.x * c
+        val cy = bs.pos.y + bs.frame.fwd.y * c
+        val cz = bs.pos.z + bs.frame.fwd.z * c
+        var dx = pos.x - cx
+        var dy = pos.y - cy
+        var dz = pos.z - cz
+        var d2 = dx * dx + dy * dy + dz * dz
+        if (d2 >= rad * rad) return
+        if (d2 < 1.0) { dx = bs.frame.up.x; dy = bs.frame.up.y; dz = bs.frame.up.z; d2 = 1.0 }
+        val d = sqrt(d2)
+        val push = rad - d + 1.0
+        pos.add(V3(dx / d, dy / d, dz / d), push)
+    }
+
+    private fun pushOffHull(bs: Battleship) {
+        for (p in pirates) shoveOffSpine(bs, p.pos, 260.0)
+    }
+
+    /** The leviathan's beam ends the battleship. The player is not paid for it. */
+    fun leviathanAte() {
+        val bs = battleship ?: return
+        if (bs.dying >= 0) return
+        bs.dying = 0.0
+        heat = 0.0
+        huntT = -1.0
+        pirates.clear()
+        lock = null
+        g.combatSay("The leviathan's beam destroyed the battleship. The clans lost the trail")
+        g.combatEvent("bigboom")
     }
 
     /** One pirate, or two if you're hauling a rich cargo. Wanted never sends a crowd. */
@@ -614,6 +687,7 @@ class Combat(private val g: Game) {
         bs.speed += (targetSpeed - bs.speed) * min(1.0, dt * 0.25)
         bs.vel.set(bs.frame.fwd).scale(bs.speed)
         bs.pos.add(bs.vel, dt)
+        pushOffHull(bs)
         stepWeak(bs)
         // Its turrets fire heavy bolts at you when in reach
         if (g.mode == Game.Mode.FLY) for (w in bs.weak) {

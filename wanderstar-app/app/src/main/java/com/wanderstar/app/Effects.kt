@@ -60,6 +60,8 @@ class Effects {
         scanWave(s)
         if (s.heat > 0.01f && s.shipShown) flames(s)
         if (s.warp > 0.01f) tunnel(s)
+        if (s.tube > 0.5f) wormhole(s)
+        if (s.leviLaser > 0.01f) leviBeam(s)
         if (s.gun && s.beam > 0.01f) beam(s)
         if (s.tether) tether(s)
         s.combat?.let { combat(s, it, ship) }
@@ -709,6 +711,45 @@ class Effects {
             val hot = r.f()
             strip(px, py, pz, px - dx * len, py - dy * len, pz - dz * len, 0.35 + 0.5 * r.f(), 1f, 0.45f + 0.35f * hot, 0.15f + 0.2f * hot, s.heat * (1.5f + 2f * hot))
         }
+    }
+
+    private fun wormhole(s: Scene) {
+        val f = s.camFrame
+        val t = s.time
+        val spin = t * 0.35
+        for (i in 0 until 28) {
+            val z = 40.0 + i * 48.0
+            val wob = kotlin.math.sin(t * 0.6 + i * 0.35) * 18.0
+            val wob2 = kotlin.math.cos(t * 0.45 + i * 0.28) * 14.0
+            val cx = f.right.x * wob + f.up.x * wob2 + f.fwd.x * z
+            val cy = f.right.y * wob + f.up.y * wob2 + f.fwd.y * z
+            val cz = f.right.z * wob + f.up.z * wob2 + f.fwd.z * z
+            val rad = 70.0 + 10.0 * kotlin.math.sin(i * 0.7 + t)
+            val n = 10
+            for (k in 0 until n) {
+                val a0 = spin + k * 6.2831853 / n
+                val a1 = a0 + 6.2831853 / n
+                val x0 = cx + (f.right.x * kotlin.math.cos(a0) + f.up.x * kotlin.math.sin(a0)) * rad
+                val y0 = cy + (f.right.y * kotlin.math.cos(a0) + f.up.y * kotlin.math.sin(a0)) * rad
+                val z0 = cz + (f.right.z * kotlin.math.cos(a0) + f.up.z * kotlin.math.sin(a0)) * rad
+                val x1 = cx + (f.right.x * kotlin.math.cos(a1) + f.up.x * kotlin.math.sin(a1)) * rad
+                val y1 = cy + (f.right.y * kotlin.math.cos(a1) + f.up.y * kotlin.math.sin(a1)) * rad
+                val z1 = cz + (f.right.z * kotlin.math.cos(a1) + f.up.z * kotlin.math.sin(a1)) * rad
+                val dark = if (k % 3 == 0) 0.35f else 1f
+                strip(x0, y0, z0, x1, y1, z1, 1.6, 0.45f * dark, 0.25f * dark, 0.95f, 1.4f)
+            }
+        }
+    }
+
+    private fun leviBeam(s: Scene) {
+        val ax = s.leviMouth.x - s.cam.x
+        val ay = s.leviMouth.y - s.cam.y
+        val az = s.leviMouth.z - s.cam.z
+        val bx = s.leviAim.x - s.cam.x
+        val by = s.leviAim.y - s.cam.y
+        val bz = s.leviAim.z - s.cam.z
+        strip(ax, ay, az, bx, by, bz, 18.0, 0.55f, 0.85f, 1f, 1.6f)
+        strip(ax, ay, az, bx, by, bz, 4.0, 0.9f, 0.95f, 1f, 2.2f)
     }
 
     private fun tunnel(s: Scene) {

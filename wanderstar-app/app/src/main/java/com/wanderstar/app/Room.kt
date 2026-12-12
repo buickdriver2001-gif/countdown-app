@@ -39,6 +39,9 @@ object Room {
         val cruise: Double,
         val gcourse: Int,
         val slot: Int,
+        val want: Boolean,
+        val credits: Int,
+        val cargo: IntArray,
     )
 
     @Volatile var linked = false
@@ -47,6 +50,11 @@ object Room {
         private set
     @Volatile var status = "Fly together with up to 3 pilots"
         private set
+    /** This pilot is asking to trade. The others see a marker. */
+    @Volatile var wantTrade = false
+
+    /** A trade message from another pilot. */
+    class Deal(val from: String, val seq: Long, val kind: Char, val res: Int, val qty: Int, val price: Int)
 
     private val gate = Any()
     @Volatile private var epoch = 0
@@ -65,6 +73,8 @@ object Room {
     private var ux = 0.0; private var uy = 1.0; private var uz = 0.0
     private var ship = 0; private var big = false; private var onFoot = false
     private var course = -1; private var cruise = 0.0; private var gcourse = -1
+    private var credits = 0
+    private val hold = IntArray(16)
 
     private class Track(val id: String) {
         var name = "Pilot"
@@ -80,9 +90,14 @@ object Room {
         var ship = 0; var big = false; var onFoot = false
         var course = -1; var cruise = 0.0; var gcourse = -1
         var ac = 0.0; var bc = 0.0
+        var want = false
+        var credits = 0
+        val cargo = IntArray(16)
     }
 
     private val tracks = HashMap<String, Track>()
+    private val outbox = ArrayList<String>()
+    private val inbox = ArrayList<Deal>()
 
     /** A fresh room. [name] is what the others see. */
     fun host(name: String) = start(newCode(), name, true)
@@ -99,15 +114,17 @@ object Room {
         stop = true
         linked = false
         code = ""
+        wantTrade = false
         try { socket?.close() } catch (_: Exception) {}
-        synchronized(gate) { tracks.clear(); snapReady = false }
+        synchronized(gate) { tracks.clear(); snapReady = false; outbox.clear(); inbox.clear() }
         status = "Left the room. You're flying alone"
     }
 
     /** Where this phone is, copied from the game thread. Sent on to the others a few times a second. */
     fun share(universe: Int, galaxy: Int, system: Int, px: Double, py: Double, pz: Double,
               ffx: Double, ffy: Double, ffz: Double, uux: Double, uuy: Double, uuz: Double,
-              design: Int, aboard: Boolean, foot: Boolean, courseTo: Int, cruiseAmt: Double, galaxyTo: Int) {
+              design: Int, aboard: Boolean, foot: Boolean, courseTo: Int, cruiseAmt: Double, galaxyTo: Int,
+              money: Int, holdIn: IntArray) {
         if (!linked && code.isEmpty()) return
         synchronized(gate) {
             uni = universe; gal = galaxy; sys = system
@@ -116,8 +133,32 @@ object Room {
             ux = uux; uy = uuy; uz = uuz
             ship = design; big = aboard; onFoot = foot
             course = courseTo; cruise = cruiseAmt; gcourse = galaxyTo
+            credits = money
+            val n = min(hold.size, holdIn.size)
+            for (i in 0 until n) hold[i] = holdIn[i]
+            for (i in n until hold.size) hold[i] = 0
             snapReady = true
         }
+    }
+
+    /** Ask the others to trade, or stop asking. */
+    fun setWant(on: Boolean) { wantTrade = on }
+
+    /** Send one trade message. Comes back to the game as a [Deal] on the other phones. */
+    fun postDeal(kind: Char, res: Int, qty: Int, price: Int, answer: Long = 0L): Long {
+        val seq = if (answer != 0L) answer else System.currentTimeMillis()
+        synchronized(gate) {
+            outbox.add("D,$myId,$seq,$kind,$res,$qty,$price")
+            if (outbox.size > 24) outbox.removeAt(0)
+        }
+        return seq
+    }
+
+    /** Trade messages that arrived since last time. */
+    fun takeDeals(): List<Deal> = synchronized(gate) {
+        val l = ArrayList(inbox)
+        inbox.clear()
+        l
     }
 
     /** The other pilots, smoothed so they move between messages. Not you. */
@@ -143,7 +184,7 @@ object Room {
                     (t.bx - t.ax) / dt, (t.by - t.ay) / dt, (t.bz - t.az) / dt,
                     t.pfx + (t.fx - t.pfx) * k, t.pfy + (t.fy - t.pfy) * k, t.pfz + (t.fz - t.pfz) * k,
                     t.pux + (t.ux - t.pux) * k, t.puy + (t.uy - t.puy) * k, t.puz + (t.uz - t.puz) * k,
-                    t.ship, t.big, t.onFoot, t.course, cr, t.gcourse, i))
+                    t.ship, t.big, t.onFoot, t.course, cr, t.gcourse, i, t.want, t.credits, t.cargo.copyOf()))
             }
         }
         return out
@@ -167,6 +208,8 @@ object Room {
             hosting = host
             code = room
             tracks.clear()
+            outbox.clear()
+            inbox.clear()
             snapReady = false
             status = if (host) "Opening room $room…" else "Joining $room…"
             linked = false
@@ -237,6 +280,8 @@ object Room {
                 val n = synchronized(gate) { tracks.size }
                 status = "Room $code · ${n + 1} of $MAX"
             }
+            val extra = synchronized(gate) { if (outbox.isEmpty()) null else outbox.removeAt(0) }
+            if (extra != null) write(out, publishPacket(topic, extra))
             if (!hosting && now - opened > 700 && synchronized(gate) { tracks.size } >= MAX) {
                 status = "That room already has 3 pilots"
                 linked = false
@@ -270,8 +315,9 @@ object Room {
         val s: String
         synchronized(gate) {
             s = String.format(Locale.US,
-                "%s,%s,%d,%d,%d,%.1f,%.1f,%.1f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%d,%d,%d,%.4f,%d,%d",
-                myId, myName, uni, gal, sys, x, y, z, fx, fy, fz, ux, uy, uz, ship, if (big) 1 else 0, joined, course, cruise, gcourse, if (onFoot) 1 else 0)
+                "%s,%s,%d,%d,%d,%.1f,%.1f,%.1f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%d,%d,%d,%.4f,%d,%d,%d,%d,%s",
+                myId, myName, uni, gal, sys, x, y, z, fx, fy, fz, ux, uy, uz, ship, if (big) 1 else 0, joined, course, cruise, gcourse, if (onFoot) 1 else 0,
+                if (wantTrade) 1 else 0, credits, hold.joinToString("."))
         }
         return s
     }
@@ -283,6 +329,7 @@ object Room {
         val body = 3 + tlen
         if (tlen < 0 || body > pkt.size) return
         val text = pkt.copyOfRange(body, pkt.size).toString(Charsets.UTF_8)
+        if (text.startsWith("D,")) { takeDeal(text); return }
         val f = text.split(',')
         if (f.size < 21) return
         val id = f[0]
@@ -329,7 +376,28 @@ object Room {
             t.cruise = nc
             t.gcourse = f[19].toIntOrNull() ?: -1
             t.onFoot = f[20] == "1"
+            t.want = f.getOrNull(21) == "1"
+            t.credits = f.getOrNull(22)?.toIntOrNull() ?: 0
+            val bits = f.getOrNull(23)?.split('.') ?: emptyList()
+            for (i in t.cargo.indices) t.cargo[i] = bits.getOrNull(i)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
             t.seen = now
+        }
+    }
+
+    private fun takeDeal(text: String) {
+        val f = text.split(',')
+        if (f.size < 7) return
+        val id = f[1]
+        if (id == myId || id.length !in 4..8) return
+        val seq = f[2].toLongOrNull() ?: return
+        val kind = f[3].firstOrNull() ?: return
+        if (kind !in "GSRBC") return
+        val res = f[4].toIntOrNull() ?: return
+        val qty = f[5].toIntOrNull() ?: return
+        val price = f[6].toIntOrNull() ?: return
+        if (res !in 0..15 || qty !in 1..99 || price !in 0..1_000_000) return
+        synchronized(gate) {
+            if (inbox.size < 32) inbox.add(Deal(id, seq, kind, res, qty, price))
         }
     }
 
