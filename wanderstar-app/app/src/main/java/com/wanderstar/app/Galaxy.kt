@@ -397,16 +397,16 @@ class StarSystem(val index: Int) {
         } else null
         dust = if (starKind == Galaxy.STAR_HOLE) emptyList() else {
             val reach = list.maxOf { sqrt(it.x * it.x + it.z * it.z) }.coerceAtLeast(200_000.0)
-            val n = 4 + e.int(3)
+            val n = 7 + e.int(3)
             val clouds = ArrayList<NebulaSpec>(n)
             for (i in 0 until n) {
                 val ang = e.d() * 2 * PI
-                val dist = reach * (0.15 + e.d() * 0.75)
-                val rad = 120_000.0 + e.d() * 180_000.0
+                val dist = reach * (0.12 + e.d() * 0.8)
+                val rad = 180_000.0 + e.d() * 280_000.0
                 val h = e.f()
                 val ca = FloatArray(3); val cb = FloatArray(3)
-                PlanetSpec.hsv(h, 0.15f + e.f() * 0.28f, 0.5f + e.f() * 0.35f, ca)
-                PlanetSpec.hsv(h + 0.05f, 0.1f, 0.35f + e.f() * 0.2f, cb)
+                PlanetSpec.hsv(h, 0.32f + e.f() * 0.38f, 0.62f + e.f() * 0.32f, ca)
+                PlanetSpec.hsv(h + 0.08f, 0.18f + e.f() * 0.2f, 0.4f + e.f() * 0.25f, cb)
                 clouds.add(NebulaSpec(cos(ang) * dist, (e.d() - 0.5) * reach * 0.1, sin(ang) * dist, rad, ca, cb, e.f() * 100f))
             }
             clouds

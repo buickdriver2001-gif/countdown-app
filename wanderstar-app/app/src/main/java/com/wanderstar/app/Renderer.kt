@@ -1268,7 +1268,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         val p = pNebula
         gl.useProgram(p.id)
         gl.uniform1f(p.u("uDust"), 1f)
-        gl.uniform1f(p.u("uBright"), 0.95f)
+        gl.uniform1f(p.u("uBright"), 1.7f)
         gl.uniform1f(p.u("uEnc"), enc)
         gl.activeTexture(Gl.TEXTURE0 + 2); gl.bindTexture(Gl.TEXTURE_CUBE_MAP, noiseCube)
         gl.uniform1i(p.u("uNoiseCube"), 2)

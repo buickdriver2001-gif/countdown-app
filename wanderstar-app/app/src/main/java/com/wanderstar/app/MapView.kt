@@ -653,7 +653,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         }
 
         private fun paintDust(g: Int): Bitmap {
-            val w = 480; val h = 300
+            val w = 640; val h = 400
             val n = Noise(Rng.mix(0xD057L, g.toLong()))
             val r = Rng(Rng.mix(0xC010L, g.toLong()))
             // Two colours of glowing gas for this galaxy, bright strands through it and dark lanes of dust
@@ -680,7 +680,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
                 var bb = (a[2] * k1 + b[2] * k2 + st * 0.95f) * dark
                 // Faraway stars, a few to a patch
                 if (r.f() < 0.0025f) { val s = 0.35f + r.f() * 0.65f; rr += s; gg += s; bb += s * 1.1f }
-                px[yy * w + xx] = Color.rgb((rr * 150 + 3).toInt().coerceIn(0, 255), (gg * 150 + 5).toInt().coerceIn(0, 255), (bb * 150 + 12).toInt().coerceIn(0, 255))
+                px[yy * w + xx] = Color.rgb((rr * 195 + 4).toInt().coerceIn(0, 255), (gg * 195 + 6).toInt().coerceIn(0, 255), (bb * 195 + 14).toInt().coerceIn(0, 255))
             }
             return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
         }
