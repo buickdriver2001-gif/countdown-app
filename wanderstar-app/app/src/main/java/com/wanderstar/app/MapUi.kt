@@ -7,6 +7,7 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 
 /**
@@ -125,10 +126,22 @@ internal object MapUi {
             }
         }
         ring.color = CYAN
-        ring.alpha = 70
         ring.strokeWidth = 1f * d
-        for (p in sys.planets) if (!p.moon) c.drawCircle(X(0.0), Y(0.0), hypot(p.x, p.z).toFloat() * sc, ring)
-        sys.giant?.let { g -> c.drawCircle(X(0.0), Y(0.0), hypot(g.x, g.z).toFloat() * sc, ring) }
+        val span = max(w, h)
+        // An orbit only while it still reads as a ring. Zoomed in, it would be one stray line across the world.
+        for (p in sys.planets) if (!p.moon) {
+            val r = hypot(p.x, p.z).toFloat() * sc
+            if (r < 8f * d || r > span * 2.6f) continue
+            ring.alpha = (70 * (1f - ((r / span - 0.7f) / 1.9f).coerceIn(0f, 1f))).toInt().coerceAtLeast(16)
+            c.drawCircle(X(0.0), Y(0.0), r, ring)
+        }
+        sys.giant?.let { g ->
+            val r = hypot(g.x, g.z).toFloat() * sc
+            if (r >= 8f * d && r <= span * 2.6f) {
+                ring.alpha = 50
+                c.drawCircle(X(0.0), Y(0.0), r, ring)
+            }
+        }
 
         val scol = sys.starColor
         val starR = if (sys.starKind == Galaxy.STAR_HOLE) 9 * d else 12 * d

@@ -468,6 +468,27 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (discovered.add(key)) say("Discovered ${b.spec.name} (${b.spec.kind.label}${if (b.spec.moon) " moon" else ""})")
     }
 
+    /** The catalogue, the way a discoveries page lists what you've uploaded. */
+    fun logbook(): List<String> {
+        val keys = discovered.toList().mapNotNull { key ->
+            val p = key.split(':')
+            if (p.size != 2) null else {
+                val si = p[0].toIntOrNull()
+                val pi = p[1].toIntOrNull()
+                if (si == null || pi == null) null else si to pi
+            }
+        }.sortedWith(compareBy({ it.first }, { it.second }))
+        val lines = ArrayList<String>()
+        for ((si, pi) in keys.take(60)) {
+            val pl = Galaxy.system(si).planets.getOrNull(pi) ?: continue
+            val fauna = foundFauna.count { it.startsWith("$si:$pi:") }
+            val flora = foundFlora.count { it.startsWith("$si:$pi:") }
+            val kind = pl.kind.label + if (pl.moon) " moon" else ""
+            lines.add("${pl.name}\n$kind  ·  ${Galaxy.name(si)}\n$fauna creatures uploaded  ·  $flora plants")
+        }
+        return lines
+    }
+
     // ---- Flying ----
 
     /** Can the pulse drive start? (out in space, clear of every planet's air) */

@@ -50,6 +50,8 @@ class MainActivity : Activity() {
     private lateinit var shipsPanel: FrameLayout
     private lateinit var stationPanel: FrameLayout
     private lateinit var stationCol: LinearLayout
+    private lateinit var discoveriesPanel: FrameLayout
+    private lateinit var discoveriesCol: LinearLayout
     private lateinit var menuPanel: FrameLayout
     private lateinit var menuContinue: TextView
     private lateinit var menuWhere: TextView
@@ -127,8 +129,9 @@ class MainActivity : Activity() {
         shipsPanel = buildShips()
         // (see-through, on a card: the hangar shows round it when docked)
         stationPanel = panel(see = true) { col -> stationCol = col }
+        discoveriesPanel = panel { col -> discoveriesCol = col }
         menuPanel = buildMenu()
-        for (p in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel, menuPanel, testPanel)) root.addView(p, FrameLayout.LayoutParams(-1, -1))
+        for (p in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel, discoveriesPanel, menuPanel, testPanel)) root.addView(p, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         hideBars()
         LaunchFade.attach(this, "WANDERSTAR") { loop.ready }
@@ -247,7 +250,8 @@ class MainActivity : Activity() {
         if (p === shipsPanel) markShips(loop.game?.design ?: 0)
         if (p === stationPanel) fillStation()
         if (p === menuPanel) fillMenu()
-        for (v in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel, menuPanel, testPanel)) v.visibility = if (v === p) View.VISIBLE else View.GONE
+        if (p === discoveriesPanel) fillDiscoveries()
+        for (v in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel, discoveriesPanel, menuPanel, testPanel)) v.visibility = if (v === p) View.VISIBLE else View.GONE
         shown = p
         hud.hidden = p != null
     }
@@ -255,6 +259,7 @@ class MainActivity : Activity() {
     private fun buildPause() = panel { col ->
         col.addView(heading("Paused"))
         col.addView(button("Carry on", true) { resume() })
+        col.addView(button("Discoveries") { show(discoveriesPanel) })
         col.addView(button("Galaxy map") { show(null); openMap() })
         col.addView(button("Missions & cargo") { show(stationPanel) })
         col.addView(button("Ships") { show(shipsPanel) })
@@ -576,6 +581,25 @@ class MainActivity : Activity() {
             col.addView(button("Undock and fly", true) { loop.input.undock = true; resume() })
             col.addView(button("Stay docked") { resume() })
         } else col.addView(button("Back") { show(pausePanel) })
+    }
+
+    /** Worlds, creatures and plants you've uploaded, kept like a discoveries page. */
+    private fun fillDiscoveries() {
+        val col = discoveriesCol
+        col.removeAllViews()
+        val g = loop.game
+        col.addView(heading("Discoveries"))
+        if (g == null) {
+            col.addView(note("Nothing uploaded yet."))
+            col.addView(button("Back") { show(home()) })
+            return
+        }
+        col.addView(note("${g.discovered.size} worlds  ·  ${g.foundFauna.size} creatures  ·  ${g.foundFlora.size} plants"))
+        col.addView(note("A world is logged when you fly down to it. Scan its life, on foot or low over it, and the creatures and plants are uploaded for credits."))
+        val lines = g.logbook()
+        if (lines.isEmpty()) col.addView(note("None yet. The first world you set down on will be the first entry."))
+        else for (line in lines) col.addView(card(line))
+        col.addView(button("Back") { show(home()) })
     }
 
     /** The test build's tools: set things up at once to try them out. Each one closes the menu and carries on. */
