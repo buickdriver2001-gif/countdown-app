@@ -24,6 +24,9 @@ class Pirate(override val pos: V3, val frame: Frame, var speed: Double, val desi
     var breaking = false
     var breakT = 0.0
     var side = 1.0
+    /** Which slot it holds in a group, so two pirates don't fly the same line. */
+    var lane = 0
+    var rise = 1.0
     /** Its shield bubble's glow when hit (fades). */
     var shieldHit = 0f
     override val alive get() = hull > 0
@@ -253,11 +256,15 @@ class Combat(private val g: Game) {
     fun spawn(worth: Int) {
         val n = if (worth > 4000) 2 else 1
         val f = g.frame
+        val base = pirates.size
         for (k in 0 until n) {
             val p = V3(g.pos.x, g.pos.y, g.pos.z).add(f.fwd, -2400.0 + rng.d() * 600).add(f.right, (rng.d() - 0.5) * 1800).add(f.up, (rng.d() - 0.5) * 900)
             val fr = Frame()
             fr.look(V3(g.pos.x - p.x, g.pos.y - p.y, g.pos.z - p.z).norm(), f.up)
-            pirates.add(Pirate(p, fr, 120.0, rng.int(PIRATE_DESIGNS), rng.int(PIRATE_PAINTS.size)).also { it.fireT = 1.2 + rng.d() * 1.2; it.side = if (rng.d() < 0.5) -1.0 else 1.0 })
+            pirates.add(Pirate(p, fr, 120.0, rng.int(PIRATE_DESIGNS), rng.int(PIRATE_PAINTS.size)).also {
+                it.fireT = 1.2 + rng.d() * 1.2
+                seat(it, base + k)
+            })
         }
         spawnT = SPAWN_GAP + rng.d() * SPAWN_GAP
         lostT = 0.0
@@ -271,8 +278,11 @@ class Combat(private val g: Game) {
         val toPlayer = V3(g.pos.x - p.pos.x, g.pos.y - p.pos.y, g.pos.z - p.pos.z)
         val dist = toPlayer.len()
         val aim = leadPoint(p.pos, p.vel, g.pos, g.vel, PIRATE_BOLT) ?: V3(g.pos.x, g.pos.y, g.pos.z)
-        // Hold off your front quarter and shoot across the gap. Too close, they peel off instead of ramming you.
-        val flank = V3(g.pos.x, g.pos.y, g.pos.z).add(g.frame.fwd, 520.0).add(g.frame.right, 640.0 * p.side).add(g.frame.up, 160.0 * p.side)
+        // Each pirate holds its own spot off your bow, so a pair doesn't fly the same line and stack.
+        val ahead = 360.0 + (p.lane % 3) * 200.0
+        val wide = 520.0 + (p.lane % 4) * 180.0
+        val high = 160.0 + (p.lane % 3) * 120.0
+        val flank = V3(g.pos.x, g.pos.y, g.pos.z).add(g.frame.fwd, ahead).add(g.frame.right, wide * p.side).add(g.frame.up, high * p.rise)
         if (dist < 240.0) { p.breaking = true; p.breakT = 1.8; p.side = -p.side }
         val peeling = p.breaking
         if (p.breaking) {
@@ -280,8 +290,17 @@ class Combat(private val g: Game) {
             if (p.breakT <= 0 && dist > 520) p.breaking = false
         }
         val goal = if (peeling) {
-            V3(g.pos.x, g.pos.y, g.pos.z).add(p.frame.right, 1100.0 * p.side).add(p.frame.up, 280.0).add(p.frame.fwd, 400.0)
+            V3(g.pos.x, g.pos.y, g.pos.z).add(p.frame.right, (900.0 + p.lane * 220.0) * p.side).add(p.frame.up, 260.0 * p.rise).add(p.frame.fwd, 350.0 + p.lane * 80.0)
         } else flank
+        for (o in pirates) {
+            if (o === p) continue
+            val dx = p.pos.x - o.pos.x; val dy = p.pos.y - o.pos.y; val dz = p.pos.z - o.pos.z
+            val d2 = dx * dx + dy * dy + dz * dz
+            if (d2 < 180.0 * 180.0 && d2 > 0.25) {
+                val d = sqrt(d2)
+                goal.add(V3(dx / d, dy / d, dz / d), (180.0 - d) * 7.0)
+            }
+        }
         for (b in g.scene.bodies) {
             val gap = b.altitude(p.pos) - b.spec.airHeight
             if (gap < 2500) goal.add(V3(p.pos.x - b.pos.x, p.pos.y - b.pos.y, p.pos.z - b.pos.z).norm(), 3000.0)
@@ -332,6 +351,13 @@ class Combat(private val g: Game) {
             if (lp != null) lead.set(lp)
             onTarget = leadOn && angleTo(lead) < ASSIST
         } else { leadOn = false; onTarget = false }
+    }
+
+    /** Puts a pirate on its own side of you: left or right, high or low, a different distance out. */
+    private fun seat(p: Pirate, k: Int) {
+        p.lane = k
+        p.side = if (k % 2 == 0) -1.0 else 1.0
+        p.rise = if (k % 4 < 2) 1.0 else -1.0
     }
 
     /** Locks on to [p] (picked by tapping its marker). */
@@ -613,7 +639,10 @@ class Combat(private val g: Game) {
                 val from = bs.world(V3((k2 - 0.5) * 250.0, -BS_HALF_H * 1.05, BS_HALF_LEN * 0.56), V3())
                 val fr = Frame(); fr.look(V3(g.pos.x - from.x, g.pos.y - from.y, g.pos.z - from.z).norm(), bs.frame.up)
                 // (in the battleship's own colours)
-                pirates.add(Pirate(from, fr, 150.0, rng.int(PIRATE_DESIGNS), BS_FIGHTER_PAINT[bs.paint]).also { it.fireT = 1.4 + rng.d(); it.side = if (k2 == 0) -1.0 else 1.0 })
+                pirates.add(Pirate(from, fr, 150.0, rng.int(PIRATE_DESIGNS), BS_FIGHTER_PAINT[bs.paint]).also {
+                    it.fireT = 1.4 + rng.d()
+                    seat(it, pirates.size)
+                })
             }
             lostT = 0.0
             g.combatSay("The battleship launched fighters")
