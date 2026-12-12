@@ -569,7 +569,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (input.superPulse) {
             when {
                 !courseOn -> say("Super pulse needs a course: pick a star (or a galaxy) on the MAP and tap SET COURSE")
-                course >= 0 && Galaxy.distance(system, course) > jumpRange -> say("Out of hyperdrive range: ${Galaxy.name(course)} is ${lyText(Galaxy.distance(system, course).toDouble())} away and this drive reaches ${lyText(jumpRange)}. Upgrade it, or pulse there the long way")
+                course >= 0 && Galaxy.distance(system, course) > jumpRange -> say("Out of hyperdrive range: ${Galaxy.name(course)} is ${lyText(Galaxy.distance(system, course).toDouble())} away and this drive reaches ${lyText(jumpRange.toDouble())}. Upgrade it, or pulse there the long way")
                 holdStill -> say("Hold still: the fuel cab's hose is connected")
                 shipFuel <= 0 -> say("No fuel for the super pulse" + (if (cabOk().isEmpty()) ": tap FUEL CAB to call one" else ""))
                 !pulsing && !canPulse() -> say(if (combat.jammed) "Super pulse jammed: pirates nearby" else "Get clear of the planet's air to super pulse")
@@ -1935,7 +1935,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                     if (cruiseCharge > (if (superOn) 1.2 else 2.5)) {
                         if (superOn && course >= 0 && Galaxy.distance(system, course) > jumpRange) {
                             superOn = false
-                            say("Super pulse stopped: ${Galaxy.name(course)} is past the hyperdrive (${lyText(jumpRange)})")
+                            say("Super pulse stopped: ${Galaxy.name(course)} is past the hyperdrive (${lyText(jumpRange.toDouble())})")
                         } else {
                         cruising = true; event("cruise")
                         say(when {
@@ -1992,7 +1992,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (to != course || galaxyCourse >= 0) { course = to; galaxyCourse = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0 }
         if (aimSystem != to) clearAim()
         val ly = Galaxy.distance(system, to).toDouble()
-        val how = if (ly > jumpRange) " It's past the hyperdrive (${lyText(jumpRange)}): pulse at the gold marker. Super pulse only reaches as far as a jump."
+        val how = if (ly > jumpRange) " It's past the hyperdrive (${lyText(jumpRange.toDouble())}): pulse at the gold marker. Super pulse only reaches as far as a jump."
             else ": out of the air, PULSE at the gold marker to cruise, or tap SUPER PULSE (twice as fast, half as much fuel again)."
         say("Course set for ${Galaxy.name(to)}$how" + fuelNote(ly))
     }
