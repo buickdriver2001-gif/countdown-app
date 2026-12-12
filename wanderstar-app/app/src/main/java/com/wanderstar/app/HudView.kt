@@ -100,6 +100,8 @@ class HudState {
     var count = 0
     val names = arrayOfNulls<String>(16)
     val mx = FloatArray(16); val my = FloatArray(16); val dist = FloatArray(16)
+    /** How big the world looks, as a fraction of the screen's height (0 for markers that aren't worlds). */
+    val span = FloatArray(16)
     val ax = FloatArray(16); val ay = FloatArray(16)      // which way each planet is across the screen
     val kind = arrayOfNulls<String>(16)
 
@@ -118,7 +120,7 @@ class HudState {
         hazard = o.hazard; life = o.life; health = o.health; hazardName = o.hazardName; launchFuel = o.launchFuel; scanCd = o.scanCd
         survey = o.survey; surveyNote = o.surveyNote; surveyOn = o.surveyOn
         shipFuel = o.shipFuel; cabCall = o.cabCall; cabPhase = o.cabPhase; cabEta = o.cabEta; cabFill = o.cabFill; nearName = o.nearName; starDist = o.starDist; cabHeld = o.cabHeld; superOn = o.superOn
-        for (i in 0 until count) { names[i] = o.names[i]; mx[i] = o.mx[i]; my[i] = o.my[i]; dist[i] = o.dist[i]; kind[i] = o.kind[i]; ax[i] = o.ax[i]; ay[i] = o.ay[i] }
+        for (i in 0 until count) { names[i] = o.names[i]; mx[i] = o.mx[i]; my[i] = o.my[i]; dist[i] = o.dist[i]; span[i] = o.span[i]; kind[i] = o.kind[i]; ax[i] = o.ax[i]; ay[i] = o.ay[i] }
     }
 }
 
@@ -135,6 +137,9 @@ class HudView(context: Context, private val input: Input, private val actions: (
     private fun distText(m: Double) = Units.dist(m)
     val state = HudState()
     private val shown = HudState()
+    /** A world you tapped, so its marker is up. -2: none. Tracking is separate (the gold target). */
+    private var peek = -2
+    private var peekSys = -1
     @Volatile var hidden = false
     /** Turns look-drag pixels into how far the view turns (settings). */
     @Volatile var lookSpeed = 1f
@@ -402,10 +407,11 @@ class HudView(context: Context, private val input: Input, private val actions: (
         val s = shown
         val w = width.toFloat(); val h = height.toFloat()
         if (s.deathShown > 0.001f) { deathScreen(c, s, w, h); postInvalidateOnAnimation(); return }
-        // Planet markers (and, out in space, arrows at the edge toward those off screen): targeting brackets
-        // (none when docked: inside the hangar there's nothing out there to see)
+        // World markers stay hidden until you tap the world. Then the marker shows, and tapping that tracks it.
+        if (s.system != peekSys) { peek = -2; peekSys = s.system }
         val markCount = if (s.mode == Game.Mode.DOCKED) 0 else s.count
         for (i in 0 until markCount) {
+            if (!markShown(s, i)) continue
             val x = s.mx[i] * w; val y = s.my[i] * h
             if (x.isNaN() || x < 0 || x > w || y < 0 || y > h) {
                 // (off screen: an arrow at the edge out in space, and on foot for your ship after a scan)
@@ -909,6 +915,15 @@ class HudView(context: Context, private val input: Input, private val actions: (
         return true
     }
 
+    /** A world (planet, moon, gas giant, black hole): no marker until you ask for it. */
+    private fun worldMark(s: HudState, i: Int): Boolean {
+        val c = s.code[i]
+        return c in 0 until Game.NAV_STATION || c == Game.NAV_HOLE || c == Game.NAV_GIANT
+    }
+
+    /** Shown on its own (the station, a scan), or because you tapped it, or because you're tracking it. */
+    private fun markShown(s: HudState, i: Int) = !worldMark(s, i) || s.code[i] == s.nav || s.code[i] == peek
+
     /** A tap at (x, y): a pirate there is locked on to; a planet or the station there becomes the target (tap again to clear). */
     private fun markerTap(x: Float, y: Float) {
         val s = shown
@@ -921,6 +936,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
         }
         var best = -1; var bd = reach
         for (i in 0 until s.count) {
+            if (!markShown(s, i)) continue
             // On foot only the scanned animals can be tapped (to analyse them)
             if (s.mode == Game.Mode.WALK && s.code[i] < Game.NAV_FAUNA) continue
             val mx = s.mx[i] * w; val my = s.my[i] * h
@@ -928,7 +944,24 @@ class HudView(context: Context, private val input: Input, private val actions: (
             val dd = hypot(mx - x, my - y)
             if (dd < bd) { bd = dd; best = i }
         }
-        if (best >= 0) actions("nav:${s.code[best]}")
+        if (best >= 0) {
+            val c = s.code[best]
+            if (worldMark(s, best) && c == s.nav) peek = -2
+            actions("nav:$c")
+            return
+        }
+        // No marker under the finger: a tap on a world brings its marker up. A tap on empty sky puts it away.
+        if (s.mode != Game.Mode.FLY) return
+        var hit = -1; var hd = Float.MAX_VALUE
+        for (i in 0 until s.count) {
+            if (!worldMark(s, i) || markShown(s, i)) continue
+            val mx = s.mx[i] * w; val my = s.my[i] * h
+            if (mx.isNaN() || mx < -80 || mx > w + 80 || my < -80 || my > h + 80) continue
+            val rad = max(28 * d, s.span[i] * h)
+            val dd = hypot(mx - x, my - y)
+            if (dd < rad && dd < hd) { hd = dd; hit = i }
+        }
+        peek = if (hit >= 0) s.code[hit] else -2
     }
 
     private fun setHeld(id: String, on: Boolean) {

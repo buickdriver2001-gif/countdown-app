@@ -1084,6 +1084,8 @@ class MainActivity : Activity() {
                     s.code[n] = bi
                     s.names[n] = o.spec.name; s.kind[n] = o.spec.kind.label
                     s.mx[n] = m[0]; s.my[n] = m[1]; s.dist[n] = m[2]; s.ax[n] = m[3]; s.ay[n] = m[4]
+                    val tf = kotlin.math.tan(g.scene.fov / 2.0)
+                    s.span[n] = (o.spec.radius / m[2].toDouble().coerceAtLeast(1.0) / tf * 0.5).toFloat()
                     n++
                 }
                 // The black hole, in a galaxy's heart
@@ -1092,6 +1094,7 @@ class MainActivity : Activity() {
                     s.code[n] = Game.NAV_HOLE
                     s.names[n] = if (g.sys.rift) "The Rift" else "Black hole"; s.kind[n] = "Horizon ${Units.dist(g.sys.starRadius)}"
                     s.mx[n] = m[0]; s.my[n] = m[1]; s.dist[n] = m[2]; s.ax[n] = m[3]; s.ay[n] = m[4]
+                    s.span[n] = (g.sys.starRadius / m[2].toDouble().coerceAtLeast(1.0) / kotlin.math.tan(g.scene.fov / 2.0) * 0.5).toFloat()
                     n++
                 }
                 // The gas giant
@@ -1101,6 +1104,7 @@ class MainActivity : Activity() {
                     s.code[n] = Game.NAV_GIANT
                     s.names[n] = gsp.name; s.kind[n] = "Gas giant · no ground"
                     s.mx[n] = m[0]; s.my[n] = m[1]; s.dist[n] = m[2]; s.ax[n] = m[3]; s.ay[n] = m[4]
+                    s.span[n] = (gsp.radius / m[2].toDouble().coerceAtLeast(1.0) / kotlin.math.tan(g.scene.fov / 2.0) * 0.5).toFloat()
                     n++
                 }
                 // What the scanner found: animals (tap to analyse) and crystal deposits
@@ -1174,7 +1178,7 @@ class MainActivity : Activity() {
             "On foot: the left side walks, the right side looks. Hold JETPACK to fly up for a moment (it refills on the ground) and RUN to go faster. Walk back to the ship and tap BOARD.",
             "Terrain tool: on foot, hold DIG to blast a hole where you're looking, or tap SWITCH TO BUILD and hold BUILD to heap ground up. It never runs out. It won't work right next to your ship.",
             "Collecting: on foot, digging with the terrain tool turns up the world's ground (carbon, silica, iron…) and the glowing crystal deposits are worth far more: hold DIG on one to mine it.",
-            "Targets: tap a planet's or the station's marker to make it your target (gold). Engage PULSE and the ship steers itself there; the pulse drops out when you arrive. Tap the marker again to clear it. With a course set to another star, the pulse steers for that star.",
+            "Targets: tap a planet on the screen to bring up its marker. Tap that marker to track it (gold), and PULSE flies you there. Tap the marker again to stop tracking. The station marker stays up on its own.",
             "Pirates: out in space they may come for your cargo (sooner the more you carry). Hold FIRE to shoot your twin cannons; tap MISSILE for a homing missile (it reloads in a few seconds). The ship locks on to the pirate nearest your sight (or tap a pirate to lock it) and, while you leave the stick alone, chases it. A lead ring shows where to aim: when your small gun sight (it swings out as you turn and catches up) sits in the ring, it turns green and your shots go true. Your shield soaks up hits and refills when you stop being hit; the hull under it is mended at stations. Pirates jam the pulse drive and hyperdrive, and keep away from stations. If you're shot down, they take your cargo and you're towed to the station.",
             "Fuel: the pulse drive, the boost, cruising between the stars and hyperdrive jumps (a quarter of a tank each) burn your ship's fuel; run dry and the engines cut out. The map shows what a trip takes. Docking at a station fills the tank at its price; landed, REFUEL turns 5 of something you've mined into a quarter of a tank.",
             "Fuel cab: run dry out in space and you can call a fuel cab (450 cr). It drops out of hyperspace a few kilometres off, comes alongside in about a minute and a half, runs a hose across and fills you up in half a minute: hold still while it does. If pirates are about, it waits until the fight's over.",
