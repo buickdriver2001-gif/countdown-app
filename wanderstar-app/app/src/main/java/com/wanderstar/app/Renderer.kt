@@ -1277,6 +1277,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         for (nb in clouds) {
             val cx = nb.x - s.cam.x; val cy = nb.y - s.cam.y; val cz = nb.z - s.cam.z
             val dist = sqrt(cx * cx + cy * cy + cz * cz)
+            if (dist > nb.radius * 3.2) continue
             M4.perspective(proj, s.fov, aspect, 80f, (dist + nb.radius * 1.3).toFloat().coerceAtLeast(500f))
             M4.mul(vp, proj, view)
             gl.uniformMatrix4fv(p.u("uVP"), vp)

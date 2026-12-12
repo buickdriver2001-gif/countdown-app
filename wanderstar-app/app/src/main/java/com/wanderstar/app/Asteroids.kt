@@ -221,8 +221,8 @@ class Asteroids {
 
     companion object {
         const val CELL = 650.0
-        const val REACH = 5000.0
-        const val MAX = 280
+        const val REACH = 4000.0
+        const val MAX = 150
         private val GIANT_AXIS = V3(0.18, 1.0, 0.1).norm()
     }
 }

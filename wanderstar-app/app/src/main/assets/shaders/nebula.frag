@@ -29,8 +29,8 @@ void main() {
     vec3 col = vec3(0.0);
     float acc = 0.0;
     float j = hash12(gl_FragCoord.xy);
-    for (int i = 0; i < 16; i++) {
-        float t = t0 + (float(i) + j) / 16.0 * L;
+    for (int i = 0; i < 10; i++) {
+        float t = t0 + (float(i) + j) / 10.0 * L;
         vec3 p = (oc + d * t) / uRadius;
         float r = length(p);
         vec3 n = turn(p / max(r, 1e-3), r * 1.6 + uSeed);
@@ -55,7 +55,7 @@ void main() {
         col += tint * dens;
         acc += dens;
     }
-    float k = L / uRadius / 16.0;
+    float k = L / uRadius / 10.0;
     acc *= k * 2.6;
     col *= k * 2.6;
     float alpha = 1.0 - exp(-acc * 1.6);

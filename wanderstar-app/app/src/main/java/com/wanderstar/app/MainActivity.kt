@@ -87,9 +87,7 @@ class MainActivity : Activity() {
         hadSave = prefs.contains("game")
         // Start painting what can be painted ahead (off the drawing thread)
         Textures.prepare()
-        quality = prefs.getInt("quality", 3).coerceIn(0, 3)
-        // Everyone starts on the new top setting once (it can be turned down in the settings)
-        if (!prefs.getBoolean("ultraOffered", false)) { quality = 3; prefs.edit().putBoolean("ultraOffered", true).putInt("quality", 3).apply() }
+        quality = prefs.getInt("quality", 2).coerceIn(0, 3)
         invert = prefs.getBoolean("invert", false)
         lookSpeed = prefs.getInt("look", 1).coerceIn(0, 2)
         soundOn = prefs.getBoolean("sound", true)
@@ -933,13 +931,13 @@ class MainActivity : Activity() {
                 appliedQuality = quality
                 scale = MAX_SCALE[quality] * 0.9f
                 Terrain.maxError = DETAIL[quality]
-                r.shadowSize = when (quality) { 3 -> 2048; 2 -> 1024; else -> 0 }
+                r.shadowSize = when (quality) { 3 -> 1024; 2 -> 1024; else -> 0 }
                 r.smoothEdges = quality >= 2
                 r.airReflections = quality >= 2
-                r.cloudLayers = when (quality) { 3 -> 3; 2 -> 2; else -> 1 }
+                r.cloudLayers = when (quality) { 3 -> 2; 2 -> 2; else -> 1 }
                 // (volumetric clouds on every setting: more steps through them the higher it is)
-                r.cloudSteps = when (quality) { 3 -> 30; 2 -> 22; 1 -> 14; else -> 10 }
-                Foliage.reach = if (quality == 3) 1.4 else 1.0
+                r.cloudSteps = when (quality) { 3 -> 16; 2 -> 14; 1 -> 10; else -> 8 }
+                Foliage.reach = if (quality >= 2) 1.15 else 0.85
                 r.resize(width, height, scale)
                 sinceChange = 0.0
             }
@@ -1015,14 +1013,13 @@ class MainActivity : Activity() {
             frames++
             avg = avg * 0.95 + dt * 0.05
             sinceChange += dt
-            if (frames > 30 && sinceChange > 2.5 && avg > 0.045 && scale > 0.5f) {
-                scale = maxOf(0.5f, scale - 0.1f); r.resize(width, height, scale); sinceChange = 0.0
-            } else if (sinceChange > 8 && avg < 0.024 && scale < MAX_SCALE[quality] - 0.01f) {
+            if (frames > 20 && sinceChange > 1.2 && avg > 0.038 && scale > 0.55f) {
+                scale = maxOf(0.55f, scale - 0.12f); r.resize(width, height, scale); sinceChange = 0.0
+            } else if (sinceChange > 8 && avg < 0.022 && scale < MAX_SCALE[quality] - 0.01f) {
                 scale = minOf(MAX_SCALE[quality], scale + 0.05f); r.resize(width, height, scale); sinceChange = 0.0
-            } else if (frames > 30 && sinceChange > 6 && avg > 0.05 && scale <= 0.5f && quality >= 2 && !paused && !atMenu) {
-                // Still struggling at the fewest pixels: ease the graphics down a step (for now; the setting stays as chosen)
+            } else if (frames > 20 && sinceChange > 2.5 && avg > 0.042 && quality > 0 && !paused && !atMenu) {
                 quality -= 1
-                hud.message("Graphics eased to ${if (quality == 2) "Sharp" else "Balanced"} to keep things smooth (change it in Settings)")
+                hud.message("Graphics eased to ${when (quality) { 2 -> "Sharp"; 1 -> "Balanced"; else -> "Smooth" }} to keep things smooth (change it in Settings)")
                 sinceChange = 0.0
             }
             sinceSave += dt
