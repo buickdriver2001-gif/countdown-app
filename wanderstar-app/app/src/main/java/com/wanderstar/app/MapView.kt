@@ -45,7 +45,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     var aimNav = -1
     /** Where the ship and the trade station are, in the system you're in (metres). */
     var shipX = 0.0; var shipY = 0.0; var shipZ = 0.0
-    var stationX = 0.0; var stationZ = 0.0
+    var stationX = 0.0; var stationY = 0.0; var stationZ = 0.0
     var stationName = ""
     /** The universe view: the galaxy you're in, those you've been to, a course to another (-1: none). */
     var universe = false
@@ -67,6 +67,15 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     private var cx = 0f; private var cz = 0f; private var scale = 1f
     // Solar system chart: point at the middle (metres) and pixels per metre
     private var sysX = 0.0; private var sysZ = 0.0; private var sysScale = 0f; private var sysFit = 0.0002f
+    /** Orbit cameras: drag turns, pinch moves closer. Distances are light years (galaxy), millions of light years (universe) and metres (system). */
+    private var gyaw = 0.4; private var gpitch = 0.72; private var gdist = 0.0
+    private var uyaw = 0.35; private var upitch = 0.62; private var udist = 0.0
+    private var sysYaw = 0.55; private var sysPitch = 0.95; private var sysDist = 0.0; private var sysMax = 1.0e6
+    private val gcam = MapCam.View()
+    private val gp = MapCam.P()
+    private val gsx = FloatArray(18000)
+    private val gsy = FloatArray(18000)
+    private val gok = BooleanArray(18000)
 
     private val pts = Array(6) { FloatArray(0) }
     private val starPaint = Array(6) { Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND } }
@@ -112,15 +121,33 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         canJump = jumpOk; whyNot = reason; selected = -1; picked = false
         galaxy = galaxy.coerceIn(0, Universe.COUNT - 1)
         // Open on this system: you're already in it. Galaxy and universe are a tap away.
-        universe = false; systemMap = true; planetSel = -1; sysScale = 0f; gSelected = if (galaxyCourse in 0 until Universe.COUNT) galaxyCourse else -1
-        ux = Universe.x[galaxy]; uz = Universe.z[galaxy]; uScale = 0f
+        universe = false; systemMap = true; planetSel = -1; sysScale = 0f; sysDist = 0.0
+        gSelected = if (galaxyCourse in 0 until Universe.COUNT) galaxyCourse else -1
+        ux = Universe.x[galaxy]; uz = Universe.z[galaxy]; uScale = 0f; udist = 0.0
         cx = Galaxy.x[here]; cz = Galaxy.z[here]
         scale = if (height > 0) height * 0.3f / range else 2f
+        gyaw = 0.4; gpitch = 0.72; gdist = range * 2.8
+        sysYaw = 0.5; sysPitch = 0.95
         invalidate()
     }
 
-    private fun sx(i: Int) = width / 2f + (Galaxy.x[i] - cx) * scale
-    private fun sy(i: Int) = height / 2f + (Galaxy.z[i] - cz) * scale
+    private fun sx(i: Int) = if (i in gsx.indices && gok[i]) gsx[i] else -9999f
+    private fun sy(i: Int) = if (i in gsy.indices && gok[i]) gsy[i] else -9999f
+
+    /** Puts every star of this galaxy on the screen for this frame. A star's size is its own, in perspective. */
+    private fun projectGalaxy(w: Float, h: Float) {
+        if (gdist < 1.0) gdist = range * 2.8
+        gcam.yaw = gyaw; gcam.pitch = gpitch; gcam.dist = gdist
+        gcam.fx = Galaxy.x[here].toDouble(); gcam.fy = Galaxy.y[here].toDouble(); gcam.fz = Galaxy.z[here].toDouble()
+        val focal = min(w, h) * 0.92f
+        scale = focal / gdist.toFloat()
+        val n = min(Galaxy.COUNT, gok.size)
+        for (i in 0 until n) {
+            MapCam.project(gcam, Galaxy.x[i].toDouble(), Galaxy.y[i].toDouble(), Galaxy.z[i].toDouble(), focal, w, h, gp)
+            gok[i] = gp.ok && gp.x > -30 && gp.y > -30 && gp.x < w + 30 && gp.y < h + 30
+            if (gok[i]) { gsx[i] = gp.x; gsy[i] = gp.y }
+        }
+    }
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
@@ -139,57 +166,58 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         if (universe) { drawUniverse(c, w, h); return }
         if (systemMap) { drawSystemMap(c, w, h); return }
         sizePoints()
-        // The galaxy's glow: its arms and core, painted once
-        val g = glow()
-        m.reset()
-        m.postScale(GLOW_EXTENT * 2 / GLOW_N * scale, GLOW_EXTENT * 2 / GLOW_N * scale)
-        m.postTranslate(w / 2 + (-GLOW_EXTENT - cx) * scale, h / 2 + (-GLOW_EXTENT - cz) * scale)
-        glowPaint.alpha = 255
-        c.drawBitmap(g, m, glowPaint)
-        // A faint grid, spaced to suit the zoom
+        projectGalaxy(w, h)
         var step = 10f
         while (step * scale < 70 * d) step *= if (step.toString().startsWith("1")) 5f else 2f
-        val gx0 = kotlin.math.floor((cx - w / 2 / scale) / step) * step
-        val gz0 = kotlin.math.floor((cz - h / 2 / scale) / step) * step
-        var gx = gx0
-        while (gx < cx + w / 2 / scale) { val x = w / 2 + (gx - cx) * scale; c.drawLine(x, 0f, x, h, grid); gx += step }
-        var gz = gz0
-        while (gz < cz + h / 2 / scale) { val y = h / 2 + (gz - cz) * scale; c.drawLine(0f, y, w, y, grid); gz += step }
-
-        // All the stars, a batch per colour; close up, each gets a soft halo
+        val dot = (1.6f * d).coerceAtLeast(1.2f)
         val counts = IntArray(6)
+        val big = IntArray(80)
+        val bigZ = FloatArray(80)
+        var nb = 0
         for (i in 0 until Galaxy.COUNT) {
+            if (i >= gok.size || !gok[i]) continue
             val k = Galaxy.starKind(i)
-            if (k >= 6) continue
-            val x = sx(i); val y = sy(i)
-            if (x < -4 || y < -4 || x > w + 4 || y > h + 4) continue
-            pts[k][counts[k] * 2] = x; pts[k][counts[k] * 2 + 1] = y; counts[k]++
-        }
-        val dot = (1.2f + scale * 0.35f).coerceIn(1.4f * d, 5f * d)
-        if (scale > 2.2f) for (k in 0 until 6) {
-            fill.color = starRGB[k]; fill.alpha = 34
-            for (j in 0 until counts[k]) c.drawCircle(pts[k][j * 2], pts[k][j * 2 + 1], dot * 2.4f, fill)
+            val rad = (if (k == Galaxy.STAR_HOLE) 1.6f else 0.38f) * (scale)
+            if (k >= 6 || rad < 3.2f * d) {
+                if (k < 6) { pts[k][counts[k] * 2] = gsx[i]; pts[k][counts[k] * 2 + 1] = gsy[i]; counts[k]++ }
+                continue
+            }
+            if (nb < big.size) { big[nb] = i; bigZ[nb] = rad; nb++ }
         }
         for (k in 0 until 6) {
-            starPaint[k].strokeWidth = dot * (if (k == Galaxy.STAR_BLUE) 1.35f else if (k == Galaxy.STAR_RED) 0.8f else 1f)
+            starPaint[k].strokeWidth = (2.2f * d)
             starPaint[k].alpha = 230
-            c.drawPoints(pts[k], 0, counts[k] * 2, starPaint[k])
+            if (counts[k] > 0) c.drawPoints(pts[k], 0, counts[k] * 2, starPaint[k])
         }
-        // Names, when zoomed in far enough to read them (the nearest the middle first)
-        if (scale > 4f) {
+        for (j in 0 until nb) {
+            val i = big[j]
+            val k = Galaxy.starKind(i)
+            val col = Galaxy.starColor(i)
+            val rgb = Color.rgb((col[0] * 255).toInt().coerceIn(0, 255), (col[1] * 255).toInt().coerceIn(0, 255), (col[2] * 255).toInt().coerceIn(0, 255))
+            val rad = bigZ[j].coerceAtMost(22f * d)
+            fill.shader = null
+            fill.color = Color.argb(40, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+            c.drawCircle(gsx[i], gsy[i], rad * 2.4f, fill)
+            fill.color = rgb; fill.alpha = 255
+            c.drawCircle(gsx[i], gsy[i], rad, fill)
+            fill.color = Color.rgb(255, 250, 240)
+            c.drawCircle(gsx[i] - rad * 0.25f, gsy[i] - rad * 0.25f, rad * 0.35f, fill)
+        }
+        if (scale > 1.2f) {
             var shownN = 0
-            mono.textSize = 9.5f * d; mono.alpha = 150
+            mono.textSize = 9.5f * d; mono.alpha = 150; mono.color = Color.rgb(205, 240, 255)
             for (i in Galaxy.inReach(here, (w / scale * 0.6f).coerceAtMost(400f)).take(60)) {
-                val x = sx(i); val y = sy(i)
-                if (i == here || x < 0 || y < 66 * d || x > w || y > h - 36 * d) continue
+                if (i >= gok.size || !gok[i] || i == here) continue
+                val x = gsx[i]; val y = gsy[i]
+                if (x < 0 || y < 66 * d || x > w || y > h - 36 * d) continue
                 c.drawText(Galaxy.name(i).uppercase(), x + dot + 4 * d, y + 3 * d, mono)
                 if (++shownN > 40) break
             }
         }
-        // The black hole at the heart (violet, if it's the Rift)
-        run {
+        if (Galaxy.CORE < gok.size && gok[Galaxy.CORE]) {
             val rift = Galaxy.isRift
-            val bx = sx(Galaxy.CORE); val by = sy(Galaxy.CORE)
+            val bx = gsx[Galaxy.CORE]; val by = gsy[Galaxy.CORE]
+            fill.shader = null
             fill.color = if (rift) Color.argb(160, 170, 90, 255) else Color.argb(150, 255, 150, 60); c.drawCircle(bx, by, 11 * d, fill)
             fill.color = Color.BLACK; c.drawCircle(bx, by, 7 * d, fill)
             ring.color = if (rift) RIFT else Color.rgb(255, 190, 120); ring.alpha = 230; ring.strokeWidth = 1.4f * d
@@ -200,11 +228,19 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             mono.color = Color.rgb(205, 240, 255)
         }
         val hx = sx(here); val hy = sy(here)
-        // The hyperdrive's reach
-        dashed.color = CYAN; dashed.alpha = 150
-        c.drawCircle(hx, hy, range * scale, dashed)
+        dashed.color = CYAN; dashed.alpha = 140; dashed.strokeWidth = 1.2f * d
+        path.reset()
+        var pen = false
+        for (i in 0..64) {
+            val a = i / 64.0 * 6.283185307
+            MapCam.project(gcam, gcam.fx + kotlin.math.cos(a) * range, gcam.fy, gcam.fz + kotlin.math.sin(a) * range, min(w, h) * 0.92f, w, h, gp)
+            if (!gp.ok) { pen = false; continue }
+            if (!pen) path.moveTo(gp.x, gp.y) else path.lineTo(gp.x, gp.y)
+            pen = true
+        }
+        c.drawPath(path, dashed)
         mono.textSize = 9.5f * d; mono.alpha = 190; mono.color = CYAN
-        c.drawText("HYPERDRIVE ${range.toInt()} LY", hx + 6 * d, hy - range * scale - 6 * d, mono)
+        c.drawText("HYPERDRIVE ${range.toInt()} LY", hx + 6 * d, hy - 18 * d, mono)
         mono.color = Color.rgb(205, 240, 255)
         // Where you've been
         ring.color = CYAN; ring.alpha = 130; ring.strokeWidth = 1.1f * d
@@ -250,7 +286,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             lx += mono.measureText(name) + 24 * d
         }
         mono.alpha = 140
-        c.drawText("DRAG TO LOOK ROUND  ·  PINCH TO ZOOM  ·  TAP A STAR", 18 * d, h - 18 * d, mono)
+        c.drawText("DRAG TO TURN  ·  PINCH TO ZOOM  ·  TAP A STAR", 18 * d, h - 18 * d, mono)
         // Scale bar
         val barLy = step
         val bw = barLy * scale
@@ -378,12 +414,29 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         Bitmap.createBitmap(GalaxyArt.pixels(arms, tint, 96), 96, 96, Bitmap.Config.ARGB_8888)
     }
 
-    private fun gx(g: Int) = width / 2f + (Universe.x[g] - ux) * uScale
-    private fun gy(g: Int) = height / 2f + (Universe.z[g] - uz) * uScale
+    private val uxS = FloatArray(Universe.COUNT)
+    private val uyS = FloatArray(Universe.COUNT)
+    private val uok = BooleanArray(Universe.COUNT)
+    private fun gx(g: Int) = if (g in uok.indices && uok[g]) uxS[g] else -9999f
+    private fun gy(g: Int) = if (g in uok.indices && uok[g]) uyS[g] else -9999f
 
-    /** The universe: every galaxy, millions of light years apart. */
+    /** Every galaxy as a picture in space, around the one you're in. */
+    private fun layUniverse(w: Float, h: Float) {
+        if (udist < 1.0) udist = 52.0
+        gcam.yaw = uyaw; gcam.pitch = upitch; gcam.dist = udist
+        gcam.fx = Universe.x[galaxy].toDouble(); gcam.fy = Universe.y[galaxy].toDouble(); gcam.fz = Universe.z[galaxy].toDouble()
+        val focal = min(w, h) * 0.9f
+        uScale = focal / udist.toFloat() * 14f
+        for (g in 0 until Universe.COUNT) {
+            MapCam.project(gcam, Universe.x[g].toDouble(), Universe.y[g].toDouble(), Universe.z[g].toDouble(), focal, w, h, gp)
+            uok[g] = gp.ok
+            if (gp.ok) { uxS[g] = gp.x; uyS[g] = gp.y }
+        }
+    }
+
+    /** The universe: every galaxy, millions of light years apart, turned in your hands. */
     private fun drawUniverse(c: Canvas, w: Float, h: Float) {
-        if (uScale <= 0f) uScale = min(w, h) / 2f / 32f
+        layUniverse(w, h)
         for (g in 0 until Universe.COUNT) {
             val x = gx(g); val y = gy(g)
             if (x < -40 || y < -40 || x > w + 40 || y > h + 40) continue
@@ -439,7 +492,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             else "THE FAR SHORE: ${lyLabel(Universe.fromHome(Universe.UNIVERSES - 1) - Universe.fromHome())} ON  ·  $left ${if (left == 1) "RIFT" else "RIFTS"} TO CROSS", 18 * d, h - 34 * d, mono)
         mono.color = Color.rgb(205, 240, 255)
         mono.alpha = 140; mono.textSize = 10 * d
-        c.drawText("TAP A GALAXY  ·  DRAG  ·  PINCH TO ZOOM", 18 * d, h - 18 * d, mono)
+        c.drawText("TAP A GALAXY  ·  DRAG TO TURN  ·  PINCH TO ZOOM", 18 * d, h - 18 * d, mono)
         if (gSelected >= 0) universeCard(c, w, h)
     }
 
@@ -473,13 +526,14 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     }
 
     private fun tapUniverse(x: Float, y: Float) {
-        if (centreRect.contains(x, y)) { ux = Universe.x[galaxy]; uz = Universe.z[galaxy]; invalidate(); return }
+        if (centreRect.contains(x, y)) { uyaw = 0.35; upitch = 0.62; udist = 52.0; invalidate(); return }
         if (gSelected >= 0 && gSelected != galaxy && courseRect.contains(x, y)) {
             if (gSelected == galaxyCourse) { galaxyCourse = -1; onCourse(-2); invalidate() }
             else { galaxyCourse = gSelected; course = -1; onCourse(-1000 - gSelected) }
             return
         }
         var best = -1; var bd = 30 * d
+        layUniverse(width.toFloat(), height.toFloat())
         for (g in 0 until Universe.COUNT) {
             val dd = hypot(gx(g) - x, gy(g) - y)
             if (dd < bd) { bd = dd; best = g }
@@ -503,28 +557,34 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
                 if (systemMap) {
                     if (e.pointerCount >= 2) {
                         val sp = spread(e)
-                        if (pinchDist > 0 && sysScale > 0f) {
-                            val span = min(width, height).toFloat().coerceAtLeast(200f)
-                            // Close enough that a small world fills the screen, not just a dot on the chart
-                            val close = span / 12000f
-                            sysScale = (sysScale * sp / pinchDist).coerceIn(sysFit * 0.4f, max(sysFit * 80f, close))
+                        if (pinchDist > 0 && sysDist > 1.0) {
+                            sysDist = (sysDist * pinchDist / sp).coerceIn(max(6000.0, sysMax * 0.012), sysMax * 8.0)
                         }
                         pinchDist = sp
                         moved = true
                     } else {
                         val dx = e.x - lastX; val dy = e.y - lastY
-                        if (hypot(e.x - downX, e.y - downY) > 10 * d) moved = true
-                        if (moved && sysScale > 0f) { sysX -= dx / sysScale; sysZ -= dy / sysScale }
+                        if (hypot(e.x - downX, e.y - downY) > 8 * d) moved = true
+                        if (moved) {
+                            sysYaw += dx * 0.007
+                            sysPitch = (sysPitch - dy * 0.007).coerceIn(0.12, 1.4)
+                        }
                     }
                     invalidate()
                 } else if (e.pointerCount >= 2) {
                     val sp = spread(e)
-                    if (pinchDist > 0) { if (universe) uScale = (uScale * sp / pinchDist).coerceIn(1f * d, 120f * d) else scale = (scale * sp / pinchDist).coerceIn(0.05f, 40f) }
+                    if (pinchDist > 0) {
+                        if (universe) udist = (udist * pinchDist / sp).coerceIn(6.0, 280.0)
+                        else gdist = (gdist * pinchDist / sp).coerceIn(6.0, 2800.0)
+                    }
                     pinchDist = sp
                 } else {
                     val dx = e.x - lastX; val dy = e.y - lastY
-                    if (hypot(e.x - downX, e.y - downY) > 10 * d) moved = true
-                    if (moved) { if (universe) { ux -= dx / uScale; uz -= dy / uScale } else { cx -= dx / scale; cz -= dy / scale } }
+                    if (hypot(e.x - downX, e.y - downY) > 8 * d) moved = true
+                    if (moved) {
+                        if (universe) { uyaw += dx * 0.007; upitch = (upitch - dy * 0.007).coerceIn(-1.2, 1.2) }
+                        else { gyaw += dx * 0.007; gpitch = (gpitch - dy * 0.007).coerceIn(-1.15, 1.25) }
+                    }
                 }
                 lastX = e.x; lastY = e.y
                 if (!systemMap) invalidate()
@@ -542,7 +602,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         if (modeRect.contains(x, y)) { cycle(); return }
         if (systemMap) { tapSystemMap(x, y); return }
         if (universe) { tapUniverse(x, y); return }
-        if (centreRect.contains(x, y)) { cx = Galaxy.x[here]; cz = Galaxy.z[here]; invalidate(); return }
+        if (centreRect.contains(x, y)) { gyaw = 0.4; gpitch = 0.72; gdist = range * 2.8; invalidate(); return }
         if (selected >= 0 && jumpRect.contains(x, y)) {
             if (selected != here && Galaxy.distance(here, selected) <= range && canJump) onJump(selected)
             return
@@ -554,9 +614,11 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             return
         }
         // The nearest star to the tap, if it's close enough
-        var best = -1; var bd = 26 * d
+        var best = -1; var bd = 32 * d
+        projectGalaxy(width.toFloat(), height.toFloat())
         for (i in 0 until Galaxy.COUNT) {
-            val dd = hypot(sx(i) - x, sy(i) - y)
+            if (i >= gok.size || !gok[i]) continue
+            val dd = hypot(gsx[i] - x, gsy[i] - y)
             if (dd < bd) { bd = dd; best = i }
         }
         selected = best
@@ -570,35 +632,34 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     /** Frames the whole system, star in the middle. */
     private fun fitSystem() {
         val sys = Galaxy.system(chartIndex())
-        var maxR = 140_000.0
-        for (p in sys.planets) if (!p.moon) maxR = kotlin.math.max(maxR, hypot(p.x, p.z))
-        sys.giant?.let { maxR = kotlin.math.max(maxR, hypot(it.x, it.z)) }
+        var maxR = sys.starRadius * 8
+        for (p in sys.planets) if (!p.moon) maxR = kotlin.math.max(maxR, hypot(p.x, hypot(p.y, p.z)))
+        sys.giant?.let { maxR = kotlin.math.max(maxR, hypot(it.x, hypot(it.y, it.z)) + it.radius) }
         sys.belt?.let { maxR = kotlin.math.max(maxR, it.radius + it.halfWidth) }
         sys.kuiper?.let { maxR = kotlin.math.max(maxR, it.radius + it.halfWidth) }
-        sysX = 0.0; sysZ = 0.0
-        val m = min(width, height).toFloat().coerceAtLeast(200f)
-        sysFit = (m * 0.36f / maxR).toFloat()
-        sysScale = sysFit
+        sysMax = maxR
+        sysYaw = 0.5; sysPitch = 0.95
+        sysDist = maxR * 2.15
     }
 
     /** System, then the galaxy, then the universe, then back to this system. The button names the next one. */
     private fun cycle() {
         when {
             systemMap -> { systemMap = false; universe = false }
-            universe -> { universe = false; systemMap = true; planetSel = -1; sysScale = 0f }
+            universe -> { universe = false; systemMap = true; planetSel = -1; sysDist = 0.0 }
             else -> { universe = true; systemMap = false }
         }
         invalidate()
     }
 
     private fun drawSystemMap(c: Canvas, w: Float, h: Float) {
-        if (sysScale <= 0f) fitSystem()
+        if (sysDist <= 1.0) fitSystem()
         val idx = chartIndex()
         val sys = Galaxy.system(idx)
         val yours = idx == here
         val away = if (yours) "" else "${Galaxy.distance(here, idx).toInt()} LIGHT YEARS"
         MapUi.drawSystem(c, w, h, d, sys, yours, planetSel, idx == course, if (yours) nav else -1, if (aimSystem == idx) aimNav else -1,
-            shipX, shipY, shipZ, stationX, stationZ, if (yours) stationName else "", sysX, sysZ, sysScale, away)
+            shipX, shipY, shipZ, stationX, stationY, stationZ, if (yours) stationName else "", sysYaw, sysPitch, sysDist, away)
         closeRect.set(MapUi.closeR)
         centreRect.set(MapUi.centreR)
         modeRect.set(MapUi.modeR)

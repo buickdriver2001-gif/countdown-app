@@ -317,12 +317,12 @@ class ShipModel {
         gl.bindVertexArray(0)
     }
 
-    /** Your corvette: the capital hull (CC0, the same mesh as the pirate battleship) in a light paint, about 220 m long. */
+    /** Your battleship: Quaternius "Imperial" (Ultimate Spaceships, CC0), in a pale gold so it isn't a pirate's. About 220 m. */
     fun drawCorvette(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, at: V3, fr: Frame, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float) {
         val made = bsMesh ?: return
         M4.model(model, (at.x - s.cam.x).toFloat(), (at.y - s.cam.y).toFloat(), (at.z - s.cam.z).toFloat(), fr, Game.CV_SCALE)
         begin(gl, p, vp, s, at, sunDir, sunCol, amb, gnd, 0f, env, enc, 0.2f)
-        gl.uniform4f(p.u("uPaint"), 0.78f / BS_HULL_LUM, 0.84f / BS_HULL_LUM, 0.94f / BS_HULL_LUM, 1f)
+        gl.uniform4f(p.u("uPaint"), 0.92f / BS_HULL_LUM, 0.84f / BS_HULL_LUM, 0.62f / BS_HULL_LUM, 1f)
         gl.uniformMatrix4fv(p.u("uModel"), model)
         drawMesh(gl, p, made)
         gl.bindVertexArray(0)

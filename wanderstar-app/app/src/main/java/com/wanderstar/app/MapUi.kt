@@ -17,6 +17,38 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
+ * A camera that orbits a point. Used by every map, so a drag turns the view and a pinch moves in and out.
+ * [P.s] is pixels per world-unit at that point, so a planet's real radius becomes its size on screen.
+ */
+internal object MapCam {
+    class View {
+        var yaw = 0.45
+        var pitch = 0.72
+        var dist = 100.0
+        var fx = 0.0; var fy = 0.0; var fz = 0.0
+    }
+    class P {
+        var x = 0f; var y = 0f; var z = 1f; var s = 0f; var ok = false
+    }
+    fun project(v: View, wx: Double, wy: Double, wz: Double, focal: Float, sw: Float, sh: Float, o: P) {
+        val x = wx - v.fx; val y = wy - v.fy; val z = wz - v.fz
+        val cy = kotlin.math.cos(v.yaw); val sy = kotlin.math.sin(v.yaw)
+        val x1 = x * cy + z * sy
+        val z1 = -x * sy + z * cy
+        val cp = kotlin.math.cos(v.pitch); val sp = kotlin.math.sin(v.pitch)
+        val y2 = y * cp - z1 * sp
+        val z2 = y * sp + z1 * cp
+        val depth = v.dist + z2
+        if (depth < v.dist * 0.03 + 1e-4) { o.ok = false; return }
+        o.ok = true
+        o.z = depth.toFloat()
+        o.s = focal / o.z
+        o.x = sw * 0.5f + x1.toFloat() * o.s
+        o.y = sh * 0.5f - y2.toFloat() * o.s
+    }
+}
+
+/**
  * Map chrome and the solar-system chart.
  * One gold button steps up: SYSTEM goes to GALAXY, GALAXY goes to UNIVERSE, UNIVERSE comes back to this SYSTEM.
  * Hit targets are written into [closeR], [centreR], [modeR] and [courseR] each draw.
@@ -90,222 +122,153 @@ internal object MapUi {
     }
 
     /**
-     * The solar system, looked down on, dragged and pinched like the galaxy map.
-     * [camX], [camZ] are the point at the middle of the screen (metres) and [sc] is pixels per metre.
-     * [tracked] is the ship's target in this system (a planet index, or a [Game] nav code); -1 if none.
-     * [aimNav] is the planet to track once a course to another system arrives.
+     * The solar system in 3D. Drag turns it, pinch moves in and out.
+     * Each world is drawn at its real size and in its own colours. The star is this system's star.
      */
     fun drawSystem(
         c: Canvas, w: Float, h: Float, d: Float, sys: StarSystem,
         you: Boolean, planetSel: Int, onCourse: Boolean, tracked: Int, aimNav: Int,
-        shipX: Double, shipY: Double, shipZ: Double, stX: Double, stZ: Double, stName: String,
-        camX: Double, camZ: Double, sc: Float, away: String,
+        shipX: Double, shipY: Double, shipZ: Double, stX: Double, stY: Double, stZ: Double, stName: String,
+        yaw: Double, pitch: Double, dist: Double, away: String,
     ) {
         paints(d)
         hits.clear()
         courseR.setEmpty()
         fill.style = Paint.Style.FILL
         fill.shader = null
-        backdrop(c, w, h, camX, camZ, sc)
+        val view = sysView
+        view.yaw = yaw; view.pitch = pitch; view.dist = dist
+        view.fx = 0.0; view.fy = 0.0; view.fz = 0.0
+        val focal = min(w, h) * 0.9f
+        val q = sysP
+        fun place(x: Double, y: Double, z: Double) = MapCam.project(view, x, y, z, focal, w, h, q).let { q.ok }
+        backdrop(c, w, h, yaw, pitch)
         val scol0 = sys.starColor
-        fill.color = Color.argb(36, (scol0[0] * 255).toInt().coerceIn(0, 255), (scol0[1] * 255).toInt().coerceIn(0, 255), (scol0[2] * 255).toInt().coerceIn(0, 255))
+        fill.color = Color.argb(28, (scol0[0] * 255).toInt().coerceIn(0, 255), (scol0[1] * 255).toInt().coerceIn(0, 255), (scol0[2] * 255).toInt().coerceIn(0, 255))
         c.drawRect(0f, 0f, w, h, fill)
-        fun X(x: Double) = w / 2f + ((x - camX) * sc).toFloat()
-        fun Y(z: Double) = h / 2f + ((z - camZ) * sc).toFloat()
-        fun seen(x: Float, y: Float) = x > -40 * d && x < w + 40 * d && y > 70 * d && y < h - 28 * d
 
-        sys.nebula?.let { n ->
-            wash(c, X(n.x), Y(n.z), (n.radius * sc).toFloat().coerceAtMost(min(w, h) * 0.7f),
-                Color.rgb((n.colA[0] * 255).toInt().coerceIn(0, 255), (n.colA[1] * 255).toInt().coerceIn(0, 255), (n.colA[2] * 255).toInt().coerceIn(0, 255)), 70)
-            wash(c, X(n.x + n.radius * 0.2), Y(n.z - n.radius * 0.12), (n.radius * sc * 0.55f).toFloat().coerceAtMost(min(w, h) * 0.4f),
-                Color.rgb((n.colB[0] * 255).toInt().coerceIn(0, 255), (n.colB[1] * 255).toInt().coerceIn(0, 255), (n.colB[2] * 255).toInt().coerceIn(0, 255)), 50)
+        sys.nebula?.let { n -> if (place(n.x, n.y, n.z)) {
+            val rad = (n.radius.toFloat() * q.s).coerceAtMost(min(w, h) * 0.7f)
+            wash(c, q.x, q.y, rad, rgbOf(n.colA), 70)
+        } }
+        for (b in listOfNotNull(sys.belt, sys.kuiper)) orbitRing(c, view, focal, w, h, b.radius, 0.0, Color.argb(110, 196, 176, 140), d)
+        sys.meteors?.let { m -> if (place(m.x, m.y, m.z)) {
+            val rad = (m.radius.toFloat() * q.s).coerceAtMost(min(w, h) * 0.34f)
+            wash(c, q.x, q.y, rad, Color.rgb(170, 120, 70), 90)
+            if (rad > 14f * d) rocks(c, q.x, q.y, rad * 0.55f, rad * 0.9f, m.seed, 36, d, Color.rgb(214, 168, 112), 0.78f)
+        } }
+        for (cl in sys.dust) if (place(cl.x, cl.y, cl.z)) {
+            val rad = (cl.radius.toFloat() * q.s).coerceAtMost(min(w, h) * 0.42f)
+            if (rad > 10f * d) wash(c, q.x, q.y, rad, rgbOf(cl.colA), 70)
         }
-        for (b in listOfNotNull(sys.belt, sys.kuiper)) {
-            val br = (b.radius * sc).toFloat()
-            dashed.color = Color.rgb(196, 176, 140)
-            dashed.alpha = 90
-            dashed.strokeWidth = (b.halfWidth * 2 * sc).toFloat().coerceIn(1.4f * d, 36f * d)
-            c.drawCircle(X(0.0), Y(0.0), br, dashed)
-            if (dashed.strokeWidth > 4f * d && br < max(w, h) * 1.6f) rocks(c, X(0.0), Y(0.0), br, dashed.strokeWidth * 0.7f, b.seed, 56, d, Color.rgb(210, 186, 150))
-        }
-        sys.meteors?.let { m ->
-            val mx = X(m.x); val my = Y(m.z)
-            val rad = (m.radius * sc).toFloat().coerceAtMost(min(w, h) * 0.34f)
-            wash(c, mx, my, rad, Color.rgb(170, 120, 70), 90)
-            if (rad > 14f * d) rocks(c, mx, my, rad * 0.55f, rad * 0.9f, m.seed, 42, d, Color.rgb(214, 168, 112), 0.78f)
-            if (seen(mx, my) && rad > 10f * d) {
-                mono.alpha = 180; mono.textSize = 8.5f * d; mono.color = Color.rgb(230, 190, 140)
-                c.drawText("METEOR FIELD", mx + 8 * d, my - rad * 0.15f, mono)
-            }
-        }
-        for (cl in sys.dust) {
-            val rad = (cl.radius * sc).toFloat()
-            if (rad < 10f * d) continue
-            val dx = X(cl.x); val dy = Y(cl.z)
-            val cap = min(w, h) * 0.42f
-            wash(c, dx, dy, rad.coerceAtMost(cap), Color.rgb((cl.colA[0] * 255).toInt().coerceIn(30, 230), (cl.colA[1] * 255).toInt().coerceIn(30, 230), (cl.colA[2] * 255).toInt().coerceIn(30, 230)), 78)
-            wash(c, dx + rad * 0.22f, dy - rad * 0.16f, (rad * 0.62f).coerceAtMost(cap),
-                Color.rgb((cl.colB[0] * 255).toInt().coerceIn(20, 210), (cl.colB[1] * 255).toInt().coerceIn(20, 210), (cl.colB[2] * 255).toInt().coerceIn(20, 210)), 55)
-        }
-        ring.color = CYAN
-        ring.strokeWidth = 1f * d
-        val span = max(w, h)
-        // An orbit only while it still reads as a ring. Zoomed in, it would be one stray line across the world.
         for (p in sys.planets) if (!p.moon) {
-            val r = hypot(p.x, p.z).toFloat() * sc
-            if (r < 8f * d || r > span * 2.6f) continue
-            ring.alpha = (70 * (1f - ((r / span - 0.7f) / 1.9f).coerceIn(0f, 1f))).toInt().coerceAtLeast(16)
-            c.drawCircle(X(0.0), Y(0.0), r, ring)
-        }
-        sys.giant?.let { g ->
-            val r = hypot(g.x, g.z).toFloat() * sc
-            if (r >= 8f * d && r <= span * 2.6f) {
-                ring.alpha = 50
-                c.drawCircle(X(0.0), Y(0.0), r, ring)
-            }
+            val r = hypot(p.x, p.z)
+            if (r > 1.0) orbitRing(c, view, focal, w, h, r, p.y, Color.argb(50, 140, 190, 210), d)
         }
 
-        val scol = sys.starColor
-        val starRgb = Color.rgb((scol[0] * 255).toInt().coerceIn(0, 255), (scol[1] * 255).toInt().coerceIn(0, 255), (scol[2] * 255).toInt().coerceIn(0, 255))
-        val starR = if (sys.starKind == Galaxy.STAR_HOLE) 9 * d else 11 * d
-        val sx0 = X(0.0); val sy0 = Y(0.0)
-        ring.color = Color.argb(36, 180, 210, 230); ring.strokeWidth = 1f * d
-        if (sx0 > -w && sx0 < w * 2 && sy0 > -h && sy0 < h * 2) {
-            c.drawLine(sx0 - w, sy0, sx0 + w, sy0, ring)
-            c.drawLine(sx0, sy0 - h, sx0, sy0 + h, ring)
-        }
-        if (sys.starKind == Galaxy.STAR_HOLE) {
-            wash(c, sx0, sy0, starR * 4.2f, Color.rgb(120, 70, 255), 140)
-            ring.color = Color.rgb(210, 180, 255); ring.alpha = 200; ring.strokeWidth = 1.6f * d
-            c.drawCircle(sx0, sy0, starR * 1.15f, ring)
-            fill.shader = null; fill.color = Color.BLACK; fill.alpha = 255
-            c.drawCircle(sx0, sy0, starR * 0.62f, fill)
-            hits.add(Hit(sx0, sy0, starR + 8 * d, -4))
-            if (planetSel == -4) brackets(c, d, sx0, sy0, starR + 8 * d)
-        } else {
-            wash(c, sx0, sy0, starR * 6.2f, starRgb, 210)
-            fill.shader = null; fill.color = Color.rgb(255, 248, 230); fill.alpha = 255
-            c.drawCircle(sx0, sy0, starR * 0.42f, fill)
-        }
+        // Far things first, so a near world sits in front of a far one
+        val nBody = sys.planets.size + 3
+        val ord = IntArray(nBody) { it }
+        val dep = FloatArray(nBody)
+        for (i in sys.planets.indices) dep[i] = if (place(sys.planets[i].x, sys.planets[i].y, sys.planets[i].z)) q.z else -1f
+        val gi = sys.planets.size
+        dep[gi] = sys.giant?.let { if (place(it.x, it.y, it.z)) q.z else -1f } ?: -1f
+        dep[gi + 1] = if (you && stName.isNotEmpty() && place(stX, stY, stZ)) q.z else -1f
+        dep[gi + 2] = if (you && place(shipX, shipY, shipZ)) q.z else -1f
+        ord.sortByDescending { dep[it] }
 
-        for ((i, p) in sys.planets.withIndex()) {
-            val real = (p.radius * sc).toFloat()
-            val rad = real.coerceIn(4.4f * d, min(w, h) * 0.46f)
-            var px = X(p.x); var py = Y(p.z)
-            if (p.moon && p.parent in sys.planets.indices) {
-                val par = sys.planets[p.parent]
-                val qx = X(par.x); val qy = Y(par.z)
-                val orbitR = hypot(p.x - par.x, p.z - par.z).toFloat() * sc
-                var dx = px - qx; var dy = py - qy
-                val len = hypot(dx, dy)
-                val want = rad + 14f * d
-                if (orbitR > 12f * d && orbitR < span * 0.42f && len + 1f >= want) {
-                    ring.color = Color.argb(90, 170, 210, 230); ring.strokeWidth = 1f * d
-                    c.drawCircle(qx, qy, orbitR, ring)
+        var placeLine = "Tap a world, then set a course"
+        for (id in ord) {
+            if (dep[id] < 0f) continue
+            if (id < sys.planets.size) {
+                val p = sys.planets[id]
+                place(p.x, p.y, p.z)
+                val px = q.x; val py = q.y; val ps = q.s
+                val real = p.radius.toFloat() * ps
+                val rad = real.coerceIn(4.6f * d, min(w, h) * 0.46f)
+                val col = planetTint(p)
+                if (p.rings) drawWorldRing(c, view, focal, w, h, p.x, p.y, p.z, p.ringInner, p.ringOuter, p.ringNormal, rgbOf(p.ringColor), d)
+                world(c, px, py, rad, col, p.hasAir)
+                hits.add(Hit(px, py, rad + 6 * d, id))
+                if (id == planetSel) brackets(c, d, px, py, rad + 7 * d)
+                if (!p.moon || real > 6f * d || id == planetSel) {
+                    mono.alpha = 220; mono.textSize = 9f * d; mono.color = Color.rgb(205, 240, 255)
+                    if (py > 74 * d && py < h - 40 * d) c.drawText(p.name.uppercase(), px + rad + 4 * d, py + 3 * d, mono)
                 }
-                if (len < want) {
-                    if (len < 0.5f) { dx = want; dy = 0f } else { val k = want / len; dx *= k; dy *= k }
-                    px = qx + dx; py = qy + dy
+            } else if (id == gi) {
+                val g = sys.giant ?: continue
+                place(g.x, g.y, g.z)
+                val gx = q.x; val gy = q.y; val gs = q.s
+                val rad = (g.radius.toFloat() * gs).coerceIn(6f * d, min(w, h) * 0.46f)
+                val gc = rgbOf(g.colA)
+                if (g.rings) {
+                    val rr = g.radius * 1.7; val ro = g.radius * 2.5
+                    drawWorldRing(c, view, focal, w, h, g.x, g.y, g.z, rr, ro, doubleArrayOf(0.15, 0.9, 0.1), gc, d)
                 }
-            }
-            if (!seen(px, py) && i != planetSel) {
-                hits.add(Hit(px, py, rad + 6 * d, i))
-                continue
-            }
-            val body = kindColor(p.kind)
-            world(c, px, py, rad, body, !p.moon || rad > 8f * d)
-            if (p.rings) {
-                val rc = Color.argb(220, (Color.red(body) + 40).coerceAtMost(255), (Color.green(body) + 40).coerceAtMost(255), (Color.blue(body) + 40).coerceAtMost(255))
-                ring.color = rc
-                ring.strokeWidth = (1.1f * d).coerceAtLeast(rad * 0.08f).coerceAtMost(3.2f * d)
-                c.drawOval(px - rad * 2.15f, py - rad * 0.42f, px + rad * 2.15f, py + rad * 0.42f, ring)
-                c.drawOval(px - rad * 1.55f, py - rad * 0.28f, px + rad * 1.55f, py + rad * 0.28f, ring)
-                if (rad > 11f * d) rocks(c, px, py, rad * 1.85f, rad * 0.35f, p.seed xor 0x51L, 16, d * 0.65f, rc, 0.22f)
-            }
-            hits.add(Hit(px, py, rad + 6 * d, i))
-            if (i == planetSel) brackets(c, d, px, py, rad + 7 * d)
-            val detailed = real > 7f * d || i == planetSel
-            if (!p.moon || detailed) {
-                mono.alpha = 210
-                mono.textSize = 9f * d
-                mono.color = Color.rgb(205, 240, 255)
-                if (py > 74 * d && py < h - 40 * d) c.drawText(p.name.uppercase(), px + rad + 4 * d, py + 3 * d, mono)
-                if (detailed && !p.moon && py + 14 * d < h - 36 * d) {
-                    mono.alpha = 150
-                    mono.textSize = 8f * d
-                    c.drawText(Units.dist(hypot(p.x, p.z)), px + rad + 4 * d, py + 14 * d, mono)
-                }
-            }
-        }
-        sys.giant?.let { g ->
-            val gx = X(g.x); val gy = Y(g.z)
-            val rad = (g.radius * sc).toFloat().coerceIn(7f * d, min(w, h) * 0.46f)
-            val gc = Color.rgb((g.colA[0] * 255).toInt().coerceIn(0, 255), (g.colA[1] * 255).toInt().coerceIn(0, 255), (g.colA[2] * 255).toInt().coerceIn(0, 255))
-            world(c, gx, gy, rad, gc, true)
-            if (g.rings) {
-                val rc = Color.argb(210, (Color.red(gc) + 30).coerceAtMost(255), (Color.green(gc) + 30).coerceAtMost(255), (Color.blue(gc) + 30).coerceAtMost(255))
-                ring.color = rc
-                ring.strokeWidth = (1.2f * d).coerceAtLeast(rad * 0.05f).coerceAtMost(3.4f * d)
-                c.drawOval(gx - rad * 1.85f, gy - rad * 0.38f, gx + rad * 1.85f, gy + rad * 0.38f, ring)
-                c.drawOval(gx - rad * 2.35f, gy - rad * 0.5f, gx + rad * 2.35f, gy + rad * 0.5f, ring)
-                if (rad > 12f * d) rocks(c, gx, gy, rad * 2.05f, rad * 0.4f, g.seed.toLong(), 20, d * 0.75f, rc, 0.24f)
-            }
-            hits.add(Hit(gx, gy, rad + 6 * d, -2))
-            if (planetSel == -2) brackets(c, d, gx, gy, rad + 8 * d)
-            if (seen(gx, gy)) {
+                world(c, gx, gy, rad, gc, true)
+                band(c, gx, gy, rad, rgbOf(g.colB))
+                hits.add(Hit(gx, gy, rad + 6 * d, -2))
+                if (planetSel == -2) brackets(c, d, gx, gy, rad + 8 * d)
                 mono.alpha = 210; mono.textSize = 9f * d; mono.color = Color.rgb(205, 240, 255)
-                c.drawText(g.name.uppercase(), gx + rad + 4 * d, gy + 3 * d, mono)
-            }
-        }
-        if (you && stName.isNotEmpty()) {
-            val tx = X(stX); val ty = Y(stZ)
-            fill.color = GOLD
-            diamond(c, tx, ty, 5.5f * d)
-            hits.add(Hit(tx, ty, 12 * d, -3))
-            if (planetSel == -3) brackets(c, d, tx, ty, 12 * d)
-            if (seen(tx, ty)) {
+                if (gy > 74 * d) c.drawText(g.name.uppercase(), gx + rad + 4 * d, gy + 3 * d, mono)
+            } else if (id == gi + 1) {
+                place(stX, stY, stZ)
+                fill.shader = null; fill.color = GOLD
+                diamond(c, q.x, q.y, 5.5f * d)
+                hits.add(Hit(q.x, q.y, 14 * d, -3))
+                if (planetSel == -3) brackets(c, d, q.x, q.y, 12 * d)
                 mono.alpha = 220; mono.textSize = 8.5f * d; mono.color = GOLD
-                c.drawText(stName.uppercase(), tx + 10 * d, ty + 3 * d, mono)
-            }
-        }
-        val goal = trackPoint(sys, if (you) tracked else if (onCourse) aimNav else -1, stX, stZ, you && stName.isNotEmpty())
-        if (you && goal != null) {
-            dashed.color = GOLD; dashed.alpha = 220; dashed.strokeWidth = 1.4f * d
-            c.drawLine(X(shipX), Y(shipZ), X(goal.first), Y(goal.second), dashed)
-        }
-        var place = "Tap a world, then set a course"
-        if (you) {
-            val ux = X(shipX); val uy = Y(shipZ)
-            fun dist3(x: Double, y: Double, z: Double) = hypot(shipX - x, hypot(shipY - y, shipZ - z))
-            var best = dist3(0.0, 0.0, 0.0)
-            var bname = "THE STAR"
-            var bx = 0.0; var bz = 0.0
-            fun consider(x: Double, y: Double, z: Double, name: String) {
-                val dd = dist3(x, y, z)
-                if (dd < best) { best = dd; bname = name; bx = x; bz = z }
-            }
-            for (pl in sys.planets) consider(pl.x, pl.y, pl.z, pl.name)
-            sys.giant?.let { g -> consider(g.x, g.y, g.z, g.name) }
-            val at = bname != "THE STAR" && hypot(ux - X(bx), uy - Y(bz)) < 18f * d
-            val fromStar = Units.dist(dist3(0.0, 0.0, 0.0)) + " FROM THE STAR"
-            place = if (bname == "THE STAR") "YOU  \u00b7  $fromStar"
-                else if (at) "YOU  \u00b7  AT ${bname.uppercase()}  \u00b7  $fromStar"
-                else "YOU  \u00b7  ${Units.dist(best)} FROM ${bname.uppercase()}  \u00b7  $fromStar"
-            ring.color = Color.WHITE; ring.alpha = 255; ring.strokeWidth = 1.6f * d
-            c.drawCircle(ux, uy, 7f * d, ring)
-            c.drawCircle(ux, uy, 3.2f * d, ring)
-            fill.shader = null; fill.color = Color.WHITE; fill.alpha = 255
-            c.drawCircle(ux, uy, 1.6f * d, fill)
-            c.drawLine(ux - 12f * d, uy, ux - 8f * d, uy, ring)
-            c.drawLine(ux + 8f * d, uy, ux + 12f * d, uy, ring)
-            c.drawLine(ux, uy - 12f * d, ux, uy - 8f * d, ring)
-            c.drawLine(ux, uy + 8f * d, ux, uy + 12f * d, ring)
-            if (seen(ux, uy)) {
+                c.drawText(stName.uppercase(), q.x + 10 * d, q.y + 3 * d, mono)
+            } else {
+                place(shipX, shipY, shipZ)
+                val ux = q.x; val uy = q.y
+                fun dist3(x: Double, y: Double, z: Double) = hypot(shipX - x, hypot(shipY - y, shipZ - z))
+                var best = dist3(0.0, 0.0, 0.0); var bname = "THE STAR"
+                fun consider(x: Double, y: Double, z: Double, name: String) {
+                    val dd = dist3(x, y, z); if (dd < best) { best = dd; bname = name }
+                }
+                for (pl in sys.planets) consider(pl.x, pl.y, pl.z, pl.name)
+                sys.giant?.let { g -> consider(g.x, g.y, g.z, g.name) }
+                val fromStar = Units.dist(dist3(0.0, 0.0, 0.0)) + " FROM THE STAR"
+                placeLine = if (bname == "THE STAR") "YOU  ·  $fromStar"
+                    else "YOU  ·  ${Units.dist(best)} FROM ${bname.uppercase()}  ·  $fromStar"
+                ring.color = Color.WHITE; ring.alpha = 255; ring.strokeWidth = 1.6f * d
+                c.drawCircle(ux, uy, 7f * d, ring); c.drawCircle(ux, uy, 3.2f * d, ring)
+                fill.shader = null; fill.color = Color.WHITE; fill.alpha = 255
+                c.drawCircle(ux, uy, 1.6f * d, fill)
                 mono.alpha = 230; mono.textSize = 8.5f * d; mono.color = Color.WHITE
                 c.drawText("YOU", ux + 8 * d, uy - 6 * d, mono)
             }
         }
-
+        // The star itself, this system's, in front of whatever is behind it
+        if (place(0.0, 0.0, 0.0)) {
+            val starRgb = rgbOf(sys.starColor)
+            val starR = if (sys.starKind == Galaxy.STAR_HOLE) (sys.starRadius.toFloat() * q.s).coerceIn(8f * d, min(w, h) * 0.2f)
+                else (sys.starRadius.toFloat() * q.s).coerceIn(7f * d, min(w, h) * 0.22f)
+            if (sys.starKind == Galaxy.STAR_HOLE) {
+                wash(c, q.x, q.y, starR * 3.2f, Color.rgb(120, 70, 255), 140)
+                ring.color = Color.rgb(210, 180, 255); ring.alpha = 200; ring.strokeWidth = 1.6f * d
+                c.drawCircle(q.x, q.y, starR * 1.15f, ring)
+                fill.shader = null; fill.color = Color.BLACK; fill.alpha = 255
+                c.drawCircle(q.x, q.y, starR * 0.62f, fill)
+            } else {
+                wash(c, q.x, q.y, starR * 4.5f, starRgb, 200)
+                world(c, q.x, q.y, starR, starRgb, false)
+                fill.shader = null; fill.color = Color.rgb(255, 250, 236); fill.alpha = 255
+                c.drawCircle(q.x - starR * 0.22f, q.y - starR * 0.22f, starR * 0.28f, fill)
+            }
+            hits.add(Hit(q.x, q.y, starR + 8 * d, -4))
+            if (planetSel == -4) brackets(c, d, q.x, q.y, starR + 8 * d)
+        }
+        val goal = trackPoint(sys, if (you) tracked else if (onCourse) aimNav else -1, stX, stY, stZ, you && stName.isNotEmpty())
+        if (you && goal != null && place(shipX, shipY, shipZ)) {
+            val ax = q.x; val ay = q.y
+            if (place(goal[0], goal[1], goal[2])) {
+                dashed.color = GOLD; dashed.alpha = 220; dashed.strokeWidth = 1.4f * d
+                c.drawLine(ax, ay, q.x, q.y, dashed)
+            }
+        }
+        val sc = focal / dist.toFloat().coerceAtLeast(1f)
         val want = 110f * d / sc.coerceAtLeast(1e-8f)
         val steps = doubleArrayOf(5e4, 1e5, 2e5, 5e5, 1e6, 2e6, 5e6, 1e7, 2e7, 5e7, 1e8)
         var step = steps.last()
@@ -319,42 +282,106 @@ internal object MapUi {
         mono.alpha = 200; mono.textSize = 9 * d; mono.color = Color.rgb(205, 240, 255)
         c.drawText(Units.dist(step), bx, byy - 6 * d, mono)
         mono.alpha = 140; mono.textSize = 10 * d
-        c.drawText(place, 18 * d, h - 16 * d, mono)
-
+        c.drawText(placeLine, 18 * d, h - 16 * d, mono)
         val worlds = sys.planets.count { !it.moon }
         val moons = sys.planets.count { it.moon }
         val sub = buildString {
-            append(sys.starLabel.uppercase())
-            append("  \u00b7  ")
-            append(worlds)
+            append(sys.starLabel.uppercase()); append("  ·  "); append(worlds)
             append(if (worlds == 1) " WORLD" else " WORLDS")
-            if (moons > 0) append("  \u00b7  $moons MOONS")
-            if (sys.giant != null) append("  \u00b7  GAS GIANT")
-            if (sys.belt != null || sys.kuiper != null) append("  \u00b7  METEOR BELT")
-            if (sys.meteors != null) append("  \u00b7  METEORS")
+            if (moons > 0) append("  ·  $moons MOONS")
+            if (sys.giant != null) append("  ·  GAS GIANT")
+            if (sys.belt != null || sys.kuiper != null) append("  ·  METEOR BELT")
+            if (sys.meteors != null) append("  ·  METEORS")
+            append("  ·  DRAG TO TURN")
         }
         bar(c, d, w, 2, sys.name.uppercase(), sub, centre = true)
-
         when (planetSel) {
             in sys.planets.indices -> {
                 val p = sys.planets[planetSel]
-                val kind = (if (p.moon) "MOON \u00b7 " else "") + p.kind.name + if (p.rings) " \u00b7 RINGS" else ""
+                val kind = (if (p.moon) "MOON · " else "") + p.kind.name + if (p.rings) " · RINGS" else ""
                 val extra = if (p.moon && p.parent in sys.planets.indices) "Orbits ${sys.planets[p.parent].name}" else ""
-                card(c, d, w, h, p.name, kind, hypot(p.x, p.z), extra, away, you, planetSel, tracked, onCourse, aimNav)
+                card(c, d, w, h, p.name, kind, hypot(p.x, hypot(p.y, p.z)), extra, away, you, planetSel, tracked, onCourse, aimNav)
             }
             -2 -> sys.giant?.let { g ->
-                card(c, d, w, h, g.name, if (g.rings) "GAS GIANT \u00b7 RINGS" else "GAS GIANT", hypot(g.x, g.z), "No ground to land on", away, you, Game.NAV_GIANT, tracked, onCourse, aimNav)
+                card(c, d, w, h, g.name, if (g.rings) "GAS GIANT · RINGS" else "GAS GIANT", hypot(g.x, hypot(g.y, g.z)), "No ground to land on", away, you, Game.NAV_GIANT, tracked, onCourse, aimNav)
             }
-            -3 -> if (you && stName.isNotEmpty()) card(c, d, w, h, stName, "TRADE STATION", hypot(stX, stZ), "Dock to trade", away, you, Game.NAV_STATION, tracked, onCourse, aimNav)
+            -3 -> if (you && stName.isNotEmpty()) card(c, d, w, h, stName, "TRADE STATION", hypot(stX, hypot(stY, stZ)), "Dock to trade", away, you, Game.NAV_STATION, tracked, onCourse, aimNav)
             -4 -> if (sys.starKind == Galaxy.STAR_HOLE) card(c, d, w, h, if (sys.rift) "The Rift" else "Black hole", if (sys.rift) "THE WAY ON" else "BLACK HOLE", 0.0, if (sys.rift) "No way back" else "Its pull grows as you close in", away, you, Game.NAV_HOLE, tracked, onCourse, aimNav)
         }
     }
 
-    private fun trackPoint(sys: StarSystem, code: Int, stX: Double, stZ: Double, station: Boolean): Pair<Double, Double>? = when (code) {
-        Game.NAV_STATION -> if (station) stX to stZ else null
-        Game.NAV_GIANT -> sys.giant?.let { it.x to it.z }
-        Game.NAV_HOLE -> if (sys.starKind == Galaxy.STAR_HOLE) 0.0 to 0.0 else null
-        in sys.planets.indices -> sys.planets[code].x to sys.planets[code].z
+    private val sysView = MapCam.View()
+    private val sysP = MapCam.P()
+
+    private fun rgbOf(f: FloatArray) = Color.rgb((f[0] * 255f).toInt().coerceIn(0, 255), (f[1] * 255f).toInt().coerceIn(0, 255), (f[2] * 255f).toInt().coerceIn(0, 255))
+
+    /** This world's own ground, not a generic swatch: sea and land mixed the way the planet is. */
+    private fun planetTint(p: PlanetSpec): Int {
+        val land = p.low; val sea = if (p.kind == Kind.OCEAN || p.kind == Kind.LUSH) p.shallow else p.high
+        val k = if (p.kind == Kind.OCEAN) 0.65f else 0.35f
+        return Color.rgb(
+            ((land[0] * (1f - k) + sea[0] * k) * 255f).toInt().coerceIn(0, 255),
+            ((land[1] * (1f - k) + sea[1] * k) * 255f).toInt().coerceIn(0, 255),
+            ((land[2] * (1f - k) + sea[2] * k) * 255f).toInt().coerceIn(0, 255))
+    }
+
+    /** A stripe across a gas giant so the two colours of its clouds both show. */
+    private fun band(c: Canvas, x: Float, y: Float, rad: Float, rgb: Int) {
+        ring.color = rgb; ring.alpha = 160; ring.strokeWidth = (rad * 0.16f).coerceIn(1f, rad * 0.22f)
+        c.drawOval(x - rad * 0.92f, y - rad * 0.08f, x + rad * 0.92f, y + rad * 0.22f, ring)
+        ring.alpha = 110
+        c.drawOval(x - rad * 0.7f, y + rad * 0.28f, x + rad * 0.7f, y + rad * 0.48f, ring)
+    }
+
+    /** An orbit, a circle tipped by the world's own height, drawn in the same view as the planets. */
+    private fun orbitRing(c: Canvas, v: MapCam.View, focal: Float, w: Float, h: Float, radius: Double, lift: Double, color: Int, d: Float) {
+        ring.color = color; ring.strokeWidth = 1.1f * d
+        path.reset()
+        var on = false
+        val p = sysP
+        for (i in 0..48) {
+            val a = i / 48.0 * 6.283185307
+            val x = kotlin.math.cos(a) * radius; val z = kotlin.math.sin(a) * radius
+            val y = lift * kotlin.math.cos(a)
+            if (!MapCam.project(v, x, y, z, focal, w, h, p).let { p.ok }) { on = false; continue }
+            if (!on) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+            on = true
+        }
+        c.drawPath(path, ring)
+    }
+
+    /** A world's rings, in their own plane, so they tip as you turn the map. */
+    private fun drawWorldRing(c: Canvas, v: MapCam.View, focal: Float, w: Float, h: Float, cx: Double, cy: Double, cz: Double, inner: Double, outer: Double, nrm: DoubleArray, color: Int, d: Float) {
+        var ax = nrm.getOrElse(0) { 0.0 }; var ay = nrm.getOrElse(1) { 1.0 }; var az = nrm.getOrElse(2) { 0.0 }
+        val nl = kotlin.math.sqrt(ax * ax + ay * ay + az * az)
+        if (nl < 1e-6) { ax = 0.0; ay = 1.0; az = 0.0 } else { ax /= nl; ay /= nl; az /= nl }
+        var tx = ay; var ty = -ax; var tz = 0.0
+        var tl = kotlin.math.sqrt(tx * tx + ty * ty + tz * tz)
+        if (tl < 1e-4) { tx = 0.0; ty = az; tz = -ay; tl = kotlin.math.sqrt(ty * ty + tz * tz) }
+        tx /= tl; ty /= tl; tz /= tl
+        val bx = ay * tz - az * ty; val by = az * tx - ax * tz; val bz = ax * ty - ay * tx
+        ring.color = color; ring.alpha = 180; ring.strokeWidth = 1.3f * d
+        for (rad in doubleArrayOf(inner, outer)) {
+            path.reset(); var on = false; val p = sysP
+            for (i in 0..40) {
+                val a = i / 40.0 * 6.283185307
+                val ca = kotlin.math.cos(a); val sa = kotlin.math.sin(a)
+                val x = cx + (tx * ca + bx * sa) * rad
+                val y = cy + (ty * ca + by * sa) * rad
+                val z = cz + (tz * ca + bz * sa) * rad
+                if (!MapCam.project(v, x, y, z, focal, w, h, p).let { p.ok }) { on = false; continue }
+                if (!on) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+                on = true
+            }
+            c.drawPath(path, ring)
+        }
+    }
+
+    private fun trackPoint(sys: StarSystem, code: Int, stX: Double, stY: Double, stZ: Double, station: Boolean): DoubleArray? = when (code) {
+        Game.NAV_STATION -> if (station) doubleArrayOf(stX, stY, stZ) else null
+        Game.NAV_GIANT -> sys.giant?.let { doubleArrayOf(it.x, it.y, it.z) }
+        Game.NAV_HOLE -> if (sys.starKind == Galaxy.STAR_HOLE) doubleArrayOf(0.0, 0.0, 0.0) else null
+        in sys.planets.indices -> sys.planets[code].let { doubleArrayOf(it.x, it.y, it.z) }
         else -> null
     }
 
@@ -398,13 +425,13 @@ internal object MapUi {
     }
 
     /** The sky behind the system chart: a starfield and a faint band, painted once. It drifts a little as you pan. */
-    private fun backdrop(c: Canvas, w: Float, h: Float, camX: Double, camZ: Double, sc: Float) {
+    private fun backdrop(c: Canvas, w: Float, h: Float, yaw: Double, pitch: Double) {
         val bmp = skyBitmap ?: paintSky().also { skyBitmap = it }
         val k = max(w / bmp.width, h / bmp.height) * 1.45f
         val bw = bmp.width * k
         val bh = bmp.height * k
-        val driftX = ((camX * sc).toFloat() * 0.03f)
-        val driftY = ((camZ * sc).toFloat() * 0.03f)
+        val driftX = (kotlin.math.sin(yaw) * bw * 0.08).toFloat()
+        val driftY = (kotlin.math.sin(pitch) * bh * 0.06).toFloat()
         val left = (w - bw) / 2f - driftX.coerceIn(-bw * 0.12f, bw * 0.12f)
         val top = (h - bh) / 2f - driftY.coerceIn(-bh * 0.12f, bh * 0.12f)
         skyRect.set(left, top, left + bw, top + bh)

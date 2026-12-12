@@ -197,6 +197,7 @@ class MainActivity : Activity() {
             val p = if (g.mode == Game.Mode.WALK) g.walkPos else g.pos
             map.shipX = p.x; map.shipY = p.y; map.shipZ = p.z
             map.stationX = g.scene.stationPos.x
+            map.stationY = g.scene.stationPos.y
             map.stationZ = g.scene.stationPos.z
             map.stationName = g.scene.stationName
         }
@@ -1202,7 +1203,7 @@ class MainActivity : Activity() {
                     val c = g.corvetteAt()
                     r.project(c.x - g.scene.cam.x, c.y - g.scene.cam.y, c.z - g.scene.cam.z, tmp)
                     s.code[n] = -1
-                    s.names[n] = "Corvette"; s.kind[n] = "Your ship · dock in the bay"
+                    s.names[n] = "Your ship"; s.kind[n] = "Personal battleship"
                     s.mx[n] = tmp[0]; s.my[n] = tmp[1]; s.dist[n] = tmp[2]; s.ax[n] = tmp[3]; s.ay[n] = tmp[4]
                     n++
                 }
@@ -1218,7 +1219,7 @@ class MainActivity : Activity() {
         private val HOW = listOf(
             "Wanderstar is a galaxy of ${"%,d".format(Galaxy.COUNT)} star systems, every planet and moon a whole world you can fly down to, land on and walk around. Each is made fresh from the galaxy's seed: oceans, deserts, frozen wastes, lava worlds, toxic swamps and stranger places.",
             "Flying: drag the left side of the screen to steer (a stick appears under your thumb). Hold BOOST to go faster and BRAKE to slow down. Drag the right side to look round the ship: the view swings back behind it when you let go, or tap CAM (top right) for free look, where it stays wherever you leave it.",
-            "Corvette: you have a big ship parked in the system (a marker named CORVETTE). Fly the small ship into the bay at its stern, slow down, and tap DOCK. You then fly the corvette. LAUNCH puts you back in the small ship and leaves the corvette where it is. CALL brings it to you if you've left it behind.",
+            "Personal battleship: a capital ship (a free model, the Imperial) is parked in the system, marked YOUR SHIP. Fly within a couple of miles, slow down, and tap DOCK. The small ship swings in and slides into the bay, and you fly the battleship. LAUNCH puts you back in the small ship. CALL brings the battleship to you.",
             "Landing: fly low (under about 300 m) and not too fast, and LAND appears. The ship sets itself down. GET OUT to walk; TAKE OFF to lift off again.",
             "On foot: the left side walks, the right side looks. Hold JETPACK to fly up for a moment (it refills on the ground) and RUN to go faster. Walk back to the ship and tap BOARD.",
             "Terrain tool: on foot, hold DIG to blast a hole where you're looking, or tap SWITCH TO BUILD and hold BUILD to heap ground up. It never runs out. It won't work right next to your ship.",

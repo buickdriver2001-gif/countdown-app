@@ -424,7 +424,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
             val x = s.mx[i] * w; val y = s.my[i] * h
             val targeted = s.code[i] == s.nav && s.nav >= 0
             if (x.isNaN() || x < 0 || x > w || y < 0 || y > h) {
-                if (targeted || s.names[i] == "Corvette" || (s.mode == Game.Mode.FLY && !s.inAir) || (s.mode == Game.Mode.WALK && s.names[i] == SHIP_MARK)) {
+                if (targeted || s.names[i] == "Your ship" || (s.mode == Game.Mode.FLY && !s.inAir) || (s.mode == Game.Mode.WALK && s.names[i] == SHIP_MARK)) {
                     if (targeted) accent.color = Color.rgb(255, 205, 110)
                     edgeArrow(c, w, h, s.ax[i], s.ay[i], (if (targeted) "TARGET · " else "") + (s.names[i] ?: ""))
                     accent.color = CYAN
