@@ -16,6 +16,7 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -53,6 +54,11 @@ class MainActivity : Activity() {
     private lateinit var discoveriesPanel: FrameLayout
     private lateinit var discoveriesCol: LinearLayout
     private lateinit var menuPanel: FrameLayout
+    private lateinit var togetherPanel: FrameLayout
+    private lateinit var roomStatus: TextView
+    private lateinit var roomCode: TextView
+    private lateinit var pilotName: EditText
+    private lateinit var joinCode: EditText
     private lateinit var menuContinue: TextView
     private lateinit var menuWhere: TextView
     /** The main menu's up (the game waits behind it). */
@@ -131,7 +137,8 @@ class MainActivity : Activity() {
         stationPanel = panel(see = true) { col -> stationCol = col }
         discoveriesPanel = panel { col -> discoveriesCol = col }
         menuPanel = buildMenu()
-        for (p in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel, discoveriesPanel, menuPanel, testPanel)) root.addView(p, FrameLayout.LayoutParams(-1, -1))
+        togetherPanel = buildTogether()
+        for (p in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel, discoveriesPanel, menuPanel, testPanel, togetherPanel)) root.addView(p, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         hideBars()
         LaunchFade.attach(this, "WANDERSTAR") { loop.ready }
@@ -256,7 +263,8 @@ class MainActivity : Activity() {
         if (p === stationPanel) fillStation()
         if (p === menuPanel) fillMenu()
         if (p === discoveriesPanel) fillDiscoveries()
-        for (v in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel, discoveriesPanel, menuPanel, testPanel)) v.visibility = if (v === p) View.VISIBLE else View.GONE
+        if (p === togetherPanel) { paintRoom(); togetherPanel.post(roomTick) }
+        for (v in listOf(pausePanel, settingsPanel, howPanel, shipsPanel, stationPanel, discoveriesPanel, menuPanel, testPanel, togetherPanel)) v.visibility = if (v === p) View.VISIBLE else View.GONE
         shown = p
         hud.hidden = p != null
     }
@@ -266,6 +274,7 @@ class MainActivity : Activity() {
         col.addView(button("Carry on", true) { resume() })
         col.addView(button("Discoveries") { show(discoveriesPanel) })
         col.addView(button("Galaxy map") { show(null); openMap() })
+        col.addView(button("Play together") { show(togetherPanel) })
         col.addView(button("Missions & cargo") { show(stationPanel) })
         col.addView(button("Ships") { show(shipsPanel) })
         col.addView(button("How to play") { show(howPanel) })
@@ -273,6 +282,70 @@ class MainActivity : Activity() {
         if (BuildConfig.TESTER) col.addView(button("Test tools") { show(testPanel) })
         col.addView(button("Main menu") { saveNow(); openMenu() })
         if (HubLink.installed(this)) col.addView(button("Return to NEXUS") { saveNow(); HubLink.open(this) })
+    }
+
+    private val roomTick = Runnable {
+        if (shown === togetherPanel) {
+            paintRoom()
+            togetherPanel.postDelayed(roomTick, 400)
+        }
+    }
+
+    private fun buildTogether() = panel { col ->
+        col.addView(heading("PLAY TOGETHER"))
+        col.addView(note("Up to 3 pilots. One of you hosts, the others join with the code. Open any map: their mark moves on it, live, while you watch."))
+        pilotName = field("Your name")
+        pilotName.setText(prefs.getString("pilotName", "") ?: "")
+        col.addView(pilotName)
+        joinCode = field("Room code")
+        col.addView(joinCode)
+        col.addView(button("Host a room", true) {
+            val name = callSign()
+            prefs.edit().putString("pilotName", name).apply()
+            Room.host(name)
+            paintRoom()
+        })
+        col.addView(button("Join with code") {
+            val name = callSign()
+            prefs.edit().putString("pilotName", name).apply()
+            Room.join(joinCode.text?.toString() ?: "", name)
+            paintRoom()
+        })
+        roomCode = TextView(this).apply {
+            text = ""; textSize = 32f; setTextColor(Color.rgb(140, 235, 255)); gravity = Gravity.CENTER
+            letterSpacing = 0.28f; typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            setPadding(0, dp(8f), 0, 0)
+        }
+        col.addView(roomCode)
+        roomStatus = note("")
+        roomStatus.gravity = Gravity.CENTER
+        col.addView(roomStatus)
+        col.addView(button("Leave the room") { Room.leave(); paintRoom() })
+        col.addView(button("Back") { show(pausePanel) })
+    }
+
+    private fun callSign(): String {
+        val n = pilotName.text?.toString()?.trim().orEmpty()
+        return n.ifBlank { "Pilot" }
+    }
+
+    private fun paintRoom() {
+        if (!::roomStatus.isInitialized) return
+        val linked = Room.linked
+        roomCode.text = if (linked || Room.code.length == 4) Room.code else ""
+        val who = if (linked) Room.pilots().joinToString("\n") { "● ${it.name}" } else ""
+        roomStatus.text = Room.status + if (who.isEmpty()) "" else "\n$who"
+    }
+
+    private fun field(hint: String) = EditText(this).apply {
+        this.hint = hint
+        setHintTextColor(Color.argb(120, 180, 210, 230))
+        setTextColor(Color.WHITE)
+        textSize = 16f
+        isSingleLine = true
+        setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+        background = CutDrawable(Color.argb(170, 8, 20, 38), Color.argb(150, 110, 228, 255), 9 * d, 1.3f * d)
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(5f), 0, dp(5f)) }
     }
 
     private lateinit var qualityRow: LinearLayout
@@ -1211,6 +1284,19 @@ class MainActivity : Activity() {
                     s.mx[n] = tmp[0]; s.my[n] = tmp[1]; s.dist[n] = tmp[2]; s.ax[n] = tmp[3]; s.ay[n] = tmp[4]
                     n++
                 }
+                if (Room.linked && n < 16 && (g.mode == Game.Mode.FLY || g.mode == Game.Mode.WALK)) {
+                    val tmp = FloatArray(5)
+                    for (p in Room.pilots()) {
+                        if (n >= 16) break
+                        if (p.universe != Universe.current || p.galaxy != g.galaxy || p.system != g.system) continue
+                        r.project(p.x - g.scene.cam.x, p.y - g.scene.cam.y, p.z - g.scene.cam.z, tmp)
+                        s.code[n] = Game.NAV_PILOT
+                        s.names[n] = p.name
+                        s.kind[n] = if (p.onFoot) "On foot" else "Pilot"
+                        s.mx[n] = tmp[0]; s.my[n] = tmp[1]; s.dist[n] = tmp[2]; s.ax[n] = tmp[3]; s.ay[n] = tmp[4]
+                        n++
+                    }
+                }
                 s.count = n
             }
         }
@@ -1223,6 +1309,7 @@ class MainActivity : Activity() {
         private val HOW = listOf(
             "Wanderstar is a galaxy of ${"%,d".format(Galaxy.COUNT)} star systems, every planet and moon a whole world you can fly down to, land on and walk around. Each is made fresh from the galaxy's seed: oceans, deserts, frozen wastes, lava worlds, toxic swamps and stranger places.",
             "Flying: drag the left side of the screen to steer (a stick appears under your thumb). Hold BOOST to go faster and BRAKE to slow down. Drag the right side to look round the ship: the view swings back behind it when you let go, or tap CAM (top right) for free look, where it stays wherever you leave it. Out in space, with the pulse drive off, EXIT climbs out on a tether. It stops you at 100 m. Fly back to the hatch and tap BOARD.",
+            "Play together: from the pause menu, one of you taps Play together and Host a room. Tell the other the 4-character code. They tap Join with that code. Up to 3 pilots. You see each other's ships in the same system. On the system map their mark moves as they fly. On the galaxy map it moves around their star, and slides to the next star while they cruise. On the universe map it moves around their galaxy, and slides across while they cross to another. The marks keep moving while the map is open.",
             "Personal battleship: a capital ship (a free model, the Imperial) is parked in the system, marked YOUR SHIP. Fly within a couple of miles, slow down, and tap BOARD. The small ship swings in and slides into the bay, and you fly the battleship. LAUNCH puts you back in the small ship. CALL brings the battleship to you.",
             "Landing: fly low (under about 300 m) and not too fast, and LAND appears. The ship sets itself down. GET OUT to walk; TAKE OFF to lift off again.",
             "On foot: the left side walks, the right side looks. Hold JETPACK to fly up for a moment (it refills on the ground) and RUN to go faster. Walk back to the ship and tap BOARD.",

@@ -75,6 +75,9 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     private var sysYaw = 0.55; private var sysPitch = 0.95; private var sysDist = 0.0; private var sysMax = 1.0e6
     private val gcam = MapCam.View()
     private val gp = MapCam.P()
+    /** The galaxy or universe chart without other pilots, so their marks can move every frame. */
+    private var chart: Bitmap? = null
+    private var bakedKey = ""
     private val gsx = FloatArray(18000)
     private val gsy = FloatArray(18000)
     private val gz = FloatArray(18000)
@@ -156,6 +159,39 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
+        if (w < 2f || h < 2f) return
+        val liveRoom = Room.linked || Room.code.isNotEmpty()
+        // The system chart is small enough to paint every frame. Alone, the big charts paint straight to the screen.
+        if (systemMap || !liveRoom) {
+            drawChart(c, w, h)
+            when {
+                systemMap -> drawSystemPilots(c, w, h, chartIndex())
+                universe -> drawUniversePilots(c, w, h)
+                else -> drawGalaxyPilots(c, w, h)
+            }
+            if (liveRoom) live()
+            return
+        }
+        val key = chartKey()
+        val bm = ensureChart(width, height)
+        if (key != bakedKey) {
+            bm.eraseColor(Color.rgb(2, 4, 10))
+            drawChart(Canvas(bm), w, h)
+            bakedKey = key
+        }
+        c.drawBitmap(bm, 0f, 0f, null)
+        if (universe) {
+            drawUniversePilots(c, w, h)
+            if (gSelected >= 0) universeCard(c, w, h)
+        } else {
+            drawGalaxyPilots(c, w, h)
+            if (selected >= 0) card(c, w, h)
+        }
+        live()
+    }
+
+    /** Space, stars and cards. Not the other pilots: those are drawn on top so they can move on their own. */
+    private fun drawChart(c: Canvas, w: Float, h: Float) {
         // Space dust behind everything, drifting a little as you look round
         dust(Galaxy.key, this)?.let { b ->
             m.reset()
@@ -695,6 +731,174 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         closeRect.set(MapUi.closeR)
         centreRect.set(MapUi.centreR)
         modeRect.set(MapUi.modeR)
+    }
+
+    /** While a room is open, keep painting so the other pilots move as their messages come in. */
+    private fun live() {
+        if (visibility == VISIBLE && (Room.linked || Room.code.isNotEmpty())) postInvalidateOnAnimation()
+    }
+
+    private fun ensureChart(w: Int, h: Int): Bitmap {
+        val b = chart
+        if (b != null && b.width == w && b.height == h) return b
+        val made = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        chart = made
+        bakedKey = ""
+        return made
+    }
+
+    /** What the cached chart was drawn from. A change of view rebuilds it; a moving pilot does not. */
+    private fun chartKey(): String = buildString {
+        append(width); append('x'); append(height); append('|')
+        append(universe); append('|')
+        append(gyaw); append(','); append(gpitch); append(','); append(gdist); append('|')
+        append(uyaw); append(','); append(upitch); append(','); append(udist); append('|')
+        append(selected); append(','); append(gSelected); append('|')
+        append(here); append(','); append(course); append(','); append(galaxyCourse); append('|')
+        append(Galaxy.key); append(','); append(Universe.current); append('|')
+        append(visited.size); append(','); append(goals.size); append(','); append(range); append('|')
+        append(dustFor)
+    }
+
+    private val pilotCol = intArrayOf(Color.rgb(110, 228, 255), Color.rgb(255, 186, 92))
+
+    private var nudgeX = 0f
+    private var nudgeY = 0f
+
+    /** Slides a mark by [nx, ny, nz] (about -1..1), turned with the chart, so small motion still shows. */
+    private fun nudge(cam: MapCam.View, nx: Double, ny: Double, nz: Double, px: Float, py: Float, pixels: Float) {
+        val cy = kotlin.math.cos(cam.yaw); val sy = kotlin.math.sin(cam.yaw)
+        val x1 = nx * cy + nz * sy
+        val z1 = -nx * sy + nz * cy
+        val cp = kotlin.math.cos(cam.pitch); val sp = kotlin.math.sin(cam.pitch)
+        val y2 = ny * cp - z1 * sp
+        nudgeX = px + (x1 * pixels).toFloat()
+        nudgeY = py - (y2 * pixels).toFloat()
+    }
+
+    private fun markPilot(c: Canvas, x: Float, y: Float, name: String, slot: Int) {
+        if (x < -30 || y < -30 || x > width + 30 || y > height + 30) return
+        val col = pilotCol[slot and 1]
+        ring.color = col; ring.alpha = 235; ring.strokeWidth = 1.7f * d
+        c.drawCircle(x, y, 7.5f * d, ring)
+        fill.shader = null; fill.color = col; fill.alpha = 230
+        c.drawCircle(x, y, 2.5f * d, fill)
+        mono.color = col; mono.alpha = 235; mono.textSize = 9.5f * d
+        c.drawText(name.uppercase(), x + 11 * d, y - 3 * d, mono)
+        mono.color = Color.rgb(205, 240, 255)
+    }
+
+    /** On the galaxy chart: sliding between stars while they cruise, and around a star while they fly inside it. */
+    private fun drawGalaxyPilots(c: Canvas, w: Float, h: Float) {
+        if (!Room.linked || here !in 0 until Galaxy.COUNT) return
+        if (gdist < 1.0) gdist = range * 2.8
+        gcam.yaw = gyaw; gcam.pitch = gpitch; gcam.dist = gdist
+        gcam.fx = Galaxy.x[here].toDouble(); gcam.fy = Galaxy.y[here].toDouble(); gcam.fz = Galaxy.z[here].toDouble()
+        val focal = min(w, h) * 0.92f
+        for (p in Room.pilots()) {
+            if (p.universe != Universe.current || p.galaxy != Galaxy.index) continue
+            if (p.system !in 0 until Galaxy.COUNT) continue
+            var x = Galaxy.x[p.system].toDouble()
+            var y = Galaxy.y[p.system].toDouble()
+            var z = Galaxy.z[p.system].toDouble()
+            val between = p.gcourse < 0 && p.cruise > 0.008 && p.course in 0 until Galaxy.COUNT && p.course != p.system
+            if (between) {
+                val t = p.cruise.coerceIn(0.0, 1.0)
+                x += (Galaxy.x[p.course] - Galaxy.x[p.system]) * t
+                y += (Galaxy.y[p.course] - Galaxy.y[p.system]) * t
+                z += (Galaxy.z[p.course] - Galaxy.z[p.system]) * t
+            }
+            MapCam.project(gcam, x, y, z, focal, w, h, gp)
+            if (!gp.ok) continue
+            // A system is a speck beside a light year, so where they are inside it is drawn around the star.
+            val around = (if (between) 1.0 - p.cruise.coerceIn(0.0, 1.0) else if (p.gcourse >= 0) 0.0 else 1.0).toFloat()
+            val span = 400_000.0
+            nudge(gcam, (p.x / span).coerceIn(-1.15, 1.15), (p.y / span).coerceIn(-1.15, 1.15), (p.z / span).coerceIn(-1.15, 1.15),
+                gp.x, gp.y, 22f * d * around)
+            markPilot(c, nudgeX, nudgeY, p.name, p.slot)
+        }
+    }
+
+    /** On the universe chart: around their galaxy while they fly its stars, or between galaxies while they cross. */
+    private fun drawUniversePilots(c: Canvas, w: Float, h: Float) {
+        if (!Room.linked) return
+        if (udist < 1.0) udist = 52.0
+        gcam.yaw = uyaw; gcam.pitch = upitch; gcam.dist = udist
+        val home = galaxy.coerceIn(0, Universe.COUNT - 1)
+        gcam.fx = Universe.x[home].toDouble(); gcam.fy = Universe.y[home].toDouble(); gcam.fz = Universe.z[home].toDouble()
+        val focal = min(w, h) * 0.9f
+        for (p in Room.pilots()) {
+            if (p.universe != Universe.current || p.galaxy !in 0 until Universe.COUNT) continue
+            var x = Universe.x[p.galaxy].toDouble()
+            var y = Universe.y[p.galaxy].toDouble()
+            var z = Universe.z[p.galaxy].toDouble()
+            val crossing = p.cruise > 0.008 && p.gcourse in 0 until Universe.COUNT && p.gcourse != p.galaxy
+            if (crossing) {
+                val t = p.cruise.coerceIn(0.0, 1.0)
+                x += (Universe.x[p.gcourse] - Universe.x[p.galaxy]) * t
+                y += (Universe.y[p.gcourse] - Universe.y[p.galaxy]) * t
+                z += (Universe.z[p.gcourse] - Universe.z[p.galaxy]) * t
+            }
+            MapCam.project(gcam, x, y, z, focal, w, h, gp)
+            if (!gp.ok) continue
+            var mx = gp.x; var my = gp.y
+            if (!crossing) {
+                // Where they are among this galaxy's stars, when that galaxy is the one loaded here.
+                if (p.galaxy == Galaxy.index && p.system in 0 until Galaxy.COUNT) {
+                    var lx = Galaxy.x[p.system].toDouble()
+                    var ly = Galaxy.y[p.system].toDouble()
+                    var lz = Galaxy.z[p.system].toDouble()
+                    if (p.cruise > 0.008 && p.course in 0 until Galaxy.COUNT && p.course != p.system && p.gcourse < 0) {
+                        val t = p.cruise.coerceIn(0.0, 1.0)
+                        lx += (Galaxy.x[p.course] - Galaxy.x[p.system]) * t
+                        ly += (Galaxy.y[p.course] - Galaxy.y[p.system]) * t
+                        lz += (Galaxy.z[p.course] - Galaxy.z[p.system]) * t
+                    }
+                    val span = 90.0
+                    nudge(gcam, (lx / span).coerceIn(-1.2, 1.2), (ly / span).coerceIn(-1.2, 1.2), (lz / span).coerceIn(-1.2, 1.2), mx, my, 28f * d)
+                    mx = nudgeX; my = nudgeY
+                }
+                // Flying inside a system is far too small to see at this scale, so it is drawn around the mark.
+                val around = (if (p.gcourse < 0 && p.cruise > 0.008 && p.course >= 0) 1.0 - p.cruise.coerceIn(0.0, 1.0) else 1.0).toFloat()
+                val near = 400_000.0
+                nudge(gcam, (p.x / near).coerceIn(-1.15, 1.15), (p.y / near).coerceIn(-1.15, 1.15), (p.z / near).coerceIn(-1.15, 1.15), mx, my, 16f * d * around)
+                mx = nudgeX; my = nudgeY
+            }
+            markPilot(c, mx, my, p.name, p.slot)
+        }
+    }
+
+    /** On the system chart: where they actually are. The mark, its trail and its nose move as they fly. */
+    private fun drawSystemPilots(c: Canvas, w: Float, h: Float, idx: Int) {
+        if (!Room.linked || sysDist <= 1.0) return
+        val view = MapCam.View()
+        view.yaw = sysYaw; view.pitch = sysPitch; view.dist = sysDist
+        val focal = min(w, h) * 0.9f
+        val q = MapCam.P()
+        val nose = MapCam.P()
+        val pxPerM = focal / view.dist.toFloat().coerceAtLeast(1f)
+        for (p in Room.pilots()) {
+            if (p.universe != Universe.current || p.galaxy != Galaxy.index || p.system != idx) continue
+            val col = pilotCol[p.slot and 1]
+            val spd = hypot(p.vx, hypot(p.vy, p.vz))
+            if (!MapCam.project(view, p.x, p.y, p.z, focal, w, h, q).let { q.ok }) continue
+            if (spd > 8.0) {
+                val lead = (16f * d / pxPerM).toDouble().coerceIn(40.0, 350_000.0)
+                val ux = p.vx / spd; val uy = p.vy / spd; val uz = p.vz / spd
+                if (MapCam.project(view, p.x - ux * lead, p.y - uy * lead, p.z - uz * lead, focal, w, h, nose).let { nose.ok }) {
+                    ring.color = col; ring.alpha = 140; ring.strokeWidth = 1.7f * d
+                    c.drawLine(nose.x, nose.y, q.x, q.y, ring)
+                }
+            }
+            if (MapCam.project(view, p.x + p.fx * 40_000.0, p.y + p.fy * 40_000.0, p.z + p.fz * 40_000.0, focal, w, h, nose).let { nose.ok }) {
+                val dx = nose.x - q.x; val dy = nose.y - q.y
+                val len = hypot(dx, dy).coerceAtLeast(0.01f)
+                val tip = 14f * d
+                ring.color = col; ring.alpha = 220; ring.strokeWidth = 1.6f * d
+                c.drawLine(q.x, q.y, q.x + dx / len * tip, q.y + dy / len * tip, ring)
+            }
+            markPilot(c, q.x, q.y, p.name, p.slot)
+        }
     }
 
     private fun tapSystemMap(x: Float, y: Float) {

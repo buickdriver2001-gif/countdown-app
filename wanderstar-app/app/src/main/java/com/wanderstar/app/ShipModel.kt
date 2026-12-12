@@ -317,6 +317,20 @@ class ShipModel {
         gl.bindVertexArray(0)
     }
 
+    /** Someone else's ship, in their colours, at [at]. */
+    fun drawGhost(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, at: V3, fr: Frame, which: Int, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float) {
+        val k = which.coerceIn(0, DESIGNS.size - 1)
+        M4.model(model, (at.x - s.cam.x).toFloat(), (at.y - s.cam.y).toFloat(), (at.z - s.cam.z).toFloat(), fr, 1f)
+        begin(gl, p, vp, s, at, sunDir, sunCol, amb, gnd, 0f, env, enc, 0.35f)
+        gl.uniformMatrix4fv(p.u("uModel"), model)
+        val made = shipMesh[k]
+        if (made != null) drawMesh(gl, p, made) else {
+            gl.bindVertexArray(vao[k])
+            gl.drawElements(Gl.TRIANGLES, count[k], Gl.UNSIGNED_SHORT, 0)
+        }
+        gl.bindVertexArray(0)
+    }
+
     /** Your battleship: Quaternius "Imperial" (Ultimate Spaceships, CC0), in a pale gold so it isn't a pirate's. About 220 m. */
     fun drawCorvette(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, at: V3, fr: Frame, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float) {
         val made = bsMesh ?: return

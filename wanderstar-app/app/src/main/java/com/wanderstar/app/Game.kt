@@ -141,6 +141,25 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** Short messages for the screen (taken by the HUD). */
     private val messages = ArrayList<String>()
     @Synchronized fun say(m: String) { messages.add(m) }
+    private var roomNames = ""
+
+    /** Tells the other pilots where this ship is, and mentions it when someone joins or leaves. */
+    private fun shareRoom() {
+        if (system < 0) return
+        val walking = mode == Mode.WALK
+        val p = if (walking) walkPos else pos
+        Room.share(Universe.current, galaxy, system, p.x, p.y, p.z,
+            frame.fwd.x, frame.fwd.y, frame.fwd.z, frame.up.x, frame.up.y, frame.up.z,
+            design, aboard, walking && !eva, course, cruise, galaxyCourse)
+        if (!Room.linked) { roomNames = ""; return }
+        val n = Room.pilotNames()
+        if (n == roomNames) return
+        val prev = roomNames.split('\n').filter { it.isNotEmpty() }.toSet()
+        val next = n.split('\n').filter { it.isNotEmpty() }.toSet()
+        for (a in next - prev) say("$a is with you. Open the map: they move on it as they fly")
+        for (a in prev - next) say("$a left")
+        roomNames = n
+    }
     @Synchronized fun takeMessages(): List<String> { val l = ArrayList(messages); messages.clear(); return l }
     /** Things that happened this frame, for sounds and a buzz ("land", "scrape", "jump"). */
     private val events = ArrayList<String>()
@@ -472,6 +491,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.gun = mode == Mode.WALK && !eva
         if (mode != Mode.WALK) scene.beam = 0f
         scene.gunBuild = toolBuild
+        shareRoom()
         clearOneOffs()
     }
 
@@ -1173,6 +1193,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** Paused at the station's screen: only the view inside the hangar moves on. */
     fun pausedView(dt: Double) {
         if (mode == Mode.DOCKED && dockT >= 1.0) hangarView(dt)
+        shareRoom()
     }
 
     // ---- The station's screens (called from the screen thread) ----
@@ -1245,6 +1266,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     }
 
     private fun pickNav(code: Int) {
+        if (code == NAV_PILOT) return
         if (code >= NAV_FAUNA && code < NAV_FAUNA + 100) { analyse(code - NAV_FAUNA); return }
         if (code < 0 || code == nav) { if (nav >= 0) say("Target cleared"); nav = -1; return }
         if (code != NAV_STATION && code != NAV_HOLE && code != NAV_GIANT && code !in scene.bodies.indices) return
@@ -2770,6 +2792,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         /** The black hole (at a galaxy's heart) as a target. */
         const val NAV_HOLE = 2000
         const val NAV_GIANT = 3000
+        /** Another pilot. Shown on the screen, not something you set a course to. */
+        const val NAV_PILOT = 4000
         /** Marker codes for scanned animals: this plus the species' number (tapping one analyses it). */
         const val NAV_FAUNA = 5000
         /** Fuel burnt a second: pulsing, cruising between the stars, boosting; a hyperdrive jump's share of a tank. */

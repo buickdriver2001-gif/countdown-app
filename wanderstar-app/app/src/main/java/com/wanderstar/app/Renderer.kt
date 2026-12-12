@@ -529,8 +529,39 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             drawCombat(s, s.near)
             fx.draw(gl, pFx, pPuff, vp, s, enc, ship)
         }
+        drawOtherPilots(s, aspect)
         gl.invalidateDepth()
         post(s)
+    }
+
+    /** Other pilots in this system: each in their own depth range, so a ship far off still reads. */
+    private fun drawOtherPilots(s: Scene, aspect: Float) {
+        val here = s.system ?: return
+        val pilots = Room.pilots()
+        if (pilots.isEmpty()) return
+        val fr = Frame()
+        val at = V3()
+        for (p in pilots) {
+            if (p.onFoot || p.universe != Universe.current || p.galaxy != Galaxy.index || p.system != here.index) continue
+            val dx = p.x - s.cam.x; val dy = p.y - s.cam.y; val dz = p.z - s.cam.z
+            val dist = sqrt(dx * dx + dy * dy + dz * dz)
+            val reach = if (p.big) 280.0 else 48.0
+            if (dist > 140_000 || dist < 3 || !sphereVisible(dx, dy, dz, reach)) continue
+            val near = safeNear(dist - reach, s, aspect, 0.4)
+            val far = (dist + reach * 1.4).toFloat().coerceAtLeast(near * 8f)
+            M4.perspective(proj, s.fov, aspect, near, far)
+            M4.mul(vp, proj, view)
+            gl.depthMask(true)
+            gl.clear(Gl.DEPTH_BUFFER_BIT)
+            at.set(p.x, p.y, p.z)
+            fr.look(V3(p.fx, p.fy, p.fz), V3(p.ux, p.uy, p.uz))
+            val sunDir = V3(-at.x, -at.y, -at.z).norm()
+            val sunCol = sunAt(s, at, null)
+            val amb = floatArrayOf(0.035f, 0.04f, 0.05f)
+            val gnd = floatArrayOf(0.012f, 0.012f, 0.014f)
+            if (p.big) ship.drawCorvette(gl, pShip, vp, s, at, fr, sunDir, sunCol, amb, gnd, skyCube, enc)
+            else ship.drawGhost(gl, pShip, vp, s, at, fr, p.ship, sunDir, sunCol, amb, gnd, skyCube, enc)
+        }
     }
 
     /** The parked corvette, in the pass that's already set up, when it's near enough to share that depth range. */
