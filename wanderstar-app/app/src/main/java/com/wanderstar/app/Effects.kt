@@ -161,19 +161,20 @@ class Effects {
             val py = by - f.right.y * n[0] + f.up.y * n[1] + f.fwd.y * n[2]
             val pz = bz - f.right.z * n[0] + f.up.z * n[1] + f.fwd.z * n[2]
             val ex = px - f.fwd.x * len; val ey = py - f.fwd.y * len; val ez = pz - f.fwd.z * len
-            // Kept dim enough that the additive plume does not clip to white (a jet flame, not a floodlight).
-            val plume = (0.55f + 0.35f * s.engine + 0.5f * s.boost) * flick
-            strip(px, py, pz, ex, ey, ez, 0.36 * wide, gc[0], gc[1], gc[2], plume)
-            strip(px, py, pz, px - f.fwd.x * len * 0.55, py - f.fwd.y * len * 0.55, pz - f.fwd.z * len * 0.55, 0.16 * wide,
-                0.2f + 0.8f * gc[0], 0.2f + 0.8f * gc[1], 0.2f + 0.8f * gc[2], plume * 1.05f)
-            // Blue-white light inside the nozzle. The glow sprite is about 1.35x brighter at its middle, so this
-            // stays under full white and the metal petals around the opening stay visible.
+            // Blue jet plume. Wide enough to read behind the nacelle, not so hot it clips to white.
+            val plume = (1.05f + 0.55f * s.engine + 0.85f * s.boost) * flick
+            strip(px, py, pz, ex, ey, ez, 0.52 * wide, gc[0], gc[1], gc[2], plume)
+            strip(px, py, pz, px - f.fwd.x * len * 0.42, py - f.fwd.y * len * 0.42, pz - f.fwd.z * len * 0.42, 0.2 * wide,
+                0.12f + 0.88f * gc[0], 0.18f + 0.82f * gc[1], 0.32f + 0.68f * gc[2], plume * 1.2f)
             val nr = ship.nozzleRadius(e)
-            val core = (0.62f + 0.12f * s.engine + 0.16f * s.boost) * flick
-            puff(px + f.fwd.x * 0.18, py + f.fwd.y * 0.18, pz + f.fwd.z * 0.18, nr * 0.82,
+            val core = (1.75f + 0.4f * s.engine + 0.6f * s.boost) * flick
+            // The rear face of the nacelle hides a sprite pushed up the throat. Sit the disc on the
+            // lip, in the plume, so it shows in the opening. It fades before the sprite edge, so the
+            // metal ring around the throat stays visible.
+            puff(px - f.fwd.x * 0.08, py - f.fwd.y * 0.08, pz - f.fwd.z * 0.08, nr * 1.25,
                 gc[0], gc[1], gc[2], core, 0f, 0f, GLOW)
-            puff(px + f.fwd.x * 0.36, py + f.fwd.y * 0.36, pz + f.fwd.z * 0.36, nr * 0.28,
-                0.5f + 0.5f * gc[0], 0.65f + 0.35f * gc[1], 0.8f + 0.2f * gc[2], core * 0.7f, 0f, 0f, GLOW)
+            puff(px - f.fwd.x * 0.02, py - f.fwd.y * 0.02, pz - f.fwd.z * 0.02, nr * 0.5,
+                0.08f + 0.92f * gc[0], 0.12f + 0.88f * gc[1], 0.2f + 0.8f * gc[2], core * 0.8f, 0f, 0f, GLOW)
         }
     }
 
