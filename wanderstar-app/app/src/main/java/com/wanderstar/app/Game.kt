@@ -247,6 +247,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.stationName = Trade.stationName(s.index)
         // (its design: the same for this system every time)
         scene.stationKind = ShipModel.stationKind(s)
+        if (aimSystem == index && aimNav >= 0) {
+            nav = aimNav
+            val aimed = navName()
+            aimSystem = -1; aimNav = -1
+            if (aimed.isNotEmpty()) say("On course for $aimed: engage PULSE and the ship flies you there")
+        }
         deposits.clear(); depBody = null
         scene.deposits = deposits
     }
@@ -1691,6 +1697,13 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
 
     // ---- Flying between the stars ----
     /** The system you've set course for (-1: none), how far along the way you are (0..1), and whether cruising now. */
+    /** A world to head for once [aimSystem] is reached (a planet index, or a nav code; -1 none). */
+    @Volatile var aimSystem = -1
+    @Volatile var aimNav = -1
+
+    fun aimAt(system: Int, nav: Int) { aimSystem = system; aimNav = nav }
+    fun clearAim() { aimSystem = -1; aimNav = -1 }
+
     @Volatile var course = -1; private set
     @Volatile var cruise = 0.0; private set
     @Volatile var cruising = false; private set
@@ -1813,14 +1826,16 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** Sets (or clears, with -1) the course to fly to another system. */
     private fun setCourse(to: Int) {
         if (to <= -1000) { setGalaxyCourse(-1000 - to); return }
-        if (to < 0 || to == system) { if (courseOn) say("Course cleared"); course = -1; galaxyCourse = -1; cruise = 0.0; cruising = false; return }
+        if (to < 0 || to == system) { if (courseOn) say("Course cleared"); course = -1; galaxyCourse = -1; cruise = 0.0; cruising = false; clearAim(); return }
         if (to != course || galaxyCourse >= 0) { course = to; galaxyCourse = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0 }
+        if (aimSystem != to) clearAim()
         say("Course set for ${Galaxy.name(to)}: out of the air, PULSE at the gold marker to cruise, or tap SUPER PULSE (twice as fast, half as much fuel again)." + fuelNote(Galaxy.distance(system, to).toDouble()))
     }
 
     private fun setGalaxyCourse(g: Int) {
         if (g !in 0 until Universe.COUNT || g == galaxy) return
         if (g != galaxyCourse) { galaxyCourse = g; course = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0 }
+        clearAim()
         say("Course set for ${Universe.name(g)}, ${lyText(courseLy())} away: out of the air, PULSE at the gold marker to cruise, or tap SUPER PULSE (twice as fast, half as much fuel again)." + fuelNote(courseLy()))
     }
 
