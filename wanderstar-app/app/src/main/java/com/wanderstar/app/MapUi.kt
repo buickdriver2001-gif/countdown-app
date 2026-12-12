@@ -1,5 +1,6 @@
 package com.wanderstar.app
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -38,6 +39,9 @@ internal object MapUi {
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val dashed = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val path = Path()
+    private val skyPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val skyRect = RectF()
+    private var skyBitmap: Bitmap? = null
     private var ready = false
 
     private fun paints(d: Float) {
@@ -101,7 +105,10 @@ internal object MapUi {
         hits.clear()
         courseR.setEmpty()
         fill.style = Paint.Style.FILL
-        fill.color = Color.argb(236, 2, 5, 12)
+        fill.shader = null
+        backdrop(c, w, h, camX, camZ, sc)
+        val scol0 = sys.starColor
+        fill.color = Color.argb(36, (scol0[0] * 255).toInt().coerceIn(0, 255), (scol0[1] * 255).toInt().coerceIn(0, 255), (scol0[2] * 255).toInt().coerceIn(0, 255))
         c.drawRect(0f, 0f, w, h, fill)
         fun X(x: Double) = w / 2f + ((x - camX) * sc).toFloat()
         fun Y(z: Double) = h / 2f + ((z - camZ) * sc).toFloat()
@@ -388,6 +395,76 @@ internal object MapUi {
         path.lineTo(x - r, y)
         path.close()
         c.drawPath(path, fill)
+    }
+
+    /** The sky behind the system chart: a starfield and a faint band, painted once. It drifts a little as you pan. */
+    private fun backdrop(c: Canvas, w: Float, h: Float, camX: Double, camZ: Double, sc: Float) {
+        val bmp = skyBitmap ?: paintSky().also { skyBitmap = it }
+        val k = max(w / bmp.width, h / bmp.height) * 1.45f
+        val bw = bmp.width * k
+        val bh = bmp.height * k
+        val driftX = ((camX * sc).toFloat() * 0.03f)
+        val driftY = ((camZ * sc).toFloat() * 0.03f)
+        val left = (w - bw) / 2f - driftX.coerceIn(-bw * 0.12f, bw * 0.12f)
+        val top = (h - bh) / 2f - driftY.coerceIn(-bh * 0.12f, bh * 0.12f)
+        skyRect.set(left, top, left + bw, top + bh)
+        skyPaint.alpha = 255
+        c.drawBitmap(bmp, null, skyRect, skyPaint)
+        fill.shader = RadialGradient(w / 2f, h / 2f, max(w, h) * 0.78f,
+            intArrayOf(Color.TRANSPARENT, Color.argb(110, 1, 2, 8)),
+            floatArrayOf(0.42f, 1f), Shader.TileMode.CLAMP)
+        fill.alpha = 255
+        c.drawRect(0f, 0f, w, h, fill)
+        fill.shader = null
+    }
+
+    private fun paintSky(): Bitmap {
+        val w = 640
+        val h = 640
+        val rng = Rng(0x5A11F1E1)
+        val px = IntArray(w * h)
+        for (y in 0 until h) {
+            val ny = y / (h - 1f) - 0.5f
+            for (x in 0 until w) {
+                val nx = x / (w - 1f) - 0.5f
+                val v = nx * nx + ny * ny
+                val lane = kotlin.math.exp(-((ny - nx * 0.18f) * (ny - nx * 0.18f)) / 0.012f)
+                val rr = (5 + 8 * (1f - v) + 22 * lane).toInt()
+                val gg = (7 + 12 * (1f - v) + 18 * lane).toInt()
+                val bb = (16 + 26 * (1f - v) + 16 * lane).toInt()
+                px[y * w + x] = Color.rgb(rr.coerceIn(0, 255), gg.coerceIn(0, 255), bb.coerceIn(0, 255))
+            }
+        }
+        fun blend(x: Int, y: Int, ar: Int, ag: Int, ab: Int, a: Float) {
+            if (x !in 0 until w || y !in 0 until h) return
+            val o = px[y * w + x]
+            val nr = (Color.red(o) * (1f - a) + ar * a).toInt()
+            val ng = (Color.green(o) * (1f - a) + ag * a).toInt()
+            val nb = (Color.blue(o) * (1f - a) + ab * a).toInt()
+            px[y * w + x] = Color.rgb(nr.coerceIn(0, 255), ng.coerceIn(0, 255), nb.coerceIn(0, 255))
+        }
+        repeat(900) {
+            val x = rng.int(w)
+            val y = rng.int(h)
+            val bright = rng.f()
+            val mag = when {
+                bright > 0.985f -> 235
+                bright > 0.94f -> 160
+                bright > 0.75f -> 90
+                else -> 48
+            }
+            val warm = rng.f()
+            val rr = mag
+            val gg = (mag * (0.86f + warm * 0.14f)).toInt()
+            val bb = (mag * (0.78f + (1f - warm) * 0.22f)).toInt()
+            blend(x, y, rr, gg, bb, 1f)
+            if (bright > 0.97f) {
+                val a = 0.35f
+                blend(x - 1, y, rr, gg, bb, a); blend(x + 1, y, rr, gg, bb, a)
+                blend(x, y - 1, rr, gg, bb, a); blend(x, y + 1, rr, gg, bb, a)
+            }
+        }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
     }
 
     /** A soft coloured cloud, brightest a little off centre, fading out. */
