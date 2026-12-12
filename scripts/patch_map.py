@@ -2,12 +2,13 @@ from pathlib import Path
 
 p = Path("wanderstar-app/app/src/main/java/com/wanderstar/app/MapView.kt")
 t = p.read_text()
+DOT = chr(0x00B7)
 
 def once(old, new):
     global t
     n = t.count(old)
     if n != 1:
-        raise SystemExit("count %d for %r" % (n, old[:80]))
+        raise SystemExit("count %d for %r" % (n, old[:120]))
     t = t.replace(old, new, 1)
 
 once(
@@ -22,17 +23,19 @@ once(
     "        if (universe) { drawUniverse(c, w, h); return }\n",
     "        if (universe) { drawUniverse(c, w, h); return }\n        if (systemMap) { drawSystemMap(c, w, h); return }\n",
 )
+gal = "GALAXY MAP  " + DOT + "  ${\"%,d\".format(Galaxy.COUNT - 1)} STAR SYSTEMS  " + DOT + "  ${visited.size} VISITED"
 once(
-    "        // Heading, legend, scale\n        c.drawText(Galaxy.galaxyName.uppercase(), 18 * d, 34 * d, title)\n        mono.alpha = 180; mono.textSize = 10 * d\n        c.drawText(\"GALAXY MAP  \u00b7  ${\"%,d\".format(Galaxy.COUNT - 1)} STAR SYSTEMS  \u00b7  ${visited.size} VISITED\", 18 * d, 52 * d, mono)\n",
-    "        // Heading, legend, scale\n        MapUi.bar(c, d, w, 1, Galaxy.galaxyName.uppercase(),\n            \"GALAXY MAP  \u00b7  ${\"%,d\".format(Galaxy.COUNT - 1)} STAR SYSTEMS  \u00b7  ${visited.size} VISITED\")\n        closeRect.set(MapUi.closeR); centreRect.set(MapUi.centreR)\n",
+    "        // Heading, legend, scale\n        c.drawText(Galaxy.galaxyName.uppercase(), 18 * d, 34 * d, title)\n        mono.alpha = 180; mono.textSize = 10 * d\n        c.drawText(\"" + gal + "\", 18 * d, 52 * d, mono)\n",
+    "        // Heading, legend, scale\n        MapUi.bar(c, d, w, 1, Galaxy.galaxyName.uppercase(),\n            \"" + gal + "\")\n        closeRect.set(MapUi.closeR); centreRect.set(MapUi.centreR)\n",
+)
+uni = "UNIVERSE ${Universe.current + 1} OF ${Universe.UNIVERSES}  " + DOT + "  ${Universe.COUNT} GALAXIES  " + DOT + "  ${galaxiesSeen.size} VISITED"
+once(
+    "        c.drawText(Universe.title().uppercase(), 18 * d, 34 * d, title)\n        mono.alpha = 180; mono.textSize = 10 * d\n        c.drawText(\"" + uni + "\", 18 * d, 52 * d, mono)\n",
+    "        MapUi.bar(c, d, w, 0, Universe.title().uppercase(),\n            \"" + uni + "\")\n        closeRect.set(MapUi.closeR); centreRect.set(MapUi.centreR)\n",
 )
 once(
     "        // Buttons\n        closeRect.set(w - 104 * d, 16 * d, w - 16 * d, 50 * d)\n        centreRect.set(w - 204 * d, 16 * d, w - 114 * d, 50 * d)\n        modeRect.set(w - 314 * d, 16 * d, w - 214 * d, 50 * d)\n        button(c, closeRect, \"CLOSE\", true)\n        button(c, centreRect, \"CENTRE\", true)\n        button(c, modeRect, \"UNIVERSE\", true, gold = true)\n        if (selected >= 0) card(c, w, h)\n",
     "        if (selected >= 0) card(c, w, h)\n",
-)
-once(
-    "        c.drawText(Universe.title().uppercase(), 18 * d, 34 * d, title)\n        mono.alpha = 180; mono.textSize = 10 * d\n        c.drawText(\"UNIVERSE ${Universe.current + 1} OF ${Universe.UNIVERSES}  \u00b7  ${Universe.COUNT} GALAXIES  \u00b7  ${galaxiesSeen.size} VISITED\", 18 * d, 52 * d, mono)\n",
-    "        MapUi.bar(c, d, w, 0, Universe.title().uppercase(),\n            \"UNIVERSE ${Universe.current + 1} OF ${Universe.UNIVERSES}  \u00b7  ${Universe.COUNT} GALAXIES  \u00b7  ${galaxiesSeen.size} VISITED\")\n        closeRect.set(MapUi.closeR); centreRect.set(MapUi.centreR)\n",
 )
 once(
     "        closeRect.set(w - 104 * d, 16 * d, w - 16 * d, 50 * d)\n        centreRect.set(w - 204 * d, 16 * d, w - 114 * d, 50 * d)\n        modeRect.set(w - 314 * d, 16 * d, w - 214 * d, 50 * d)\n        button(c, closeRect, \"CLOSE\", true)\n        button(c, centreRect, \"CENTRE\", true)\n        button(c, modeRect, \"GALAXY\", true, gold = true)\n        if (gSelected >= 0) universeCard(c, w, h)\n",
