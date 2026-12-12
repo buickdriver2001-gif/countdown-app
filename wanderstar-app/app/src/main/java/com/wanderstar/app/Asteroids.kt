@@ -122,12 +122,21 @@ class Asteroids {
             val reach = maxOf(p.ringOuter * 8.0, 90_000.0)
             if (cam.dist(V3(p.x, p.y, p.z)) > reach) continue
             val width = (p.ringOuter - p.ringInner).coerceAtLeast(p.radius * 0.4)
-            haloRing(p.x, p.y, p.z, p.ringInner, p.ringOuter, V3(p.ringNormal[0], p.ringNormal[1], p.ringNormal[2]), p.seed xor 0xA11, time, if (n == 0) 120 else 70, width * 0.05, width * 0.16, 0.045)
+            val lanes = if (n == 0) 3 else 2
+            val each = if (n == 0) 80 else 46
+            for (lane in 0 until lanes) {
+                val a0 = lane / lanes.toDouble()
+                val a1 = (lane + 1) / lanes.toDouble()
+                val inner = p.ringInner + width * a0
+                val outer = p.ringInner + width * a1
+                haloRing(p.x, p.y, p.z, inner, outer, V3(p.ringNormal[0], p.ringNormal[1], p.ringNormal[2]), p.seed xor (0xA11L + lane), time, each, width * 0.022, width * 0.07, 0.05 - lane * 0.008)
+            }
         }
         sys.giant?.let { g ->
             if (!g.rings) return@let
             if (cam.dist(V3(g.x, g.y, g.z)) > g.radius * 8.0) return@let
-            haloRing(g.x, g.y, g.z, g.radius * 1.4, g.radius * 2.25, GIANT_AXIS, g.seed.toRawBits().toLong() xor 0x61L, time, 80, g.radius * 0.012, g.radius * 0.035, 0.012)
+            haloRing(g.x, g.y, g.z, g.radius * 1.45, g.radius * 1.85, GIANT_AXIS, g.seed.toRawBits().toLong() xor 0x61L, time, 50, g.radius * 0.008, g.radius * 0.022, 0.014)
+            haloRing(g.x, g.y, g.z, g.radius * 1.95, g.radius * 2.3, GIANT_AXIS, g.seed.toRawBits().toLong() xor 0x62L, time, 50, g.radius * 0.007, g.radius * 0.018, 0.01)
         }
         for (b in listOfNotNull(sys.belt, sys.kuiper)) {
             val span = b.radius * 0.004

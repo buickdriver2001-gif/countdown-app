@@ -28,7 +28,12 @@ void main() {
     float b = band(u * 9.0) * 0.45 + mix(0.5, band(u * 37.0 + 3.0), k37) * 0.33 + mix(0.5, band(u * 150.0 + 7.0), k150) * 0.22;
     b = smoothstep(0.28, 0.78, b);
     b *= smoothstep(0.0, 0.05, u) * (1.0 - smoothstep(0.88, 1.0, u));
-    float a = clamp(b * 0.38, 0.0, 0.42);
+    float a = clamp(b * 0.22, 0.0, 0.28);
+    // The sheet is only the dust between meteorites: broken into specks, not a solid picture
+    float ang = atan(vLocal.z, vLocal.x);
+    float speck = hash12(vec2(floor(ang * 110.0) + uSeed, floor(u * 28.0)));
+    if (speck < 0.72) discard;
+    a *= 0.65 + 0.35 * speck;
     if (a < 0.01) discard;
     // In the planet's shadow?
     vec3 p = vLocal;
