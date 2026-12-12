@@ -419,6 +419,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         }
         drawBackground(s, aspect, inAir, sunCam)
         drawNebula(s, aspect)
+        drawDust(s, aspect)
 
         // Planets, farthest first
         val order = s.bodies.sortedByDescending { it.pos.dist(s.cam) }
@@ -1246,6 +1247,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.uniform3f(p.u("uColB"), nb.colB[0], nb.colB[1], nb.colB[2])
         gl.uniform1f(p.u("uSeed"), nb.seed)
         gl.uniform1f(p.u("uBright"), 1.5f)
+        gl.uniform1f(p.u("uDust"), 0f)
         gl.uniform1f(p.u("uEnc"), enc)
         gl.activeTexture(Gl.TEXTURE0 + 2); gl.bindTexture(Gl.TEXTURE_CUBE_MAP, noiseCube)
         gl.uniform1i(p.u("uNoiseCube"), 2)
@@ -1253,6 +1255,41 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.bindVertexArray(sphereVao)
         gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
         gl.bindVertexArray(0)
+        gl.cullFace(Gl.BACK); gl.disable(Gl.BLEND); gl.depthMask(true)
+    }
+
+    /** Dust clouds in the system: the same raymarched volume, softer, and you can fly through them. */
+    private fun drawDust(s: Scene, aspect: Float) {
+        val clouds = s.system?.dust ?: return
+        if (clouds.isEmpty()) return
+        gl.disable(Gl.DEPTH_TEST); gl.depthMask(false)
+        gl.enable(Gl.BLEND); gl.blendFunc(Gl.ONE, Gl.ONE_MINUS_SRC_ALPHA)
+        gl.enable(Gl.CULL_FACE); gl.cullFace(Gl.FRONT)
+        val p = pNebula
+        gl.useProgram(p.id)
+        gl.uniform1f(p.u("uDust"), 1f)
+        gl.uniform1f(p.u("uBright"), 0.95f)
+        gl.uniform1f(p.u("uEnc"), enc)
+        gl.activeTexture(Gl.TEXTURE0 + 2); gl.bindTexture(Gl.TEXTURE_CUBE_MAP, noiseCube)
+        gl.uniform1i(p.u("uNoiseCube"), 2)
+        gl.activeTexture(Gl.TEXTURE0)
+        gl.bindVertexArray(sphereVao)
+        for (nb in clouds) {
+            val cx = nb.x - s.cam.x; val cy = nb.y - s.cam.y; val cz = nb.z - s.cam.z
+            val dist = sqrt(cx * cx + cy * cy + cz * cz)
+            M4.perspective(proj, s.fov, aspect, 80f, (dist + nb.radius * 1.3).toFloat().coerceAtLeast(500f))
+            M4.mul(vp, proj, view)
+            gl.uniformMatrix4fv(p.u("uVP"), vp)
+            gl.uniform1f(p.u("uScale"), nb.radius.toFloat())
+            gl.uniform3f(p.u("uCenter"), cx.toFloat(), cy.toFloat(), cz.toFloat())
+            gl.uniform1f(p.u("uRadius"), nb.radius.toFloat())
+            gl.uniform3f(p.u("uColA"), nb.colA[0], nb.colA[1], nb.colA[2])
+            gl.uniform3f(p.u("uColB"), nb.colB[0], nb.colB[1], nb.colB[2])
+            gl.uniform1f(p.u("uSeed"), nb.seed)
+            gl.drawElements(Gl.TRIANGLES, sphereCount, Gl.UNSIGNED_SHORT, 0)
+        }
+        gl.bindVertexArray(0)
+        gl.uniform1f(p.u("uDust"), 0f)
         gl.cullFace(Gl.BACK); gl.disable(Gl.BLEND); gl.depthMask(true)
     }
 

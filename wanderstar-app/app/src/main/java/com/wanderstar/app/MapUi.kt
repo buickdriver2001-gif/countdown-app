@@ -125,6 +125,13 @@ internal object MapUi {
                 c.drawText("METEORS", mx + 8 * d, my - 4 * d, mono)
             }
         }
+        for (cl in sys.dust) {
+            val rad = (cl.radius * sc).toFloat()
+            if (rad < 8f * d) continue
+            val dx = X(cl.x); val dy = Y(cl.z)
+            fill.color = Color.argb(36, (cl.colA[0] * 255).toInt().coerceIn(40, 220), (cl.colA[1] * 255).toInt().coerceIn(40, 220), (cl.colA[2] * 255).toInt().coerceIn(40, 220))
+            c.drawCircle(dx, dy, rad.coerceAtMost(min(w, h) * 0.4f), fill)
+        }
         ring.color = CYAN
         ring.strokeWidth = 1f * d
         val span = max(w, h)

@@ -8,6 +8,7 @@ uniform vec3 uColA;
 uniform vec3 uColB;
 uniform float uSeed;
 uniform float uBright;
+uniform float uDust;         // 1: a soft dust cloud you fly through, not thin filaments
 uniform samplerCube uNoiseCube;
 out vec4 frag;
 
@@ -38,6 +39,10 @@ void main() {
         vec4 a2 = texture(uNoiseCube, turn(n.zxy, -r * 1.9 + uSeed * 1.7));
         float filaments = a.r * 0.6 + a2.g * 0.55 + a.b * 0.25;
         float dens = max(filaments - 0.72 + 0.5 * (1.0 - r), 0.0) * 1.8 * smoothstep(1.0, 0.5, r);
+        if (uDust > 0.5) {
+            float billow = a.r * 0.5 + a2.g * 0.4 + a.b * 0.22;
+            dens = max(billow - 0.2, 0.0) * 3.4 * smoothstep(1.0, 0.2, r);
+        }
         col += mix(uColA, uColB, clamp(a2.a * 1.4 - 0.2, 0.0, 1.0)) * dens;
         acc += dens;
     }

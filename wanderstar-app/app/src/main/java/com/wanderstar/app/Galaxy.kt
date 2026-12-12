@@ -322,6 +322,8 @@ class StarSystem(val index: Int) {
     val belt: BeltSpec?
     val meteors: MeteorSpec?
     val nebula: NebulaSpec?
+    /** Smaller dust clouds you can fly through (none in a black hole). */
+    val dust: List<NebulaSpec>
 
     init {
         val r = Rng(seed)
@@ -393,6 +395,22 @@ class StarSystem(val index: Int) {
             PlanetSpec.hsv(h, 0.85f, 1f, a); PlanetSpec.hsv(h + 0.06f + e.f() * 0.12f, 0.8f, 0.95f, b)
             NebulaSpec(cos(na) * nd, (e.d() - 0.5) * reach * 0.08, sin(na) * nd, reach * (0.22 + e.d() * 0.28), a, b, e.f() * 100f)
         } else null
+        dust = if (starKind == Galaxy.STAR_HOLE) emptyList() else {
+            val reach = list.maxOf { sqrt(it.x * it.x + it.z * it.z) }.coerceAtLeast(200_000.0)
+            val n = 4 + e.int(3)
+            val clouds = ArrayList<NebulaSpec>(n)
+            for (i in 0 until n) {
+                val ang = e.d() * 2 * PI
+                val dist = reach * (0.15 + e.d() * 0.75)
+                val rad = 120_000.0 + e.d() * 180_000.0
+                val h = e.f()
+                val ca = FloatArray(3); val cb = FloatArray(3)
+                PlanetSpec.hsv(h, 0.15f + e.f() * 0.28f, 0.5f + e.f() * 0.35f, ca)
+                PlanetSpec.hsv(h + 0.05f, 0.1f, 0.35f + e.f() * 0.2f, cb)
+                clouds.add(NebulaSpec(cos(ang) * dist, (e.d() - 0.5) * reach * 0.1, sin(ang) * dist, rad, ca, cb, e.f() * 100f))
+            }
+            clouds
+        }
     }
 
     /** How strongly this star warms its worlds (a blue giant's habitable band sits farther out). */

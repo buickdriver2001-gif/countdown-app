@@ -205,10 +205,11 @@ class Combat(private val g: Game) {
         stepMissiles(dt)
         missileCd = max(0.0, missileCd - dt)
         shotAge += dt
-        // Being wanted wears off while no one's chasing you (not while a battleship's tracking you, unless you're docked; faster docked)
-        if (pirates.isEmpty() && battleship == null && heat > 0 && (huntT < 0 || !flying)) {
-            heat = max(0.0, heat - dt / (if (!flying) HEAT_FADE_DOCKED else HEAT_FADE))
-            if (heat < BS_STARS) huntT = -1.0
+        // Stars stay while you're in space, whether you fight, sit still, or fly off. They only cool off while you're landed or docked.
+        if (!flying && pirates.isEmpty() && battleship == null && heat > 0 && huntT < 0) {
+            val before = stars
+            heat = max(0.0, heat - dt / HEAT_FADE_DOCKED)
+            if (stars < before) g.combatSay(if (heat <= 0.0) "No longer wanted" else "Laying low. Wanted: ${"★".repeat(stars)}")
         }
         bsCool = max(0.0, bsCool - dt)
         if (!flying) { if (pirates.isNotEmpty()) { pirates.clear(); lock = null }; battleship = null; leadOn = false; return }
@@ -223,7 +224,7 @@ class Combat(private val g: Game) {
         // Pirates turning up (more often the more wanted you are, and the more you carry)
         if (pirates.isEmpty()) {
             if (inSpace && !safe && !g.isPulsingFar()) {
-                spawnT -= dt * (1.0 + min(3.0, cargoWorth / 1500.0)) * (1.0 + stars * 0.6)
+                spawnT -= dt * (1.0 + min(1.0, cargoWorth / 3000.0))
                 if (spawnT <= 0) spawn(cargoWorth)
             }
         } else if (!inSpace) {
@@ -236,7 +237,11 @@ class Combat(private val g: Game) {
             val opening = near > lastNear
             lastNear = near
             lostT = if (near > LOSE && opening) lostT + dt else max(0.0, lostT - dt * 2)
-            if (lostT > 12.0) { pirates.clear(); lock = null; g.combatSay("You lost the pirates"); spawnT = SPAWN_GAP + rng.d() * SPAWN_GAP }
+            if (lostT > 12.0) {
+                pirates.clear(); lock = null
+                g.combatSay(if (stars > 0) "You lost them. Still wanted: ${"★".repeat(stars)}" else "You lost the pirates")
+                spawnT = SPAWN_GAP + rng.d() * SPAWN_GAP
+            }
         }
         for (p in pirates) fly(p, dt, safe)
         targeting()
@@ -244,15 +249,15 @@ class Combat(private val g: Game) {
         fireT -= dt
     }
 
-    /** Pirates arrive: one to three, more the more you carry. */
+    /** One pirate, or two if you're hauling a rich cargo. Wanted never sends a crowd. */
     fun spawn(worth: Int) {
-        val n = (1 + (if (worth > 800) 1 else 0) + (if (worth > 3000) 1 else 0) + (if (rng.d() < 0.25) 1 else 0) + stars / 2).coerceAtMost(5)
+        val n = if (worth > 4000) 2 else 1
         val f = g.frame
         for (k in 0 until n) {
             val p = V3(g.pos.x, g.pos.y, g.pos.z).add(f.fwd, -2400.0 + rng.d() * 600).add(f.right, (rng.d() - 0.5) * 1800).add(f.up, (rng.d() - 0.5) * 900)
             val fr = Frame()
             fr.look(V3(g.pos.x - p.x, g.pos.y - p.y, g.pos.z - p.z).norm(), f.up)
-            pirates.add(Pirate(p, fr, 450.0, rng.int(PIRATE_DESIGNS), rng.int(PIRATE_PAINTS.size)).also { it.fireT = 2.0 + rng.d() * 2; it.side = if (rng.d() < 0.5) -1.0 else 1.0 })
+            pirates.add(Pirate(p, fr, 120.0, rng.int(PIRATE_DESIGNS), rng.int(PIRATE_PAINTS.size)).also { it.fireT = 1.2 + rng.d() * 1.2; it.side = if (rng.d() < 0.5) -1.0 else 1.0 })
         }
         spawnT = SPAWN_GAP + rng.d() * SPAWN_GAP
         lostT = 0.0
@@ -266,48 +271,50 @@ class Combat(private val g: Game) {
         val toPlayer = V3(g.pos.x - p.pos.x, g.pos.y - p.pos.y, g.pos.z - p.pos.z)
         val dist = toPlayer.len()
         val aim = leadPoint(p.pos, p.vel, g.pos, g.vel, PIRATE_BOLT) ?: V3(g.pos.x, g.pos.y, g.pos.z)
-        val goal: V3
-        if (!p.breaking) {
-            goal = aim
-            if (dist < 170) { p.breaking = true; p.breakT = 1.4 + rng.d() * 1.2; p.side = -p.side }
-        } else {
-            // Peel off past you and swing round for another run
-            goal = V3(g.pos.x, g.pos.y, g.pos.z).add(p.frame.fwd, 900.0).add(p.frame.right, 700.0 * p.side).add(p.frame.up, 250.0)
+        // Hold off your front quarter and shoot across the gap. Too close, they peel off instead of ramming you.
+        val flank = V3(g.pos.x, g.pos.y, g.pos.z).add(g.frame.fwd, 520.0).add(g.frame.right, 640.0 * p.side).add(g.frame.up, 160.0 * p.side)
+        if (dist < 240.0) { p.breaking = true; p.breakT = 1.8; p.side = -p.side }
+        val peeling = p.breaking
+        if (p.breaking) {
             p.breakT -= dt
-            if (p.breakT <= 0 && dist > 650) p.breaking = false
+            if (p.breakT <= 0 && dist > 520) p.breaking = false
         }
-        // Keep off planets and away from stations
+        val goal = if (peeling) {
+            V3(g.pos.x, g.pos.y, g.pos.z).add(p.frame.right, 1100.0 * p.side).add(p.frame.up, 280.0).add(p.frame.fwd, 400.0)
+        } else flank
         for (b in g.scene.bodies) {
             val gap = b.altitude(p.pos) - b.spec.airHeight
             if (gap < 2500) goal.add(V3(p.pos.x - b.pos.x, p.pos.y - b.pos.y, p.pos.z - b.pos.z).norm(), 3000.0)
         }
         if (safe || p.pos.dist(g.scene.stationPos) < 2000) goal.add(V3(p.pos.x - g.scene.stationPos.x, p.pos.y - g.scene.stationPos.y, p.pos.z - g.scene.stationPos.z).norm(), 4000.0)
-        // Turn toward the goal at a pirate's rate, banking into it
-        val want = V3(goal.x - p.pos.x, goal.y - p.pos.y, goal.z - p.pos.z).norm()
-        val ang = acos(p.frame.fwd.dot(want).coerceIn(-1.0, 1.0))
+        // Face you, so they can shoot while they slide toward the flank
+        val face = V3(aim.x - p.pos.x, aim.y - p.pos.y, aim.z - p.pos.z).norm()
+        val ang = acos(p.frame.fwd.dot(face).coerceIn(-1.0, 1.0))
         val turn = min(1.0, TURN * dt / max(ang, 1e-6))
-        val nf = V3(p.frame.fwd.x + (want.x - p.frame.fwd.x) * turn, p.frame.fwd.y + (want.y - p.frame.fwd.y) * turn, p.frame.fwd.z + (want.z - p.frame.fwd.z) * turn).norm()
-        val sideways = want.dot(p.frame.right)
-        val up = V3(p.frame.up.x, p.frame.up.y, p.frame.up.z).add(p.frame.right, -sideways * dt * 2.0).norm()
+        val nf = V3(p.frame.fwd.x + (face.x - p.frame.fwd.x) * turn, p.frame.fwd.y + (face.y - p.frame.fwd.y) * turn, p.frame.fwd.z + (face.z - p.frame.fwd.z) * turn).norm()
+        val sideways = face.dot(p.frame.right)
+        val up = V3(p.frame.up.x, p.frame.up.y, p.frame.up.z).add(p.frame.right, -sideways * dt * 1.2).norm()
         p.frame.look(nf, up)
-        val target = when { dist > 1600 -> 680.0; p.breaking -> 400.0; else -> 330.0 }
-        p.speed += (target - p.speed) * min(1.0, dt * 0.8)
-        p.vel.set(p.frame.fwd).scale(p.speed)
+        val target = when { dist > 1400 -> 190.0; peeling -> 140.0; else -> 75.0 }
+        p.speed += (target - p.speed) * min(1.0, dt * 0.4)
+        val move = V3(goal.x - p.pos.x, goal.y - p.pos.y, goal.z - p.pos.z).norm()
+        val fly = if (peeling) move else V3(move.x * 0.8 + p.frame.fwd.x * 0.2, move.y * 0.8 + p.frame.fwd.y * 0.2, move.z * 0.8 + p.frame.fwd.z * 0.2).norm()
+        p.vel.set(fly).scale(p.speed)
         p.pos.add(p.vel, dt)
-        // Firing: bursts of three when lined up
+        // More shots, from a fighting range, spread enough that flying matters
         p.fireT -= dt
         p.shotAge += dt
-        if (!p.breaking && dist < 1500 && p.fireT <= 0) {
+        if (!peeling && dist > 320 && dist < 1300 && p.fireT <= 0) {
             val toAim = V3(aim.x - p.pos.x, aim.y - p.pos.y, aim.z - p.pos.z).norm()
-            if (p.frame.fwd.dot(toAim) > 0.982) {
-                val err = 0.022
+            if (p.frame.fwd.dot(toAim) > 0.90) {
+                val err = 0.055
                 val d = V3(toAim.x + (rng.d() - 0.5) * err, toAim.y + (rng.d() - 0.5) * err, toAim.z + (rng.d() - 0.5) * err).norm()
                 val from = V3(p.pos.x, p.pos.y, p.pos.z).add(p.frame.fwd, 6.0)
-                bolts.add(Bolt(from, V3(p.vel.x, p.vel.y, p.vel.z).add(d, PIRATE_BOLT), 1.3, false))
+                bolts.add(Bolt(from, V3(p.vel.x, p.vel.y, p.vel.z).add(d, PIRATE_BOLT), 2.2, false))
                 p.shotAge = 0.0
                 g.combatEvent("enemylaser")
                 p.burst++
-                p.fireT = if (p.burst >= 3) { p.burst = 0; 0.9 + rng.d() * 0.7 } else 0.15
+                p.fireT = if (p.burst >= 5) { p.burst = 0; 0.55 + rng.d() * 0.45 } else 0.16
             }
         }
     }
@@ -606,7 +613,7 @@ class Combat(private val g: Game) {
                 val from = bs.world(V3((k2 - 0.5) * 250.0, -BS_HALF_H * 1.05, BS_HALF_LEN * 0.56), V3())
                 val fr = Frame(); fr.look(V3(g.pos.x - from.x, g.pos.y - from.y, g.pos.z - from.z).norm(), bs.frame.up)
                 // (in the battleship's own colours)
-                pirates.add(Pirate(from, fr, 500.0, rng.int(PIRATE_DESIGNS), BS_FIGHTER_PAINT[bs.paint]).also { it.fireT = 3.0 + rng.d() * 2; it.side = if (k2 == 0) -1.0 else 1.0 })
+                pirates.add(Pirate(from, fr, 150.0, rng.int(PIRATE_DESIGNS), BS_FIGHTER_PAINT[bs.paint]).also { it.fireT = 1.4 + rng.d(); it.side = if (k2 == 0) -1.0 else 1.0 })
             }
             lostT = 0.0
             g.combatSay("The battleship launched fighters")
@@ -700,17 +707,17 @@ class Combat(private val g: Game) {
         const val SHIELD = 100.0
         const val HULL = 100.0
         const val SHIELD_REFILL = 9.0
-        const val PIRATE_SHIELD = 110.0
-        const val PIRATE_HULL = 150.0
+        const val PIRATE_SHIELD = 240.0
+        const val PIRATE_HULL = 320.0
         const val MY_BOLT = 1700.0
-        const val PIRATE_BOLT = 1300.0
+        const val PIRATE_BOLT = 780.0
         const val MY_DAMAGE = 8.0
-        const val PIRATE_DAMAGE = 7.5
+        const val PIRATE_DAMAGE = 5.5
         const val FIRE_RATE = 7.0
         const val MY_R = 6.5
         const val PIRATE_R = 6.5
-        /** Pirates' turn rate (radians a second). */
-        const val TURN = 1.45
+        /** Pirates' turn rate (radians a second). Slow ships, a steady aim. */
+        const val TURN = 1.15
         /** Pirates within this jam the pulse drive; beyond this you've lost them (after a while). */
         const val JAM = 5000.0
         const val LOSE = 7000.0
@@ -741,12 +748,12 @@ class Combat(private val g: Game) {
         /** Pirates: the first lot comes sooner, then every [SPAWN_GAP]..2x seconds (less when you're wanted). */
         const val FIRST_SPAWN = 50.0
         const val SPAWN_GAP = 75.0
-        /** The wanted level: up to five stars; a pirate kill and a turret add this much; it fades a star every so many seconds. */
+        /** The wanted level: up to five stars. A pirate kill is one star, a turret less. Stars stay in space. */
         const val MAX_STARS = 5
-        const val HEAT_PER_KILL = 0.55
-        const val HEAT_PER_TURRET = 0.2
-        const val HEAT_FADE = 75.0
-        const val HEAT_FADE_DOCKED = 25.0
+        const val HEAT_PER_KILL = 1.0
+        const val HEAT_PER_TURRET = 0.35
+        /** A star cools off this many seconds while you're landed or docked. It does not cool off in space. */
+        const val HEAT_FADE_DOCKED = 180.0
         /** Wanted this much and a battleship hunts you; a tracking one turns up this long after you arrive somewhere new. */
         const val BS_STARS = 3
         const val HUNT_DELAY = 25.0
