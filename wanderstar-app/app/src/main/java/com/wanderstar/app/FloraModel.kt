@@ -226,8 +226,11 @@ object FloraModel {
         val roll = Rng(spec.seed xor 0x51A7L).d()
         if (spec.moon || !spec.hasAir) return null
         return when (spec.kind) {
-            Kind.LUSH -> Flora(if (roll < 0.5) intArrayOf(TREE, TREE, PINE, BIRCH) else intArrayOf(TREE, PINE, PINE, BIRCH),
-                intArrayOf(BUSH, BUSH, FLOWERS, BERRIES, ROCK), true, 0.95f)
+            Kind.LUSH -> Flora(when {
+                roll < 0.34 -> intArrayOf(TREE, TREE, PINE, BIRCH)
+                roll < 0.67 -> intArrayOf(TREE, PALM, PALM, BIRCH)
+                else -> intArrayOf(PINE, PINE, BIRCH, TREE)
+            }, intArrayOf(BUSH, BUSH, FLOWERS, BERRIES, GRASS, ROCK), true, 0.95f)
             Kind.OCEAN -> if (roll < 0.85) Flora(intArrayOf(TREE, PALM, PALM), intArrayOf(BUSH, FLOWERS, ROCK), true, 0.6f) else null
             Kind.MARSH -> Flora(intArrayOf(TREE, PALM, BIRCH), intArrayOf(BUSH, FLOWERS, BERRIES, ROCK), true, 0.7f)
             Kind.FUNGAL -> Flora(intArrayOf(FUNGUS, FUNGUS, DEAD), intArrayOf(BUSH, ROCK), false, 0.55f)

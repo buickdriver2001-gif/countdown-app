@@ -588,6 +588,9 @@ class Effects {
             Weather.BLIZZARD -> { fall = 2.5; wind = 13.0; n = 380; len = 0.5; wid = 0.04; cr = 1f; cg = 1f; cb = 1f; k = 0.8f }
             Weather.DUST -> { fall = 0.6; wind = 15.0; n = 300; len = 0.9; wid = 0.05; cr = 0.95f; cg = 0.72f; cb = 0.45f; k = 0.35f }
             Weather.ASH -> { fall = 1.2; wind = 1.8; n = 200; len = 0.08; wid = 0.05; cr = 1f; cg = 0.45f; cb = 0.15f; k = 1.4f }
+            Weather.HAIL -> { fall = 16.0; wind = 6.0; n = 220; len = 0.16; wid = 0.03; cr = 0.9f; cg = 0.93f; cb = 1f; k = 0.85f }
+            Weather.SPORES -> { fall = 0.4; wind = 1.2; n = 180; len = 0.08; wid = 0.06; cr = 0.55f; cg = 0.85f; cb = 0.4f; k = 1.1f }
+            Weather.EMBERS -> { fall = 0.8; wind = 2.4; n = 160; len = 0.12; wid = 0.04; cr = 1f; cg = 0.42f; cb = 0.1f; k = 1.6f }
             else -> { fall = 0.3; wind = 0.6; n = 90; len = 0.1; wid = 0.09; cr = 0.6f; cg = 0.5f; cb = 1f; k = 2.2f }
         }
         val vx = -ux * fall + wx * wind; val vy = -uy * fall + wy * wind; val vz = -uz * fall + wz * wind

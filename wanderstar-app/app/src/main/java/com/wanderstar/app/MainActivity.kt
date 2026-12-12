@@ -328,10 +328,11 @@ class MainActivity : Activity() {
         col.addView(note("How fast the view turns when you drag on the right side of the screen."))
         lookRow = chips(listOf("Slow", "Normal", "Fast")) { lookSpeed = it; saveSettings() }
         col.addView(lookRow)
-        col.addView(section("SOUND"))
+        col.addView(section("SOUND EFFECTS"))
         soundRow = chips(listOf("On", "Off")) { soundOn = it == 0; saveSettings() }
         col.addView(soundRow)
-        col.addView(note("Music: it changes with what you're doing (calm on a world, wide in space, driving in a fight)."))
+        col.addView(section("MUSIC"))
+        col.addView(note("On, quiet, or off by itself. A different free track plays on a world, in space, and in a chase."))
         musicRow = chips(listOf("On", "Quiet", "Off")) { musicLvl = it; saveSettings() }
         col.addView(musicRow)
         col.addView(button("Back") { show(home()) })
@@ -992,7 +993,7 @@ class MainActivity : Activity() {
             val quiet = paused || g.dying
             sound.hum = if (walking || quiet) 0f else 1f
             sound.engine = if (quiet) 0f else g.scene.engine + g.scene.boost * 0.3f
-            val gale = if (g.scene.weatherBody != null) g.scene.weatherAmt * when (g.scene.weather) { Weather.STORM, Weather.BLIZZARD, Weather.DUST -> 0.55f; Weather.RAIN, Weather.ACID -> 0.25f; else -> 0f } else 0f
+            val gale = if (g.scene.weatherBody != null) g.scene.weatherAmt * when (g.scene.weather) { Weather.STORM, Weather.BLIZZARD, Weather.DUST, Weather.HAIL -> 0.55f; Weather.RAIN, Weather.ACID, Weather.EMBERS -> 0.25f; else -> 0f } else 0f
             sound.wind = if (quiet) 0f else if (walking) (if (g.inAir) 0.12f + gale else 0f) else if (g.inAir) maxOf(gale, (g.speed / 320.0).toFloat().coerceIn(0f, 1f)) else 0f
             sound.jet = if (walking && !quiet && g.input.jet && g.fuel > 0) 1f else 0f
             sound.pulse = if (quiet) 0f else g.scene.pulse

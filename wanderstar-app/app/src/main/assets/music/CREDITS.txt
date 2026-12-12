@@ -1,0 +1,17 @@
+Wanderstar's music. All CC0 (public domain): free to use, no credit required. Credit given anyway.
+
+On a world, one of these is picked at random, then another when it ends:
+  planet_calm.ogg     "Calm Track" by pmiller, CC0, https://opengameart.org/content/calm-track
+  planet_heaven.ogg   "Heavenly Loop" by isaiah658, CC0, https://opengameart.org/content/heavenly-loop
+  planet_ambient.ogg  "Ambient Relaxing Loop" by isaiah658, CC0, https://opengameart.org/content/ambient-relaxing-loop
+
+Out in space:
+  space_temple.ogg    "Galactic Temple" by yd, CC0, https://opengameart.org/content/galactic-temple
+  space_array.ogg     "Deep Space Array" by Tozan, CC0, https://opengameart.org/content/deep-space-array
+
+In a chase (a different one each time a fight starts, and when that one ends):
+  chase_battle.ogg    "Space Battle" by MintoDog, CC0, https://opengameart.org/content/space-battle
+  chase_fight.ogg     "Fast fight" by Ville Nousiainen, CC0, https://opengameart.org/content/fast-fight-battle-music
+  chase_shooter.mp3   "Space Shooter" by Alex McCulloch (Pro Sensory), CC0, https://opengameart.org/content/space-shooter-loop
+
+The gun, engine and other sound effects stay the free Kenney and OpenGameArt recordings in assets/sfx (see sfx/CREDITS.txt).

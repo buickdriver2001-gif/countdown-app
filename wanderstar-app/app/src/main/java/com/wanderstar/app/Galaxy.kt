@@ -722,6 +722,27 @@ class PlanetSpec(
                 weather = "Ice and pale sun"
             }
         }
+        // A second look, from its own draw, so the kind of world stays the same and the ground still changes
+        val look = Rng(seed xor 0x10CCE1)
+        when (kind) {
+            Kind.LUSH -> if (look.chance(0.34f)) {
+                mountainAmp *= 1.4f; cloudCover = (cloudCover + 0.28f).coerceAtMost(0.92f); weather = "Rainforest, thick and wet"
+            } else if (look.chance(0.5f)) {
+                mountainAmp *= 0.55f; hillAmp *= 1.5f; weather = "Open meadow"
+            }
+            Kind.DESERT -> if (look.chance(0.4f)) {
+                duneAmp *= 1.7f; weather = "High dunes"
+            } else if (look.chance(0.5f)) {
+                duneAmp *= 0.25f; terrace = 70f + look.f() * 40f; weather = "Salt flats"
+            }
+            Kind.OCEAN -> if (look.chance(0.45f)) { continentBias -= 0.12f; weather = "Deep ocean, scattered isles" }
+            Kind.FROZEN -> if (look.chance(0.4f)) { mountainAmp *= 1.45f; weather = "Ice cliffs" }
+            Kind.VOLCANIC -> if (look.chance(0.4f)) { craterAmp *= 1.8f; weather = "Crater fields and lava" }
+            Kind.MARSH -> if (look.chance(0.5f)) { cloudCover = (cloudCover + 0.2f).coerceAtMost(0.95f); weather = "Sodden marsh" }
+            Kind.FUNGAL -> if (look.chance(0.5f)) { weather = "A forest of giant mushrooms" }
+            Kind.SCORCHED -> if (look.chance(0.45f)) { duneAmp = (duneAmp + 18f); weather = "Glass and cinders" }
+            else -> {}
+        }
         if (moon) { cloudCover *= 0.5f }
         if (liquid == Liquid.NONE) seaLevel = -1e6f
         // The air: a shell about an eighth of the radius thick, its colour set by which light it scatters most

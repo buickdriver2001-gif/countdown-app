@@ -54,10 +54,10 @@ class Fauna(private val body: Body) {
         val sp = body.spec
         val r = Rng(Rng.mix(sp.seed, 0xFA0A))
         val n = if (!sp.hasAir) 0 else when (sp.kind) {
-            Kind.LUSH -> 3 + r.int(2); Kind.OCEAN -> 2 + r.int(2); Kind.EXOTIC -> 2 + r.int(2)
-            Kind.DESERT, Kind.FROZEN, Kind.TOXIC, Kind.GLACIAL -> 2
-            Kind.MARSH, Kind.FUNGAL -> 2 + r.int(2)
-            Kind.VOLCANIC, Kind.SCORCHED -> r.int(2); Kind.BARREN -> r.int(2); else -> 1
+            Kind.LUSH -> 5 + r.int(2); Kind.OCEAN -> 3 + r.int(2); Kind.EXOTIC -> 3 + r.int(2)
+            Kind.DESERT, Kind.FROZEN, Kind.TOXIC, Kind.GLACIAL -> 2 + r.int(2)
+            Kind.MARSH, Kind.FUNGAL -> 4 + r.int(2)
+            Kind.VOLCANIC, Kind.SCORCHED -> 1 + r.int(2); Kind.BARREN -> r.int(3); else -> 2
         }
         val list = ArrayList<Species>()
         for (i in 0 until n) list.add(make(i, Rng(Rng.mix(sp.seed, 0x5BEC1E5L + i * 977L))))
@@ -82,9 +82,9 @@ class Fauna(private val body: Body) {
         PlanetSpec.hsv(h, 0.35f + r.f() * 0.5f, 0.45f + r.f() * 0.45f, a)
         PlanetSpec.hsv(h + 0.08f + r.f() * 0.2f, 0.2f + r.f() * 0.3f, 0.7f + r.f() * 0.25f, b)
         val nameEnd = when (plan) {
-            QUAD -> arrayOf("Grazer", "Stomper", "Horn", "Ox", "Lumber", "Mossback")
-            BIPED -> arrayOf("Strider", "Runner", "Stilt", "Darter", "Lopers")
-            HOPPER -> arrayOf("Hopper", "Skip", "Bounder", "Springer")
+            QUAD -> arrayOf("Grazer", "Stomper", "Horn", "Ox", "Lumber", "Mossback", "Herder", "Bison", "Treader")
+            BIPED -> arrayOf("Strider", "Runner", "Stilt", "Darter", "Lopers", "Walker", "Sentinel")
+            HOPPER -> arrayOf("Hopper", "Skip", "Bounder", "Springer", "Leaper", "Bouncer")
             else -> arrayOf("Glider", "Wing", "Soarer", "Flitter")
         }
         val first = Names.system(r.nextLong()).split(' ', '-')[0]
