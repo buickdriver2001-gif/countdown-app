@@ -797,7 +797,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (sd < 7000 && !aboard) tip("station", "A trade station: fly up close and tap DOCK to sell what you've collected and take on missions")
         if (input.dock && canDock()) beginDock(pos.dist(scene.stationPos))
         if (!aboard && cvSys == system) shoveOffCorvette()
-        if (canPulse() && corvetteParked()) tip("corvette", "Your battleship is in this system. Fly within a mile or two, slow down, and tap DOCK. It flies itself into the bay. LAUNCH puts you back in the small ship. CALL brings the battleship to you.")
+        if (canPulse() && corvetteParked()) tip("corvette", "Your battleship is in this system. Fly within a mile or two, slow down, and tap BOARD. It flies itself into the bay. LAUNCH puts you back in the small ship. CALL brings the battleship to you.")
         gear += ((if (altitude < 60 && speed < 40) 1.0 else 0.0) - gear) * min(1.0, dt * 2)
         // Hints, the first time each applies
         if (inAir && altitude < 1200) tip("land", "To land: fly low and slow, then tap LAND")
@@ -2600,7 +2600,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         cvSys = system
         cvFrame.look(frame.fwd, frame.up)
         cvPos.set(pos).add(frame.fwd, 1100.0).add(frame.up, 40.0)
-        say("Battleship dropping out ahead. Slow down and tap DOCK.")
+        say("Battleship dropping out ahead. Slow down and tap BOARD.")
     }
 
     /** The small ship can't fly through the corvette's hull. The stern bay is left open. */

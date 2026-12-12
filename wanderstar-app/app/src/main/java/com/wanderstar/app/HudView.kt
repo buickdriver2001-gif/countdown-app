@@ -249,7 +249,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 if (s.canLand) want.add(Btn("land", "LAND", false))
                 if (s.canDock) want.add(Btn("dock", "DOCK", false))
                 if (s.aboardCv) want.add(Btn("cvlaunch", "LAUNCH", false))
-                else if (s.canBoard) want.add(Btn("cvdock", "DOCK", false))
+                else if (s.canBoard) want.add(Btn("cvdock", "BOARD", false))
                 else if (s.canCall) want.add(Btn("cvcall", "CALL", false))
                 if (s.cabCall) want.add(Btn("cab", "FUEL\nCAB", false))
                 want.add(Btn("scan", "SCAN", false))
@@ -289,12 +289,20 @@ class HudView(context: Context, private val input: Input, private val actions: (
         if (w <= 0f) return
         val r = 33 * d * buttonScale
         // Each button has its spot (one for flying, one on foot and so on, sharing places); the main action first
-        val taken = HashSet<Int>()
+        val taken = BooleanArray(SPOTS)
         for (b in buttons) {
             if (b.id in TOP) continue
             var k = SPOT_OF[b.id] ?: 5
-            while (k in taken && k < SPOTS - 1) k++
-            taken.add(k)
+            if (k !in 0 until SPOTS) k = 5
+            if (taken[k]) {
+                var free = -1
+                for (step in 1..SPOTS) {
+                    val i = (k + step) % SPOTS
+                    if (!taken[i]) { free = i; break }
+                }
+                if (free >= 0) k = free
+            }
+            taken[k] = true
             val p = spotPos("s$k", w, h)
             b.x = p[0]; b.y = p[1]; b.r = if (k == 0) r * 1.12f else r * 0.92f
         }
@@ -974,11 +982,14 @@ class HudView(context: Context, private val input: Input, private val actions: (
 
     companion object {
         /** How many places there are for the main buttons. */
-        const val SPOTS = 7
+        const val SPOTS = 11
         /** Each spot's usual place: dp in from the right edge and up from the bottom. */
         /** The scanner's mark on your ship. */
         const val SHIP_MARK = "Your ship"
-        private val DEFAULT_SPOTS = arrayOf(floatArrayOf(62f, 70f), floatArrayOf(148f, 52f), floatArrayOf(70f, 158f), floatArrayOf(160f, 138f), floatArrayOf(236f, 60f), floatArrayOf(246f, 146f), floatArrayOf(152f, 226f))
+        private val DEFAULT_SPOTS = arrayOf(
+            floatArrayOf(62f, 70f), floatArrayOf(148f, 52f), floatArrayOf(70f, 158f), floatArrayOf(160f, 138f),
+            floatArrayOf(236f, 60f), floatArrayOf(246f, 146f), floatArrayOf(152f, 226f),
+            floatArrayOf(68f, 252f), floatArrayOf(152f, 318f), floatArrayOf(250f, 318f), floatArrayOf(68f, 318f))
         /** Which spot each button uses (buttons that never show at the same time share one). */
         private val SPOT_OF = mapOf(
             "fire" to 0, "takeoff" to 0, "station" to 0,
@@ -986,13 +997,19 @@ class HudView(context: Context, private val input: Input, private val actions: (
             "boost" to 2, "run" to 2,
             "brake" to 3, "swap" to 3,
             "pulse" to 4, "land" to 4, "board" to 4,
-            "dock" to 5, "cvdock" to 5, "cvlaunch" to 5, "cvcall" to 5, "scan" to 5, "cab" to 5, "superpulse" to 5, "refuel" to 2, "lock" to 6)
-        private val EDIT_SPOTS = listOf("s0", "s1", "s2", "s3", "s4", "s5", "s6", "map", "pause", "cam")
+            "scan" to 5, "superpulse" to 5,
+            "lock" to 8,
+            "cvdock" to 7, "cvlaunch" to 7, "cvcall" to 7,
+            "dock" to 9, "cab" to 9,
+            "refuel" to 2)
+        private val EDIT_SPOTS = listOf("s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "map", "pause", "cam")
         /** The small buttons along the top. */
         private val TOP = listOf("map", "pause", "cam")
         /** What the arranging screen calls each spot. */
         private val SPOT_NAMES = mapOf(
             "s0" to "FIRE\nDIG", "s1" to "MISSILE\nJETPACK", "s2" to "BOOST\nRUN\nREFUEL", "s3" to "BRAKE\nSWITCH",
-            "s4" to "PULSE\nLAND\nBOARD", "s5" to "DOCK\nSCAN\nFUEL CAB\nSUPER PULSE", "s6" to "LOCK", "map" to "MAP", "pause" to "MENU", "cam" to "CAM")
+            "s4" to "PULSE\nLAND\nBOARD", "s5" to "SCAN\nSUPER PULSE", "s6" to "EXTRA",
+            "s7" to "YOUR SHIP\nBOARD\nLAUNCH", "s8" to "LOCK", "s9" to "DOCK\nFUEL CAB", "s10" to "EXTRA",
+            "map" to "MAP", "pause" to "MENU", "cam" to "CAM")
     }
 }
