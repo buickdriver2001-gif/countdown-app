@@ -503,7 +503,12 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
                 if (systemMap) {
                     if (e.pointerCount >= 2) {
                         val sp = spread(e)
-                        if (pinchDist > 0 && sysScale > 0f) sysScale = (sysScale * sp / pinchDist).coerceIn(sysFit * 0.45f, sysFit * 70f)
+                        if (pinchDist > 0 && sysScale > 0f) {
+                            val span = min(width, height).toFloat().coerceAtLeast(200f)
+                            // Close enough that a small world fills the screen, not just a dot on the chart
+                            val close = span / 12000f
+                            sysScale = (sysScale * sp / pinchDist).coerceIn(sysFit * 0.4f, max(sysFit * 80f, close))
+                        }
                         pinchDist = sp
                         moved = true
                     } else {
