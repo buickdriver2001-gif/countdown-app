@@ -574,6 +574,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         for (p in sys.planets) if (!p.moon) maxR = kotlin.math.max(maxR, hypot(p.x, p.z))
         sys.giant?.let { maxR = kotlin.math.max(maxR, hypot(it.x, it.z)) }
         sys.belt?.let { maxR = kotlin.math.max(maxR, it.radius + it.halfWidth) }
+        sys.kuiper?.let { maxR = kotlin.math.max(maxR, it.radius + it.halfWidth) }
         sysX = 0.0; sysZ = 0.0
         val m = min(width, height).toFloat().coerceAtLeast(200f)
         sysFit = (m * 0.36f / maxR).toFloat()

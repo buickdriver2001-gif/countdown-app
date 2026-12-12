@@ -15,6 +15,7 @@ class Rock(val pos: V3, val r: Double, val axis: V3, val spin: Double, val phase
  */
 class Asteroids {
     val near = ArrayList<Rock>()
+    private val close = ArrayList<Rock>()
     private var cx = Double.NaN; private var cy = 0.0; private var cz = 0.0
     private var forSys = -1
     /** Whether the camera's in the belt, a meteorite cloud, or a planet's ring of rocks. */
@@ -22,20 +23,23 @@ class Asteroids {
     var inMeteors = false; private set
     var inRing = false; private set
 
-    fun update(sys: StarSystem, cam: V3) {
+    fun update(sys: StarSystem, cam: V3, time: Double) {
         val b = sys.belt
+        val k = sys.kuiper
         val m = sys.meteors
         val rings = sys.planets.filter { it.rings }
-        if (b == null && m == null && rings.isEmpty()) {
-            near.clear(); inside = false; inMeteors = false; inRing = false; return
+        val giantRing = sys.giant?.rings == true
+        if (b == null && k == null && m == null && rings.isEmpty() && !giantRing) {
+            near.clear(); close.clear(); inside = false; inMeteors = false; inRing = false; return
         }
-        if (forSys == sys.index && !cx.isNaN() && cam.dist(V3(cx, cy, cz)) < 350) return
-        forSys = sys.index; cx = cam.x; cy = cam.y; cz = cam.z
-        near.clear()
         inside = false; inMeteors = false; inRing = false
         if (b != null) {
             val rr = sqrt(cam.x * cam.x + cam.z * cam.z)
             inside = abs(rr - b.radius) < b.halfWidth && abs(cam.y) < b.halfHeight
+        }
+        if (!inside && k != null) {
+            val rr = sqrt(cam.x * cam.x + cam.z * cam.z)
+            inside = abs(rr - k.radius) < k.halfWidth && abs(cam.y) < k.halfHeight
         }
         if (m != null) {
             val dx = cam.x - m.x; val dy = cam.y - m.y; val dz = cam.z - m.z
@@ -45,18 +49,27 @@ class Asteroids {
             if (inRing) break
             inRing = ringHit(p, cam.x, cam.y, cam.z)
         }
-        val ix0 = floor(cam.x / CELL).toLong(); val iy0 = floor(cam.y / CELL).toLong(); val iz0 = floor(cam.z / CELL).toLong()
-        val n = (REACH / CELL).toInt() + 1
-        for (i in -n..n) for (j in -n..n) for (k in -n..n) {
-            val ix = ix0 + i; val iy = iy0 + j; val iz = iz0 + k
-            val x0 = ix * CELL; val y0 = iy * CELL; val z0 = iz * CELL
-            if (b != null) rockInBelt(b, ix, iy, iz, x0, y0, z0, cam)
-            if (m != null) rockInCloud(m, ix, iy, iz, x0, y0, z0, cam)
-            for (p in rings) rockInRing(p, ix, iy, iz, x0, y0, z0, cam)
+        val still = forSys == sys.index && !cx.isNaN() && cam.dist(V3(cx, cy, cz)) < 350
+        if (!still) {
+            forSys = sys.index; cx = cam.x; cy = cam.y; cz = cam.z
+            close.clear()
+            val ix0 = floor(cam.x / CELL).toLong(); val iy0 = floor(cam.y / CELL).toLong(); val iz0 = floor(cam.z / CELL).toLong()
+            val n = (REACH / CELL).toInt() + 1
+            for (i in -n..n) for (j in -n..n) for (k in -n..n) {
+                val ix = ix0 + i; val iy = iy0 + j; val iz = iz0 + k
+                val x0 = ix * CELL; val y0 = iy * CELL; val z0 = iz * CELL
+                if (b != null) rockInBelt(b, ix, iy, iz, x0, y0, z0, cam)
+                if (k != null) rockInBelt(k, ix, iy, iz, x0, y0, z0, cam)
+                if (m != null) rockInCloud(m, ix, iy, iz, x0, y0, z0, cam)
+                for (p in rings) rockInRing(p, ix, iy, iz, x0, y0, z0, cam)
+            }
+            close.sortBy { it.pos.dist(cam) }
+            while (close.size > MAX) close.removeAt(close.size - 1)
         }
-        halo(sys, cam)
+        near.clear()
+        near.addAll(close)
+        orbit(sys, cam, time)
         near.sortBy { it.pos.dist(cam) }
-        while (near.size > MAX) near.removeAt(near.size - 1)
     }
 
     private fun rockInBelt(b: BeltSpec, ix: Long, iy: Long, iz: Long, x0: Double, y0: Double, z0: Double, cam: V3) {
@@ -97,52 +110,89 @@ class Asteroids {
         add(x, y, z, 4.0 + 22.0 * f * f + (if (r.chance(0.05f)) 55.0 else 0.0), r, 0.55f + 0.4f * r.f())
     }
 
-    /** Bigger meteorites you can see before you're in among the small ones: a planet's ring, a giant's ring, a field. */
-    private fun halo(sys: StarSystem, cam: V3) {
-        for (p in sys.planets) if (p.rings) {
-            haloRing(p.x, p.y, p.z, p.ringInner, p.ringOuter, V3(p.ringNormal[0], p.ringNormal[1], p.ringNormal[2]), p.seed xor 0xA11, cam, 52, 28_000.0, 16.0, 110.0)
+    private fun add(x: Double, y: Double, z: Double, size: Double, r: Rng, shade: Float) {
+        close.add(Rock(V3(x, y, z), size, V3(r.d() - 0.5, r.d() - 0.5, r.d() - 0.5).norm(), 0.05 + r.d() * 0.45, r.d() * 6.28, shade))
+    }
+
+    /** The ring is rocks going round the world. Rock fields are the same, far enough out that you see them as you approach. */
+    private fun orbit(sys: StarSystem, cam: V3, time: Double) {
+        val rings = sys.planets.filter { it.rings }.sortedBy { cam.dist(V3(it.x, it.y, it.z)) }
+        for ((n, p) in rings.withIndex()) {
+            if (n > 1) break
+            val reach = maxOf(p.ringOuter * 8.0, 90_000.0)
+            if (cam.dist(V3(p.x, p.y, p.z)) > reach) continue
+            val width = (p.ringOuter - p.ringInner).coerceAtLeast(p.radius * 0.4)
+            haloRing(p.x, p.y, p.z, p.ringInner, p.ringOuter, V3(p.ringNormal[0], p.ringNormal[1], p.ringNormal[2]), p.seed xor 0xA11, time, if (n == 0) 120 else 70, width * 0.05, width * 0.16, 0.045)
         }
         sys.giant?.let { g ->
-            if (g.rings) haloRing(g.x, g.y, g.z, g.radius * 1.4, g.radius * 2.25, GIANT_AXIS, g.seed.toRawBits().toLong() xor 0x61L, cam, 64, 100_000.0, 220.0, 1100.0)
+            if (!g.rings) return@let
+            if (cam.dist(V3(g.x, g.y, g.z)) > g.radius * 8.0) return@let
+            haloRing(g.x, g.y, g.z, g.radius * 1.4, g.radius * 2.25, GIANT_AXIS, g.seed.toRawBits().toLong() xor 0x61L, time, 80, g.radius * 0.012, g.radius * 0.035, 0.012)
+        }
+        for (b in listOfNotNull(sys.belt, sys.kuiper)) {
+            val span = b.radius * 0.004
+            haloRing(0.0, 0.0, 0.0, b.radius - b.halfWidth * 0.45, b.radius + b.halfWidth * 0.45, V3(0.0, 1.0, 0.0), b.seed, time, 100, span * 0.4, span * 1.35, 0.006)
         }
         val m = sys.meteors ?: return
-        val dx = cam.x - m.x; val dy = cam.y - m.y; val dz = cam.z - m.z
-        if (dx * dx + dy * dy + dz * dz > m.radius * m.radius * 2.2) return
+        if (cam.dist(V3(m.x, m.y, m.z)) > m.radius * 1.15) return
         val rng = Rng(m.seed xor 0x31)
-        repeat(48) {
-            val a = rng.d() * 6.283185; val b = rng.d() * 3.14159
-            val rad = m.radius * (0.15 + 0.8 * rng.d())
-            val x = m.x + cos(a) * sin(b) * rad
-            val y = m.y + cos(b) * rad * 0.35
-            val z = m.z + sin(a) * sin(b) * rad
+        repeat(64) {
+            val a = rng.d() * 6.283185 + time * 0.01
+            val tilt = rng.d() * 3.14159
+            val rad = m.radius * (0.12 + 0.78 * rng.d())
+            val x = m.x + cos(a) * sin(tilt) * rad
+            val y = m.y + cos(tilt) * rad * 0.32
+            val z = m.z + sin(a) * sin(tilt) * rad
             val f = rng.d()
-            val ex = x - cam.x; val ey = y - cam.y; val ez = z - cam.z
-            if (ex * ex + ey * ey + ez * ez > 24_000.0 * 24_000.0) return@repeat
-            add(x, y, z, 18.0 + 80.0 * f * f, rng, 0.5f + 0.4f * rng.f())
+            if (cam.dist(V3(x, y, z)) > 42_000.0) return@repeat
+            addOrbit(x, y, z, 28.0 + 160.0 * f * f, rng, 0.5f + 0.4f * rng.f())
         }
     }
 
-    /** Meteorites sitting in a ring, large enough to read as a ring of rock from a way off. */
-    private fun haloRing(cx: Double, cy: Double, cz: Double, inner: Double, outer: Double, axis: V3, seed: Long, cam: V3, n: Int, reach: Double, minS: Double, maxS: Double) {
-        val dx = cam.x - cx; val dy = cam.y - cy; val dz = cam.z - cz
-        if (dx * dx + dy * dy + dz * dz > (outer + reach) * (outer + reach)) return
+    /** A band of rocks around a centre, the ones near the ship. */
+    private fun fieldRing(cx: Double, cy: Double, cz: Double, radius: Double, band: Double, axis: V3, seed: Long, cam: V3, time: Double, n: Int, minS: Double, maxS: Double, reach: Double) {
         val up = if (abs(axis.y) < 0.85) V3(0.0, 1.0, 0.0) else V3(1.0, 0.0, 0.0)
         val u = V3().cross(axis, up).norm()
         val v = V3().cross(u, axis).norm()
         val rng = Rng(seed)
         repeat(n) {
-            val ang = rng.d() * 6.283185
-            val rad = inner + (outer - inner) * (0.06 + 0.88 * rng.d())
-            val lift = (rng.d() - 0.5) * (outer - inner) * 0.035
+            val base = rng.d() * 6.283185
+            val rad = radius + (rng.d() - 0.5) * band
+            val lift = (rng.d() - 0.5) * band * 0.25
+            val ang = base + time * 0.02
+            val f = rng.d()
             val ca = cos(ang); val sa = sin(ang)
             val x = cx + (u.x * ca + v.x * sa) * rad + axis.x * lift
             val y = cy + (u.y * ca + v.y * sa) * rad + axis.y * lift
             val z = cz + (u.z * ca + v.z * sa) * rad + axis.z * lift
-            val f = rng.d()
-            val ex = x - cam.x; val ey = y - cam.y; val ez = z - cam.z
-            if (ex * ex + ey * ey + ez * ez > reach * reach) return@repeat
-            add(x, y, z, minS + (maxS - minS) * f * f, rng, 0.55f + 0.4f * rng.f())
+            if (cam.dist(V3(x, y, z)) > reach) return@repeat
+            addOrbit(x, y, z, minS + (maxS - minS) * f * f, rng, 0.55f + 0.4f * rng.f())
         }
+    }
+
+    /** Meteorites sitting in a ring and going round it. Every one is drawn, so the ring reads as rock. */
+    private fun haloRing(cx: Double, cy: Double, cz: Double, inner: Double, outer: Double, axis: V3, seed: Long, time: Double, n: Int, minS: Double, maxS: Double, rate: Double) {
+        val up = if (abs(axis.y) < 0.85) V3(0.0, 1.0, 0.0) else V3(1.0, 0.0, 0.0)
+        val u = V3().cross(axis, up).norm()
+        val v = V3().cross(u, axis).norm()
+        val rng = Rng(seed)
+        val mid = (inner + outer) * 0.5
+        repeat(n) {
+            val base = rng.d() * 6.283185
+            val rad = inner + (outer - inner) * (0.08 + 0.84 * rng.d())
+            val lift = (rng.d() - 0.5) * (outer - inner) * 0.04
+            val ang = base + time * rate * (mid / rad)
+            val f = rng.d()
+            val ca = cos(ang); val sa = sin(ang)
+            val x = cx + (u.x * ca + v.x * sa) * rad + axis.x * lift
+            val y = cy + (u.y * ca + v.y * sa) * rad + axis.y * lift
+            val z = cz + (u.z * ca + v.z * sa) * rad + axis.z * lift
+            addOrbit(x, y, z, minS + (maxS - minS) * f * f, rng, 0.55f + 0.4f * rng.f())
+        }
+    }
+
+    private fun addOrbit(x: Double, y: Double, z: Double, size: Double, r: Rng, shade: Float) {
+        near.add(Rock(V3(x, y, z), size, V3(r.d() - 0.5, r.d() - 0.5, r.d() - 0.5).norm(), 0.04 + r.d() * 0.2, r.d() * 6.28, shade))
     }
 
     private fun ringHit(p: PlanetSpec, x: Double, y: Double, z: Double): Boolean {
@@ -159,11 +209,6 @@ class Asteroids {
         val dx = x - cam.x; val dy = y - cam.y; val dz = z - cam.z
         return dx * dx + dy * dy + dz * dz > REACH * REACH
     }
-
-    private fun add(x: Double, y: Double, z: Double, size: Double, r: Rng, shade: Float) {
-        near.add(Rock(V3(x, y, z), size, V3(r.d() - 0.5, r.d() - 0.5, r.d() - 0.5).norm(), 0.05 + r.d() * 0.45, r.d() * 6.28, shade))
-    }
-
 
     companion object {
         const val CELL = 650.0

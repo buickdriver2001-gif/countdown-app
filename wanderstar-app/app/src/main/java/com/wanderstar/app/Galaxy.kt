@@ -320,6 +320,8 @@ class StarSystem(val index: Int) {
     /** The extras some systems have: a gas giant, an asteroid field, a vast dust cloud (null: none). */
     val giant: GiantSpec?
     val belt: BeltSpec?
+    /** A second, farther ring of meteorites, past the last world, like a Kuiper belt. */
+    val kuiper: BeltSpec?
     val meteors: MeteorSpec?
     val nebula: NebulaSpec?
     /** Smaller dust clouds you can fly through (none in a black hole). */
@@ -370,12 +372,12 @@ class StarSystem(val index: Int) {
             else { PlanetSpec.hsv(0.5f + h * 0.15f, 0.25f + e.f() * 0.3f, 0.85f, a); PlanetSpec.hsv(0.55f + h * 0.12f, 0.45f + e.f() * 0.3f, 0.6f, b) }
             GiantSpec(gx, gx * tiltX + gz * tiltZ, gz, 38_000.0 + e.d() * 30_000.0, a, b, e.f() * 100f, e.chance(0.55f), "$name Major")
         } else null
-        belt = if (starKind != Galaxy.STAR_HOLE && e.chance(0.4f)) {
-            // Between two of the worlds' orbits (or just past the last)
+        belt = if (starKind != Galaxy.STAR_HOLE && e.chance(0.92f)) {
+            // A circular meteor field between the worlds, the way the asteroid belt sits between the planets
             val inner = list.filter { !it.moon }.map { kotlin.math.sqrt(it.x * it.x + it.z * it.z) }.sorted()
             val k = e.int(inner.size)
             val r0 = if (k + 1 < inner.size) (inner[k] + inner[k + 1]) / 2 else inner[k] + 90_000.0
-            BeltSpec(r0, 55_000.0 + e.d() * 90_000.0, 18_000.0 + e.d() * 22_000.0, Rng.mix(seed, 0xBE17))
+            BeltSpec(r0, 70_000.0 + e.d() * 110_000.0, 22_000.0 + e.d() * 24_000.0, Rng.mix(seed, 0xBE17))
         } else null
         // (a vast glowing dust cloud in nearly half of all systems)
         // A cloud of meteorites between the worlds (most systems have one)
@@ -410,6 +412,11 @@ class StarSystem(val index: Int) {
                 clouds.add(NebulaSpec(cos(ang) * dist, (e.d() - 0.5) * reach * 0.1, sin(ang) * dist, rad, ca, cb, e.f() * 100f))
             }
             clouds
+        }
+        val outer = Rng(Rng.mix(seed, 0xB017))
+        kuiper = if (starKind == Galaxy.STAR_HOLE) null else {
+            val last = list.filter { !it.moon }.maxOf { kotlin.math.sqrt(it.x * it.x + it.z * it.z) }
+            BeltSpec(last * (1.55 + outer.d() * 0.4) + 140_000.0, 90_000.0 + outer.d() * 120_000.0, 28_000.0 + outer.d() * 30_000.0, Rng.mix(seed, 0xB017))
         }
     }
 

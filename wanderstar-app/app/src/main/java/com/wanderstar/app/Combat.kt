@@ -678,6 +678,12 @@ class Combat(private val g: Game) {
         }
     }
 
+    /** A rock you flew into: the shield takes it, then the hull, the same as a pirate's shot. */
+    fun strike(dmg: Double, at: V3) {
+        blasts.add(Blast(V3(at.x, at.y, at.z), 0.45, if (shield > 0) 1 else 2))
+        damageMe(dmg)
+    }
+
     private fun damageMe(dmg: Double) {
         sinceHit = 0.0
         if (shield > 0) { shield = max(0.0, shield - dmg); shieldHit = 1f; g.combatEvent("shieldhit"); g.combatShake(0.25 + dmg * 0.02) }

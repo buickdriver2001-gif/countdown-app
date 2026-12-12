@@ -120,13 +120,13 @@ internal object MapUi {
             wash(c, X(n.x + n.radius * 0.2), Y(n.z - n.radius * 0.12), (n.radius * sc * 0.55f).toFloat().coerceAtMost(min(w, h) * 0.4f),
                 Color.rgb((n.colB[0] * 255).toInt().coerceIn(0, 255), (n.colB[1] * 255).toInt().coerceIn(0, 255), (n.colB[2] * 255).toInt().coerceIn(0, 255)), 50)
         }
-        sys.belt?.let { b ->
+        for (b in listOfNotNull(sys.belt, sys.kuiper)) {
             val br = (b.radius * sc).toFloat()
             dashed.color = Color.rgb(196, 176, 140)
             dashed.alpha = 90
             dashed.strokeWidth = (b.halfWidth * 2 * sc).toFloat().coerceIn(1.4f * d, 36f * d)
             c.drawCircle(X(0.0), Y(0.0), br, dashed)
-            if (dashed.strokeWidth > 6f * d && br < max(w, h) * 1.4f) rocks(c, X(0.0), Y(0.0), br, dashed.strokeWidth * 0.45f, b.seed, 40, d, Color.rgb(210, 186, 150))
+            if (dashed.strokeWidth > 4f * d && br < max(w, h) * 1.6f) rocks(c, X(0.0), Y(0.0), br, dashed.strokeWidth * 0.7f, b.seed, 56, d, Color.rgb(210, 186, 150))
         }
         sys.meteors?.let { m ->
             val mx = X(m.x); val my = Y(m.z)
@@ -330,7 +330,7 @@ internal object MapUi {
             append(if (worlds == 1) " WORLD" else " WORLDS")
             if (moons > 0) append("  \u00b7  $moons MOONS")
             if (sys.giant != null) append("  \u00b7  GAS GIANT")
-            if (sys.belt != null) append("  \u00b7  BELT")
+            if (sys.belt != null || sys.kuiper != null) append("  \u00b7  METEOR BELT")
             if (sys.meteors != null) append("  \u00b7  METEORS")
         }
         bar(c, d, w, 2, sys.name.uppercase(), sub, centre = true)

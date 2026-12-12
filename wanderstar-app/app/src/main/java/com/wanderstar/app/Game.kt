@@ -622,7 +622,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val hole = sys.starKind == Galaxy.STAR_HOLE
         if (hole) holePull(dt)
         // The asteroid field: rocks round you to steer clear of
-        asteroids.update(sys, pos)
+        asteroids.update(sys, pos, scene.time)
         scene.rocks = asteroids.near
         if (asteroids.inside && !inBelt) tip("belt", "An asteroid field: steer clear of the rocks (your guns chip sparks off them)")
         inBelt = asteroids.inside
@@ -635,9 +635,15 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             val d = sqrt(dx * dx + dy * dy + dz * dz)
             if (d > rk.r + 400) break
             if (d < rk.r * 0.92 + 7) {
-                pos.set(rk.pos).add(V3(dx / d, dy / d, dz / d), rk.r * 0.92 + 7.5)
-                if (speed > 60) { shake = max(shake, 0.7); event("scrape") }
-                speed *= 0.4; pulsing = false
+                val n = V3(dx / d, dy / d, dz / d)
+                pos.set(rk.pos).add(n, rk.r * 0.92 + 7.5)
+                if (speed > 45) {
+                    val blow = Combat.PIRATE_DAMAGE * (0.55 + (speed / 900.0).coerceAtMost(3.4)) * (0.65 + (rk.r / 120.0).coerceAtMost(1.3))
+                    combat.strike(blow, V3(rk.pos.x, rk.pos.y, rk.pos.z).add(n, rk.r))
+                    shake = max(shake, 0.85)
+                    event("scrape")
+                }
+                speed *= 0.32; pulsing = false
             }
         }
         // A gas giant has no ground: its crushing winds throw you back out

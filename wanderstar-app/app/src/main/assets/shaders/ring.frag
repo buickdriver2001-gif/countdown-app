@@ -28,7 +28,7 @@ void main() {
     float b = band(u * 9.0) * 0.45 + mix(0.5, band(u * 37.0 + 3.0), k37) * 0.33 + mix(0.5, band(u * 150.0 + 7.0), k150) * 0.22;
     b = smoothstep(0.28, 0.78, b);
     b *= smoothstep(0.0, 0.05, u) * (1.0 - smoothstep(0.88, 1.0, u));
-    float a = clamp(b * 0.85, 0.0, 0.9);
+    float a = clamp(b * 0.38, 0.0, 0.42);
     if (a < 0.01) discard;
     // In the planet's shadow?
     vec3 p = vLocal;
