@@ -35,6 +35,10 @@ object Weather {
             Kind.TOXIC -> intArrayOf(CLOUDY, ACID, ACID, FOG)
             Kind.EXOTIC -> intArrayOf(CLEAR, LIGHTS, LIGHTS, FOG)
             Kind.BARREN -> intArrayOf(CLEAR, CLEAR, DUST)
+            Kind.SCORCHED -> intArrayOf(CLEAR, DUST, DUST, ASH)
+            Kind.MARSH -> intArrayOf(CLOUDY, RAIN, RAIN, FOG, STORM)
+            Kind.FUNGAL -> intArrayOf(FOG, CLOUDY, LIGHTS, RAIN)
+            Kind.GLACIAL -> intArrayOf(CLEAR, SNOW, SNOW, BLIZZARD, FOG)
         }
     }
 

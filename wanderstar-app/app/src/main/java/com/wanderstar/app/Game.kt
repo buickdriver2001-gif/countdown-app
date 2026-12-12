@@ -260,7 +260,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** The planet ships arrive at in this system, and which way from it they come in. */
     private fun arrivalPoint(): Pair<Body, V3> {
         val pick = scene.bodies.filter { !it.spec.moon }.maxByOrNull {
-            when (it.spec.kind) { Kind.LUSH -> 5; Kind.OCEAN -> 4; Kind.EXOTIC -> 4; Kind.FROZEN -> 3; Kind.DESERT -> 3; Kind.TOXIC -> 2; Kind.VOLCANIC -> 2; else -> 1 } +
+            when (it.spec.kind) { Kind.LUSH -> 5; Kind.OCEAN -> 4; Kind.MARSH -> 4; Kind.EXOTIC -> 4; Kind.FUNGAL -> 3; Kind.FROZEN -> 3; Kind.GLACIAL -> 3; Kind.DESERT -> 3; Kind.TOXIC -> 2; Kind.VOLCANIC -> 2; Kind.SCORCHED -> 2; else -> 1 } +
                 (if (it.spec.rings) 2 else 0)
         } ?: scene.bodies.first()
         // Off to the day side, a good way out
@@ -604,6 +604,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.rocks = asteroids.near
         if (asteroids.inside && !inBelt) tip("belt", "An asteroid field: steer clear of the rocks (your guns chip sparks off them)")
         inBelt = asteroids.inside
+        if (asteroids.inMeteors && !inMeteors) tip("meteors", "A meteorite field: smaller rocks, packed close together")
+        inMeteors = asteroids.inMeteors
+        if (asteroids.inRing && !inRocks) tip("ring", "This ring is rock and dust: meteorites tumble through it")
+        inRocks = asteroids.inRing
         for (rk in asteroids.near) {
             val dx = pos.x - rk.pos.x; val dy = pos.y - rk.pos.y; val dz = pos.z - rk.pos.z
             val d = sqrt(dx * dx + dy * dy + dz * dz)
@@ -1281,6 +1285,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** The asteroid field's rocks near you. */
     val asteroids = Asteroids()
     private var inBelt = false
+    private var inMeteors = false
+    private var inRocks = false
 
     // ---- Survival: your suit's hazard protection and life support, your health, the ship's launch fuel ----
     var hazard = 1.0; private set
@@ -1296,9 +1302,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val sp = b.spec
         val base = when {
             !sp.hasAir -> "No air" to 1.0 / 240
-            sp.kind == Kind.VOLCANIC -> "Extreme heat" to 1.0 / 150
-            sp.kind == Kind.FROZEN -> "Freezing cold" to 1.0 / 180
+            sp.kind == Kind.VOLCANIC || sp.kind == Kind.SCORCHED -> "Extreme heat" to 1.0 / 150
+            sp.kind == Kind.FROZEN || sp.kind == Kind.GLACIAL -> "Freezing cold" to 1.0 / 180
             sp.kind == Kind.TOXIC -> "Toxic air" to 1.0 / 160
+            sp.kind == Kind.FUNGAL -> "Spores" to 1.0 / 260
             sp.kind == Kind.EXOTIC -> "Radiation" to 1.0 / 220
             sp.kind == Kind.DESERT -> "Heat" to 1.0 / 320
             else -> "" to 0.0

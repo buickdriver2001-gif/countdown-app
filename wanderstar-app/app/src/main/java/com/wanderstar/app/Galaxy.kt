@@ -281,7 +281,8 @@ object Universe {
 /** The kinds of world, each with its own ground, seas, skies and weather. */
 enum class Kind(val label: String) {
     LUSH("Lush"), OCEAN("Ocean"), DESERT("Desert"), FROZEN("Frozen"), VOLCANIC("Volcanic"),
-    BARREN("Barren"), EXOTIC("Exotic"), TOXIC("Toxic")
+    BARREN("Barren"), EXOTIC("Exotic"), TOXIC("Toxic"),
+    SCORCHED("Scorched"), MARSH("Marsh"), FUNGAL("Fungal"), GLACIAL("Glacial")
 }
 
 /** What a planet's seas are made of. */
@@ -293,6 +294,9 @@ class GiantSpec(val x: Double, val y: Double, val z: Double, val radius: Double,
 
 /** An asteroid field: a ring of tumbling rocks round the star (its radius, half its width and height). */
 class BeltSpec(val radius: Double, val halfWidth: Double, val halfHeight: Double, val seed: Long)
+
+/** A cloud of meteorites drifting between the worlds (its middle, how wide it is). */
+class MeteorSpec(val x: Double, val y: Double, val z: Double, val radius: Double, val seed: Long)
 
 /** A vast cloud of glowing dust drifting through the system: its middle, its size, its two colours. */
 class NebulaSpec(val x: Double, val y: Double, val z: Double, val radius: Double, val colA: FloatArray, val colB: FloatArray, val seed: Float)
@@ -316,38 +320,39 @@ class StarSystem(val index: Int) {
     /** The extras some systems have: a gas giant, an asteroid field, a vast dust cloud (null: none). */
     val giant: GiantSpec?
     val belt: BeltSpec?
+    val meteors: MeteorSpec?
     val nebula: NebulaSpec?
 
     init {
         val r = Rng(seed)
-        val count = 2 + r.int(5)
+        val count = 5 + r.int(4)
         starRadius = if (starKind == Galaxy.STAR_HOLE) Galaxy.holeRadius
             else 60000.0 * (when (dwarf) { 1 -> 0.3; 2 -> 0.42; else -> 1.0 }) *
                 (when (starKind) { Galaxy.STAR_RED -> 0.62; Galaxy.STAR_ORANGE -> 0.85; Galaxy.STAR_BLUE -> 1.55; Galaxy.STAR_WHITE -> 1.15; else -> 1.0 })
         val list = ArrayList<PlanetSpec>()
-        // Planets on near-circular paths spaced out from the star, all roughly in one plane
-        var orbit = 160_000.0 + r.d() * 60_000.0
-        // (round a black hole, the worlds keep well clear of its pull)
-        if (starKind == Galaxy.STAR_HOLE) orbit += starRadius * Galaxy.PULL_REACH + 120_000.0
-        val tiltX = (r.d() - 0.5) * 0.3; val tiltZ = (r.d() - 0.5) * 0.3
-        val moonsLeft = intArrayOf(r.int(4))
+        // The first world sits many star-widths out, so the star is a sun in the sky, not a wall beside the planet
+        val warm = starWarmth()
+        val hole = starKind == Galaxy.STAR_HOLE
+        val inner = starRadius * (if (hole) Galaxy.PULL_REACH + 3.0 else 18.0) + 350_000.0
+        var orbit = inner + r.d() * (starRadius * 4.0 + 250_000.0)
+        val tiltX = (r.d() - 0.5) * 0.22; val tiltZ = (r.d() - 0.5) * 0.22
+        val span = inner * (3.2 + warm * 1.6)
         for (i in 0 until count) {
             val ang = r.d() * 2 * PI
             val px = cos(ang) * orbit; val pz = sin(ang) * orbit
-            val py = px * tiltX + pz * tiltZ + (r.d() - 0.5) * 6000.0
-            val heat = (1.0 - (orbit - 150_000.0) / 900_000.0).coerceIn(0.0, 1.0)
+            val py = px * tiltX + pz * tiltZ + (r.d() - 0.5) * orbit * 0.04
+            val heat = (1.0 - (orbit - inner) / span).coerceIn(0.0, 1.0)
             val spec = PlanetSpec.make(this, list.size, Rng.mix(seed, i.toLong() * 31 + 5), px, py, pz, heat, false, -1)
             list.add(spec)
-            // A moon or two for some planets
-            if (moonsLeft[0] > 0 && r.chance(0.5f)) {
-                moonsLeft[0]--
-                val mr = spec.radius * (3.2 + r.d() * 2.5)
+            val moons = if (r.chance(0.16f)) 2 else if (r.chance(0.55f)) 1 else 0
+            repeat(moons) { mi ->
+                val mr = spec.radius * (8.0 + r.d() * 10.0)
                 val ma = r.d() * 2 * PI
-                val moon = PlanetSpec.make(this, list.size, Rng.mix(seed, i.toLong() * 31 + 17),
-                    px + cos(ma) * mr, py + (r.d() - 0.5) * spec.radius, pz + sin(ma) * mr, heat, true, list.size - 1)
+                val moon = PlanetSpec.make(this, list.size, Rng.mix(seed, i.toLong() * 31 + 17 + mi),
+                    px + cos(ma) * mr, py + (r.d() - 0.5) * spec.radius * 1.4, pz + sin(ma) * mr, heat * 0.85, true, spec.index)
                 list.add(moon)
             }
-            orbit += 70_000.0 + r.d() * 110_000.0 + spec.radius * 4
+            orbit += (700_000.0 + r.d() * 1_100_000.0) * (0.75 + warm * 0.35) + spec.radius * 10
         }
         planets = list
         // The extras, from their own random draws (the worlds above stay as they always were)
@@ -368,29 +373,49 @@ class StarSystem(val index: Int) {
             val inner = list.filter { !it.moon }.map { kotlin.math.sqrt(it.x * it.x + it.z * it.z) }.sorted()
             val k = e.int(inner.size)
             val r0 = if (k + 1 < inner.size) (inner[k] + inner[k + 1]) / 2 else inner[k] + 90_000.0
-            BeltSpec(r0, 9_000.0 + e.d() * 9_000.0, 2_500.0 + e.d() * 1_500.0, Rng.mix(seed, 0xBE17))
+            BeltSpec(r0, 55_000.0 + e.d() * 90_000.0, 18_000.0 + e.d() * 22_000.0, Rng.mix(seed, 0xBE17))
         } else null
         // (a vast glowing dust cloud in nearly half of all systems)
+        // A cloud of meteorites between the worlds (most systems have one)
+        meteors = if (starKind != Galaxy.STAR_HOLE && e.chance(0.7f)) {
+            val worlds = list.filter { !it.moon }
+            val host = worlds[e.int(worlds.size)]
+            val ang = e.d() * 2 * PI
+            val dist = sqrt(host.x * host.x + host.z * host.z) * (0.55 + e.d() * 0.5)
+            val mx = cos(ang) * dist; val mz = sin(ang) * dist
+            MeteorSpec(mx, (e.d() - 0.5) * dist * 0.15, mz, 140_000.0 + e.d() * 220_000.0, Rng.mix(seed, 0x3E7E01))
+        } else null
         nebula = if (e.chance(0.45f)) {
-            val na = e.d() * 2 * PI; val nd = 150_000.0 + e.d() * 400_000.0
+            val reach = list.maxOf { sqrt(it.x * it.x + it.z * it.z) }
+            val na = e.d() * 2 * PI; val nd = reach * (0.3 + e.d() * 0.55)
             val h = e.f()
             val a = FloatArray(3); val b = FloatArray(3)
             PlanetSpec.hsv(h, 0.85f, 1f, a); PlanetSpec.hsv(h + 0.06f + e.f() * 0.12f, 0.8f, 0.95f, b)
-            NebulaSpec(cos(na) * nd, (e.d() - 0.5) * 60_000.0, sin(na) * nd, 260_000.0 + e.d() * 300_000.0, a, b, e.f() * 100f)
+            NebulaSpec(cos(na) * nd, (e.d() - 0.5) * reach * 0.08, sin(na) * nd, reach * (0.22 + e.d() * 0.28), a, b, e.f() * 100f)
         } else null
+    }
+
+    /** How strongly this star warms its worlds (a blue giant's habitable band sits farther out). */
+    private fun starWarmth(): Double {
+        val k = when (starKind) {
+            Galaxy.STAR_BLUE -> 1.7; Galaxy.STAR_WHITE -> 1.3; Galaxy.STAR_YELLOW -> 1.0
+            Galaxy.STAR_GREEN -> 1.05; Galaxy.STAR_ORANGE -> 0.78; Galaxy.STAR_RED -> 0.48; else -> 0.3
+        }
+        return k * when (dwarf) { 1 -> 0.42; 2 -> 0.32; else -> 1.0 }
     }
 
     companion object {
         /** How many planets and moons a system has, without making them (for the galaxy's count). */
         fun countWorlds(seed: Long): Int {
             val r = Rng(seed)
-            val count = 2 + r.int(5)
-            r.d(); r.d(); r.d()           // first orbit, tilt
-            var moons = r.int(4)
+            val count = 5 + r.int(4)
+            r.d(); r.d(); r.d()
             var n = count
             for (i in 0 until count) {
-                r.d(); r.d()                // where on its orbit, height
-                if (moons > 0 && r.chance(0.5f)) { moons--; n++; r.d(); r.d(); r.d() }
+                r.d(); r.d()
+                val moons = if (r.chance(0.16f)) 2 else if (r.chance(0.55f)) 1 else 0
+                n += moons
+                repeat(moons) { r.d(); r.d(); r.d() }
                 r.d()
             }
             return n
@@ -450,26 +475,19 @@ class PlanetSpec(
         fun make(sys: StarSystem, index: Int, seed: Long, x: Double, y: Double, z: Double, heat: Double, moon: Boolean, parent: Int): PlanetSpec {
             val r = Rng(seed)
             val kind: Kind = if (moon) {
-                when (r.int(6)) { 0, 1, 2 -> Kind.BARREN; 3 -> Kind.FROZEN; 4 -> Kind.VOLCANIC; else -> Kind.EXOTIC }
-            } else {
-                val k = r.f()
-                // Hot worlds near the star, cold ones far out, anything in between
-                val k2 = r.f()
-                when {
-                    heat > 0.85 && k2 < 0.3f -> Kind.VOLCANIC
-                    heat > 0.7 && k2 < 0.3f -> Kind.DESERT
-                    heat < 0.2 && k2 < 0.4f -> Kind.FROZEN
-                    k < 0.25f -> Kind.LUSH
-                    k < 0.34f -> Kind.OCEAN
-                    k < 0.47f -> Kind.DESERT
-                    k < 0.58f -> Kind.FROZEN
-                    k < 0.7f -> Kind.EXOTIC
-                    k < 0.81f -> Kind.TOXIC
-                    k < 0.92f -> Kind.BARREN
-                    else -> Kind.VOLCANIC
-                }
+                when (r.int(7)) { 0, 1 -> Kind.BARREN; 2 -> Kind.FROZEN; 3 -> Kind.GLACIAL; 4 -> Kind.VOLCANIC; 5 -> Kind.SCORCHED; else -> Kind.EXOTIC }
+            } else when {
+                heat > 0.84 -> when (r.int(5)) { 0, 1 -> Kind.SCORCHED; 2 -> Kind.VOLCANIC; 3 -> Kind.DESERT; else -> Kind.BARREN }
+                heat > 0.64 -> when (r.int(6)) { 0, 1 -> Kind.DESERT; 2 -> Kind.SCORCHED; 3 -> Kind.TOXIC; 4 -> Kind.BARREN; else -> Kind.VOLCANIC }
+                heat > 0.40 -> when (r.int(8)) { 0, 1 -> Kind.LUSH; 2 -> Kind.OCEAN; 3 -> Kind.MARSH; 4 -> Kind.FUNGAL; 5 -> Kind.EXOTIC; 6 -> Kind.TOXIC; else -> Kind.DESERT }
+                heat > 0.20 -> when (r.int(6)) { 0 -> Kind.LUSH; 1 -> Kind.FROZEN; 2 -> Kind.GLACIAL; 3 -> Kind.BARREN; 4 -> Kind.FUNGAL; else -> Kind.EXOTIC }
+                else -> when (r.int(5)) { 0, 1 -> Kind.FROZEN; 2 -> Kind.GLACIAL; 3 -> Kind.BARREN; else -> Kind.EXOTIC }
             }
-            val radius = if (moon) 3600.0 + r.d() * 2400.0 else 7000.0 + r.d() * 6000.0
+            val radius = when {
+                moon -> 2200.0 + r.d() * 3400.0
+                r.chance(0.32f) -> 3400.0 + r.d() * 2800.0
+                else -> 7800.0 + r.d() * 9000.0
+            }
             val p = PlanetSpec(sys, index, seed, Names.planet(seed), kind, moon, parent, x, y, z, radius)
             p.setUp(r)
             return p
@@ -622,6 +640,69 @@ class PlanetSpec(
                 snowLine = 2f; polarSnow = 2f
                 weather = "Toxic rain"
             }
+            Kind.SCORCHED -> {
+                liquid = Liquid.NONE
+                continentAmp = R * 0.02f; continentBias = 0.28f
+                mountainAmp = R * (0.02f + r.f() * 0.025f); hillAmp = R * 0.004f; detailAmp = 2.5f
+                craterAmp = R * 0.006f; craterFill = 0.2f
+                set(low, 0.42f, 0.16f, 0.08f); set(high, 0.28f, 0.1f, 0.06f); set(alt, 0.55f, 0.22f, 0.08f)
+                set(beach, 0.35f, 0.14f, 0.07f); set(rock, 0.18f, 0.08f, 0.05f)
+                set(deep, 0.4f, 0.08f, 0.02f); set(shallow, 0.7f, 0.25f, 0.08f)
+                tint = floatArrayOf(1f, 0.42f, 0.22f)
+                haze = 0.02f; depth = 0.04f
+                cloudCover = r.f() * 0.12f
+                snowLine = 2f; polarSnow = 2f
+                weather = "Scorched rock, no rain"
+            }
+            Kind.MARSH -> {
+                liquid = Liquid.WATER
+                continentAmp = R * 0.02f; continentBias = -0.18f
+                mountainAmp = R * (0.012f + r.f() * 0.012f); hillAmp = R * 0.004f; detailAmp = 3f
+                hsv(0.18f + r.f() * 0.08f, 0.45f, 0.32f, low)
+                hsv(0.22f, 0.35f, 0.28f, high)
+                hsv(0.12f, 0.4f, 0.3f, alt)
+                set(beach, 0.35f, 0.32f, 0.2f)
+                hsv(0.08f, 0.25f, 0.28f, rock)
+                set(deep, 0.02f, 0.08f, 0.05f); set(shallow, 0.15f, 0.35f, 0.18f)
+                tint = floatArrayOf(0.55f, 0.7f, 0.45f)
+                haze = 0.012f
+                cloudCover = 0.45f + r.f() * 0.4f
+                snowLine = 2f; polarSnow = 0.95f
+                weather = "Wet, with long rains"
+            }
+            Kind.FUNGAL -> {
+                liquid = if (r.chance(0.4f)) Liquid.WATER else Liquid.NONE
+                continentAmp = R * 0.025f; continentBias = 0.05f
+                mountainAmp = R * (0.015f + r.f() * 0.02f); hillAmp = R * 0.006f; detailAmp = 4f
+                hsv(0.78f + r.f() * 0.1f, 0.45f, 0.42f, low)
+                hsv(0.08f, 0.55f, 0.4f, high)
+                hsv(0.85f, 0.4f, 0.35f, alt)
+                hsv(0.1f, 0.3f, 0.55f, beach)
+                hsv(0.75f, 0.2f, 0.3f, rock)
+                set(deep, 0.12f, 0.05f, 0.16f); set(shallow, 0.45f, 0.2f, 0.55f)
+                tint = floatArrayOf(0.7f, 0.4f, 0.85f)
+                haze = 0.016f
+                cloudCover = 0.3f + r.f() * 0.4f
+                hsv(0.8f, 0.2f, 0.85f, cloudColor)
+                snowLine = 2f; polarSnow = 2f
+                weather = "Spore haze"
+            }
+            Kind.GLACIAL -> {
+                liquid = Liquid.ICE
+                continentAmp = R * 0.02f; continentBias = 0.05f
+                mountainAmp = R * (0.02f + r.f() * 0.02f); hillAmp = R * 0.004f; detailAmp = 2f
+                craterAmp = R * 0.004f; craterFill = 0.8f
+                hsv(0.55f, 0.18f, 0.95f, low)
+                hsv(0.58f, 0.25f, 0.8f, high)
+                hsv(0.52f, 0.1f, 0.9f, alt)
+                set(beach, 0.8f, 0.92f, 1f)
+                hsv(0.58f, 0.15f, 0.55f, rock)
+                set(deep, 0.15f, 0.45f, 0.7f); set(shallow, 0.55f, 0.85f, 0.98f)
+                tint = floatArrayOf(0.55f, 0.8f, 1f)
+                cloudCover = 0.2f + r.f() * 0.35f
+                snowLine = 0.15f; polarSnow = 0.35f
+                weather = "Ice and pale sun"
+            }
         }
         if (moon) { cloudCover *= 0.5f }
         if (liquid == Liquid.NONE) seaLevel = -1e6f
@@ -635,7 +716,7 @@ class PlanetSpec(
         if (!hasAir) { betaR.fill(0f); betaM = 0f; cloudCover = 0f }
         cloudHeight = airHeight * 0.5
         // Rings on about one planet in five
-        if (!moon && r.chance(0.22f)) {
+        if (!moon && r.chance(0.36f)) {
             rings = true
             ringInner = radius * (1.6 + r.d() * 0.4); ringOuter = ringInner + radius * (0.8 + r.d() * 1.2)
             val ax = (r.d() - 0.5) * 0.9; val az = (r.d() - 0.5) * 0.9

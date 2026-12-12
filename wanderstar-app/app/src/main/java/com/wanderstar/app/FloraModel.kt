@@ -227,12 +227,16 @@ object FloraModel {
         if (spec.moon || !spec.hasAir) return null
         return when (spec.kind) {
             Kind.LUSH -> Flora(if (roll < 0.5) intArrayOf(TREE, TREE, PINE, BIRCH) else intArrayOf(TREE, PINE, PINE, BIRCH),
-                intArrayOf(BUSH, BUSH, FLOWERS, BERRIES, ROCK), true, 0.75f)
-            Kind.OCEAN -> if (roll < 0.8) Flora(intArrayOf(TREE, PALM, PALM), intArrayOf(BUSH, FLOWERS, ROCK), true, 0.45f) else null
+                intArrayOf(BUSH, BUSH, FLOWERS, BERRIES, ROCK), true, 0.95f)
+            Kind.OCEAN -> if (roll < 0.85) Flora(intArrayOf(TREE, PALM, PALM), intArrayOf(BUSH, FLOWERS, ROCK), true, 0.6f) else null
+            Kind.MARSH -> Flora(intArrayOf(TREE, PALM, BIRCH), intArrayOf(BUSH, FLOWERS, BERRIES, ROCK), true, 0.7f)
+            Kind.FUNGAL -> Flora(intArrayOf(FUNGUS, FUNGUS, DEAD), intArrayOf(BUSH, ROCK), false, 0.55f)
             Kind.TOXIC -> if (roll < 0.75) Flora(intArrayOf(FUNGUS, FUNGUS, TREE, DEAD), intArrayOf(BUSH, ROCK), true, 0.5f) else null
-            Kind.EXOTIC -> if (roll < 0.75) Flora(intArrayOf(SPIRE, SPIRE, FUNGUS), intArrayOf(BUSH, FLOWERS, ROCK), false, 0.4f) else null
+            Kind.EXOTIC -> if (roll < 0.75) Flora(intArrayOf(SPIRE, SPIRE, FUNGUS), intArrayOf(BUSH, FLOWERS, ROCK), false, 0.45f) else null
             Kind.FROZEN -> if (roll < 0.55) Flora(intArrayOf(SNOWPINE), intArrayOf(ROCK), false, 0.3f) else null
+            Kind.GLACIAL -> if (roll < 0.4) Flora(intArrayOf(SNOWPINE), intArrayOf(ROCK), false, 0.2f) else null
             Kind.DESERT -> if (roll < 0.6) Flora(intArrayOf(CACTUS, CACTUS, DEAD), intArrayOf(BUSH, ROCK, ROCK), false, 0.18f) else null
+            Kind.SCORCHED -> if (roll < 0.25) Flora(intArrayOf(DEAD, CACTUS), intArrayOf(ROCK), false, 0.08f) else null
             else -> null
         }
     }
@@ -248,7 +252,7 @@ object FloraModel {
                 Kind.DESERT -> pick(floatArrayOf(0.55f, 0.5f, 0.3f))
                 else -> floatArrayOf(spec.low[0] * 0.75f + 0.02f, spec.low[1] * 0.85f + 0.03f, spec.low[2] * 0.7f + 0.01f)
             }
-            PINE, PINE_FAR, SNOWPINE, SNOWPINE_FAR -> if (spec.kind == Kind.FROZEN) pick(floatArrayOf(0.62f, 0.7f, 0.68f)) else pick(floatArrayOf(0.22f, 0.36f, 0.24f), floatArrayOf(0.25f, 0.33f, 0.2f))
+            PINE, PINE_FAR, SNOWPINE, SNOWPINE_FAR -> if (spec.kind == Kind.FROZEN || spec.kind == Kind.GLACIAL) pick(floatArrayOf(0.62f, 0.7f, 0.68f)) else pick(floatArrayOf(0.22f, 0.36f, 0.24f), floatArrayOf(0.25f, 0.33f, 0.2f))
             FUNGUS -> pick(floatArrayOf(0.85f, 0.35f, 0.75f), floatArrayOf(0.95f, 0.6f, 0.2f), floatArrayOf(0.3f, 0.85f, 0.6f))
             SPIRE -> pick(floatArrayOf(0.4f, 0.75f, 1f), floatArrayOf(0.95f, 0.55f, 0.9f), floatArrayOf(0.6f, 1f, 0.75f))
             CACTUS -> pick(floatArrayOf(0.4f, 0.55f, 0.3f), floatArrayOf(0.5f, 0.55f, 0.35f))

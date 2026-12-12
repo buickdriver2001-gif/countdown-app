@@ -112,6 +112,18 @@ internal object MapUi {
             dashed.strokeWidth = (b.halfWidth * 2 * sc).toFloat().coerceIn(1.2f * d, 28f * d)
             c.drawCircle(X(0.0), Y(0.0), (b.radius * sc).toFloat(), dashed)
         }
+        sys.meteors?.let { m ->
+            val mx = X(m.x); val my = Y(m.z)
+            val rad = (m.radius * sc).toFloat().coerceAtMost(min(w, h) * 0.28f)
+            fill.color = Color.argb(42, 170, 130, 90)
+            c.drawCircle(mx, my, rad, fill)
+            dashed.color = Color.rgb(210, 160, 110); dashed.alpha = 170; dashed.strokeWidth = 1.2f * d
+            c.drawCircle(mx, my, rad, dashed)
+            if (seen(mx, my)) {
+                mono.alpha = 200; mono.textSize = 8.5f * d; mono.color = Color.rgb(230, 190, 140)
+                c.drawText("METEORS", mx + 8 * d, my - 4 * d, mono)
+            }
+        }
         ring.color = CYAN
         ring.alpha = 70
         ring.strokeWidth = 1f * d
@@ -265,6 +277,7 @@ internal object MapUi {
             if (moons > 0) append("  \u00b7  $moons MOONS")
             if (sys.giant != null) append("  \u00b7  GAS GIANT")
             if (sys.belt != null) append("  \u00b7  BELT")
+            if (sys.meteors != null) append("  \u00b7  METEORS")
         }
         bar(c, d, w, 2, sys.name.uppercase(), sub, centre = true)
 
@@ -349,6 +362,10 @@ internal object MapUi {
         Kind.BARREN -> Color.rgb(150, 145, 140)
         Kind.EXOTIC -> Color.rgb(225, 120, 230)
         Kind.TOXIC -> Color.rgb(190, 225, 70)
+        Kind.SCORCHED -> Color.rgb(200, 80, 40)
+        Kind.MARSH -> Color.rgb(90, 140, 70)
+        Kind.FUNGAL -> Color.rgb(170, 90, 190)
+        Kind.GLACIAL -> Color.rgb(160, 220, 235)
     }
 
     private fun panel(c: Canvas, d: Float, r: RectF) {

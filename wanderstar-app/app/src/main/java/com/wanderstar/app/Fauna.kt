@@ -55,7 +55,9 @@ class Fauna(private val body: Body) {
         val r = Rng(Rng.mix(sp.seed, 0xFA0A))
         val n = if (!sp.hasAir) 0 else when (sp.kind) {
             Kind.LUSH -> 3 + r.int(2); Kind.OCEAN -> 2 + r.int(2); Kind.EXOTIC -> 2 + r.int(2)
-            Kind.DESERT, Kind.FROZEN, Kind.TOXIC -> 2; Kind.VOLCANIC -> r.int(2); Kind.BARREN -> r.int(2)
+            Kind.DESERT, Kind.FROZEN, Kind.TOXIC, Kind.GLACIAL -> 2
+            Kind.MARSH, Kind.FUNGAL -> 2 + r.int(2)
+            Kind.VOLCANIC, Kind.SCORCHED -> r.int(2); Kind.BARREN -> r.int(2); else -> 1
         }
         val list = ArrayList<Species>()
         for (i in 0 until n) list.add(make(i, Rng(Rng.mix(sp.seed, 0x5BEC1E5L + i * 977L))))
