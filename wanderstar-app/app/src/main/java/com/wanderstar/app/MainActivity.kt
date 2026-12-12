@@ -118,7 +118,7 @@ class MainActivity : Activity() {
         // (no buttons until the main menu's up and you've chosen to play)
         hud.hidden = true
         root.addView(hud, FrameLayout.LayoutParams(-1, -1))
-        map = MapView(this, { jumpTo(it) }, { closeMap() }, { setCourse(it) }).apply { visibility = View.GONE }
+        map = MapView(this, { jumpTo(it) }, { closeMap() }, { setCourse(it) }, { sys, nav -> planetCourse(sys, nav) }).apply { visibility = View.GONE }
         root.addView(map, FrameLayout.LayoutParams(-1, -1))
         pausePanel = buildPause()
         settingsPanel = buildSettings()
@@ -184,13 +184,18 @@ class MainActivity : Activity() {
         map.galaxy = Galaxy.index
         map.galaxiesSeen = loop.game?.galaxiesSeen?.toSet() ?: setOf(0)
         map.galaxyCourse = loop.game?.galaxyCourse ?: -1
-        map.cruiseSeconds = { ly -> loop.game?.cruiseSeconds(ly) ?: 10.0 }
-        map.cruiseFuel = { ly -> loop.game?.cruiseFuel(ly) ?: 0.0 }
+        map.nav = loop.game?.nav ?: -1
+        map.aimSystem = loop.game?.aimSystem ?: -1
+        map.aimNav = loop.game?.aimNav ?: -1
         loop.game?.let { g ->
             val p = if (g.mode == Game.Mode.WALK) g.walkPos else g.pos
             map.shipX = p.x; map.shipY = p.y; map.shipZ = p.z
-            map.noseX = g.frame.fwd.x; map.noseZ = g.frame.fwd.z
+            map.stationX = g.scene.stationPos.x
+            map.stationZ = g.scene.stationPos.z
+            map.stationName = g.scene.stationName
         }
+        map.cruiseSeconds = { ly -> loop.game?.cruiseSeconds(ly) ?: 10.0 }
+        map.cruiseFuel = { ly -> loop.game?.cruiseFuel(ly) ?: 0.0 }
         map.open(sys, seen, reason.isEmpty(), reason)
         map.visibility = View.VISIBLE
         hud.hidden = true
@@ -206,6 +211,17 @@ class MainActivity : Activity() {
     private fun setCourse(target: Int) {
         loop.input.course = target
         if (target >= 0 || target <= -1000) closeMap()
+    }
+
+    /** A world picked on the system chart. In this system the ship tracks it; in another, the course is that system and the world is tracked on arrival. -2 clears. */
+    private fun planetCourse(system: Int, nav: Int) {
+        val g = loop.game ?: return
+        if (nav == -2) {
+            if (system == g.system) loop.input.nav = -2 else { g.clearAim(); loop.input.course = -2 }
+            return
+        }
+        if (system == g.system) loop.input.nav = nav else { g.aimAt(system, nav); loop.input.course = system }
+        closeMap()
     }
 
     private fun jumpTo(target: Int) {

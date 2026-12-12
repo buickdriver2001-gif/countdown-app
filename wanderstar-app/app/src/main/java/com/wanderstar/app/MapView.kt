@@ -27,7 +27,7 @@ import kotlin.math.sqrt
  * pinch to zoom, tap a star to see its worlds, then jump there or set a course to fly there.
  */
 @SuppressLint("ViewConstructor")
-class MapView(context: Context, private val onJump: (Int) -> Unit, private val onClose: () -> Unit, private val onCourse: (Int) -> Unit) : View(context) {
+class MapView(context: Context, private val onJump: (Int) -> Unit, private val onClose: () -> Unit, private val onCourse: (Int) -> Unit, private val onTrack: (Int, Int) -> Unit) : View(context) {
     private val d = resources.displayMetrics.density
     /** Where you are, which systems you've visited, and whether the ship can jump right now (set when opened). */
     var here = 0
@@ -38,6 +38,15 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     var range = Galaxy.JUMP_RANGE
     var goals: Set<Int> = emptySet()
     var course = -1
+    /** The planet (or station, giant, hole) the ship is tracking in this system; -1 none. */
+    var nav = -1
+    /** A planet to track on arrival, when the course is another system. */
+    var aimSystem = -1
+    var aimNav = -1
+    /** Where the ship and the trade station are, in the system you're in (metres). */
+    var shipX = 0.0; var shipY = 0.0; var shipZ = 0.0
+    var stationX = 0.0; var stationZ = 0.0
+    var stationName = ""
     /** The universe view: the galaxy you're in, those you've been to, a course to another (-1: none). */
     var universe = false
     var galaxy = 0
@@ -48,15 +57,16 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     /** How much of a tank cruising so many light years burns. */
     var cruiseFuel: (Double) -> Double = { 0.0 }
     private var selected = -1
+    /** True once a star was tapped this time the map was open (a course alone does not pick one). */
+    private var picked = false
     private var gSelected = -1
     private var systemMap = false
     private var planetSel = -1
-    /** The ship, in this system's metres, and which way its nose points in the x/z plane. NaN until the map opens. */
-    var shipX = Double.NaN; var shipY = 0.0; var shipZ = Double.NaN
-    var noseX = 0.0; var noseZ = 1.0
     private var ux = 0f; private var uz = 0f; private var uScale = 0f
     // View: galaxy point at the screen's middle, and pixels per light year
     private var cx = 0f; private var cz = 0f; private var scale = 1f
+    // Solar system chart: point at the middle (metres) and pixels per metre
+    private var sysX = 0.0; private var sysZ = 0.0; private var sysScale = 0f; private var sysFit = 0.0002f
 
     private val pts = Array(6) { FloatArray(0) }
     private val starPaint = Array(6) { Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND } }
@@ -99,10 +109,10 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         val n = Galaxy.COUNT
         here = at.coerceIn(0, n - 1); visited = seen.filter { it in 0 until n }.toSet(); goals = goals.filter { it in 0 until n }.toSet()
         if (course >= n) course = -1
-        canJump = jumpOk; whyNot = reason; selected = -1
+        canJump = jumpOk; whyNot = reason; selected = -1; picked = false
         galaxy = galaxy.coerceIn(0, Universe.COUNT - 1)
         // Open on this system: you're already in it. Galaxy and universe are a tap away.
-        universe = false; systemMap = true; planetSel = -1; gSelected = if (galaxyCourse in 0 until Universe.COUNT) galaxyCourse else -1
+        universe = false; systemMap = true; planetSel = -1; sysScale = 0f; gSelected = if (galaxyCourse in 0 until Universe.COUNT) galaxyCourse else -1
         ux = Universe.x[galaxy]; uz = Universe.z[galaxy]; uScale = 0f
         cx = Galaxy.x[here]; cz = Galaxy.z[here]
         scale = if (height > 0) height * 0.3f / range else 2f
@@ -217,14 +227,19 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             c.drawText("${Galaxy.distance(here, selected).toInt()} LY", mx + 6 * d, my - 6 * d, mono)
         }
         if (selected >= 0) { ring.color = CYAN; ring.alpha = 255; ring.strokeWidth = 1.8f * d; brackets(c, sx(selected), sy(selected), dot + 9 * d) }
-        // You: the exact star, named, and an edge marker if you've panned it off the screen
-        pinHere(c, hx, hy, w, h, Galaxy.name(here))
+        // You: this system's name stays on the star, zoomed in or out
+        ring.color = Color.WHITE; ring.alpha = 255; ring.strokeWidth = 2f * d
+        c.drawCircle(hx, hy, dot + 6 * d, ring)
+        mono.alpha = 230; mono.textSize = 10 * d; mono.color = Color.rgb(205, 240, 255)
+        c.drawText(Galaxy.name(here).uppercase(), hx + dot + 11 * d, hy - 1 * d, mono)
+        mono.alpha = 170; mono.textSize = 8.5f * d
+        c.drawText("YOU ARE HERE", hx + dot + 11 * d, hy + 11 * d, mono)
         ring.strokeWidth = 1.4f * d
 
         // Heading, legend, scale
         MapUi.bar(c, d, w, 1, Galaxy.galaxyName.uppercase(),
             "YOU: ${Galaxy.name(here).uppercase()}  ·  ${"%,d".format(Galaxy.COUNT - 1)} STARS  ·  ${visited.size} VISITED")
-        closeRect.set(MapUi.closeR); centreRect.set(MapUi.centreR)
+        closeRect.set(MapUi.closeR); centreRect.set(MapUi.centreR); modeRect.set(MapUi.modeR)
         var lx = 18 * d
         val ly = h - 40 * d
         for (k in 0 until 6) {
@@ -404,11 +419,17 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         if (galaxyCourse >= 0) { dashed.color = GOLD; dashed.alpha = 220; c.drawLine(hx, hy, gx(galaxyCourse), gy(galaxyCourse), dashed) }
         if (gSelected >= 0 && gSelected != galaxy && gSelected != galaxyCourse) { dashed.color = CYAN; dashed.alpha = 200; c.drawLine(hx, hy, gx(gSelected), gy(gSelected), dashed) }
         if (gSelected >= 0) { ring.color = CYAN; ring.alpha = 255; ring.strokeWidth = 1.8f * d; brackets(c, gx(gSelected), gy(gSelected), 16 * d) }
+        ring.color = Color.WHITE; ring.alpha = 255; ring.strokeWidth = 2f * d
+        c.drawCircle(hx, hy, 14 * d, ring)
+        // Your galaxy's name, and "you are here" on the line below it
         val hr = max(18 * d, (3f + Universe.size(galaxy) * 3f) * d * (uScale / (6f * d)).coerceIn(0.6f, 3f) * 2f)
-        pinHere(c, hx, hy, w, h, Universe.name(galaxy), hr)
+        mono.alpha = 230; mono.textSize = 10 * d
+        c.drawText(Universe.name(galaxy).uppercase(), hx + hr, hy - 1 * d, mono)
+        mono.alpha = 170; mono.textSize = 8.5f * d
+        c.drawText("YOU ARE HERE", hx + hr, hy + 11 * d, mono)
         MapUi.bar(c, d, w, 0, Universe.title().uppercase(),
             "YOU: ${Universe.name(galaxy).uppercase()}  ·  UNIVERSE ${Universe.current + 1} OF ${Universe.UNIVERSES}  ·  ${galaxiesSeen.size} VISITED")
-        closeRect.set(MapUi.closeR); centreRect.set(MapUi.centreR)
+        closeRect.set(MapUi.closeR); centreRect.set(MapUi.centreR); modeRect.set(MapUi.modeR)
         // The journey's end: how far, and how many Rifts still to cross
         mono.textSize = 9.5f * d; mono.color = RIFT; mono.alpha = 210
         val left = Universe.toFarShore
@@ -477,9 +498,18 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; lastX = e.x; lastY = e.y; moved = false }
             MotionEvent.ACTION_POINTER_DOWN -> if (e.pointerCount == 2) { pinchDist = spread(e); moved = true }
             MotionEvent.ACTION_MOVE -> {
-                // The system chart is a fixed drawing; dragging it must not slide the galaxy underneath.
                 if (systemMap) {
-                    if (hypot(e.x - downX, e.y - downY) > 10 * d) moved = true
+                    if (e.pointerCount >= 2) {
+                        val sp = spread(e)
+                        if (pinchDist > 0 && sysScale > 0f) sysScale = (sysScale * sp / pinchDist).coerceIn(sysFit * 0.45f, sysFit * 70f)
+                        pinchDist = sp
+                        moved = true
+                    } else {
+                        val dx = e.x - lastX; val dy = e.y - lastY
+                        if (hypot(e.x - downX, e.y - downY) > 10 * d) moved = true
+                        if (moved && sysScale > 0f) { sysX -= dx / sysScale; sysZ -= dy / sysScale }
+                    }
+                    invalidate()
                 } else if (e.pointerCount >= 2) {
                     val sp = spread(e)
                     if (pinchDist > 0) { if (universe) uScale = (uScale * sp / pinchDist).coerceIn(1f * d, 120f * d) else scale = (scale * sp / pinchDist).coerceIn(0.05f, 40f) }
@@ -502,9 +532,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
 
     private fun tap(x: Float, y: Float) {
         if (closeRect.contains(x, y)) { onClose(); return }
-        if (MapUi.crumb[0].contains(x, y)) { universe = true; systemMap = false; invalidate(); return }
-        if (MapUi.crumb[1].contains(x, y)) { universe = false; systemMap = false; invalidate(); return }
-        if (MapUi.crumb[2].contains(x, y)) { universe = false; systemMap = true; planetSel = -1; invalidate(); return }
+        if (modeRect.contains(x, y)) { cycle(); return }
         if (systemMap) { tapSystemMap(x, y); return }
         if (universe) { tapUniverse(x, y); return }
         if (centreRect.contains(x, y)) { cx = Galaxy.x[here]; cz = Galaxy.z[here]; invalidate(); return }
@@ -525,53 +553,66 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             if (dd < bd) { bd = dd; best = i }
         }
         selected = best
+        picked = best >= 0
         invalidate()
     }
 
 
-    /** Marks where you are. If that point is off the screen, the name sits on the edge and points back to it. */
-    private fun pinHere(c: Canvas, x: Float, y: Float, w: Float, h: Float, name: String, pad: Float = 12f * d) {
-        val left = 16 * d; val top = 80 * d; val right = w - 16 * d; val bot = h - 56 * d
-        val on = x in left..right && y in top..bot
-        val px: Float; val py: Float
-        if (on) { px = x; py = y } else {
-            val cx = w / 2f; val cy = (top + bot) / 2f
-            var dx = x - cx; var dy = y - cy
-            if (kotlin.math.abs(dx) < 0.5f && kotlin.math.abs(dy) < 0.5f) dx = 1f
-            val tx = if (dx > 0) (right - cx) / dx else (left - cx) / dx
-            val ty = if (dy > 0) (bot - cy) / dy else (top - cy) / dy
-            val t = min(tx, ty).coerceAtLeast(0f)
-            px = cx + dx * t; py = cy + dy * t
-            ring.color = CYAN; ring.alpha = 220; ring.strokeWidth = 1.4f * d
-            c.drawLine(px, py, px - dx / kotlin.math.hypot(dx, dy) * 16 * d, py - dy / kotlin.math.hypot(dx, dy) * 16 * d, ring)
+    private fun chartIndex() = if (picked && selected >= 0) selected else here
+
+    /** Frames the whole system, star in the middle. */
+    private fun fitSystem() {
+        val sys = Galaxy.system(chartIndex())
+        var maxR = 140_000.0
+        for (p in sys.planets) if (!p.moon) maxR = kotlin.math.max(maxR, hypot(p.x, p.z))
+        sys.giant?.let { maxR = kotlin.math.max(maxR, hypot(it.x, it.z)) }
+        sys.belt?.let { maxR = kotlin.math.max(maxR, it.radius + it.halfWidth) }
+        sysX = 0.0; sysZ = 0.0
+        val m = min(width, height).toFloat().coerceAtLeast(200f)
+        sysFit = (m * 0.36f / maxR).toFloat()
+        sysScale = sysFit
+    }
+
+    /** Galaxy, then the universe, then this system, then back. The button names the next one. */
+    private fun cycle() {
+        when {
+            systemMap -> { systemMap = false; universe = true }
+            universe -> { universe = false; systemMap = false }
+            else -> { universe = false; systemMap = true; planetSel = -1; sysScale = 0f }
         }
-        val markX = if (on) x else px
-        val markY = if (on) y else py
-        ring.color = Color.WHITE; ring.alpha = 255; ring.strokeWidth = 2f * d
-        c.drawCircle(markX, markY, 8 * d, ring)
-        mono.alpha = 240; mono.textSize = 10 * d; mono.color = Color.rgb(205, 240, 255)
-        val label = name.uppercase()
-        val tx = markX + (if (on) pad else 14 * d)
-        c.drawText(label, tx, markY - 1 * d, mono)
-        mono.alpha = 180; mono.textSize = 8.5f * d
-        c.drawText(if (on) "YOU ARE HERE" else "YOU  ·  OFF THE MAP", tx, markY + 11 * d, mono)
+        invalidate()
     }
 
     private fun drawSystemMap(c: Canvas, w: Float, h: Float) {
-        val idx = if (selected >= 0) selected else here
+        if (sysScale <= 0f) fitSystem()
+        val idx = chartIndex()
         val sys = Galaxy.system(idx)
-        val mine = idx == here
-        MapUi.drawSystem(c, w, h, d, sys, mine, planetSel, idx == course, idx != here,
-            if (mine) shipX else Double.NaN, if (mine) shipY else 0.0, if (mine) shipZ else Double.NaN, noseX, noseZ)
+        val yours = idx == here
+        val away = if (yours) "" else "${Galaxy.distance(here, idx).toInt()} LIGHT YEARS"
+        MapUi.drawSystem(c, w, h, d, sys, yours, planetSel, idx == course, if (yours) nav else -1, if (aimSystem == idx) aimNav else -1,
+            shipX, shipY, shipZ, stationX, stationZ, if (yours) stationName else "", sysX, sysZ, sysScale, away)
         closeRect.set(MapUi.closeR)
         centreRect.set(MapUi.centreR)
+        modeRect.set(MapUi.modeR)
     }
 
     private fun tapSystemMap(x: Float, y: Float) {
-        if (centreRect.contains(x, y)) { planetSel = -1; invalidate(); return }
-        val idx = if (selected >= 0) selected else here
-        if (planetSel != -1 && idx != here && MapUi.courseR.contains(x, y)) {
-            if (idx == course) { course = -1; onCourse(-2) } else { course = idx; galaxyCourse = -1; onCourse(idx) }
+        if (centreRect.contains(x, y)) { fitSystem(); invalidate(); return }
+        val idx = chartIndex()
+        if (planetSel != -1 && MapUi.courseR.contains(x, y)) {
+            val code = when (planetSel) {
+                -2 -> Game.NAV_GIANT
+                -3 -> Game.NAV_STATION
+                -4 -> Game.NAV_HOLE
+                else -> planetSel
+            }
+            if (idx == here) {
+                if (nav == code) { nav = -1; onTrack(idx, -2) } else { nav = code; onTrack(idx, code) }
+            } else if (course == idx && aimSystem == idx && aimNav == code) {
+                course = -1; aimSystem = -1; aimNav = -1; onTrack(idx, -2)
+            } else {
+                course = idx; galaxyCourse = -1; aimSystem = idx; aimNav = code; onTrack(idx, code)
+            }
             invalidate(); return
         }
         val hit = MapUi.hit(x, y, d)
