@@ -47,8 +47,8 @@ internal object MapUi {
         dashed.pathEffect = android.graphics.DashPathEffect(floatArrayOf(7 * d, 6 * d), 0f)
     }
 
-    /** mode: 0 universe, 1 galaxy, 2 system. */
-    fun bar(c: Canvas, d: Float, w: Float, mode: Int, heading: String, sub: String) {
+    /** mode: 0 universe, 1 galaxy, 2 system. [centre] is the recentre button (the system chart has nothing to recentre). */
+    fun bar(c: Canvas, d: Float, w: Float, mode: Int, heading: String, sub: String, centre: Boolean = true) {
         paints(d)
         val labels = arrayOf("UNIVERSE", "GALAXY", "SYSTEM")
         var x = 18 * d
@@ -67,21 +67,32 @@ internal object MapUi {
                 x += mono.measureText(">") + 10 * d
             }
         }
+        closeR.set(w - 100 * d, 12 * d, w - 14 * d, 42 * d)
+        if (centre) centreR.set(w - 194 * d, 12 * d, w - 108 * d, 42 * d) else centreR.setEmpty()
+        val edge = (if (centre) centreR.left else closeR.left) - 14 * d
         mono.color = Color.rgb(205, 240, 255)
         title.textSize = 16 * d
-        c.drawText(heading, 18 * d, 50 * d, title)
+        c.drawText(fit(title, heading, edge - 18 * d), 18 * d, 50 * d, title)
         mono.alpha = 170
         mono.textSize = 10 * d
-        c.drawText(sub, 18 * d, 66 * d, mono)
-        closeR.set(w - 100 * d, 12 * d, w - 14 * d, 42 * d)
-        centreR.set(w - 194 * d, 12 * d, w - 108 * d, 42 * d)
+        c.drawText(fit(mono, sub, edge - 18 * d), 18 * d, 66 * d, mono)
         button(c, d, closeR, "CLOSE", true, false)
-        button(c, d, centreR, "CENTRE", true, false)
+        if (centre) button(c, d, centreR, "CENTRE", true, false)
+    }
+
+    private fun fit(p: Paint, text: String, maxW: Float): String {
+        if (maxW < 24f || p.measureText(text) <= maxW) return text
+        var s = text
+        while (s.isNotEmpty() && p.measureText(s + "...") > maxW) s = s.dropLast(1)
+        return if (s.isEmpty()) "..." else s + "..."
     }
 
     fun drawSystem(c: Canvas, w: Float, h: Float, d: Float, sys: StarSystem, you: Boolean, planetSel: Int, onCourse: Boolean, canCourse: Boolean) {
         paints(d)
         hits.clear()
+        fill.style = Paint.Style.FILL
+        fill.color = Color.argb(236, 2, 5, 12)
+        c.drawRect(0f, 0f, w, h, fill)
         var maxR = 80_000.0
         for (p in sys.planets) if (!p.moon) maxR = kotlin.math.max(maxR, hypot(p.x, p.z))
         sys.giant?.let { maxR = kotlin.math.max(maxR, hypot(it.x, it.z)) }
@@ -195,7 +206,7 @@ internal object MapUi {
             (if (sys.planets.any { it.moon }) "  \u00b7  ${sys.planets.count { it.moon }} MOONS" else "") +
             (if (sys.giant != null) "  \u00b7  GAS GIANT" else "") +
             (if (sys.belt != null) "  \u00b7  BELT" else "")
-        bar(c, d, w, 2, sys.name.uppercase(), sub)
+        bar(c, d, w, 2, sys.name.uppercase(), sub, centre = false)
         mono.alpha = 140
         mono.textSize = 10 * d
         mono.color = Color.rgb(205, 240, 255)

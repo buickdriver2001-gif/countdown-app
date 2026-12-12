@@ -487,7 +487,10 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; lastX = e.x; lastY = e.y; moved = false }
             MotionEvent.ACTION_POINTER_DOWN -> if (e.pointerCount == 2) { pinchDist = spread(e); moved = true }
             MotionEvent.ACTION_MOVE -> {
-                if (e.pointerCount >= 2) {
+                // The system chart is a fixed drawing; dragging it must not slide the galaxy underneath.
+                if (systemMap) {
+                    if (hypot(e.x - downX, e.y - downY) > 10 * d) moved = true
+                } else if (e.pointerCount >= 2) {
                     val sp = spread(e)
                     if (pinchDist > 0) { if (universe) uScale = (uScale * sp / pinchDist).coerceIn(1f * d, 120f * d) else scale = (scale * sp / pinchDist).coerceIn(0.05f, 40f) }
                     pinchDist = sp
@@ -497,7 +500,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
                     if (moved) { if (universe) { ux -= dx / uScale; uz -= dy / uScale } else { cx -= dx / scale; cz -= dy / scale } }
                 }
                 lastX = e.x; lastY = e.y
-                invalidate()
+                if (!systemMap) invalidate()
             }
             MotionEvent.ACTION_POINTER_UP -> { pinchDist = 0f; val k = if (e.actionIndex == 0) 1 else 0; lastX = e.getX(k); lastY = e.getY(k) }
             MotionEvent.ACTION_UP -> if (!moved) tap(e.x, e.y)

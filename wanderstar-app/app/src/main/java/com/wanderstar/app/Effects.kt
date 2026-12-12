@@ -161,19 +161,19 @@ class Effects {
             val py = by - f.right.y * n[0] + f.up.y * n[1] + f.fwd.y * n[2]
             val pz = bz - f.right.z * n[0] + f.up.z * n[1] + f.fwd.z * n[2]
             val ex = px - f.fwd.x * len; val ey = py - f.fwd.y * len; val ez = pz - f.fwd.z * len
-            val k = (0.4f + 1.6f * s.engine + 2f * s.boost) * flick
-            strip(px, py, pz, ex, ey, ez, 0.42 * wide, gc[0], gc[1], gc[2], k * 1.15f)
-            strip(px, py, pz, px - f.fwd.x * len * 0.55, py - f.fwd.y * len * 0.55, pz - f.fwd.z * len * 0.55, 0.2 * wide,
-                0.25f + 0.75f * gc[0], 0.25f + 0.75f * gc[1], 0.25f + 0.75f * gc[2], k * 2.6f)
-            // The engine's hot core: a glow filling the nozzle, seen from any side (from straight behind the flame's
-            // strips are edge on, so this is what lights the inside of the engine)
-            // (just inside the nozzle and no wider than it, so the engine hides it from the front)
-            val core = (0.85f + 1.25f * s.engine + 1.5f * s.boost) * flick
+            // Kept dim enough that the additive plume does not clip to white (a jet flame, not a floodlight).
+            val plume = (0.55f + 0.35f * s.engine + 0.5f * s.boost) * flick
+            strip(px, py, pz, ex, ey, ez, 0.36 * wide, gc[0], gc[1], gc[2], plume)
+            strip(px, py, pz, px - f.fwd.x * len * 0.55, py - f.fwd.y * len * 0.55, pz - f.fwd.z * len * 0.55, 0.16 * wide,
+                0.2f + 0.8f * gc[0], 0.2f + 0.8f * gc[1], 0.2f + 0.8f * gc[2], plume * 1.05f)
+            // Blue-white light inside the nozzle. The glow sprite is about 1.35x brighter at its middle, so this
+            // stays under full white and the metal petals around the opening stay visible.
             val nr = ship.nozzleRadius(e)
-            puff(px + f.fwd.x * 0.15, py + f.fwd.y * 0.15, pz + f.fwd.z * 0.15, nr * 0.95,
-                0.12f + 0.88f * gc[0], 0.12f + 0.88f * gc[1], 0.12f + 0.88f * gc[2], core, 0f, 0f, GLOW)
-            puff(px + f.fwd.x * 0.45, py + f.fwd.y * 0.45, pz + f.fwd.z * 0.45, nr * 0.7,
-                0.08f + 0.92f * gc[0], 0.08f + 0.92f * gc[1], 0.08f + 0.92f * gc[2], core * 0.65f, 0f, 0f, GLOW)
+            val core = (0.62f + 0.12f * s.engine + 0.16f * s.boost) * flick
+            puff(px + f.fwd.x * 0.18, py + f.fwd.y * 0.18, pz + f.fwd.z * 0.18, nr * 0.82,
+                gc[0], gc[1], gc[2], core, 0f, 0f, GLOW)
+            puff(px + f.fwd.x * 0.36, py + f.fwd.y * 0.36, pz + f.fwd.z * 0.36, nr * 0.28,
+                0.5f + 0.5f * gc[0], 0.65f + 0.35f * gc[1], 0.8f + 0.2f * gc[2], core * 0.7f, 0f, 0f, GLOW)
         }
     }
 
