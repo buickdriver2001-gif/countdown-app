@@ -77,6 +77,8 @@ class MainActivity : Activity() {
     private var stickSide = 0        // 0 stick on the left, 1 on the right
     private var btnSize = 1          // 0 small, 1 normal, 2 large
     private var musicLvl = 0         // 0 on, 1 quiet, 2 off
+    private var heardPulse = false
+    private var heardSuper = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -999,6 +1001,9 @@ class MainActivity : Activity() {
             sound.wind = if (quiet) 0f else if (walking) (if (g.inAir) 0.12f + gale else 0f) else if (g.inAir) maxOf(gale, (g.speed / 320.0).toFloat().coerceIn(0f, 1f)) else 0f
             sound.jet = if (walking && !quiet && g.input.jet && g.fuel > 0) 1f else 0f
             sound.pulse = if (quiet) 0f else g.scene.pulse
+            sound.superDrive = if (!quiet && g.superPulsing) 1f else 0f
+            if (!quiet && g.scene.pulse > 0.35f) { if (!heardPulse) sound.sample("pulse_on", 0.8f); heardPulse = true } else heardPulse = false
+            if (!quiet && g.superPulsing) { if (!heardSuper) sound.sample("super_on", 0.9f); heardSuper = true } else heardSuper = false
             sound.beam = if (walking && !paused && g.scene.beam > 0.5f) (if (g.toolBuild) 2 else 1) else 0
             // The music: a fight, out in space, or on a world
             sound.music.mood = when {

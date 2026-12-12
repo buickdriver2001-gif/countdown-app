@@ -20,6 +20,8 @@ class Sound {
     @Volatile var wind = 0f
     @Volatile var jet = 0f
     @Volatile var pulse = 0f
+    /** 0..1 while super pulse is carrying the ship. */
+    @Volatile var superDrive = 0f
     /** The terrain tool's beam: 0 off, 1 digging, 2 building (a lower, softer note). */
     @Volatile var beam = 0
     @Volatile var on = true
@@ -114,14 +116,14 @@ class Sound {
     // One-off sounds, queued for the sound thread
     private val queue = java.util.concurrent.ConcurrentLinkedQueue<Int>()
     fun laser(enemy: Boolean) {
-        // A steady pitch, so every shot from a gun sounds the same
-        if (!sample(if (enemy) "laser_enemy" else "laser", if (enemy) 0.4f else 0.32f, 1f)) queue.add(if (enemy) V_ELASER else V_LASER)
+        // Recorded shots only, at a steady pitch. No made-up zap if the file is not ready yet.
+        sample(if (enemy) "laser_enemy" else "laser", if (enemy) 0.62f else 0.78f, 1f)
     }
     fun shieldHit() { if (!sample("shield", 0.55f)) queue.add(V_SHIELD) }
     fun hit() { if (!sample("hit", 0.7f)) queue.add(V_HIT) }
     fun explode() { if (!sample("explode", 0.9f)) queue.add(V_BOOM) }
     fun alarm() { queue.add(V_ALARM) }
-    fun missile() { if (!sample("missile", 0.7f)) queue.add(V_MISSILE) }
+    fun missile() { sample("missile", 0.95f) }
 
     fun start() {
         if (running) return
@@ -157,7 +159,7 @@ class Sound {
         var ph3 = 0.0; var phT = 0.0
         var brown = 0f; var windLp = 0f; var windLp2 = 0f; var jetHp = 0f; var jetLast = 0f
         // Smoothed levels
-        var eng = 0f; var wnd = 0f; var jt = 0f; var pls = 0f; var vol = 0f; var hm = 0f
+            var eng = 0f; var wnd = 0f; var jt = 0f; var pls = 0f; var sup = 0f; var vol = 0f; var hm = 0f
         var bm = 0f; var phB = 0.0; var phW = 0.0; var bmF = 300.0
         // The engine's voice: two detuned saws through a two-pole filter, a sub tone, a throb, a turbine whine
         var sawA = 0.0; var sawB = 0.0; var lp1 = 0f; var lp2 = 0f; var phSub = 0.0; var phThrob = 0.0; var phWhine = 0.0
@@ -181,12 +183,12 @@ class Sound {
                 if (slot < 0) { slot = 0; for (j in 1 until VOICES) if (vAge[j] > vAge[slot]) slot = j }
                 vKind[slot] = k; vAge[slot] = 0; vPh[slot] = 0.0; vLp[slot] = 0f
             }
-            val tEng = engine; val tWnd = wind; val tJet = jet; val tPls = pulse; val tVol = if (on) 1f else 0f; val tHum = hum
+            val tEng = engine; val tWnd = wind; val tJet = jet; val tPls = pulse; val tSup = superDrive; val tVol = if (on) 1f else 0f; val tHum = hum
             val rec = loops
             val tBm = if (beam > 0) 1f else 0f; val tBmF = if (beam == 2) 210.0 else 330.0
             for (i in 0 until BLOCK) {
                 eng += (tEng - eng) * 0.0008f; wnd += (tWnd - wnd) * 0.0008f
-                jt += (tJet - jt) * 0.002f; pls += (tPls - pls) * 0.0006f; vol += (tVol - vol) * 0.001f; hm += (tHum - hm) * 0.0005f
+                jt += (tJet - jt) * 0.002f; pls += (tPls - pls) * 0.0006f; sup += (tSup - sup) * 0.001f; vol += (tVol - vol) * 0.001f; hm += (tHum - hm) * 0.0005f
                 // Engines: the recorded rumble (deepening to a roar with thrust), or the made-up thrum
                 var s: Float
                 if (rec != null) {
@@ -219,10 +221,11 @@ class Sound {
                 jetHp = 0.9f * (jetHp + n - jetLast); jetLast = n
                 if (rec != null) { if (jt > 0.002f) s += loopAt(2, rec[2], 0.95 + 0.1 * jt) * 0.6f * jt }
                 else s += jetHp * 0.12f * jt
-                // Pulse drive: the recorded whirr climbing as it spools up, or a made-up whine
-                ph3 += 2 * PI * (180.0 + 520.0 * pls) / RATE
-                if (rec != null) { if (pls > 0.002f) s += loopAt(3, rec[3], 0.7 + 0.8 * pls) * 0.34f * pls + windLp * 0.12f * pls }
-                else s += sin(ph3).toFloat() * 0.07f * pls + windLp * 0.25f * pls
+                // Pulse drive and super pulse: recorded loops only
+                if (rec != null) {
+                    if (pls > 0.002f) s += loopAt(3, rec[3], 0.75 + 0.55 * pls) * 0.55f * pls
+                    if (sup > 0.002f && rec.size > 4) s += loopAt(4, rec[4], 0.95 + 0.4 * sup) * 0.62f * sup
+                }
                 // The terrain tool: a buzzing tone that wavers, with a crackle
                 bm += (tBm - bm) * 0.004f; bmF += (tBmF - bmF) * 0.002
                 if (bm > 0.0005f) {
@@ -310,7 +313,7 @@ class Sound {
         private const val V_MISSILE = 6
         const val RATE = 22050
         const val BLOCK = 512
-        /** The recorded loops, in the order they're mixed: engine rumble, engine roar, jetpack, pulse drive. */
-        private val LOOPS = arrayOf("engine_low", "engine_high", "jet", "pulse")
+        /** The recorded loops, in the order they're mixed: engine rumble, engine roar, jetpack, pulse drive, super pulse. */
+        private val LOOPS = arrayOf("engine_low", "engine_high", "jet", "pulse", "super")
     }
 }

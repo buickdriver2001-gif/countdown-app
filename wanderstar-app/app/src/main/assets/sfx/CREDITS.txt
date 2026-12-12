@@ -13,3 +13,10 @@ Kenney (www.kenney.nl), "Interface Sounds", CC0, via https://opengameart.org/con
   thunder, dig, step, step2
 
 missile, scan and thunder were shortened and faded out.
+
+The guns, the missile, and both pulse drives are Kenney recordings too (same Sci-Fi Sounds pack, CC0):
+  laser = laserLarge_002, laser_enemy = laserSmall_001, missile = lowFrequency_explosion_000
+  pulse_on = forceField_004 (the moment the pulse drive engages)
+  super_on = the start of thrusterFire_000 (the moment super pulse engages)
+  loops/pulse.pcm = spaceEngineLarge_001, loops/super.pcm = thrusterFire_000
+
