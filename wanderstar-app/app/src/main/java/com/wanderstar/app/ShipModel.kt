@@ -66,7 +66,7 @@ class ShipModel {
     private var cabMesh: Mesh? = null
     /** Mineral deposits ([mineral][one of three]: Kenney's crystal rocks in its colour) and asteroids (Kenney rocks). */
     private val crystalMesh = Array(Trade.RES.size) { arrayOfNulls<Mesh>(3) }
-    private val asteroidMesh = arrayOfNulls<Mesh>(3)
+    private val asteroidMesh = arrayOfNulls<Mesh>(7)
     private val missileFrame = Frame()
     /** The station designs (STATION_FILES): built from Kenney Space Kit pieces. */
     private val stationMeshes = arrayOfNulls<Mesh>(STATION_FILES.size)
@@ -230,7 +230,7 @@ class ShipModel {
                 missileMesh = loadMesh(gl, "missile")
                 toolMesh = loadMesh(gl, "tool")
                 cabMesh = loadMesh(gl, "cab")
-                for (k in 0 until 3) asteroidMesh[k] = loadMesh(gl, "asteroid_" + "abc"[k])
+                for (k in 0 until 7) asteroidMesh[k] = loadMesh(gl, "asteroid_" + "abcdefg"[k])
                 val t = Builder(); buildTurret(t)
                 val (tv, ti) = t.finish(); turretVao = upload(gl, tv, ti); turretCount = ti.size
                 val c = Builder(); ellipsoid(c, 0f, 0f, 0f, 2.75f, 2.75f, 2.75f, 14, 24, Mat(floatArrayOf(1f, 0.32f, 0.12f), 0f, 0.4f, 1f), false)
@@ -638,7 +638,7 @@ class ShipModel {
         if (rocks.isEmpty()) return
         begin(gl, p, vp, s, s.cam, sunDir, sunCol, amb, gnd, 0f, env, enc, 0f)
         gl.bindVertexArray(rockVao)
-        val made = asteroidMesh.all { it != null }
+        val made = asteroidMesh.filterNotNull()
         for (rk in rocks) {
             val a = rk.phase + rk.spin * s.time
             val ax = rk.axis
@@ -648,9 +648,8 @@ class ShipModel {
             rockFrame.look(f, ax)
             M4.model(model, (rk.pos.x - s.cam.x).toFloat(), (rk.pos.y - s.cam.y).toFloat(), (rk.pos.z - s.cam.z).toFloat(), rockFrame, rk.r.toFloat())
             gl.uniformMatrix4fv(p.u("uModel"), model)
-            if (made) {
-                // (one of the made rocks, the same one for this asteroid every time)
-                drawMesh(gl, p, asteroidMesh[((rk.phase * 7.0).toLong() % 3).toInt().coerceIn(0, 2)]!!)
+            if (made.isNotEmpty()) {
+                drawMesh(gl, p, made[((rk.phase * 13.0).toLong() % made.size).toInt().coerceAtLeast(0)])
                 continue
             }
             gl.drawElements(Gl.TRIANGLES, rockCount, Gl.UNSIGNED_SHORT, 0)
