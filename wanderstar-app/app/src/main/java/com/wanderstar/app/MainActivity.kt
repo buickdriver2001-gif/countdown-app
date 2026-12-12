@@ -284,10 +284,12 @@ class MainActivity : Activity() {
         if (HubLink.installed(this)) col.addView(button("Return to NEXUS") { saveNow(); HubLink.open(this) })
     }
 
-    private val roomTick = Runnable {
-        if (shown === togetherPanel) {
-            paintRoom()
-            togetherPanel.postDelayed(roomTick, 400)
+    private val roomTick: Runnable = object : Runnable {
+        override fun run() {
+            if (shown === togetherPanel) {
+                paintRoom()
+                togetherPanel.postDelayed(this, 400)
+            }
         }
     }
 
