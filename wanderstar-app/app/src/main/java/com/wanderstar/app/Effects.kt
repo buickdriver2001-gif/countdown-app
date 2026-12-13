@@ -69,7 +69,8 @@ class Effects {
             if (s.corvetteFly) corvetteExhaust(s, s.shipPos, s.shipFrame, s.engine)
             else exhaust(s, ship)
         }
-        if (s.corvetteParked) corvetteExhaust(s, s.corvettePos, s.corvetteFrame, 0.45f)
+        if (s.corvetteParked) corvetteExhaust(s, s.corvettePos, s.corvetteFrame, s.corvetteThrust)
+        if (s.cvFlash < 1.4f) callFlash(s)
         streaks(s)
         weather(s)
         scanWave(s)
@@ -254,6 +255,19 @@ class Effects {
             strip(x - r.x * size * 5, y - r.y * size * 5, z - r.z * size * 5, x + r.x * size * 5, y + r.y * size * 5, z + r.z * size * 5, size * 0.12, 0.45f, 0.7f, 1f, 4f * k)
             strip(x - u.x * size * 1.2, y - u.y * size * 1.2, z - u.z * size * 1.2, x + u.x * size * 1.2, y + u.y * size * 1.2, z + u.z * size * 1.2, size * 0.08, 0.6f, 0.8f, 1f, 2f * k)
         }
+    }
+
+    /** The flash as a called battleship drops out of hyperspace. */
+    private fun callFlash(s: Scene) {
+        val age = s.cvFlash.toDouble()
+        val k = (1.0 - age / 1.4).let { it * it }.toFloat()
+        val cx = s.cam.x; val cy = s.cam.y; val cz = s.cam.z
+        val x = s.cvFlashAt.x - cx; val y = s.cvFlashAt.y - cy; val z = s.cvFlashAt.z - cz
+        val d = sqrt(x * x + y * y + z * z)
+        val size = 80.0 + d * 0.05
+        val dr = s.cvFlashDir
+        strip(x - dr.x * size * 16, y - dr.y * size * 16, z - dr.z * size * 16, x + dr.x * size, y + dr.y * size, z + dr.z * size, size * 0.6, 0.55f, 0.75f, 1f, 6f * k)
+        puff(x, y, z, size * 0.8, 0.85f, 0.92f, 1f, 2.2f * k, 0.2f, 0f, NOZZLE)
     }
 
     /** Laser bolts (yours green, pirates' red), pirates' exhausts, explosions. */

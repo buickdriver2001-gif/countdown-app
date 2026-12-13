@@ -89,6 +89,8 @@ class HudState {
     var surveyOn = false
     /** The ship's tank (0..1); a fuel cab can be called; the cab's state (-1 none, else [FuelCab.Phase] ordinal), seconds till it's alongside, how full the fill. */
     var shipFuel = 1f; var cabCall = false; var cabPhase = -1; var cabEta = 0f; var cabFill = 0f
+    /** A called battleship: -1 none, 0 still jumping in, 1 closing. Seconds until it holds. */
+    var cvCall = -1; var cvEta = -1f
     /** Close enough to another pilot to open the trade screen. The mystery scan is still waiting. */
     var canTrade = false
     var mysteryScan = false
@@ -134,7 +136,7 @@ class HudState {
         wanted = o.wanted; hunted = o.hunted; System.arraycopy(o.bsm, 0, bsm, 0, 5); bsOn = o.bsOn; bsTurrets = o.bsTurrets; bsExposed = o.bsExposed; lockOn = o.lockOn
         hazard = o.hazard; life = o.life; health = o.health; hazardName = o.hazardName; launchFuel = o.launchFuel; scanCd = o.scanCd; scanAge = o.scanAge
         survey = o.survey; surveyNote = o.surveyNote; surveyOn = o.surveyOn
-        shipFuel = o.shipFuel; cabCall = o.cabCall; cabPhase = o.cabPhase; cabEta = o.cabEta; cabFill = o.cabFill; nearName = o.nearName; starDist = o.starDist; cabHeld = o.cabHeld; superOn = o.superOn
+        shipFuel = o.shipFuel; cabCall = o.cabCall; cabPhase = o.cabPhase; cabEta = o.cabEta; cabFill = o.cabFill; cvCall = o.cvCall; cvEta = o.cvEta; nearName = o.nearName; starDist = o.starDist; cabHeld = o.cabHeld; superOn = o.superOn
         canTrade = o.canTrade; mysteryScan = o.mysteryScan
         for (i in 0 until count) { names[i] = o.names[i]; mx[i] = o.mx[i]; my[i] = o.my[i]; dist[i] = o.dist[i]; span[i] = o.span[i]; kind[i] = o.kind[i]; ax[i] = o.ax[i]; ay[i] = o.ay[i] }
     }
@@ -800,6 +802,15 @@ class HudView(context: Context, private val input: Input, private val actions: (
             }
             mono.textSize = 10 * d; mono.alpha = 240; mono.color = Color.rgb(255, 214, 90)
             mono.textAlign = Paint.Align.CENTER; c.drawText(line, w / 2, by - 28 * d, mono); mono.textAlign = Paint.Align.LEFT
+            mono.color = Color.rgb(200, 240, 255)
+        }
+        if (s.cvCall >= 0) {
+            val sec = s.cvEta.toInt().coerceAtLeast(0)
+            val line = if (s.cvCall == 0) "BATTLESHIP · JUMPING IN" else "BATTLESHIP · ARRIVING IN %d:%02d".format(sec / 60, sec % 60)
+            mono.textSize = 10 * d; mono.alpha = 240; mono.color = Color.rgb(255, 196, 120)
+            mono.textAlign = Paint.Align.CENTER
+            c.drawText(line, w / 2, by - (if (s.cabPhase >= 0) 42 else 28) * d, mono)
+            mono.textAlign = Paint.Align.LEFT
             mono.color = Color.rgb(200, 240, 255)
         }
         // Pirates: red brackets with their shield and hull under them; arrows at the edge for those off screen

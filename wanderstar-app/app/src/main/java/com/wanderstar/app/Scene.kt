@@ -63,6 +63,12 @@ class Scene {
     var corvetteParked = false
     val corvettePos = V3()
     val corvetteFrame = Frame()
+    /** How hard its engines are burning while it is parked or coming in. */
+    var corvetteThrust = 0.45f
+    /** Hyperspace flash when a called battleship drops in (seconds since, large means none). */
+    var cvFlash = 99f
+    val cvFlashAt = V3()
+    val cvFlashDir = V3()
     var gear = 1f           // landing legs: 0 up .. 1 down
     var engine = 0f         // 0 idle .. 1 full thrust (glow and flame)
     var boost = 0f

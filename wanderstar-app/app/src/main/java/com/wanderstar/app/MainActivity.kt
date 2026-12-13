@@ -1298,6 +1298,7 @@ class MainActivity : Activity() {
                 s.cabCall = cabNow == null && g.tank() < 0.1 && g.cabOk().isEmpty()
                 s.cabPhase = if (cabNow == null || cabNow.phase == FuelCab.Phase.GONE) -1 else cabNow.phase.ordinal
                 s.cabEta = cabNow?.eta?.toFloat() ?: 0f; s.cabFill = cabNow?.fill?.toFloat() ?: 0f
+                s.cvCall = g.battleshipCall(); s.cvEta = g.battleshipEta()
                 val bsx = cb.battleship
                 s.bsOn = bsx != null && bsx.dying < 0
                 if (bsx != null) { System.arraycopy(r.bsMark, 0, s.bsm, 0, 5); s.bsTurrets = bsx.turretsLeft; s.bsExposed = bsx.exposed }

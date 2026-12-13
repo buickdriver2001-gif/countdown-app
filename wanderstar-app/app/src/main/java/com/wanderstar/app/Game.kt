@@ -266,6 +266,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private var aboard = false
     private var cvSys = -1
     private var cvDockT = -1.0
+    /** Seconds since CALL, or -1 when it is not on its way. It drops out, then closes in. */
+    private var cvCallT = -1.0
+    private var cvDropped = false
+    private val cvInFrom = V3()
     private val cvPos = V3()
     private val cvFrame = Frame()
     private val cvFrom = V3()
@@ -329,6 +333,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.bodies.clear()
         system = index
         riftWarned = false
+        if (cvCallT >= 0) { cvCallT = -1.0; cvDropped = false; say("The battleship turned back") }
         visited.add(index)
         visitedCopy = HashSet(visited)
         val s = Galaxy.system(index)
@@ -387,7 +392,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         hazard = 1.0; life = 1.0; health = 1.0; launchFuel = 1.0; shipFuel = 1.0; cvFuel = 1.0; warned = 0
         cab = null; scene.cab = null; dryWarned = false
         hangarT = 0.0; leaveT = -1.0; curtainOut = 0.0; scene.hangar = false; scene.curtain = 0f
-        aboard = false; cvSys = -1; cvDockT = -1.0
+        aboard = false; cvSys = -1; cvDockT = -1.0; cvCallT = -1.0; cvDropped = false
         eva = false
         deathT = -1.0; scene.death = 0f
         inTube = false
@@ -527,6 +532,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val inSpace = flying && scene.bodies.all { it.altitude(pos) > it.spec.airHeight + 500 }
         if (input.missile) { input.missile = false; if (flying) combat.launch() }
         cabStep(dt)
+        battleshipCallStep(dt)
         combat.step(dt, flying, inSpace && !inTube, flying && input.fire && !inTube, if (flying) cargoWorth() else 0, pos.dist(scene.stationPos) < 3500 || cab != null)
         if (mode == Mode.DOCKED) combat.repair()
         scene.combat = combat
@@ -568,6 +574,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.corvetteFly = aboard
         scene.corvetteParked = !aboard && cvSys == system && mode != Mode.WARP
         if (!aboard) { scene.corvettePos.set(cvPos); scene.corvetteFrame.look(cvFrame.fwd, cvFrame.up) }
+        if (cvCallT < 0) scene.corvetteThrust = 0.45f
+        if (scene.cvFlash < 50f) scene.cvFlash += dt.toFloat()
         scene.tether = eva
         if (eva) {
             scene.tetherFrom.set(tetherAt)
@@ -721,9 +729,17 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (shipFuel <= 0.001) return true
         return speed < 22.0
     }
-    /** Call it in from another system, from far off, or when the small ship is dry and cannot fly the last stretch. */
-    fun canCallCorvette(): Boolean = mode == Mode.FLY && !aboard && cvDockT < 0 && !canBoard() &&
+    /** Call it in from another system, from far off, or when the small ship is dry and cannot fly the last stretch. Not while one is already coming in. */
+    fun canCallCorvette(): Boolean = cvCallT < 0 && mode == Mode.FLY && !aboard && cvDockT < 0 && !canBoard() &&
         (cvSys != system || pos.dist(cvPos) > 12_000 || shipFuel <= 0.001)
+    /** -1 if it is not on its way, otherwise seconds until it holds ahead of you. */
+    fun battleshipEta(): Float = if (cvCallT < 0) -1f else max(0.0, CV_ARRIVE - cvCallT).toFloat()
+    /** 0 while it is still jumping in, 1 once it has dropped out and is closing, -1 if you did not call it. */
+    fun battleshipCall(): Int = when {
+        cvCallT < 0 -> -1
+        !cvDropped -> 0
+        else -> 1
+    }
     /** You stay in the ship. There is no climb-out. */
     fun canSpacewalk(): Boolean = false
 
@@ -3022,16 +3038,72 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         }
     }
 
-    /** Drops the corvette out a little way ahead, so you can fly into its bay. */
+    /** Drops the corvette out of hyperspace kilometres off, then it eases in the way a fuel cab does. */
     private fun summonCorvette() {
-        cvSys = system
-        cvFrame.look(frame.fwd, frame.up)
+        cvCallT = 0.0
+        cvDropped = false
+        cvSys = -1
+        say("Calling your battleship. It drops out of hyperspace, then comes in. About ${CV_ARRIVE.toInt()} seconds.")
+    }
+
+    private fun battleshipCallStep(dt: Double) {
+        if (cvCallT < 0) return
+        if (mode != Mode.FLY || inTube || aboard) {
+            cvCallT = -1.0; cvDropped = false
+            say("The battleship turned back")
+            return
+        }
+        cvCallT += dt
+        if (!cvDropped) {
+            if (cvCallT < CV_DROP) return
+            cvDropped = true
+            cvSys = system
+            val dir = V3(frame.fwd.x, frame.fwd.y, frame.fwd.z).scale(0.92).add(frame.up, 0.12).norm()
+            cvInFrom.set(dir).scale(CV_DROP_DIST)
+            val hold = holdAhead()
+            cvPos.set(hold).add(cvInFrom)
+            cvFrame.look(V3(-dir.x, -dir.y, -dir.z), frame.up)
+            scene.cvFlash = 0f
+            scene.cvFlashAt.set(cvPos)
+            scene.cvFlashDir.set(-dir.x, -dir.y, -dir.z)
+            say("Your battleship dropped out of hyperspace. It's coming in.")
+            event("jump")
+        }
+        val u = ((cvCallT - CV_DROP) / (CV_ARRIVE - CV_DROP)).coerceIn(0.0, 1.0)
+        val inv = 1.0 - u
+        val e = 1.0 - inv * inv * inv
+        val hold = holdAhead()
+        cvPos.set(hold).add(cvInFrom, 1.0 - e)
+        val nose = V3(-cvInFrom.x, -cvInFrom.y, -cvInFrom.z)
+        val nl = nose.len()
+        if (nl > 1e-4) {
+            nose.scale(1.0 / nl)
+            val k = smooth(((u - 0.72) / 0.28))
+            val f = V3(
+                nose.x + (frame.fwd.x - nose.x) * k,
+                nose.y + (frame.fwd.y - nose.y) * k,
+                nose.z + (frame.fwd.z - nose.z) * k
+            )
+            if (f.len() > 1e-3) cvFrame.look(f.norm(), frame.up)
+        }
+        scene.corvetteThrust = (0.4 + 0.6 * (1.0 - u)).toFloat()
+        if (u >= 1.0) {
+            cvCallT = -1.0
+            cvDropped = false
+            cvPos.set(hold)
+            cvFrame.look(frame.fwd, frame.up)
+            scene.corvetteThrust = 0.45f
+            say(if (shipFuel <= 0.001)
+                "The battleship is here. Tap BOARD."
+                else "Battleship in. Fly to the stern and slow down, then tap BOARD.")
+        }
+    }
+
+    /** Where the called battleship comes to rest: ahead of you, bay facing you. */
+    private fun holdAhead(): V3 {
         val bayBack = 40.0 * CV_SCALE
         val ahead = if (shipFuel <= 0.001) 90.0 else 700.0
-        cvPos.set(pos).add(frame.fwd, ahead + bayBack).add(frame.up, 16.0)
-        say(if (shipFuel <= 0.001)
-            "The battleship came alongside on its own tanks. You stay where you are. Tap BOARD."
-            else "Battleship dropping out ahead. Fly to the stern and slow down, then tap BOARD.")
+        return V3(pos.x, pos.y, pos.z).add(frame.fwd, ahead + bayBack).add(frame.up, 16.0)
     }
 
     /** The small ship can't fly through the corvette's hull. The stern bay is left open. */
@@ -3367,6 +3439,11 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     companion object {
         /** The ship's centre above its feet. */
         const val LEG = 1.55
+        /** Seconds from CALL until the battleship drops out, and until it is holding ahead of you. Same pace as a fuel cab. */
+        const val CV_DROP = 6.0
+        const val CV_ARRIVE = 90.0
+        /** Metres off it drops out of hyperspace. */
+        const val CV_DROP_DIST = 7000.0
         const val PULSE_SPEED = 16000.0
         /** Marks a message as a tip (help for newcomers, which can be turned off). */
         const val TIP = "\u0001"
