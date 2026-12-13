@@ -762,10 +762,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         chasing = false
         // (where the pulse drive's steering is taking you, round the star and any world in the way; null when you're steering)
         val np = navPos()
+        // A course to another star wins over a local target. The local target only steers when no course is set.
         val autoDir: V3? = if (!pulsing || !handsOff) null else when {
-            superOn && courseOn -> aroundObstacles(V3(pos.x, pos.y, pos.z).add(courseDir(), 1e10))
+            courseOn -> aroundObstacles(V3(pos.x, pos.y, pos.z).add(courseDir(), 1e10))
             input.autoPilot && np != null -> if (nav == NAV_HOLE) V3(np.x - pos.x, np.y - pos.y, np.z - pos.z).norm() else aroundObstacles(np)
-            input.autoPilot && courseOn -> aroundObstacles(V3(pos.x, pos.y, pos.z).add(courseDir(), 1e10))
             else -> null
         }
         if (handsOff) {
@@ -2251,11 +2251,13 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private fun cruiseStep(dt: Double, inAir: Boolean) {
         val heading = courseOn || mysteryHeading()
         if (heading && pulsing && !inAir && !inTube) {
-            val al = frame.fwd.dot(courseDir())
+            val want = courseDir()
+            val steer = if (input.autoPilot) aroundObstacles(V3(pos.x, pos.y, pos.z).add(want, 1e10)) else want
+            val onLine = frame.fwd.dot(want) > cos(0.17) || frame.fwd.dot(steer) > cos(0.22)
             if (!cruising) {
-                if (al > cos(0.17)) {
+                if (onLine) {
                     cruiseCharge += dt
-                    if (cruiseCharge > (if (superOn) 1.2 else 2.5)) {
+                    if (cruiseCharge > (if (superOn) 0.6 else 1.2)) {
                         cruising = true; event("cruise")
                         say(when {
                             superOn && galaxyCourse >= 0 -> "Intergalactic super pulse: heading for ${courseName()}. It uses more fuel."
@@ -2265,7 +2267,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                         })
                     }
                 } else cruiseCharge = 0.0
-            } else if (al < cos(0.5)) {
+            } else if (!input.autoPilot && frame.fwd.dot(want) < cos(0.5) && frame.fwd.dot(steer) < cos(0.5)) {
                 cruising = false; cruiseCharge = 0.0
                 say("Course lost: turn back toward ${courseName()}")
             } else {
@@ -2311,23 +2313,31 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         say(if (note.isNullOrEmpty()) base else "$base. $note")
     }
 
-    /** Sets (or clears, with -1) the course to fly to another system. */
+    /** Sets (or clears, with -1) the course to fly to another system. A new one replaces the old, even mid-cruise. */
     private fun setCourse(to: Int) {
         if (to <= -1000) { setGalaxyCourse(-1000 - to); return }
         if (to < 0 || to == system) { if (courseOn) say("Course cleared"); course = -1; galaxyCourse = -1; cruise = 0.0; cruising = false; clearAim(); return }
-        if (to != course || galaxyCourse >= 0) { course = to; galaxyCourse = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0 }
+        val changed = to != course || galaxyCourse >= 0
+        if (changed) {
+            course = to; galaxyCourse = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0
+            nav = -1
+        }
         if (aimSystem != to) clearAim()
         val ly = Galaxy.distance(system, to).toDouble()
-        val how = if (ly > jumpRange) " It's past the hyperdrive (${lyText(jumpRange.toDouble())}): out of the air, PULSE at the gold marker, or tap SUPER PULSE (twice as fast, and it uses more fuel)."
+        val how = if (changed && pulsing && !inAir) " The ship is turning onto it now."
+            else if (ly > jumpRange) " It's past the hyperdrive (${lyText(jumpRange.toDouble())}): out of the air, PULSE at the gold marker, or tap SUPER PULSE (twice as fast, and it uses more fuel)."
             else ": out of the air, PULSE at the gold marker to cruise, or tap SUPER PULSE (twice as fast, and it uses more fuel)."
         say("Course set for ${Galaxy.name(to)}$how" + fuelNote(ly, true))
     }
 
     private fun setGalaxyCourse(g: Int) {
         if (g !in 0 until Universe.COUNT || g == galaxy) return
-        if (g != galaxyCourse) { galaxyCourse = g; course = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0 }
+        val changed = g != galaxyCourse
+        if (changed) { galaxyCourse = g; course = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0; nav = -1 }
         clearAim()
-        say("Course set for ${Universe.name(g)}, ${lyText(courseLy())} away: out of the air, PULSE at the gold marker to cruise, or tap SUPER PULSE (twice as fast, and it uses more fuel)." + fuelNote(courseLy(), true))
+        val how = if (changed && pulsing && !inAir) " The ship is turning onto it now."
+            else " Out of the air, PULSE at the gold marker to cruise, or tap SUPER PULSE (twice as fast, and it uses more fuel)."
+        say("Course set for ${Universe.name(g)}, ${lyText(courseLy())} away.$how" + fuelNote(courseLy(), true))
     }
 
     /** Light years, readably ("34 light years", "2.6 million light years", "1.2 quintillion light years"). */
