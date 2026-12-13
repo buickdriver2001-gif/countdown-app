@@ -690,6 +690,18 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** Can the pulse drive start? (out in space, clear of every planet's air) */
     fun canPulse(): Boolean = mode == Mode.FLY && !combat.jammed && scene.bodies.all { it.altitude(pos) > it.spec.airHeight + 3000 } &&
         !(sys.starKind == Galaxy.STAR_HOLE && pos.len() < sys.starRadius * HOLE_GRIP)
+
+    /**
+     * A tap on SUPER PULSE will start one. Same checks as the button's press, so the button
+     * is not shown when the press would only refuse.
+     */
+    fun canSuperPulse(): Boolean {
+        if (mode != Mode.FLY || superOn || !courseOn || inAir) return false
+        if (cab?.holding == true || tank() <= 0) return false
+        if (!pulsing && !canPulse()) return false
+        if (course >= 0 && Galaxy.distance(system, course) > jumpRange) return false
+        return true
+    }
     /** Can the ship set down here? (low over ground, not too fast). The corvette stays in space. */
     fun canLand(): Boolean = mode == Mode.FLY && !aboard && !pulsing && altitude < 300 && speed < 160
     fun canWarp(): Boolean = mode == Mode.FLY && !pulsing && scene.bodies.all { it.altitude(pos) > it.spec.airHeight + 1500 }
@@ -2214,11 +2226,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** How much of a tank cruising [ly] light years burns. */
     fun cruiseFuel(ly: Double) = cruiseSeconds(ly) * CRUISE_BURN * fuelThrift()
 
-    /** A note on the fuel a cruise of [ly] needs, against what's in the tank. */
-    private fun fuelNote(ly: Double): String {
+    /** A note on the fuel a cruise of [ly] needs. [superOk] adds the super-pulse cost, only when a super pulse can make that trip. */
+    private fun fuelNote(ly: Double, superOk: Boolean): String {
         val need = cruiseFuel(ly)
         return if (need > tank() + 0.005) " It takes about ${(need * 100).toInt()}% of a tank and you have ${(tank() * 100).toInt()}%: refuel first, or call a fuel cab if you run dry"
-        else " It takes about ${(need * 100).toInt()}% of a tank (${(need * SUPER_BURN / SUPER_SPEED * 100).toInt()}% by super pulse)"
+        else " It takes about ${(need * 100).toInt()}% of a tank" +
+            (if (superOk) " (${(need * SUPER_BURN / SUPER_SPEED * 100).toInt()}% by super pulse)" else "")
     }
 
     /** Seconds of cruising for the whole course (or to system [to]). */
@@ -2305,14 +2318,14 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val ly = Galaxy.distance(system, to).toDouble()
         val how = if (ly > jumpRange) " It's past the hyperdrive (${lyText(jumpRange.toDouble())}): pulse at the gold marker. Super pulse only reaches as far as a jump."
             else ": out of the air, PULSE at the gold marker to cruise, or tap SUPER PULSE (twice as fast, half as much fuel again)."
-        say("Course set for ${Galaxy.name(to)}$how" + fuelNote(ly))
+        say("Course set for ${Galaxy.name(to)}$how" + fuelNote(ly, ly <= jumpRange))
     }
 
     private fun setGalaxyCourse(g: Int) {
         if (g !in 0 until Universe.COUNT || g == galaxy) return
         if (g != galaxyCourse) { galaxyCourse = g; course = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0 }
         clearAim()
-        say("Course set for ${Universe.name(g)}, ${lyText(courseLy())} away: out of the air, PULSE at the gold marker to cruise, or tap SUPER PULSE (twice as fast, half as much fuel again)." + fuelNote(courseLy()))
+        say("Course set for ${Universe.name(g)}, ${lyText(courseLy())} away: out of the air, PULSE at the gold marker to cruise, or tap SUPER PULSE (twice as fast, half as much fuel again)." + fuelNote(courseLy(), true))
     }
 
     /** Light years, readably ("34 light years", "2.6 million light years", "1.2 quintillion light years"). */

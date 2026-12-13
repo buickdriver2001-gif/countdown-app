@@ -1304,6 +1304,7 @@ class MainActivity : Activity() {
                 s.chasing = g.chasing
                 System.arraycopy(r.noseMark, 0, s.nose, 0, 5)
                 s.canPulse = g.canPulse()
+                s.canSuper = g.canSuperPulse()
                 s.pulsing = g.pulsing
                 s.nearShip = g.nearShip()
                 s.toolBuild = g.toolBuild

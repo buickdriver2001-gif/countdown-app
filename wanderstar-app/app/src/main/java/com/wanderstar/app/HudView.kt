@@ -45,6 +45,8 @@ class HudState {
     var cargoCap = 0
     var goal = ""
     var canPulse = false
+    /** SUPER PULSE will actually start if tapped. The button is hidden otherwise. */
+    var canSuper = false
     var pulsing = false
     var nearShip = false
     var toolBuild = false
@@ -120,7 +122,7 @@ class HudState {
 
     fun copyFrom(o: HudState) {
         mode = o.mode; freeLook = o.freeLook; deathShown = o.deathShown; deathTitle = o.deathTitle; deathLine = o.deathLine; systemName = o.systemName; planetName = o.planetName; planetKind = o.planetKind; weather = o.weather
-        speed = o.speed; altitude = o.altitude; inAir = o.inAir; canLand = o.canLand; canPulse = o.canPulse
+        speed = o.speed; altitude = o.altitude; inAir = o.inAir; canLand = o.canLand; canPulse = o.canPulse; canSuper = o.canSuper
         canDock = o.canDock; canBoard = o.canBoard; aboardCv = o.aboardCv; canCall = o.canCall; canExit = o.canExit; spacewalk = o.spacewalk; tetherM = o.tetherM; courseOn = o.courseOn; courseName = o.courseName; courseLy = o.courseLy; courseEta = o.courseEta; cruise = o.cruise; courseProgress = o.courseProgress
         System.arraycopy(o.cMark, 0, cMark, 0, 5); credits = o.credits; cargoUsed = o.cargoUsed; cargoCap = o.cargoCap; goal = o.goal
         pulsing = o.pulsing; nearShip = o.nearShip; toolBuild = o.toolBuild; fuel = o.fuel; found = o.found; heat = o.heat; count = o.count
@@ -211,7 +213,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 want.add(Btn("boost", "BOOST", true)); want.add(Btn("brake", "BRAKE", true))
                 if (s.canPulse || s.pulsing) want.add(Btn("pulse", if (s.pulsing) "STOP\nPULSE" else "PULSE", false))
                 // A course set to another star (or galaxy): one tap lines up and crosses the light years
-                if (s.courseOn && !s.superOn && (s.canPulse || s.pulsing) && !s.inAir) want.add(Btn("superpulse", "SUPER\nPULSE", false))
+                if (s.canSuper) want.add(Btn("superpulse", "SUPER\nPULSE", false))
                 if (s.canLand) want.add(Btn("land", "LAND", false))
                 if (s.canTrade) want.add(Btn("trade", "TRADE", false))
                 if (s.canExit) want.add(Btn("eva", "EXIT", false))
