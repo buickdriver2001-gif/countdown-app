@@ -457,8 +457,8 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         } else if (courseOk && s != course) {
             mono.alpha = 170; mono.textSize = 9 * d
             val ly = dist.toDouble()
-            c.drawText("OR CRUISE THERE: ${timeText(cruiseSeconds(ly))} · ${(cruiseFuel(ly) * 100).toInt()}% FUEL", r.left + 16 * d, jumpRect.top - (if (inReach) 21 else 8) * d, mono)
-            if (inReach) c.drawText("OR SUPER PULSE: ${timeText(cruiseSeconds(ly) / Game.SUPER_SPEED)} · ${(cruiseFuel(ly) * Game.SUPER_BURN / Game.SUPER_SPEED * 100).toInt()}% FUEL", r.left + 16 * d, jumpRect.top - 8 * d, mono)
+            c.drawText("OR CRUISE THERE: ${timeText(cruiseSeconds(ly))} · ${(cruiseFuel(ly) * 100).toInt()}% FUEL", r.left + 16 * d, jumpRect.top - 21 * d, mono)
+            c.drawText("OR SUPER PULSE: ${timeText(cruiseSeconds(ly) / Game.SUPER_SPEED)} · ${(cruiseFuel(ly) * Game.SUPER_BURN / Game.SUPER_SPEED * 100).toInt()}% FUEL", r.left + 16 * d, jumpRect.top - 8 * d, mono)
         }
     }
 
