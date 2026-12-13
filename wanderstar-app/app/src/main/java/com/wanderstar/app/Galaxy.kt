@@ -81,14 +81,14 @@ object Galaxy {
     }
 
     @Volatile private var d = Data(0)
-    val index get() = d.index
-    val SEED get() = d.seed
-    val COUNT get() = d.count
+    val index: Int get() = d.index
+    val SEED: Long get() = d.seed
+    val COUNT: Int get() = d.count
     /** The black hole at the galaxy's heart. */
-    val CORE get() = d.count - 1
-    val x get() = d.x
-    val y get() = d.y
-    val z get() = d.z
+    val CORE: Int get() = d.count - 1
+    val x: FloatArray get() = d.x
+    val y: FloatArray get() = d.y
+    val z: FloatArray get() = d.z
     val galaxyName: String get() = d.name
     /** This galaxy, in this universe, as one number (the galaxy's number in the first universe). */
     val key: Int get() = d.key
@@ -121,10 +121,10 @@ object Galaxy {
         floatArrayOf(0.62f, 0.5f, 0.45f)
     )
 
-    fun starKind(i: Int) = d.kind[i]
+    fun starKind(i: Int): Int = d.kind[i]
     fun starColor(i: Int): FloatArray = STAR_COLORS[d.kind[i]]
     fun seedOf(i: Int) = Rng.mix(d.seed, i.toLong() + 1)
-    fun name(i: Int) = RealSky.starName(i) ?: if (i == CORE) (if (d.rift) "The Rift" else "Heart of ${d.name}") else Names.system(seedOf(i))
+    fun name(i: Int): String = RealSky.starName(i) ?: if (i == CORE) (if (d.rift) "The Rift" else "Heart of ${d.name}") else Names.system(seedOf(i))
     fun planetCount(i: Int): Int = Rng(seedOf(i)).let { 2 + it.int(5) }
 
     fun distance(a: Int, b: Int): Float {
@@ -239,17 +239,17 @@ object Universe {
     }
 
     /** Galaxy [g] in this universe as one number (just [g] in the first universe). */
-    fun key(g: Int) = current * COUNT + g
+    fun key(g: Int): Int = current * COUNT + g
     /** Galaxy [g] is the one every game starts in. */
-    fun home(g: Int) = current == 0 && g == 0
+    fun home(g: Int): Boolean = current == 0 && g == 0
     /** The universe's name ("the Ember Deep"). */
-    fun title(u: Int = current) = TITLES[u.coerceIn(0, UNIVERSES - 1)]
+    fun title(u: Int = current): String = TITLES[u.coerceIn(0, UNIVERSES - 1)]
     /** How far it is from the universe you started in (light years). */
-    fun fromHome(u: Int = current) = u * GAP_LY
+    fun fromHome(u: Int = current): Double = u * GAP_LY
     /** Universes still to cross to the Far Shore. */
-    val toFarShore get() = UNIVERSES - 1 - current
+    val toFarShore: Int get() = UNIVERSES - 1 - current
     /** The seed this universe's galaxies are made from. */
-    val baseSeed get() = if (current == 0) Galaxy.BASE_SEED else Rng.mix(Galaxy.BASE_SEED, 0xC05305L + current * 7_777_777L)
+    val baseSeed: Long get() = if (current == 0) Galaxy.BASE_SEED else Rng.mix(Galaxy.BASE_SEED, 0xC05305L + current * 7_777_777L)
 
     /** Millions of light years between two galaxies. */
     fun distance(a: Int, b: Int): Float {

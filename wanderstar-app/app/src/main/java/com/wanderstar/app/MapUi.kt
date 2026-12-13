@@ -130,6 +130,7 @@ internal object MapUi {
         you: Boolean, planetSel: Int, onCourse: Boolean, tracked: Int, aimNav: Int,
         shipX: Double, shipY: Double, shipZ: Double, stX: Double, stY: Double, stZ: Double, stName: String,
         yaw: Double, pitch: Double, dist: Double, away: String,
+        ox: Double = 0.0, oy: Double = 0.0, oz: Double = 0.0,
     ) {
         paints(d)
         hits.clear()
@@ -138,7 +139,7 @@ internal object MapUi {
         fill.shader = null
         val view = sysView
         view.yaw = yaw; view.pitch = pitch; view.dist = dist
-        view.fx = 0.0; view.fy = 0.0; view.fz = 0.0
+        view.fx = ox; view.fy = oy; view.fz = oz
         val focal = min(w, h) * 0.9f
         val q = sysP
         fun place(x: Double, y: Double, z: Double) = MapCam.project(view, x, y, z, focal, w, h, q).let { q.ok }
@@ -327,7 +328,7 @@ internal object MapUi {
             else if (sys.giant != null) append("  ·  GAS GIANT")
             if (sys.belt != null || sys.kuiper != null) append("  ·  METEOR BELT")
             if (sys.meteors != null) append("  ·  METEORS")
-            append("  ·  DRAG TO TURN")
+            append("  ·  DRAG TO TURN  ·  TWO FINGERS TO MOVE")
         }
         bar(c, d, w, 2, sys.name.uppercase(), sub, centre = true)
         when (planetSel) {

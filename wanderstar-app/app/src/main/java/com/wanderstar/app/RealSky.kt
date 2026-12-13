@@ -64,17 +64,17 @@ object RealSky {
         StarInfo("Fomalhaut", Galaxy.STAR_WHITE, 344.41, -29.62, 25.13),
     )
 
-    fun placeStars(x: FloatArray, y: FloatArray, z: FloatArray, kind: IntArray) = layStars(x, y, z, kind)
-    fun placeGalaxies(x: FloatArray, y: FloatArray, z: FloatArray) = layGalaxies(x, y, z)
-    fun arms(g: Int) = armsOf(g)
-    fun size(g: Int) = sizeOf(g)
+    fun placeStars(x: FloatArray, y: FloatArray, z: FloatArray, kind: IntArray): Unit = layStars(x, y, z, kind)
+    fun placeGalaxies(x: FloatArray, y: FloatArray, z: FloatArray): Unit = layGalaxies(x, y, z)
+    fun arms(g: Int): Int? = armsOf(g)
+    fun size(g: Int): Float? = sizeOf(g)
     /** Leave the star count alone so the rest of the galaxy stays as it was. */
     fun stars(@Suppress("UNUSED_PARAMETER") g: Int): Int? = null
-    fun fact(g: Int) = if (Universe.current == 0 && g - 1 in galaxies.indices) galaxies[g - 1] else null
-    fun forcedDwarf(i: Int) = dwarfOf(i)
-    fun sol(sys: StarSystem) = makeSol(sys)
-    fun milkyWay() = Universe.current == 0 && Galaxy.index == 0
-    fun isSol(system: Int) = milkyWay() && system == SOL
+    fun fact(g: Int): GalaxyInfo? = if (Universe.current == 0 && g - 1 in galaxies.indices) galaxies[g - 1] else null
+    fun forcedDwarf(i: Int): Int? = dwarfOf(i)
+    fun sol(sys: StarSystem): SolBuilt = makeSol(sys)
+    fun milkyWay(): Boolean = Universe.current == 0 && Galaxy.index == 0
+    fun isSol(system: Int): Boolean = milkyWay() && system == SOL
 
     fun starName(i: Int): String? = if (milkyWay() && i in stars.indices) stars[i].name else null
     fun starKind(i: Int): Int? = if (milkyWay() && i in stars.indices) stars[i].kind else null
