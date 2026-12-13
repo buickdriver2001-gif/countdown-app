@@ -427,8 +427,11 @@ internal object MapUi {
     private fun card(c: Canvas, d: Float, w: Float, h: Float, name: String, kindLine: String, distM: Double, extra: String, away: String, you: Boolean, code: Int, tracked: Int, onCourse: Boolean, aimNav: Int) {
         val cw = 286 * d
         val ch = (168 + (if (extra.isNotEmpty()) 17 else 0) + (if (away.isNotEmpty()) 17 else 0)) * d
-        val foot = 156 * d
-        val r = RectF(w - cw - 16 * d, max(96 * d, h - ch - foot), w - 16 * d, h - foot)
+        val topLimit = 78 * d
+        val bottomLimit = h - 10 * d
+        val tall = ch.coerceAtMost((bottomLimit - topLimit).coerceAtLeast(120 * d))
+        val top = (bottomLimit - tall).coerceAtLeast(topLimit)
+        val r = RectF(w - cw - 16 * d, top, w - 16 * d, min(top + tall, bottomLimit))
         panel(c, d, r)
         var y = r.top + 28 * d
         title.textSize = 18 * d

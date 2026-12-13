@@ -413,12 +413,16 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         val s = selected
         val sys = Galaxy.system(s)
         val worlds = sys.planets
-        val lines = min(worlds.size, 8)
         val cw = 290 * d
-        val ch = (162 + lines * 17) * d
-        val foot = 156 * d
-        val top = max(96 * d, h - ch - foot)
-        val r = RectF(w - cw - 16 * d, top, w - 16 * d, top + ch)
+        val topLimit = 78 * d
+        val bottomLimit = h - 10 * d
+        val room = (bottomLimit - topLimit).coerceAtLeast(1f)
+        var lines = min(worlds.size, 8)
+        fun cardH(n: Int) = (150f + n * 17f + if (worlds.size > n) 16f else 0f) * d
+        while (lines > 0 && cardH(lines) > room) lines--
+        val ch = cardH(lines).coerceAtMost(bottomLimit - topLimit)
+        val top = (bottomLimit - ch).coerceAtLeast(topLimit)
+        val r = RectF(w - cw - 16 * d, top, w - 16 * d, min(top + ch, bottomLimit))
         cutPanel(c, r, Color.argb(232, 6, 14, 28))
         var y = r.top + 30 * d
         title.textSize = 18 * d
@@ -491,8 +495,15 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         c.drawPath(path, fill)
         ring.color = col; ring.alpha = if (on) 230 else 90; ring.strokeWidth = 1.3f * d
         c.drawPath(path, ring)
-        mono.textAlign = Paint.Align.CENTER; mono.textSize = 11 * d; mono.alpha = if (on) 255 else 120
-        c.drawText(label, r.centerX(), r.centerY() + 4 * d, mono)
+        mono.textAlign = Paint.Align.CENTER
+        var size = 11f * d
+        mono.textSize = size
+        while (mono.measureText(label) > r.width() - 12 * d && size > 7.5f * d) {
+            size -= 0.5f * d
+            mono.textSize = size
+        }
+        mono.alpha = if (on) 255 else 120
+        c.drawText(label, r.centerX(), r.centerY() + size * 0.35f, mono)
         mono.textAlign = Paint.Align.LEFT
     }
 
@@ -607,10 +618,12 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
 
     private fun universeCard(c: Canvas, w: Float, h: Float) {
         val g = gSelected
-        val cw = 290 * d; val ch = (if (g == Universe.rift) 227 else 210) * d
-        val foot = 156 * d
-        val top = max(96 * d, h - ch - foot)
-        val r = RectF(w - cw - 16 * d, top, w - 16 * d, top + ch)
+        val cw = 290 * d; val chWant = (if (g == Universe.rift) 227 else 210) * d
+        val topLimit = 78 * d
+        val bottomLimit = h - 10 * d
+        val ch = chWant.coerceAtMost((bottomLimit - topLimit).coerceAtLeast(120 * d))
+        val top = (bottomLimit - ch).coerceAtLeast(topLimit)
+        val r = RectF(w - cw - 16 * d, top, w - 16 * d, min(top + ch, bottomLimit))
         cutPanel(c, r, Color.argb(232, 6, 14, 28))
         var y = r.top + 30 * d
         title.textSize = 18 * d
@@ -741,7 +754,12 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         stickReach = 50f * d
         moveCx = 76f * d
         moveCy = h - 84f * d
-        lookCx = w - 76f * d
+        val cardOn = when {
+            systemMap -> planetSel != -1
+            universe -> gSelected >= 0
+            else -> selected >= 0
+        }
+        lookCx = if (cardOn) (w - 322f * d - stickReach).coerceAtLeast(moveCx + stickReach * 2f + 18f * d) else w - 76f * d
         lookCy = moveCy
     }
 
