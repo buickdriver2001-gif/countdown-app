@@ -290,6 +290,9 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private var mysteryDone = false
     private var mystery = -1
     private var mysteryGalaxy = -1
+    /** This galaxy's hunt for the creature is finished. [leviHint] is the system we already told you about. */
+    private var leviFound = false
+    private var leviHint = -1
     /** The leviathan swims around its anchor. */
     private val leviPos = V3()
     private val leviFrame = Frame()
@@ -308,8 +311,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private var gaveRes = -1
     private var gaveQty = 0
 
-    /** The scanner button is up once, until you have heard that leviathans are not marked. */
-    fun showMysteryScan() = !mysteryDone && !inTube && mode != Mode.WARP && mode != Mode.DOCKED
+    /** The scanner button is gone. The hunt is a mission now. */
+    fun showMysteryScan() = false
 
     /** The other pilot close enough to trade with, if any. */
     fun tradePartner(): Room.Pilot? {
@@ -398,6 +401,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         inTube = false
         Highways.clearPin()
         mysteryDone = false; mystery = -1; mysteryGalaxy = -1
+        leviFound = false; leviHint = -1
         Leviathans.pinned = -1
         clearTrade()
         synchronized(lock) {
@@ -415,7 +419,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         mode = Mode.LANDED
         orbitYaw = 2.4; orbitPitch = 0.25
         discover(b)
-        tip("start", "TAKE OFF to fly")
+        tip("start", "TAKE OFF to fly. Your first job is to find the mysterious space creature.")
+        ensureHunt()
     }
 
     /** A place on dry, fairly level ground with the sun about [sunAngle] degrees from overhead (golden light). */
@@ -1423,7 +1428,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     }
 
     fun accept(m: Trade.Mission): String? = synchronized(lock) {
-        if (missions.size >= Trade.MAX_MISSIONS) return "You can take ${Trade.MAX_MISSIONS} missions at a time"
+        val jobs = missions.count { it.kind != Trade.Mission.HUNT }
+        if (jobs >= Trade.MAX_MISSIONS) return "You can take ${Trade.MAX_MISSIONS} missions at a time"
         if (missions.any { it.write() == m.write() }) return null
         missions.add(m); round++
         null
@@ -2432,12 +2438,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
 
     /** The first mission, as a short line for the screen ("" for none). */
     fun goalText(): String = synchronized(lock) {
-        val m = missions.firstOrNull() ?: return ""
+        val m = missions.firstOrNull { it.kind != Trade.Mission.HUNT } ?: missions.firstOrNull() ?: return ""
         if (m.kind == Trade.Mission.GATHER) "${m.title} (${min(cargo[m.res], m.qty)}/${m.qty})" else m.title
     }
 
-    /** Systems your missions lead to. */
-    fun goalSystems(): Set<Int> = synchronized(lock) { missions.map { it.sys }.toSet() }
+    /** Systems your missions lead to. The creature hunt is not marked. */
+    fun goalSystems(): Set<Int> = synchronized(lock) { missions.filter { it.kind != Trade.Mission.HUNT }.map { it.sys }.toSet() }
 
     fun owns(k: Int) = synchronized(lock) { k in owned.indices && owned[k] }
 
@@ -2696,8 +2702,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (foundFauna.isNotEmpty()) sb.append("fauna ").append(foundFauna.joinToString(",")).append('\n')
         if (foundFlora.isNotEmpty()) sb.append("flora ").append(foundFlora.joinToString(",")).append('\n')
         if (course >= 0) sb.append("course ").append(course).append(' ').append(cruise).append('\n')
-        if (mystery >= 0) sb.append("mystery ").append(mysteryGalaxy).append(' ').append(mystery).append('\n')
-        sb.append("myscan ").append(if (mysteryDone) 1 else 0).append('\n')
+        sb.append("levifound ").append(if (leviFound) 1 else 0).append('\n')
         synchronized(lock) {
             sb.append("round ").append(round).append('\n')
             for (m in missions) sb.append("mission ").append(m.write()).append('\n')
@@ -2744,7 +2749,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             round = kv["round"]?.getOrNull(0)?.toIntOrNull() ?: 0
             missions.clear(); mined.clear()
             for (line in text.lines()) {
-                if (line.startsWith("mission ")) Trade.Mission.read(line.substring(8).trim())?.let { if (missions.size < Trade.MAX_MISSIONS) missions.add(it) }
+                if (line.startsWith("mission ")) Trade.Mission.read(line.substring(8).trim())?.let { m ->
+                    val jobs = missions.count { it.kind != Trade.Mission.HUNT }
+                    if (m.kind == Trade.Mission.HUNT || jobs < Trade.MAX_MISSIONS) missions.add(m)
+                }
                 if (line.startsWith("mined ")) {
                     val p = line.trim().split(' ')
                     if (p.size > 3) mined["${p[1]}:${p[2]}"] = p.drop(3).mapNotNull { it.toLongOrNull() }.toHashSet()
@@ -2753,12 +2761,11 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         }
         course = kv["course"]?.getOrNull(0)?.toIntOrNull()?.takeIf { it in 0 until Galaxy.COUNT && it != here } ?: -1
         if (galaxyCourse < 0) cruise = if (course >= 0) (kv["course"]?.getOrNull(1)?.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 0.99) else 0.0
-        val my = kv["mystery"]
-        mysteryGalaxy = my?.getOrNull(0)?.toIntOrNull() ?: -1
-        mystery = my?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 0 until Galaxy.COUNT } ?: -1
-        if (mysteryGalaxy != galaxy) { mystery = -1; mysteryGalaxy = -1 }
-        mysteryDone = kv["myscan"]?.getOrNull(0) == "1"
-        Leviathans.pinned = if (mystery >= 0) mystery else -1
+        mystery = -1; mysteryGalaxy = -1; mysteryDone = true
+        leviFound = kv["levifound"]?.getOrNull(0) == "1"
+        leviHint = -1
+        Leviathans.pinned = -1
+        if (!leviFound) ensureHunt()
         kv["found"]?.getOrNull(0)?.split(',')?.filter { it.isNotBlank() }?.let { discovered.addAll(it) }
         kv["visited"]?.getOrNull(0)?.split(',')?.mapNotNull { it.toIntOrNull() }?.filter { it in 0 until Galaxy.COUNT }?.let { visited.addAll(it) }
         visitedCopy = HashSet(visited)
@@ -3207,14 +3214,30 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         say("Wormhole. Fly through to ${Galaxy.name(m.other)}. Turn around to come back out here.")
     }
 
-    /** Once, until pressed: pins a far system in this galaxy. The course stays after that. */
-    fun scanMystery() {
-        if (mysteryDone) return
-        mysteryDone = true
-        mystery = -1
-        mysteryGalaxy = -1
-        Leviathans.pinned = -1
-        say("Leviathans swim in a few systems you can reach with one jump. They are not on the map. You only see one when you fly into its system.")
+    /** Once, until pressed: the old scan. The hunt is a mission now. */
+    fun scanMystery() {}
+
+    private fun huntMission() = Trade.Mission(Trade.Mission.HUNT, 0, 0, 0, 0, 8000)
+
+    private fun ensureHunt() {
+        if (leviFound) return
+        synchronized(lock) {
+            if (missions.none { it.kind == Trade.Mission.HUNT }) missions.add(0, huntMission())
+        }
+    }
+
+    private fun foundLeviathan() {
+        if (leviFound) return
+        leviFound = true
+        val pay = synchronized(lock) {
+            val m = missions.firstOrNull { it.kind == Trade.Mission.HUNT }
+            missions.removeAll { it.kind == Trade.Mission.HUNT }
+            val pay = m?.reward ?: 8000
+            creditsN += pay
+            pay
+        }
+        say("You found the creature. It is the size of a station, and it will not attack you. Hunt complete. +${"%,d".format(pay)} cr")
+        event("reward")
     }
 
     /**
@@ -3259,6 +3282,13 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.leviPos.set(leviPos)
         scene.leviFrame.look(leviFrame.fwd, leviFrame.up)
         scene.leviTime += dt
+        if (!leviFound && leviHint != system) {
+            leviHint = system
+            nav = NAV_LEVI
+            say("Something enormous is swimming out past the planets. Follow the marker. It will not attack you.")
+        }
+        val here = if (mode == Mode.WALK) walkPos else pos
+        if (!leviFound && here.dist(leviPos) < 18_000) foundLeviathan()
         if (mode == Mode.FLY || mode == Mode.WALK) pushFromLeviathan()
         val bs = combat.battleship
         if (bs != null && bs.dying < 0) {

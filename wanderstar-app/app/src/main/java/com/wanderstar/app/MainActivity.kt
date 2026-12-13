@@ -693,7 +693,12 @@ class MainActivity : Activity() {
         addView(View(this@MainActivity), LinearLayout.LayoutParams(0, -1, (1f - frac).coerceIn(0f, 1f) + 0.0001f))
     }
 
-    private fun missionKind(m: Trade.Mission) = when (m.kind) { Trade.Mission.GATHER -> "DELIVERY"; Trade.Mission.SURVEY -> "SURVEY"; else -> "PARCEL" }
+    private fun missionKind(m: Trade.Mission) = when (m.kind) {
+        Trade.Mission.GATHER -> "DELIVERY"
+        Trade.Mission.SURVEY -> "SURVEY"
+        Trade.Mission.HUNT -> "HUNT"
+        else -> "PARCEL"
+    }
 
     /** The station's screen when docked (sell, buy, missions, ships); otherwise your cargo and missions. */
     private fun fillStation() {
@@ -755,12 +760,12 @@ class MainActivity : Activity() {
                 }
             }
             2 -> {
-                col.addView(note("Your missions: ${shop.missions.size} of ${Trade.MAX_MISSIONS}"))
+                col.addView(note("Your missions: ${shop.missions.count { it.kind != Trade.Mission.HUNT }} of ${Trade.MAX_MISSIONS}"))
                 if (shop.missions.isEmpty()) col.addView(note(if (shop.docked) "None yet. Pick one from the list below." else "None yet. Dock at a trade station to find work."))
                 for (m in shop.missions) {
                     val progress = if (m.kind == Trade.Mission.GATHER) "\nYou have ${minOf(shop.cargo[m.res], m.qty)} of ${m.qty}." else ""
                     col.addView(card("${missionKind(m)}  ·  pays ${"%,d".format(m.reward)} credits\n${m.title}\n${m.detail}$progress"))
-                    col.addView(row("", "Abandon" to { confirm("Abandon this mission?", m.title, "Abandon") { g.abandon(m); refresh() } }))
+                    if (m.kind != Trade.Mission.HUNT) col.addView(row("", "Abandon" to { confirm("Abandon this mission?", m.title, "Abandon") { g.abandon(m); refresh() } }))
                 }
                 if (shop.docked) {
                     col.addView(note("On offer here"))

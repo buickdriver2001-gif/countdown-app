@@ -78,12 +78,14 @@ object Trade {
         val title get() = when (kind) {
             GATHER -> "Bring $qty ${RES[res].name}"
             SURVEY -> "Survey ${Galaxy.system(sys).planets.firstOrNull { it.index == target }?.name ?: "a world"}"
+            HUNT -> "Find the mysterious space creature"
             else -> "Parcel for ${Galaxy.system(sys).name}"
         }
         val detail get() = when (kind) {
             GATHER -> "Hand them in at ${stationName(sys)}. ${RES[res].name} is ${if (RES[res].crystal) "mined from glowing crystal deposits" else "dug from the ground with the terrain tool"}" +
                 (Galaxy.system(sys).planets.firstOrNull { if (RES[res].crystal) crystal(it.kind) == res else soil(it.kind) == res }?.let { " on worlds like ${it.name}." } ?: ".")
             SURVEY -> "Land anywhere on it, in the ${Galaxy.system(sys).name} system."
+            HUNT -> "It is not marked on the map. Search systems you can reach in one jump. It swims past the outer worlds, and it will not attack you. Fly up close to finish the hunt."
             else -> "Dock at ${stationName(sys)} with it (it's in reach of your hyperdrive)."
         }
         fun write() = "$kind,$sys,$target,$res,$qty,$reward"
@@ -92,9 +94,10 @@ object Trade {
             const val GATHER = 0
             const val SURVEY = 1
             const val COURIER = 2
+            const val HUNT = 3
             fun read(t: String): Mission? {
                 val p = t.split(',').map { it.toIntOrNull() ?: return null }
-                if (p.size != 6 || p[0] !in 0..2 || p[1] !in 0 until Galaxy.COUNT || p[3] !in RES.indices) return null
+                if (p.size != 6 || p[0] !in 0..3 || p[1] !in 0 until Galaxy.COUNT || p[3] !in RES.indices) return null
                 return Mission(p[0], p[1], p[2], p[3], p[4], p[5])
             }
         }
