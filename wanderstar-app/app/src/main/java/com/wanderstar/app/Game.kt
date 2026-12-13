@@ -1629,7 +1629,67 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                     say("Inside a dust cloud")
                 }
             }
+            "leviathan" -> goToLeviathan()
+            "wormhole" -> goToWormhole()
         }
+    }
+
+    /** Drops the test ship beside a leviathan. Jumps to a system that has one if this one does not. */
+    private fun goToLeviathan() {
+        if (mode == Mode.WARP || mode == Mode.DOCKED) { say("Not while doing that"); return }
+        val target = if (Leviathans.has(system)) system else Leviathans.nearest(system)
+        if (target < 0) { say("No leviathan in this galaxy"); return }
+        if (target != system) {
+            combat.leftSystem()
+            course = -1; galaxyCourse = -1; cruise = 0.0; cruising = false; pulsing = false; superOn = false
+            inTube = false
+            enter(target)
+        }
+        mode = Mode.FLY
+        leviAng = 0.0
+        val a = Leviathans.anchor(target)
+        pos.set(a.x + 4200.0 + 6500.0, a.y, a.z)
+        frame.look(V3(-1.0, 0.0, 0.0), V3(0.0, 1.0, 0.0))
+        speed = 30.0
+        vel.set(frame.fwd).scale(speed)
+        gear = 0.0
+        snapCamera()
+        say("Beside a leviathan in ${Galaxy.name(target)}. It will not attack you.")
+    }
+
+    /** Drops the test ship just outside a wormhole mouth, facing into it. */
+    private fun goToWormhole() {
+        if (mode == Mode.WARP || mode == Mode.DOCKED) { say("Not while doing that"); return }
+        var dest = system
+        var mouth = Highways.mouth(system)
+        if (mouth == null) {
+            val pair = Highways.pairs().firstOrNull()
+            if (pair == null) {
+                if (Highways.introA < 0) Highways.pin(system) else Highways.markOpened()
+            }
+            val jump = Highways.pairs().firstOrNull()
+            if (jump != null && Highways.mouth(system) == null) {
+                dest = jump.first
+                combat.leftSystem()
+                course = -1; galaxyCourse = -1; cruise = 0.0; cruising = false; pulsing = false; superOn = false
+                inTube = false
+                enter(dest)
+            }
+            mouth = Highways.mouth(dest)
+        }
+        if (mouth == null) { say("No wormhole could be placed"); return }
+        mode = Mode.FLY
+        inTube = false
+        val len = kotlin.math.sqrt(mouth.x * mouth.x + mouth.y * mouth.y + mouth.z * mouth.z).coerceAtLeast(1.0)
+        val nx = mouth.x / len; val ny = mouth.y / len; val nz = mouth.z / len
+        val back = Highways.MOUTH + 120.0
+        pos.set(mouth.x - nx * back, mouth.y - ny * back, mouth.z - nz * back)
+        frame.look(V3(nx, ny, nz), V3(0.0, 1.0, 0.0))
+        speed = 20.0
+        vel.set(frame.fwd).scale(speed)
+        gear = 0.0
+        snapCamera()
+        say("At the wormhole to ${Galaxy.name(mouth.other)}. Fly forward to go through.")
     }
 
     /** The world under you, close enough to stand the models on. */

@@ -820,6 +820,7 @@ class MainActivity : Activity() {
             "Pirates attack now" to "pirates", "Wanted +1 star" to "star", "Battleship now (3 stars)" to "battleship",
             "Clear wanted level" to "clear", "+10,000 credits" to "credits", "Unlock every ship" to "ships", "Repair ship" to "repair",
             "Fly out to space" to "space",
+            "Go to a leviathan" to "leviathan", "Go to a wormhole" to "wormhole",
             "Empty the fuel tank" to "dry", "Fill the fuel tank" to "fuel", "Go to the Rift (flying)" to "rift")) {
             col.addView(button(label) { loop.input.test = cmd; resume() })
         }
