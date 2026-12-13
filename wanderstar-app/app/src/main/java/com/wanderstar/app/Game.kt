@@ -483,6 +483,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     fun step(dtIn: Double) {
         val dt = min(dtIn, 0.05)
         if (deathT >= 0) { deathStep(dt); return }
+        if (eva || mode == Mode.WALK) {
+            eva = false
+            mode = Mode.FLY
+            speed = 0.0
+            vel.set(0.0, 0.0, 0.0)
+        }
         scene.time += dt
         input.takeLook(look)
         val nv = input.nav
@@ -760,7 +766,6 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private fun fly(b: Body, dt: Double) {
         if (input.cvLaunch && aboard) launchFromCorvette()
         if (input.cvCall && canCallCorvette()) summonCorvette()
-        if (input.exit && canSpacewalk()) { startSpacewalk(); return }
         if (input.cvDock && canBoard()) { pulsing = false; cvDockT = 0.0; cvFrom.set(pos); say("Docking with your battleship") }
         if (cvDockT >= 0) { easeIntoBay(dt); return }
         val up = V3(pos.x - b.pos.x, pos.y - b.pos.y, pos.z - b.pos.z).norm()
@@ -1003,7 +1008,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (dry && inAir) {
             // Sinking without power, and setting down once it's low and slow enough
             pos.add(up, -12.0 * dt)
-            if (altitude < 300 && speed < 160 && mode == Mode.FLY) { startLanding(b); say("Out of fuel: setting down. Land, get out and mine a little, then REFUEL") }
+            if (altitude < 300 && speed < 160 && mode == Mode.FLY) { startLanding(b); say("Out of fuel: setting down. Land, then REFUEL from what you've mined") }
         }
 
         // Never through the ground: skim it instead
