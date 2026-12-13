@@ -23,11 +23,17 @@ object Highways {
     @Volatile var introUniverse = -1
     /** Set once you have flown through a wormhole. Until then, only the first one exists. */
     @Volatile var opened = false
+    /**
+     * How many times the web has moved since you first flew through.
+     * Each time you leave a system, the one you left may close and another may open somewhere else.
+     */
+    @Volatile var shift = 0
 
     private var cacheSeed = Long.MIN_VALUE
     private var cacheA = Int.MIN_VALUE
     private var cacheB = Int.MIN_VALUE
     private var cacheOpen = false
+    private var cacheShift = Int.MIN_VALUE
     private var cacheUni = Int.MIN_VALUE
     private var cacheGal = Int.MIN_VALUE
     private var cached = emptyList<Pair<Int, Int>>()
@@ -56,17 +62,19 @@ object Highways {
         introGalaxy = -1
         introUniverse = -1
         opened = false
+        shift = 0
         cacheSeed = Long.MIN_VALUE
     }
 
     /** Puts back the saved wormhole. Does not place a new one. */
     @Synchronized
-    fun restore(a: Int, b: Int, galaxy: Int, universe: Int, open: Boolean) {
+    fun restore(a: Int, b: Int, galaxy: Int, universe: Int, open: Boolean, moved: Int) {
         introA = a
         introB = b
         introGalaxy = galaxy
         introUniverse = universe
         opened = open
+        shift = moved.coerceAtLeast(0)
         cacheSeed = Long.MIN_VALUE
     }
     @Synchronized
@@ -82,7 +90,7 @@ object Highways {
         cacheSeed = Long.MIN_VALUE
     }
 
-    /** The player flew through. Random wormholes in other systems turn on. The first one stays put. */
+    /** The player flew through. Random wormholes in other systems turn on. The first one stays until you leave again. */
     @Synchronized
     fun markOpened(): Boolean {
         if (opened) return false
@@ -91,22 +99,45 @@ object Highways {
         return true
     }
 
+    /**
+     * You just left [from] for another system in this galaxy.
+     * If it had a wormhole, that one may close. If it did not, one may open somewhere else.
+     * Returns a line to show, or null if nothing changed.
+     */
+    @Synchronized
+    fun noteLeave(from: Int): String? {
+        if (!opened || from !in 0 until Galaxy.COUNT || shift > 40) return null
+        val had = mouth(from) != null
+        val rng = Rng(System.nanoTime() xor (from.toLong() * 31 + shift))
+        if (had) {
+            if (!rng.chance(0.5f)) return null
+            shift++
+            cacheSeed = Long.MIN_VALUE
+            return "The wormhole you left has closed. Another may have opened in a different system."
+        }
+        if (!rng.chance(0.22f)) return null
+        shift++
+        cacheSeed = Long.MIN_VALUE
+        return "A wormhole has opened in another system."
+    }
+
     @Synchronized
     private fun ensure() {
         val a = introA
         val b = introB
-        if (cacheSeed == Galaxy.SEED && cacheA == a && cacheB == b && cacheOpen == opened &&
+        if (cacheSeed == Galaxy.SEED && cacheA == a && cacheB == b && cacheOpen == opened && cacheShift == shift &&
             cacheUni == Universe.current && cacheGal == Galaxy.index) return
         cacheSeed = Galaxy.SEED
         cacheA = a
         cacheB = b
         cacheOpen = opened
+        cacheShift = shift
         cacheUni = Universe.current
         cacheGal = Galaxy.index
         val n = Galaxy.COUNT
         val out = ArrayList<Pair<Int, Int>>()
         if (opened && n > 2) {
-            val rng = Rng(Rng.mix(Galaxy.SEED, 0x110E))
+            val rng = Rng(Rng.mix(Galaxy.SEED, 0x110E + shift.toLong()))
             val used = HashSet<Int>()
             var guard = 0
             while (out.size < 7 && guard < 500) {
@@ -121,7 +152,7 @@ object Highways {
         }
         val introHere = a in 0 until n && b in 0 until n && a != b &&
             introUniverse == Universe.current && introGalaxy == Galaxy.index
-        if (introHere) {
+        if (introHere && shift == 0) {
             out.removeAll { it.first == a || it.second == a || it.first == b || it.second == b }
             out.add(0, minOf(a, b) to maxOf(a, b))
         }

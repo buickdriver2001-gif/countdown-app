@@ -143,6 +143,9 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private val from = V3(); private val to = V3()
     private val fromFrame = Frame(); private val toFrame = Frame()
     private var warpTarget = -1
+    private var warpFrom = -1
+    /** A line about a wormhole that moved, shown with the arrival message. */
+    private var highwayNote: String? = null
     private var warpLoaded = false
     private var warpBoom = false
 
@@ -2265,6 +2268,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** At the edge of the new system (in another galaxy, if that was the course), still pulsing, facing in. */
     private fun arriveByCruise() {
         combat.leftSystem()
+        val left = system
         val dir = courseDir(if (course >= 0 || galaxyCourse >= 0) course else mystery)
         val toGalaxy = galaxyCourse
         val mysteryHop = toGalaxy < 0 && course < 0 && mysteryHeading()
@@ -2275,6 +2279,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         } else if (course >= 0) to = course
         else to = mystery
         enter(to)
+        highwayNote = if (toGalaxy < 0) Highways.noteLeave(left) else null
         val edge = scene.bodies.maxOf { it.pos.len() + it.reach } + 60_000
         pos.set(dir).scale(-edge)
         frame.look(dir, if (abs(dir.y) < 0.9) V3(0.0, 1.0, 0.0) else V3(1.0, 0.0, 0.0))
@@ -2285,7 +2290,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         cruise = 0.0; cruising = false; cruiseCharge = 0.0
         flashT = 0.6
         event("jump")
-        say(if (toGalaxy >= 0) "Welcome to ${Galaxy.galaxyName}: arrived at ${sys.name}" else "Arrived: ${sys.name} (${sys.planets.size} worlds)")
+        val note = highwayNote
+        highwayNote = null
+        val base = if (toGalaxy >= 0) "Welcome to ${Galaxy.galaxyName}: arrived at ${sys.name}" else "Arrived: ${sys.name} (${sys.planets.size} worlds)"
+        say(if (note.isNullOrEmpty()) base else "$base. $note")
     }
 
     /** Sets (or clears, with -1) the course to fly to another system. */
@@ -2439,7 +2447,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         setTank(tank() - WARP_COST)
         if (target == course) { course = -1; cruise = 0.0 }
         cruising = false; cruiseCharge = 0.0
-        mode = Mode.WARP; t = 0.0; warpTarget = target; warpLoaded = false; warpBoom = false
+        mode = Mode.WARP; t = 0.0; warpTarget = target; warpFrom = system; warpLoaded = false; warpBoom = false
         pulsing = false
         combat.leftSystem()
         say("Hyperdrive: jumping to ${Galaxy.name(target)}")
@@ -2467,8 +2475,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 arrive()
                 wormholeFrom = from
             } else {
+                val left = warpFrom
                 enter(warpTarget)
                 arrive()
+                highwayNote = Highways.noteLeave(left)
             }
         }
         if (t > 4.6) {
@@ -2482,7 +2492,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             } else if (wormhole) {
                 wormhole = false; stretchAmt = 0.0
                 say("Through the wormhole: you're in ${Galaxy.galaxyName}, ${lyText(Universe.distance(wormholeFrom, galaxy) * 1e6)} from ${Universe.name(wormholeFrom)}")
-            } else say("Arrived: ${sys.name} (${sys.planets.size} worlds)")
+            } else {
+                val note = highwayNote
+                highwayNote = null
+                val base = "Arrived: ${sys.name} (${sys.planets.size} worlds)"
+                say(if (note.isNullOrEmpty()) base else "$base. $note")
+            }
         }
     }
 
@@ -2593,6 +2608,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 .append(Highways.introGalaxy).append(' ').append(Highways.introUniverse).append('\n')
         }
         sb.append("whopen ").append(if (Highways.opened) 1 else 0).append('\n')
+        sb.append("whshift ").append(Highways.shift).append('\n')
         sb.append("sys ").append(system).append('\n')
         val b = near ?: scene.bodies.first()
         sb.append("body ").append(b.spec.index).append('\n')
@@ -2802,7 +2818,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 val wb = wh?.getOrNull(1)?.toIntOrNull() ?: -1
                 val wg = wh?.getOrNull(2)?.toIntOrNull() ?: gx
                 val wu = wh?.getOrNull(3)?.toIntOrNull() ?: uv
-                if (wa >= 0 && wb >= 0 && wa != wb) Highways.restore(wa, wb, wg, wu, kv["whopen"]?.getOrNull(0) == "1")
+                if (wa >= 0 && wb >= 0 && wa != wb) Highways.restore(wa, wb, wg, wu, kv["whopen"]?.getOrNull(0) == "1", kv["whshift"]?.getOrNull(0)?.toIntOrNull() ?: 0)
                 else Highways.clearPin()
             } else Highways.clearPin()
             enter(s)
