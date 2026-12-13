@@ -220,7 +220,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 if (s.canDock) want.add(Btn("dock", "DOCK", false))
                 if (s.aboardCv) want.add(Btn("cvlaunch", "LAUNCH", false))
                 else if (s.canBoard) want.add(Btn("cvdock", "BOARD", false))
-                else if (s.canCall) want.add(Btn("cvcall", "CALL", false))
+                else if (s.canCall) want.add(Btn("cvcall", "CALL\nBATTLESHIP", false))
                 if (s.cabCall) want.add(Btn("cab", "FUEL\nCAB", false))
                 want.add(Btn("scan", "SCAN", false))
                 want.add(Btn("cam", if (s.freeLook) "FREE\nLOOK" else "CAM", false))
@@ -600,8 +600,15 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 c.drawArc(RectF(b.x - b.r * 0.7f, b.y - b.r * 0.7f, b.x + b.r * 0.7f, b.y + b.r * 0.7f), -90f, -360f * s.missile, false, accent)
             }
             val lines = b.label.split('\n')
-            if (b.r < 22 * d) label.textSize = 8.5f * d
-            for ((li, ln) in lines.withIndex()) c.drawText(ln, b.x, b.y + label.textSize * (0.36f + (li - (lines.size - 1) / 2f) * 1.05f), label)
+            val base = (if (b.r < 22 * d) 8.5f else 10.5f) * d
+            val maxW = b.r * 1.55f
+            for ((li, ln) in lines.withIndex()) {
+                label.letterSpacing = if (ln.length > 6) 0.02f else 0.12f
+                label.textSize = base
+                while (label.measureText(ln) > maxW && label.textSize > 6.5f * d) label.textSize *= 0.92f
+                c.drawText(ln, b.x, b.y + label.textSize * (0.36f + (li - (lines.size - 1) / 2f) * 1.05f), label)
+            }
+            label.letterSpacing = 0.12f
         }
         // Jetpack fuel
         if (s.mode == Game.Mode.WALK) {
