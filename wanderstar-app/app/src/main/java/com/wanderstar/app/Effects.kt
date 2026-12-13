@@ -76,8 +76,6 @@ class Effects {
         scanWave(s)
         if (s.heat > 0.01f && s.shipShown) flames(s)
         if (s.warp > 0.01f) tunnel(s)
-        if (s.tube > 0.5f) wormhole(s)
-        else if (s.worm) wormMouth(s)
         if (s.leviLaser > 0.01f) leviBeam(s)
         if (s.gun && s.beam > 0.01f) beam(s)
         s.combat?.let { combat(s, it, ship) }

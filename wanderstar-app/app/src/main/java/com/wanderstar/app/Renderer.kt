@@ -472,11 +472,19 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         var stationDone = stationWithShip || sDist > 250_000 || !sphereVisible(srx, sry, srz, 160.0)
         val starDist = s.cam.len()
         var starDone = inAir != null
+        var wormDone = !s.worm
+        var wDist = 0.0
+        if (s.worm) {
+            val dx = s.wormPos.x - s.cam.x; val dy = s.wormPos.y - s.cam.y; val dz = s.wormPos.z - s.cam.z
+            wDist = sqrt(dx * dx + dy * dy + dz * dz)
+            if (wDist > 800_000 || !sphereVisible(dx, dy, dz, 280.0)) wormDone = true
+        }
         for (b in order) {
             val rx = b.pos.x - s.cam.x; val ry = b.pos.y - s.cam.y; val rz = b.pos.z - s.cam.z
             val dist = sqrt(rx * rx + ry * ry + rz * rz)
             if (!starDone && starDist > dist) { drawStarPass(s, aspect, starDist); starDone = true }
             if (!stationDone && sDist > dist) { drawStationPass(s, aspect, sDist); stationDone = true }
+            if (!wormDone && wDist > dist) { drawWormPass(s, aspect, wDist); wormDone = true }
             if (!bsDone && bsDist > dist) { drawBattleshipPass(s, aspect, bsDist); bsDone = true }
             for (i in gsList.indices) if (!gDone[i] && gDistA[i] > dist) { drawGiantPass(s, aspect, gsList[i], gDistA[i]); gDone[i] = true }
             mark(s, b, rx, ry, rz)
@@ -526,6 +534,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         }
         if (!starDone) drawStarPass(s, aspect, starDist)
         if (!stationDone) drawStationPass(s, aspect, sDist)
+        if (!wormDone) drawWormPass(s, aspect, wDist)
         for (i in gsList.indices) if (!gDone[i]) { drawGiantPass(s, aspect, gsList[i], gDistA[i]); gDone[i] = true }
         if (!bsDone) drawBattleshipPass(s, aspect, bsDist)
         if (!shipDone) {
@@ -557,6 +566,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.depthMask(true)
         gl.clear(Gl.DEPTH_BUFFER_BIT)
         if (s.shipShown) drawShip(s, null)
+        ship.drawTunnel(gl, pShip, vp, s, skyCube, enc)
         fx.draw(gl, pFx, pPuff, vp, s, enc, ship)
     }
 
@@ -568,8 +578,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         val dz = s.leviPos.z - s.cam.z
         val dist = sqrt(dx * dx + dy * dy + dz * dz)
         if (dist > 450_000 || dist < 8 || !sphereVisible(dx, dy, dz, 1000.0)) return
-        val near = safeNear(dist - 300.0, s, aspect, 1.0)
-        val far = (dist + 500).toFloat().coerceAtLeast(near * 8f)
+        val near = safeNear(dist - 140.0, s, aspect, 1.0)
+        val far = (dist + 260).toFloat().coerceAtLeast(near * 8f)
         M4.perspective(proj, s.fov, aspect, near, far)
         M4.mul(vp, proj, view)
         gl.depthMask(true)
@@ -577,9 +587,24 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         val at = s.leviPos
         val sunDir = V3(-at.x, -at.y, -at.z).norm()
         val sunCol = sunAt(s, at, null)
-        val amb = floatArrayOf(0.04f, 0.05f, 0.07f)
-        val gnd = floatArrayOf(0.01f, 0.012f, 0.016f)
-        ship.drawLeviathan(gl, pSkin, vp, s, sunDir, sunCol, amb, gnd, skyCube, enc)
+        val amb = floatArrayOf(0.05f, 0.06f, 0.05f)
+        val gnd = floatArrayOf(0.01f, 0.014f, 0.012f)
+        ship.drawLeviathan(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, skyCube, enc)
+    }
+
+    /** The wormhole mouth, in a depth range of its own, the same way a planet is drawn from far off. */
+    private fun drawWormPass(s: Scene, aspect: Float, dist: Double) {
+        val near = min(max(0.5, (dist - 280) * 0.5).toFloat(), safeNear(dist - 280, s, aspect, 0.5))
+        M4.perspective(proj, s.fov, aspect, near, (dist + 320).toFloat().coerceAtLeast(near * 8f))
+        M4.mul(vp, proj, view)
+        gl.depthMask(true)
+        gl.clear(Gl.DEPTH_BUFFER_BIT)
+        val at = s.wormPos
+        val sunDir = V3(-at.x, -at.y, -at.z).norm()
+        val sunCol = sunAt(s, at, null)
+        val amb = floatArrayOf(0.06f, 0.04f, 0.08f)
+        val gnd = floatArrayOf(0.02f, 0.01f, 0.03f)
+        ship.drawWormMouth(gl, pShip, vp, s, sunDir, sunCol, amb, gnd, skyCube, enc)
     }
 
     /** Other pilots in this system: each in their own depth range, so a ship far off still reads. */

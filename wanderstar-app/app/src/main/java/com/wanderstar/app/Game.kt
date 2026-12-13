@@ -1648,8 +1648,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         mode = Mode.FLY
         leviAng = 0.0
         val a = Leviathans.anchor(target)
-        pos.set(a.x + 4200.0 + 6500.0, a.y, a.z)
-        frame.look(V3(-1.0, 0.0, 0.0), V3(0.0, 1.0, 0.0))
+        pos.set(a.x + 4200.0, a.y + 30.0, a.z + 280.0)
+        frame.look(V3(0.0, -0.08, -1.0), V3(0.0, 1.0, 0.0))
         speed = 30.0
         vel.set(frame.fwd).scale(speed)
         gear = 0.0
@@ -3223,11 +3223,13 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         pos.add(frame.fwd, speed * dt)
         vel.set(frame.fwd).scale(speed)
         pulsing = false; cruising = false
-        if (!tubeLoaded && tubeU > 0.42 && tubeTo != system && tubeTo in 0 until Galaxy.COUNT) {
+        if (!tubeLoaded && tubeU > 0.42 && tubeFrom in 0 until Galaxy.COUNT) {
+            tubeTo = randomSystem(tubeFrom)
             combat.leftSystem()
             enter(tubeTo)
             tubeLoaded = true
-            if (Highways.markOpened()) say("More wormholes can show up in other systems now. Most systems have none. This one still leads back.")
+            if (Highways.markOpened()) say("The tunnel bends. More wormholes can open in other systems now. This one lets you out somewhere else in the galaxy.")
+            else say("The tunnel bends. It will let you out somewhere else in the galaxy.")
         }
         if (tubeU >= 1.0) leaveTube(tubeTo)
         else if (tubeU <= 0.0) leaveTube(tubeFrom)
@@ -3241,17 +3243,30 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             enter(going)
         }
         val m = Highways.mouth(system)
-        val out = if (m != null) V3(m.x, m.y, m.z) else V3(0.0, 0.0, 1.0)
-        if (out.len() < 1.0) out.set(0.0, 0.0, 1.0) else out.norm()
-        if (m != null) pos.set(m.x, m.y, m.z).add(out, 2800.0) else pos.set(out).scale(200_000.0)
-        frame.look(out, if (abs(out.y) < 0.85) V3(0.0, 1.0, 0.0) else V3(1.0, 0.0, 0.0))
+        val backed = going == tubeFrom
+        if (m != null && backed) {
+            val out = V3(m.x, m.y, m.z)
+            if (out.len() < 1.0) out.set(0.0, 0.0, 1.0) else out.norm()
+            pos.set(m.x, m.y, m.z).add(out, 900.0)
+            frame.look(out, if (abs(out.y) < 0.85) V3(0.0, 1.0, 0.0) else V3(1.0, 0.0, 0.0))
+        } else arrive()
         speed = sp
         vel.set(frame.fwd).scale(speed)
         inTube = false
         tubeLoaded = false
         scene.tube = 0f
         snapCamera()
-        say(if (going == tubeFrom) "Back out of the wormhole" else "Out of the wormhole: ${sys.name}")
+        say(if (backed) "Back out of the wormhole" else "Out of the wormhole, in ${Galaxy.system(system).name}")
+    }
+
+    /** A system that is not [except]. The far end of a wormhole comes out at one of these. */
+    private fun randomSystem(except: Int): Int {
+        val n = Galaxy.COUNT
+        if (n < 2) return except
+        val rng = Rng(System.nanoTime() xor except.toLong() * 131)
+        var s = rng.int(n - 1)
+        if (s >= except) s++
+        return s
     }
 
     private fun tryEnterTube() {
@@ -3271,7 +3286,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         pulsing = false
         cruising = false
         superOn = false
-        say("Wormhole. Fly through to ${Galaxy.name(m.other)}. Turn around to come back out here.")
+        say("Wormhole. Fly the tunnel. It comes out somewhere else in the galaxy.")
     }
 
     /** Once, until pressed: the old scan. The hunt is a mission now. */
@@ -3352,7 +3367,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (mode == Mode.FLY || mode == Mode.WALK) pushFromLeviathan()
         val bs = combat.battleship
         if (bs != null && bs.dying < 0) {
-            val mouth = V3(leviPos.x, leviPos.y, leviPos.z).add(leviFrame.fwd, 900.0)
+            val mouth = V3(leviPos.x, leviPos.y, leviPos.z).add(leviFrame.fwd, 90.0)
             if (mouth.dist(bs.pos) < 28_000) {
                 scene.leviLaser = 1f
                 scene.leviMouth.set(mouth)
@@ -3367,13 +3382,13 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val p = if (mode == Mode.WALK) walkPos else pos
         val fwd = leviFrame.fwd
         val along = (p.x - leviPos.x) * fwd.x + (p.y - leviPos.y) * fwd.y + (p.z - leviPos.z) * fwd.z
-        val c = along.coerceIn(-900.0, 900.0)
+        val c = along.coerceIn(-100.0, 80.0)
         val cx = leviPos.x + fwd.x * c
         val cy = leviPos.y + fwd.y * c
         val cz = leviPos.z + fwd.z * c
         var dx = p.x - cx; var dy = p.y - cy; var dz = p.z - cz
         var d2 = dx * dx + dy * dy + dz * dz
-        val rad = 360.0
+        val rad = 34.0
         if (d2 >= rad * rad) return
         if (d2 < 0.25) { dx = leviFrame.up.x; dy = leviFrame.up.y; dz = leviFrame.up.z; d2 = 1.0 }
         val d = sqrt(d2)

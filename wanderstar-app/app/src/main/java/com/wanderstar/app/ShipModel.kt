@@ -439,6 +439,14 @@ class ShipModel {
     }
 
     private val cf = Frame()
+    private val formFrame = Frame()
+    private var leviVao = 0
+    private var leviVbo = 0
+    private var leviCount = 0
+    private var mouthVao = 0
+    private var mouthCount = 0
+    private var tubeMesh = 0
+    private var tubeCount = 0
 
     /** A world's animals near the camera: each body part posed for its walk, graze, hop or flight. */
     /** A move of a made animal: per frame, per bone, a 3x4 matrix (rows). */
@@ -518,25 +526,196 @@ class ShipModel {
         for (j in 0 until n) out[j] = m[a + j] + (m[b + j] - m[a + j]) * fr
     }
 
-    /** The space leviathan: one skinned whale, already scaled, swimming on its Swim clip. */
+    /** A space leviathan: a long plated creature, swimming. Built in metres, nose along +z. */
     fun drawLeviathan(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float) {
         if (!s.leviathan) return
-        val an = animal(gl, "leviathan") ?: return
-        val clip = an.clips["Swim"] ?: an.clips.values.firstOrNull() ?: return
-        begin(gl, p, vp, s, s.cam, sunDir, sunCol, amb, gnd, 1f, env, enc, 0f)
-        sample(clip, an.bones, s.leviTime, pose)
-        val bones = p.u("uBones")
-        if (bones >= 0) gl.uniform4fv(bones, an.bones * 3, pose)
-        val tint = p.u("uTint")
-        if (tint >= 0) gl.uniform3f(tint, 0.72f, 0.86f, 1f)
-        val ta = p.u("uTintAmt")
-        if (ta >= 0) gl.uniform1f(ta, 0.25f)
+        val b = Builder()
+        buildLeviathan(b, s.leviTime.toFloat())
+        val (v, idx) = b.finish()
+        putLeviathan(gl, v, idx)
         val at = s.leviPos
-        M4.model(model, (at.x - s.cam.x).toFloat(), (at.y - s.cam.y).toFloat(), (at.z - s.cam.z).toFloat(), s.leviFrame, 3.2f)
+        begin(gl, p, vp, s, at, sunDir, sunCol, amb, gnd, 0f, env, enc, 0f)
+        M4.model(model, (at.x - s.cam.x).toFloat(), (at.y - s.cam.y).toFloat(), (at.z - s.cam.z).toFloat(), s.leviFrame, 1f)
         gl.uniformMatrix4fv(p.u("uModel"), model)
-        gl.bindVertexArray(an.vao)
-        gl.drawElements(Gl.TRIANGLES, an.count, Gl.UNSIGNED_SHORT, 0)
+        gl.bindVertexArray(leviVao)
+        gl.drawElements(Gl.TRIANGLES, leviCount, Gl.UNSIGNED_SHORT, 0)
         gl.bindVertexArray(0)
+    }
+
+    /** The wormhole mouth: a disc and a throat, in metres, opening toward +z. */
+    fun drawWormMouth(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float) {
+        if (!s.worm) return
+        if (mouthVao == 0) {
+            val b = Builder()
+            buildWormMouth(b)
+            val (v, idx) = b.finish()
+            mouthVao = upload(gl, v, idx)
+            mouthCount = idx.size
+        }
+        val p0 = s.wormPos
+        var fx = p0.x; var fy = p0.y; var fz = p0.z
+        var fl = sqrt(fx * fx + fy * fy + fz * fz)
+        if (fl < 1.0) { fx = 0.0; fy = 0.0; fz = 1.0; fl = 1.0 }
+        formFrame.look(V3(fx / fl, fy / fl, fz / fl), V3(0.0, 1.0, 0.0))
+        formFrame.roll(s.time * 0.22)
+        begin(gl, p, vp, s, p0, sunDir, sunCol, amb, gnd, 0f, env, enc, 0f)
+        M4.model(model, (p0.x - s.cam.x).toFloat(), (p0.y - s.cam.y).toFloat(), (p0.z - s.cam.z).toFloat(), formFrame, 1f)
+        gl.uniformMatrix4fv(p.u("uModel"), model)
+        gl.bindVertexArray(mouthVao)
+        gl.drawElements(Gl.TRIANGLES, mouthCount, Gl.UNSIGNED_SHORT, 0)
+        gl.bindVertexArray(0)
+    }
+
+    /** The tunnel you fly down. It sits in front of the camera and rolls as you go. */
+    fun drawTunnel(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, env: Int, enc: Float) {
+        if (tubeMesh == 0) {
+            val b = Builder()
+            buildTunnel(b)
+            val (v, idx) = b.finish()
+            tubeMesh = upload(gl, v, idx)
+            tubeCount = idx.size
+        }
+        formFrame.set(s.camFrame)
+        formFrame.roll(s.time * 0.45)
+        val sun = floatArrayOf(0.55f, 0.45f, 0.9f)
+        begin(gl, p, vp, s, s.cam, V3(0.2, 0.7, 0.4).norm(), sun, floatArrayOf(0.05f, 0.04f, 0.08f), floatArrayOf(0.02f, 0.01f, 0.04f), 0f, env, enc, 0f)
+        M4.model(model, 0f, 0f, 0f, formFrame, 1f)
+        gl.uniformMatrix4fv(p.u("uModel"), model)
+        gl.bindVertexArray(tubeMesh)
+        gl.drawElements(Gl.TRIANGLES, tubeCount, Gl.UNSIGNED_SHORT, 0)
+        gl.bindVertexArray(0)
+    }
+
+    private fun putLeviathan(gl: Gl, v: ByteBuffer, idx: ShortArray) {
+        if (leviVao == 0) {
+            leviVao = gl.genVertexArray()
+            gl.bindVertexArray(leviVao)
+            leviVbo = gl.genBuffer()
+            gl.bindBuffer(Gl.ARRAY_BUFFER, leviVbo)
+            gl.bufferData(Gl.ARRAY_BUFFER, v.limit(), v, Gl.DYNAMIC_DRAW)
+            val st = Builder.STRIDE
+            gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, Gl.FLOAT, false, st, 0)
+            gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, Gl.FLOAT, false, st, 12)
+            gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, Gl.FLOAT, false, st, 24)
+            gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, Gl.FLOAT, false, st, 36)
+            val ib = gl.genBuffer()
+            gl.bindBuffer(Gl.ELEMENT_ARRAY_BUFFER, ib)
+            val b = ByteBuffer.allocateDirect(idx.size * 2).order(ByteOrder.nativeOrder())
+            b.asShortBuffer().put(idx)
+            b.limit(idx.size * 2)
+            gl.bufferData(Gl.ELEMENT_ARRAY_BUFFER, idx.size * 2, b, Gl.STATIC_DRAW)
+            leviCount = idx.size
+            gl.bindVertexArray(0)
+        } else {
+            gl.bindBuffer(Gl.ARRAY_BUFFER, leviVbo)
+            gl.bufferData(Gl.ARRAY_BUFFER, v.limit(), v, Gl.DYNAMIC_DRAW)
+        }
+    }
+
+    /** Side swing, lift, and the z of a point [u] along the creature (0 tail, 1 nose). */
+    private fun swimAt(u: Float, t: Float): FloatArray {
+        val phase = t * 1.7f
+        val side = sin(phase - u * 7.2f) * 24f * (1.05f - u)
+        val lift = cos(phase * 0.65f - u * 4.2f) * 6f
+        return floatArrayOf(side, lift, -108f + u * 196f)
+    }
+
+    private fun bodyRad(u: Float): Float = when {
+        u < 0.07f -> 1.5f + u / 0.07f * 7f
+        u < 0.5f -> 8.5f + sin((u - 0.07f) / 0.43f * PI.toFloat()) * 14f
+        u < 0.8f -> 16f - (u - 0.5f) / 0.3f * 7f
+        else -> 9f + sin((u - 0.8f) / 0.2f * PI.toFloat()) * 5f
+    }
+
+    private fun buildLeviathan(b: Builder, t: Float) {
+        val hide = Mat(lin(floatArrayOf(0.07f, 0.09f, 0.08f)), 0.25f, 0.55f, 0f)
+        val plate = Mat(lin(floatArrayOf(0.04f, 0.06f, 0.055f)), 0.45f, 0.4f, 0f)
+        val belly = Mat(lin(floatArrayOf(0.05f, 0.28f, 0.24f)), 0.05f, 0.35f, 0.45f)
+        val eye = Mat(lin(floatArrayOf(0.35f, 1f, 0.85f)), 0.1f, 0.15f, 1.3f)
+        val horn = Mat(lin(floatArrayOf(0.16f, 0.14f, 0.12f)), 0.3f, 0.45f, 0f)
+        val nu = 28; val nv = 14
+        b.grid(nu, nv, true, false, { i, j, out ->
+            val u = i / (nu - 1f)
+            val sw = swimAt(u, t)
+            val a = 2f * PI.toFloat() * j / nv
+            var rad = bodyRad(u)
+            if (j % 2 == 0 && u in 0.15f..0.75f) rad += 1.3f
+            val jaw = if (u > 0.84f && sin(a) < 0f) sin(t * 2.1f) * 5f * (u - 0.84f) / 0.16f else 0f
+            out[0] = sw[0] + cos(a) * rad
+            out[1] = sw[1] + sin(a) * rad - jaw
+            out[2] = sw[2]
+        }) { p, _ -> if (p[1] < swimAt(0.5f, t)[1] - 2f) belly else if (((p[2] * 0.15f).toInt()) % 2 == 0) plate else hide }
+        fun fin(side: Float, u0: Float) {
+            val sw = swimAt(u0, t)
+            b.grid(7, 3, false, side < 0f, { i, j, out ->
+                val u = i / 6f
+                val v = j / 2f - 0.5f
+                val flap = sin(t * 2.4f) * side
+                out[0] = sw[0] + side * (bodyRad(u0) + u * 36f)
+                out[1] = sw[1] - 2f + v * 2.4f + flap * u * 16f
+                out[2] = sw[2] - u * 18f
+            }) { _, _ -> hide }
+        }
+        fin(1f, 0.42f); fin(-1f, 0.42f)
+        val tail = swimAt(0.02f, t)
+        b.grid(6, 4, false, false, { i, j, out ->
+            val u = i / 5f
+            val v = j / 3f - 0.5f
+            val wag = sin(t * 1.7f) * 10f
+            out[0] = tail[0] + v * (8f + u * 28f) + wag * (1f - u)
+            out[1] = tail[1] + v * v * 4f
+            out[2] = tail[2] - 6f - u * 22f
+        }) { _, _ -> plate }
+        val head = swimAt(0.93f, t)
+        ellipsoid(b, head[0] + 5f, head[1] + 6f, head[2] + 4f, 2.1f, 2.1f, 2.4f, 5, 8, eye, false)
+        ellipsoid(b, head[0] - 5f, head[1] + 6f, head[2] + 4f, 2.1f, 2.1f, 2.4f, 5, 8, eye, false)
+        ellipsoid(b, head[0] + 3.5f, head[1] + 12f, head[2] - 2f, 1.1f, 7f, 1.1f, 4, 6, horn, false)
+        ellipsoid(b, head[0] - 3.5f, head[1] + 12f, head[2] - 2f, 1.1f, 7f, 1.1f, 4, 6, horn, false)
+        for (k in 0 until 5) {
+            val u = 0.22f + k * 0.1f
+            val sw = swimAt(u, t)
+            ellipsoid(b, sw[0], sw[1] + bodyRad(u) + 1.5f, sw[2], 1.2f, 4.5f, 2.2f, 4, 6, plate, false)
+        }
+    }
+
+    private fun buildWormMouth(b: Builder) {
+        val shell = Mat(lin(floatArrayOf(0.10f, 0.045f, 0.16f)), 0.55f, 0.32f, 0.12f)
+        val band = Mat(lin(floatArrayOf(0.42f, 0.22f, 0.95f)), 0.15f, 0.22f, 0.85f)
+        val hot = Mat(lin(floatArrayOf(0.72f, 0.55f, 1f)), 0.05f, 0.18f, 1.35f)
+        val pit = Mat(lin(floatArrayOf(0.012f, 0.004f, 0.02f)), 0.05f, 0.85f, 0.05f)
+        torus(b, 0f, 0f, 0f, 230f, 28f, 56, 14) { _ -> shell }
+        torus(b, 0f, 0f, -6f, 160f, 10f, 40, 10) { _ -> band }
+        torus(b, 0f, 0f, -16f, 96f, 6f, 32, 8) { _ -> hot }
+        b.grid(18, 24, true, true, { i, j, out ->
+            val u = i / 17f
+            val a = 2f * PI.toFloat() * j / 24f
+            val rad = 78f * (1f - u * 0.55f)
+            val twist = u * 2.4f
+            out[0] = cos(a + twist) * rad
+            out[1] = sin(a + twist) * rad
+            out[2] = -8f - u * 260f
+        }) { p, _ -> if (p[2] < -180f) pit else band }
+        ellipsoid(b, 0f, 0f, -280f, 34f, 34f, 18f, 8, 14, pit, false)
+    }
+
+    private fun buildTunnel(b: Builder) {
+        val wall = Mat(lin(floatArrayOf(0.08f, 0.04f, 0.14f)), 0.2f, 0.4f, 0.15f)
+        val rib = Mat(lin(floatArrayOf(0.5f, 0.32f, 1f)), 0.1f, 0.25f, 0.9f)
+        val end = Mat(lin(floatArrayOf(0.85f, 0.75f, 1f)), 0.05f, 0.15f, 1.6f)
+        val rings = 36
+        val sides = 18
+        b.grid(rings, sides, true, true, { i, j, out ->
+            val u = i / (rings - 1f)
+            val a = 2f * PI.toFloat() * j / sides
+            val wob = 1f + 0.08f * sin(u * 18f + a * 3f)
+            val rad = (78f - u * 10f) * wob
+            out[0] = cos(a) * rad
+            out[1] = sin(a) * rad
+            out[2] = 30f + u * 1100f
+        }) { p, _ ->
+            val band = ((p[2] / 70f).toInt()) % 3 == 0
+            if (p[2] > 1000f) end else if (band) rib else wall
+        }
     }
 
     fun drawCreatures(gl: Gl, p: Renderer.Prog, ps: Renderer.Prog, vp: FloatArray, s: Scene, b: Body, fauna: Fauna, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float, visible: (Double, Double, Double, Double) -> Boolean) {
