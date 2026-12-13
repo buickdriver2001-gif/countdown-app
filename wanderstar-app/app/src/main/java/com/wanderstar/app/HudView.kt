@@ -213,7 +213,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 want.add(Btn("boost", "BOOST", true)); want.add(Btn("brake", "BRAKE", true))
                 if (s.canPulse || s.pulsing) want.add(Btn("pulse", if (s.pulsing) "STOP\nPULSE" else "PULSE", false))
                 // A course set to another star (or galaxy): one tap lines up and crosses the light years
-                if (s.canSuper) want.add(Btn("superpulse", "SUPER\nPULSE", false))
+                if (s.canSuper || s.superOn) want.add(Btn("superpulse", if (s.superOn) "STOP\nSUPER" else "SUPER\nPULSE", false))
                 if (s.canLand) want.add(Btn("land", "LAND", false))
                 if (s.canTrade) want.add(Btn("trade", "TRADE", false))
                 if (s.canExit) want.add(Btn("eva", "EXIT", false))
@@ -532,8 +532,9 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 else -> ""
             }
             val fromStar = if (s.inAir || s.altitude < 3000) "" else "STAR ${distText(s.starDist)}"
-            val txt = if (s.cruise > 0.05f) "${if (s.superOn) "SUPER PULSE" else "CRUISE"}  ·  ${lyShort(s.courseLy)} TO ${s.courseName.uppercase()}  ·  %d:%02d".format((s.courseEta / 60).toInt(), (s.courseEta % 60).toInt())
-                else "SPEED $sp" + (if (where.isNotEmpty()) "      $where" else "") + (if (fromStar.isNotEmpty()) "      $fromStar" else "") + (if (s.pulsing) "      PULSE DRIVE ON" else "")
+            val txt = if (s.superOn && s.courseOn) "SUPER PULSE  ·  ${lyShort(s.courseLy)} TO ${s.courseName.uppercase()}  ·  %d:%02d".format((s.courseEta / 60).toInt(), (s.courseEta % 60).toInt())
+                else if (s.cruise > 0.05f) "CRUISE  ·  ${lyShort(s.courseLy)} TO ${s.courseName.uppercase()}  ·  %d:%02d".format((s.courseEta / 60).toInt(), (s.courseEta % 60).toInt())
+                else "SPEED $sp" + (if (where.isNotEmpty()) "      $where" else "") + (if (fromStar.isNotEmpty()) "      $fromStar" else "") + (if (s.superOn) "      SUPER PULSE" else if (s.pulsing) "      PULSE DRIVE ON" else "")
             mono.textSize = 11 * d; mono.alpha = 235
             mono.textAlign = Paint.Align.CENTER
             val tw = mono.measureText(txt) / 2 + 16 * d

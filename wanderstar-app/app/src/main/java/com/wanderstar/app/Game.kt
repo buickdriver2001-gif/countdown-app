@@ -802,12 +802,14 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         // Super pulse: one tap, and the ship lines up on the course and crosses the light years
         if (input.superPulse) {
             when {
+                superOn -> { superOn = false; say("Super pulse off") }
                 holdStill -> say("Hold still: the fuel cab's hose is connected")
                 tank() <= 0 -> say("No fuel for the super pulse" + (if (cabOk().isEmpty()) ": tap FUEL CAB to call one" else ""))
                 !pulsing && !canPulse() -> say(if (combat.jammed) "Super pulse jammed: pirates nearby" else "Get clear of the planet's air to super pulse")
                 else -> {
                     if (!pulsing) { pulsing = true; pulseFar = courseOn || pos.dist(scene.stationPos) > AUTO_DOCK }
                     superOn = true
+                    cruiseCharge = 0.0
                     say(if (courseOn) "Super pulse: lining up on ${courseName()}. It uses more fuel." else "Super pulse on. It uses more fuel.")
                 }
             }
@@ -937,7 +939,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             tank() <= 0 && !pulsing -> {
                 if (inAir) { target = 0.0; accel = 25.0 } else { target = min(speed, 160.0 * sh.speed); accel = 6000.0 }
             }
-            pulsing -> { target = PULSE_SPEED * sh.pulse * (if (superOn && !cruising) SUPER_SPEED else 1.0); accel = 9000.0 * sh.pulse }
+            pulsing -> { target = PULSE_SPEED * sh.pulse * (if (superOn) SUPER_SPEED else 1.0); accel = 9000.0 * sh.pulse }
             inAir -> {
                 val cruise = 95.0 * sh.speed
                 val fast = 330.0 * sh.speed
@@ -2253,7 +2255,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (heading && pulsing && !inAir && !inTube) {
             val want = courseDir()
             val steer = if (input.autoPilot) aroundObstacles(V3(pos.x, pos.y, pos.z).add(want, 1e10)) else want
-            val onLine = frame.fwd.dot(want) > cos(0.17) || frame.fwd.dot(steer) > cos(0.22)
+            val onLine = superOn || frame.fwd.dot(want) > cos(0.17) || frame.fwd.dot(steer) > cos(0.22)
             if (!cruising) {
                 if (onLine) {
                     cruiseCharge += dt
@@ -2267,7 +2269,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                         })
                     }
                 } else cruiseCharge = 0.0
-            } else if (!input.autoPilot && frame.fwd.dot(want) < cos(0.5) && frame.fwd.dot(steer) < cos(0.5)) {
+            } else if (!superOn && !input.autoPilot && frame.fwd.dot(want) < cos(0.5) && frame.fwd.dot(steer) < cos(0.5)) {
                 cruising = false; cruiseCharge = 0.0
                 say("Course lost: turn back toward ${courseName()}")
             } else {
@@ -2279,7 +2281,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             say("Stopped between the stars: ${lyText(courseLeft())} to go")
         }
         cruiseAmt += ((if (cruising) 1.0 else 0.0) - cruiseAmt) * min(1.0, dt * 1.5)
-        superAmt += ((if (cruising && superOn) 1.0 else 0.0) - superAmt) * min(1.0, dt * 1.2)
+        superAmt += ((if (superOn) 1.0 else 0.0) - superAmt) * min(1.0, dt * 2.0)
     }
 
     /** At the edge of the new system (in another galaxy, if that was the course), still pulsing, facing in. */
