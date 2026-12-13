@@ -932,7 +932,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
         mono.color = Color.rgb(190, 255, 230)
         mono.alpha = 255
         mono.textSize = 11f * d
-        c.drawText("SCAN FOR MYSTERIOUS MOVEMENT", mysteryR.centerX(), mysteryR.centerY() + 4f * d, mono)
+        c.drawText("FIND A FAR LEVIATHAN", mysteryR.centerX(), mysteryR.centerY() + 4f * d, mono)
         mono.textAlign = Paint.Align.LEFT
         mono.color = Color.rgb(205, 240, 255)
         accent.color = CYAN

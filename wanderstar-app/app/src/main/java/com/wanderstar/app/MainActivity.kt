@@ -130,7 +130,7 @@ class MainActivity : Activity() {
         // (no buttons until the main menu's up and you've chosen to play)
         hud.hidden = true
         root.addView(hud, FrameLayout.LayoutParams(-1, -1))
-        map = MapView(this, { jumpTo(it) }, { closeMap() }, { setCourse(it) }, { sys, nav -> planetCourse(sys, nav) }).apply { visibility = View.GONE }
+        map = MapView(this, { jumpTo(it) }, { closeMap() }, { setCourse(it) }, { sys, nav -> planetCourse(sys, nav) }, { prefer -> seekLeviathan(prefer) }).apply { visibility = View.GONE }
         root.addView(map, FrameLayout.LayoutParams(-1, -1))
         pausePanel = buildPause()
         settingsPanel = buildSettings()
@@ -245,6 +245,14 @@ class MainActivity : Activity() {
         }
         if (system == g.system) loop.input.nav = nav else { g.aimAt(system, nav); loop.input.course = system }
         closeMap()
+    }
+
+    /** The map's FIND LEVIATHAN button. Closes the chart and points the ship at one. */
+    private fun seekLeviathan(prefer: Int) {
+        val g = loop.game ?: return
+        val msg = g.seekLeviathan(prefer)
+        closeMap()
+        toast(msg)
     }
 
     private fun jumpTo(target: Int) {
@@ -1439,7 +1447,7 @@ class MainActivity : Activity() {
                     r.project(a.x - g.scene.cam.x, a.y - g.scene.cam.y, a.z - g.scene.cam.z, tmp)
                     s.code[n] = Game.NAV_LEVI
                     s.names[n] = "Leviathan"
-                    s.kind[n] = "It will not attack you"
+                    s.kind[n] = "Follow the marker. It will not attack you"
                     s.mx[n] = tmp[0]; s.my[n] = tmp[1]; s.dist[n] = tmp[2]; s.ax[n] = tmp[3]; s.ay[n] = tmp[4]
                     n++
                 }
@@ -1457,7 +1465,7 @@ class MainActivity : Activity() {
             "Flying: drag the left side of the screen to steer (a stick appears under your thumb). Hold BOOST to go faster and BRAKE to slow down. With nothing held, the ship creeps at 1 mph, so you can line up a dock. Hold BOOST and it climbs to the old cruising speed, then on to full boost. Drag the right side to look round the ship: the view swings back behind it when you let go, or tap CAM (top right) for free look, where it stays wherever you leave it. Out in space, with the pulse drive off, EXIT climbs out on a tether. It stops you at 100 m. Fly back to the hatch and tap BOARD.",
             "Play together: from the pause menu, one of you taps Play together and Host a room. Tell the other the 4-character code. They tap Join with that code. Up to 3 pilots. You see each other's ships in the same system. On the system map their mark moves as they fly. On the galaxy map it moves around their star, and slides to the next star while they cruise. On the universe map it moves around their galaxy, and slides across while they cross to another. The marks keep moving while the map is open. Tap Trade signal if you want to trade. Their marker says WANTS TO TRADE. Meet within about half a kilometre and tap TRADE. GIVE is free. SELL waits until they tap BUY.",
             "The real sky: the galaxy you start in is the Milky Way. You wake on Earth, in the Solar System: Mercury, Venus, Earth and the Moon, Mars, the asteroid belt, Jupiter, Saturn, Uranus, Neptune and Pluto, in that order. The nearest stars (Proxima Centauri, Sirius, Vega and the others) sit at their real distances from the Sun. On the universe map, Andromeda is 2.5 million light years out, with the Magellanic Clouds close by and the other nearby galaxies where they really are. The rest of each galaxy is drawn smaller, so you can still cross it.",
-            "Wormholes, the leviathan, and the scan: a violet WORMHOLE mark is in your system. Fly into the mouth and keep going. It loads the next system while you are still in the tunnel. Turn around to come back out. Some systems have a LEVIATHAN. It will not attack you. If a pirate battleship is chasing you near it, the leviathan fires and destroys the battleship. The first time you play, a button says SCAN FOR MYSTERIOUS MOVEMENT. Press it once. A gold course stays on a far system in this galaxy. It is not one of the three missions.",
+            "Wormholes and the leviathan: a violet WORMHOLE mark is in your system. Fly into the mouth and keep going. It loads the next system while you are still in the tunnel. Turn around to come back out. The Solar System always has a LEVIATHAN, out past Mars, just before the asteroid belt. Other systems have them too, marked in teal on the galaxy map. It will not attack you. Open the map and tap FIND LEVIATHAN: the ship tracks it. Take off, then hold PULSE. If a pirate battleship is chasing you near it, the leviathan fires and destroys the battleship. FIND A FAR LEVIATHAN (once) sets a gold course to another one, far off. It is not one of the three missions.",
             "Personal battleship: a capital ship (a free model, the Imperial) is parked in the system, marked YOUR SHIP. Fly up to the stern and slow down, then tap BOARD. It will not pull you in from far away. The battleship has its own fuel tank, so an empty starship does not empty it. LAUNCH puts you back in the small ship. CALL brings the battleship to you.",
             "Landing: fly low (under about 300 m) and not too fast, and LAND appears. The ship sets itself down. GET OUT to walk; TAKE OFF to lift off again.",
             "On foot: the left side walks, the right side looks. Hold JETPACK to fly up for a moment (it refills on the ground) and RUN to go faster. Walk back to the ship and tap BOARD.",
@@ -1474,7 +1482,7 @@ class MainActivity : Activity() {
             "Out in the systems: some stars are dwarfs (small white ones, dim brown ones). Many systems have a gas giant far out (no ground to land on: tap its marker to fly there), some an asteroid field to weave through, and now and then a vast glowing dust cloud fills much of a system.",
             "Black holes and other galaxies: every galaxy has a black hole at its heart (on the map). Fly close and its pull drags you in; boost away while you can. Fall through its event horizon and you're stretched out and thrown through a wormhole into another galaxy, chosen at random. Or open the map, switch to UNIVERSE, pick a galaxy and SET COURSE, then PULSE at the marker (or tap SUPER PULSE, twice as fast for half as much fuel again): it carries you across millions of light years in a few minutes. Your progress in each galaxy is kept.",
             "The Far Shore: this universe is one of eight, each unimaginably far beyond the last, and the eighth is the Far Shore, about 1.2 quintillion light years from where you began. In every universe but the last, one galaxy's black hole is the Rift (violet, and marked on the UNIVERSE map). Fall through it and you cross into the next universe, with your ship, credits and cargo, but there's no way back, and what you found in the universe you left stays behind.",
-            "Flying to another star: on the map, tap a star and SET COURSE (up to 200 light years). Out in space, aim at the gold course marker and engage PULSE: after a moment the interstellar cruise carries you there. Or tap SUPER PULSE: the ship lines itself up and crosses in about half the time, for half as much fuel again (the map shows both). Stop and you'll wait between the stars until you carry on. JUMP is quicker but only reaches as far as your hyperdrive.",
+            "The maps: SYSTEM, GALAXY and UNIVERSE. The left stick moves through the chart, the right stick turns it, and the middle stick zooms. You can still drag to turn. Tap a star and SET COURSE, then out in space aim at the gold marker and hold PULSE (or SUPER PULSE, twice as fast, half as much fuel again). JUMP is quicker but only reaches as far as your hyperdrive. FIND LEVIATHAN points the ship at one.",
             "Trade stations: every system has one, near where you arrive. Pulse straight at it (or tap its marker to target it) and you'll drop out and dock by yourself; or fly up to it and tap DOCK to sell your cargo, buy goods, take on missions, buy ships and upgrade your hyperdrive. Prices differ from system to system.",
             "Missions: bring a station what it asks for, land on a world it wants surveyed, or carry a parcel to another system's station. Your current goal shows top left; mission systems are ringed in gold on the map.",
             "Ships: switch between the ships you own from the MENU. Each flies differently and carries a different amount; the hauler carries the most.",

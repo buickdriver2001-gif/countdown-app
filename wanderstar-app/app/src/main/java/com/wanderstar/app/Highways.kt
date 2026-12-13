@@ -5,8 +5,9 @@ import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
- * A few wormholes in each galaxy. Each one joins two systems and can be flown both ways.
- * The pair in the system you start this version in is pinned so there is always one to find.
+ * Wormholes. The first time a save loads with this update, one is placed in the system you are in.
+ * Fly through it and a random handful of others appear across the galaxy. Most systems never have one.
+ * Each joins two systems and can be flown both ways. They are not drawn as lines across the galaxy map.
  */
 object Highways {
     /** How close you have to fly to the mouth before you are inside it (metres). */
@@ -14,57 +15,115 @@ object Highways {
 
     class Mouth(val x: Double, val y: Double, val z: Double, val other: Int)
 
-    /** The wormhole placed in the system you were in when this version started. -1 until then. */
+    /** The wormhole placed in the system you were in the first time this update loaded. -1 until then. */
     @Volatile var introA = -1
     @Volatile var introB = -1
+    /** Which galaxy and universe that first wormhole belongs to. It does not follow you to another galaxy. */
+    @Volatile var introGalaxy = -1
+    @Volatile var introUniverse = -1
+    /** Set once you have flown through a wormhole. Until then, only the first one exists. */
+    @Volatile var opened = false
 
     private var cacheSeed = Long.MIN_VALUE
     private var cacheA = Int.MIN_VALUE
     private var cacheB = Int.MIN_VALUE
+    private var cacheOpen = false
+    private var cacheUni = Int.MIN_VALUE
+    private var cacheGal = Int.MIN_VALUE
     private var cached = emptyList<Pair<Int, Int>>()
     private val mouths = HashMap<Int, Mouth>()
 
     /** Every wormhole in the loaded galaxy, as the two systems it joins. */
+    @Synchronized
     fun pairs(): List<Pair<Int, Int>> {
         ensure()
         return cached
     }
 
     /** The mouth in [sys], or null if this system has none. */
+    @Synchronized
     fun mouth(sys: Int): Mouth? {
         if (sys !in 0 until Galaxy.COUNT) return null
         ensure()
         return mouths[sys]
     }
 
+    /** Forgets the first wormhole. Used when a brand-new game starts, or the first load of this update. */
+    @Synchronized
+    fun clearPin() {
+        introA = -1
+        introB = -1
+        introGalaxy = -1
+        introUniverse = -1
+        opened = false
+        cacheSeed = Long.MIN_VALUE
+    }
+
+    /** Puts back the saved wormhole. Does not place a new one. */
+    @Synchronized
+    fun restore(a: Int, b: Int, galaxy: Int, universe: Int, open: Boolean) {
+        introA = a
+        introB = b
+        introGalaxy = galaxy
+        introUniverse = universe
+        opened = open
+        cacheSeed = Long.MIN_VALUE
+    }
+    @Synchronized
+    fun pin(sys: Int) {
+        if (introA >= 0 || sys !in 0 until Galaxy.COUNT) return
+        val rng = Rng(Rng.mix(Galaxy.SEED, sys.toLong() + 17))
+        var other = (sys + 48 + rng.int(140)) % Galaxy.COUNT
+        if (other == sys) other = (sys + 1) % Galaxy.COUNT
+        introA = minOf(sys, other)
+        introB = maxOf(sys, other)
+        introGalaxy = Galaxy.index
+        introUniverse = Universe.current
+        cacheSeed = Long.MIN_VALUE
+    }
+
+    /** The player flew through. Random wormholes in other systems turn on. The first one stays put. */
+    @Synchronized
+    fun markOpened(): Boolean {
+        if (opened) return false
+        opened = true
+        cacheSeed = Long.MIN_VALUE
+        return true
+    }
+
+    @Synchronized
     private fun ensure() {
         val a = introA
         val b = introB
-        if (cacheSeed == Galaxy.SEED && cacheA == a && cacheB == b && cached.isNotEmpty()) return
+        if (cacheSeed == Galaxy.SEED && cacheA == a && cacheB == b && cacheOpen == opened &&
+            cacheUni == Universe.current && cacheGal == Galaxy.index) return
         cacheSeed = Galaxy.SEED
         cacheA = a
         cacheB = b
-        val used = HashSet<Int>()
-        val out = ArrayList<Pair<Int, Int>>()
-        val rng = Rng(Rng.mix(Galaxy.SEED, 0x110E))
+        cacheOpen = opened
+        cacheUni = Universe.current
+        cacheGal = Galaxy.index
         val n = Galaxy.COUNT
-        var i = 3
-        while (i < n - 4) {
-            val p = i
-            var q = (i + 37 + rng.int(90)) % n
-            if (q == p) q = (p + 50) % n
-            if (p !in used && q !in used) {
+        val out = ArrayList<Pair<Int, Int>>()
+        if (opened && n > 2) {
+            val rng = Rng(Rng.mix(Galaxy.SEED, 0x110E))
+            val used = HashSet<Int>()
+            var guard = 0
+            while (out.size < 7 && guard < 500) {
+                guard++
+                val p = rng.int(n)
+                val q = rng.int(n)
+                if (p == q || p in used || q in used) continue
                 out.add(p to q)
                 used.add(p)
                 used.add(q)
             }
-            i += 11
         }
-        if (a in 0 until n && b in 0 until n && a != b) {
+        val introHere = a in 0 until n && b in 0 until n && a != b &&
+            introUniverse == Universe.current && introGalaxy == Galaxy.index
+        if (introHere) {
             out.removeAll { it.first == a || it.second == a || it.first == b || it.second == b }
-            val lo = minOf(a, b)
-            val hi = maxOf(a, b)
-            out.add(0, lo to hi)
+            out.add(0, minOf(a, b) to maxOf(a, b))
         }
         cached = out
         mouths.clear()
@@ -76,16 +135,33 @@ object Highways {
         }
     }
 
-    /** A point well outside the planets, the same every time for this pair. */
+    /** A point outside the busy part of the system, the same every time for this pair. Not past the far ice. */
     private fun place(sys: Int, other: Int): V3 {
         val rng = Rng(Rng.mix(Galaxy.seedOf(sys), other.toLong() + 91))
         val star = Galaxy.system(sys)
-        var r = 160_000.0
-        for (p in star.planets) r = maxOf(r, hypot(p.x, hypot(p.y, p.z)) + p.radius * 4 + 40_000)
-        star.giant?.let { r = maxOf(r, hypot(it.x, hypot(it.y, it.z)) + it.radius * 3) }
+        val orbits = ArrayList<Double>()
+        for (p in star.planets) if (!p.moon) orbits.add(hypot(p.x, hypot(p.y, p.z)))
+        for (g in star.giants) orbits.add(hypot(g.x, hypot(g.y, g.z)))
+        orbits.sort()
+        var r = if (orbits.isEmpty()) 220_000.0 else maxOf(orbits[orbits.size / 2] * 2.15, 200_000.0)
+        repeat(6) {
+            var hit = r
+            for (p in star.planets) {
+                val d = hypot(p.x, hypot(p.y, p.z))
+                val pad = p.radius * 6 + 40_000
+                if (kotlin.math.abs(d - r) < pad) hit = maxOf(hit, d + pad)
+            }
+            for (g in star.giants) {
+                val d = hypot(g.x, hypot(g.y, g.z))
+                val pad = g.radius * 6 + 40_000
+                if (kotlin.math.abs(d - r) < pad) hit = maxOf(hit, d + pad)
+            }
+            if (hit <= r) return@repeat
+            r = hit
+        }
         val ang = rng.d() * 6.283185307179586
-        val elev = (rng.d() - 0.5) * 0.5
-        val c = kotlin.math.cos(elev)
+        val elev = (rng.d() - 0.5) * 0.4
+        val c = cos(elev)
         return V3(cos(ang) * c * r, sin(elev) * r, sin(ang) * c * r)
     }
 }

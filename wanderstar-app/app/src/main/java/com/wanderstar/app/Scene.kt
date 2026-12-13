@@ -76,6 +76,9 @@ class Scene {
     /** Inside a wormhole tube (the system is not drawn; the tunnel is). */
     var tube = 0f
     var tubeU = 0f
+    /** A wormhole mouth in this system, drawn as a violet ring. */
+    var worm = false
+    val wormPos = V3()
     /** A leviathan in this system, and a beam from its mouth when a battleship is close. */
     var leviathan = false
     val leviPos = V3()

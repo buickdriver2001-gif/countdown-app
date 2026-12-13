@@ -31,6 +31,25 @@ object FloraModel {
     /** Small plants, seen about as far as bushes. */
     fun isShrub(kind: Int) = kind == BUSH || kind == FLOWERS || kind == BERRIES
 
+    /** A plain name for the discoveries log. */
+    fun plantName(kind: Int): String = when (kind) {
+        TREE, TREE_FAR -> "Broadleaf tree"
+        PINE, PINE_FAR -> "Pine"
+        FUNGUS -> "Giant mushroom"
+        SPIRE -> "Crystal spire"
+        CACTUS -> "Cactus"
+        BUSH -> "Bush"
+        GRASS -> "Grass"
+        ROCK -> "Rock"
+        BIRCH, BIRCH_FAR -> "Birch"
+        SNOWPINE, SNOWPINE_FAR -> "Snow pine"
+        PALM -> "Palm"
+        DEAD -> "Dead tree"
+        FLOWERS -> "Flowers"
+        BERRIES -> "Berry bush"
+        else -> "Plant"
+    }
+
     private fun m(c: Float, tint: Float, sway: Float, glow: Float = 0f) = ShipModel.Mat(floatArrayOf(c, c, c), tint, sway, glow)
     private fun m(r: Float, g: Float, b: Float, tint: Float, sway: Float, glow: Float = 0f) = ShipModel.Mat(floatArrayOf(r, g, b), tint, sway, glow)
 

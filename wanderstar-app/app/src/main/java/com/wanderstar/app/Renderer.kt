@@ -563,7 +563,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         val dy = s.leviPos.y - s.cam.y
         val dz = s.leviPos.z - s.cam.z
         val dist = sqrt(dx * dx + dy * dy + dz * dz)
-        if (dist > 90_000 || dist < 8 || !sphereVisible(dx, dy, dz, 320.0)) return
+        if (dist > 450_000 || dist < 8 || !sphereVisible(dx, dy, dz, 1000.0)) return
         val near = safeNear(dist - 300.0, s, aspect, 1.0)
         val far = (dist + 500).toFloat().coerceAtLeast(near * 8f)
         M4.perspective(proj, s.fov, aspect, near, far)

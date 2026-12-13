@@ -79,6 +79,9 @@ class Shop(
     val offers: List<Trade.Mission>, val missions: List<Trade.Mission>, val owned: BooleanArray, val design: Int, val rangeLevel: Int,
 )
 
+/** One row in the discoveries log: a heading, where it was found, and a plain description. */
+class DiscoveryCard(val group: String, val title: String, val body: String, val here: Boolean)
+
 /** What the trade screen says, in plain language. */
 class TradeMenu(
     val partner: String,
@@ -298,8 +301,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private var gaveRes = -1
     private var gaveQty = 0
 
-    /** The scanner button is up until it is pressed once. */
-    fun showMysteryScan() = !mysteryDone && !inTube && mode != Mode.WARP && mode != Mode.DOCKED
+    /** The scanner button is up until a leviathan has been pinned. If that pin is lost, it comes back. */
+    fun showMysteryScan() = mystery < 0 && !inTube && mode != Mode.WARP && mode != Mode.DOCKED
 
     /** The other pilot close enough to trade with, if any. */
     fun tradePartner(): Room.Pilot? {
@@ -351,7 +354,6 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         }
         deposits.clear(); depBody = null
         scene.deposits = deposits
-        if (Highways.introA < 0) pinIntro(index)
         Leviathans.pinned = if (mysteryGalaxy == galaxy) mystery else -1
     }
 
@@ -386,7 +388,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         eva = false
         deathT = -1.0; scene.death = 0f
         inTube = false
-        Highways.introA = -1; Highways.introB = -1
+        Highways.clearPin()
         mysteryDone = false; mystery = -1; mysteryGalaxy = -1
         Leviathans.pinned = -1
         clearTrade()
@@ -397,6 +399,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         }
         design = 0
         enter(Galaxy.home)
+        Highways.pin(system)
+        say("A violet wormhole is in this system. Fly into the mouth. Go through it and more can appear in other systems. Most systems have none.")
         val b = scene.bodies.firstOrNull { it.spec.kind == Kind.LUSH && !it.spec.moon } ?: scene.bodies.first()
         val spot = findSpot(b, 72.0)
         landAt(b, spot)
@@ -552,6 +556,9 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (scene.courseOn) scene.courseDir.set(courseDir(if (course >= 0 || galaxyCourse >= 0) course else mystery))
         scene.tube = if (inTube) 1f else 0f
         scene.tubeU = tubeU.toFloat()
+        val wormHere = if (inTube || mode == Mode.WARP || mode == Mode.DOCKED) null else Highways.mouth(system)
+        scene.worm = wormHere != null
+        if (wormHere != null) scene.wormPos.set(wormHere.x, wormHere.y, wormHere.z)
         if (flashT > 0) { flashT = max(0.0, flashT - dt); if (mode != Mode.WARP) scene.flash = (flashT / 0.6).toFloat() }
         scene.shipDesign = design
         if (aboard) { cvPos.set(pos); cvFrame.look(frame.fwd, frame.up); cvSys = system }
@@ -589,28 +596,90 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
 
     private fun discover(b: Body) {
         val key = "$system:${b.spec.index}"
-        if (discovered.add(key)) say("Discovered ${b.spec.name} (${b.spec.kind.label}${if (b.spec.moon) " moon" else ""})")
+        if (!discovered.add(key)) return
+        findAge = 0.0
+        survey = "New world: ${b.spec.name}"
+        surveyNote = worldFacts(b.spec)
     }
 
-    /** The catalogue, the way a discoveries page lists what you've uploaded. */
-    fun logbook(): List<String> {
-        val keys = discovered.toList().mapNotNull { key ->
-            val p = key.split(':')
-            if (p.size != 2) null else {
-                val si = p[0].toIntOrNull()
-                val pi = p[1].toIntOrNull()
-                if (si == null || pi == null) null else si to pi
-            }
-        }.sortedWith(compareBy({ it.first }, { it.second }))
-        val lines = ArrayList<String>()
-        for ((si, pi) in keys.take(60)) {
-            val pl = Galaxy.system(si).planets.getOrNull(pi) ?: continue
-            val fauna = foundFauna.count { it.startsWith("$si:$pi:") }
-            val flora = foundFlora.count { it.startsWith("$si:$pi:") }
-            val kind = pl.kind.label + if (pl.moon) " moon" else ""
-            lines.add("${pl.name}\n$kind  ·  ${Galaxy.name(si)}\n$fauna creatures uploaded  ·  $flora plants")
+    /** What a world is like, in one line. */
+    private fun worldFacts(p: PlanetSpec): String {
+        val what = when (p.kind) {
+            Kind.LUSH -> "Living world"
+            Kind.OCEAN -> "Mostly water"
+            Kind.DESERT -> "Hot desert"
+            Kind.FROZEN, Kind.GLACIAL -> "Frozen"
+            Kind.VOLCANIC -> "Lava and ash"
+            Kind.BARREN -> "Bare rock"
+            Kind.EXOTIC -> "Strange world"
+            Kind.TOXIC -> "Poison in the air"
+            Kind.SCORCHED -> "Burnt rock"
+            Kind.MARSH -> "Wet marsh"
+            Kind.FUNGAL -> "Mushroom forest"
+            else -> p.kind.label
         }
+        val air = if (p.hasAir) "You can breathe" else "No air, so stay in your suit"
+        val extra = (if (p.moon) " A moon." else "") + (if (p.rings) " It has rings." else "")
+        return "$what. $air. ${p.weather}.$extra"
+    }
+
+    /** Worlds you have flown down to, newest systems last is fine: grouped by the star. */
+    fun worldLog(): List<DiscoveryCard> {
+        val herePi = near?.spec?.index ?: -1
+        val keys = discovered.mapNotNull { parseKey(it, 2) }.sortedWith(compareBy({ it[0] }, { it[1] }))
+        val out = ArrayList<DiscoveryCard>()
+        for (k in keys) {
+            val pl = Galaxy.system(k[0]).planets.getOrNull(k[1]) ?: continue
+            val animals = Fauna.speciesOf(pl)
+            val plants = floraKinds(pl)
+            val gotA = animals.count { "${k[0]}:${pl.index}:${it.index}" in foundFauna }
+            val gotP = plants.count { "${k[0]}:${pl.index}:$it" in foundFlora }
+            val life = if (animals.isEmpty() && plants.isEmpty()) "Nothing lives here."
+                else "Animals found: $gotA of ${animals.size}. Plants found: $gotP of ${plants.size}."
+            val here = k[0] == system && k[1] == herePi
+            out.add(DiscoveryCard(Galaxy.name(k[0]), pl.name, "${if (pl.moon) "Moon" else "World"} · ${pl.kind.label.lowercase()}\n${worldFacts(pl)}\n$life", here))
+        }
+        return out
+    }
+
+    /** Animals you have walked up to or scanned. */
+    fun animalLog(): List<DiscoveryCard> {
+        val out = ArrayList<DiscoveryCard>()
+        for (k in foundFauna.mapNotNull { parseKey(it, 3) }.sortedWith(compareBy({ it[0] }, { it[1] }, { it[2] }))) {
+            val pl = Galaxy.system(k[0]).planets.getOrNull(k[1]) ?: continue
+            val sp = Fauna.speciesOf(pl).getOrNull(k[2]) ?: continue
+            val here = k[0] == system && near?.spec?.index == k[1]
+            out.add(DiscoveryCard(pl.name, sp.name, "${Fauna.gait(sp.plan)}. Found on ${pl.name}, in ${Galaxy.name(k[0])}.", here))
+        }
+        return out
+    }
+
+    /** Plants a scan has logged. */
+    fun plantLog(): List<DiscoveryCard> {
+        val out = ArrayList<DiscoveryCard>()
+        for (k in foundFlora.mapNotNull { parseKey(it, 3) }.sortedWith(compareBy({ it[0] }, { it[1] }, { it[2] }))) {
+            val pl = Galaxy.system(k[0]).planets.getOrNull(k[1]) ?: continue
+            val here = k[0] == system && near?.spec?.index == k[1]
+            out.add(DiscoveryCard(pl.name, FloraModel.plantName(k[2]), "Grows on ${pl.name}, in ${Galaxy.name(k[0])}.", here))
+        }
+        return out
+    }
+
+    /** Plain lines for the discoveries page: worlds, then animals, then plants. */
+    fun logbook(): List<String> {
+        val lines = ArrayList<String>()
+        for (c in worldLog()) lines.add("${c.title}\n${c.group}\n${c.body}")
+        for (c in animalLog()) lines.add("${c.title}\n${c.body}")
+        for (c in plantLog()) lines.add("${c.title}\n${c.body}")
         return lines
+    }
+
+    private fun parseKey(key: String, n: Int): IntArray? {
+        val p = key.split(':')
+        if (p.size != n) return null
+        val a = IntArray(n)
+        for (i in 0 until n) a[i] = p[i].toIntOrNull() ?: return null
+        return a
     }
 
     // ---- Flying ----
@@ -1375,7 +1444,14 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (code == NAV_LEVI) {
             if (!Leviathans.has(system)) return
             nav = code
-            say("Target: the leviathan. It will not attack you")
+            val where = if (RealSky.isSol(system)) "out past Mars, just before the asteroid belt" else "out past the planets"
+            val how = when {
+                mode == Mode.LANDED || mode == Mode.WALK -> " Take off, then hold PULSE and the ship flies there."
+                mode == Mode.FLY && inAir -> " Climb out of the air, then hold PULSE."
+                mode == Mode.FLY -> " Hold PULSE and the ship flies there."
+                else -> " Follow the marker."
+            }
+            say("The leviathan is $where. It will not attack you.$how")
             return
         }
         val gi = code - NAV_GIANT
@@ -1756,6 +1832,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     }
 
     // ---- The scanner: a pulse that shows the crystals and animals round you for a while ----
+    /** Seconds the "new world" card stays up. */
+    var findAge = 99.0
     /** Seconds since the last scan (it shows things for [SCAN_SHOWS] seconds), and until the next can be made. */
     var scanAge = 99.0; private set
     var scanCd = 0.0; private set
@@ -1765,7 +1843,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     var surveyNote = ""
 
     private fun scanStep(dt: Double) {
-        scanAge += dt; scanCd = max(0.0, scanCd - dt)
+        scanAge += dt; scanCd = max(0.0, scanCd - dt); findAge += dt
         scene.scanAge = scanAge.toFloat(); scene.scanCentre.set(scanCentre)
         scene.crystalGlow = if (scanAge < SCAN_SHOWS) (min(1.0, scanAge / 0.6) * min(1.0, (SCAN_SHOWS - scanAge) / 3.0)).toFloat() else 0f
         if (!input.scan) return
@@ -1778,7 +1856,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scanAge = 0.0; scanCd = SCAN_COOLDOWN; scanCentre.set(at)
         event("scan")
         if (b != null && (mode == Mode.WALK || low)) say(surveyWorld(b, at))
-        else { survey = ""; surveyNote = ""; say("Scan: the worlds are marked. Tap one to track it") }
+        else { survey = "Worlds are marked"; surveyNote = "Tap one to fly toward it"; say(surveyNote) }
     }
 
     /** One scan, in the style of an analysis visor: tag the creatures in range, and one new plant of this world. */
@@ -1809,15 +1887,17 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         }
         if (credits > 0) { synchronized(lock) { creditsN += credits }; event("reward") }
         refreshSurvey(b)
-        surveyNote = when {
-            newFauna + newFlora == 0 -> "NOTHING NEW"
-            else -> "+$credits"
-        }
         val faunaMax = f.species.size
+        var floraN = 0
+        for (k in kinds) if ("$system:${b.spec.index}:$k" in foundFlora) floraN++
+        surveyNote = when {
+            newFauna + newFlora == 0 -> if (faunaMax == 0 && kinds.isEmpty()) b.spec.name else "Plants $floraN of ${kinds.size} · nothing new"
+            else -> "Plants $floraN of ${kinds.size} · +$credits credits"
+        }
         return when {
-            faunaMax == 0 && kinds.isEmpty() -> "Scanner: nothing lives on ${b.spec.name}"
-            newFauna + newFlora == 0 -> "Already logged. $survey"
-            else -> "Uploaded ${listOfNotNull(if (newFauna > 0) "$newFauna fauna" else null, if (newFlora > 0) "$newFlora flora" else null).joinToString(", ")} (+$credits cr). $survey"
+            faunaMax == 0 && kinds.isEmpty() -> "Nothing lives on ${b.spec.name}"
+            newFauna + newFlora == 0 -> "Already in your log. $survey. $surveyNote"
+            else -> "Added ${listOfNotNull(if (newFauna > 0) "$newFauna animal" + if (newFauna == 1) "" else "s" else null, if (newFlora > 0) "a plant" else null).joinToString(" and ")} (+$credits credits)"
         }
     }
 
@@ -2507,6 +2587,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val sb = StringBuilder("ws1\n")
         sb.append("universe ").append(Universe.current).append('\n')
         sb.append("galaxy ").append(galaxy).append('\n')
+        sb.append("whv 2\n")
+        if (Highways.introA >= 0 && Highways.introB >= 0) {
+            sb.append("whintro ").append(Highways.introA).append(' ').append(Highways.introB).append(' ')
+                .append(Highways.introGalaxy).append(' ').append(Highways.introUniverse).append('\n')
+        }
+        sb.append("whopen ").append(if (Highways.opened) 1 else 0).append('\n')
         sb.append("sys ").append(system).append('\n')
         val b = near ?: scene.bodies.first()
         sb.append("body ").append(b.spec.index).append('\n')
@@ -2558,7 +2644,6 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (foundFauna.isNotEmpty()) sb.append("fauna ").append(foundFauna.joinToString(",")).append('\n')
         if (foundFlora.isNotEmpty()) sb.append("flora ").append(foundFlora.joinToString(",")).append('\n')
         if (course >= 0) sb.append("course ").append(course).append(' ').append(cruise).append('\n')
-        if (Highways.introA >= 0 && Highways.introB >= 0) sb.append("whintro ").append(Highways.introA).append(' ').append(Highways.introB).append('\n')
         if (mystery >= 0) sb.append("mystery ").append(mysteryGalaxy).append(' ').append(mystery).append('\n')
         sb.append("myscan ").append(if (mysteryDone) 1 else 0).append('\n')
         synchronized(lock) {
@@ -2616,14 +2701,6 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         }
         course = kv["course"]?.getOrNull(0)?.toIntOrNull()?.takeIf { it in 0 until Galaxy.COUNT && it != here } ?: -1
         if (galaxyCourse < 0) cruise = if (course >= 0) (kv["course"]?.getOrNull(1)?.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 0.99) else 0.0
-        val wh = kv["whintro"]
-        val wa = wh?.getOrNull(0)?.toIntOrNull() ?: -1
-        val wb = wh?.getOrNull(1)?.toIntOrNull() ?: -1
-        if (wa in 0 until Galaxy.COUNT && wb in 0 until Galaxy.COUNT && wa != wb) {
-            Highways.introA = wa; Highways.introB = wb
-        } else {
-            Highways.introA = -1; Highways.introB = -1
-        }
         val my = kv["mystery"]
         mysteryGalaxy = my?.getOrNull(0)?.toIntOrNull() ?: -1
         mystery = my?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 0 until Galaxy.COUNT } ?: -1
@@ -2717,7 +2794,27 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             cruise = if (galaxyCourse >= 0) (kv["gcourse"]?.getOrNull(1)?.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 0.99) else 0.0
             cruising = false
             readLocal(text, s)
+            // First load of this update (no whv 2): put one wormhole in the system you are in, and nowhere else yet.
+            // After that the same wormhole stays. It is not placed again when you enter another system.
+            if (kv["whv"]?.getOrNull(0) == "2") {
+                val wh = kv["whintro"]
+                val wa = wh?.getOrNull(0)?.toIntOrNull() ?: -1
+                val wb = wh?.getOrNull(1)?.toIntOrNull() ?: -1
+                val wg = wh?.getOrNull(2)?.toIntOrNull() ?: gx
+                val wu = wh?.getOrNull(3)?.toIntOrNull() ?: uv
+                if (wa >= 0 && wb >= 0 && wa != wb) {
+                    Highways.introA = wa
+                    Highways.introB = wb
+                    Highways.introGalaxy = wg
+                    Highways.introUniverse = wu
+                    Highways.opened = kv["whopen"]?.getOrNull(0) == "1"
+                } else Highways.clearPin()
+            } else Highways.clearPin()
             enter(s)
+            if (Highways.introA < 0) {
+                Highways.pin(s)
+                say("A violet wormhole is in this system. Fly into the mouth. Go through it and more can appear in other systems. Most systems have none.")
+            }
             val bi = kv["body"]!![0].toInt()
             val b = scene.bodies.firstOrNull { it.spec.index == bi } ?: return false
             fun v(n: String) = kv[n]!!.let { V3(it[0].toDouble(), it[1].toDouble(), it[2].toDouble()) }
@@ -2940,22 +3037,6 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** The system the mystery scan pointed at, in this galaxy (-1 if none). */
     fun mysterySystem() = if (mysteryHeading() || (mystery >= 0 && mysteryGalaxy == galaxy)) mystery else -1
 
-    /** Puts a wormhole in [sys] the first time this galaxy is visited, so there is always one to fly. */
-    private fun pinIntro(sys: Int) {
-        if (sys !in 0 until Galaxy.COUNT || Highways.introA >= 0) return
-        val existing = Highways.mouth(sys)
-        if (existing != null) {
-            Highways.introA = minOf(sys, existing.other)
-            Highways.introB = maxOf(sys, existing.other)
-            return
-        }
-        val rng = Rng(Rng.mix(Galaxy.SEED, sys.toLong() + 17))
-        var other = (sys + 48 + rng.int(140)) % Galaxy.COUNT
-        if (other == sys) other = (sys + 1) % Galaxy.COUNT
-        Highways.introA = minOf(sys, other)
-        Highways.introB = maxOf(sys, other)
-    }
-
     /** Flies the tunnel. The far system loads part-way along, with no cut to black. */
     private fun tubeFly(dt: Double) {
         val mx = input.mx.toDouble(); val my = input.my.toDouble()
@@ -2976,6 +3057,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             combat.leftSystem()
             enter(tubeTo)
             tubeLoaded = true
+            if (Highways.markOpened()) say("More wormholes can show up in other systems now. Most systems have none. This one still leads back.")
         }
         if (tubeU >= 1.0) leaveTube(tubeTo)
         else if (tubeU <= 0.0) leaveTube(tubeFrom)
@@ -3040,7 +3122,34 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         mystery = best
         mysteryGalaxy = galaxy
         Leviathans.pinned = best
-        say("Scanner locked on. Something huge is moving near ${Galaxy.name(best)}, ${bestD.toInt()} light years out. The gold course stays. It is not one of your missions.")
+        say("A leviathan is near ${Galaxy.name(best)}, ${bestD.toInt()} light years out. The gold course stays. It will not attack you. It is not one of your missions.")
+    }
+
+    /**
+     * Points the ship at a leviathan. [prefer] is a system the map was showing.
+     * Returns a short line for a toast, since the message feed is not drawn.
+     */
+    fun seekLeviathan(prefer: Int): String {
+        val target = when {
+            prefer in 0 until Galaxy.COUNT && Leviathans.has(prefer) -> prefer
+            Leviathans.has(system) -> system
+            else -> Leviathans.nearest(system)
+        }
+        if (target < 0) return "No leviathan in this galaxy."
+        if (target == system) {
+            input.nav = NAV_LEVI
+            val where = if (RealSky.isSol(system)) "out past Mars, just before the asteroid belt" else "out past the planets"
+            val how = when {
+                mode == Mode.LANDED || mode == Mode.WALK -> "Take off, then hold PULSE."
+                mode == Mode.FLY && inAir -> "Climb out of the air, then hold PULSE."
+                else -> "Hold PULSE and the ship flies there."
+            }
+            return "The leviathan is in this system, $where. $how It will not attack you."
+        }
+        aimAt(target, NAV_LEVI)
+        input.course = target
+        val ly = Galaxy.distance(system, target).toInt()
+        return "A leviathan swims in ${Galaxy.name(target)}, $ly light years out. Gold course set. It will not attack you."
     }
 
     private fun leviathanStep(dt: Double) {
@@ -3061,7 +3170,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (mode == Mode.FLY || mode == Mode.WALK) pushFromLeviathan()
         val bs = combat.battleship
         if (bs != null && bs.dying < 0) {
-            val mouth = V3(leviPos.x, leviPos.y, leviPos.z).add(leviFrame.fwd, 200.0)
+            val mouth = V3(leviPos.x, leviPos.y, leviPos.z).add(leviFrame.fwd, 900.0)
             if (mouth.dist(bs.pos) < 28_000) {
                 scene.leviLaser = 1f
                 scene.leviMouth.set(mouth)
@@ -3076,13 +3185,13 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val p = if (mode == Mode.WALK) walkPos else pos
         val fwd = leviFrame.fwd
         val along = (p.x - leviPos.x) * fwd.x + (p.y - leviPos.y) * fwd.y + (p.z - leviPos.z) * fwd.z
-        val c = along.coerceIn(-230.0, 230.0)
+        val c = along.coerceIn(-900.0, 900.0)
         val cx = leviPos.x + fwd.x * c
         val cy = leviPos.y + fwd.y * c
         val cz = leviPos.z + fwd.z * c
         var dx = p.x - cx; var dy = p.y - cy; var dz = p.z - cz
         var d2 = dx * dx + dy * dy + dz * dz
-        val rad = 78.0
+        val rad = 360.0
         if (d2 >= rad * rad) return
         if (d2 < 0.25) { dx = leviFrame.up.x; dy = leviFrame.up.y; dz = leviFrame.up.z; d2 = 1.0 }
         val d = sqrt(d2)

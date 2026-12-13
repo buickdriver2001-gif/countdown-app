@@ -55,52 +55,7 @@ class Fauna(private val body: Body) {
     private val cells = HashMap<Long, ArrayList<Creature>>()
 
     init {
-        val sp = body.spec
-        val r = Rng(Rng.mix(sp.seed, 0xFA0A))
-        val n = if (!sp.hasAir) 0 else when (sp.kind) {
-            Kind.LUSH -> 5 + r.int(2); Kind.OCEAN -> 3 + r.int(2); Kind.EXOTIC -> 3 + r.int(2)
-            Kind.DESERT, Kind.FROZEN, Kind.TOXIC, Kind.GLACIAL -> 2 + r.int(2)
-            Kind.MARSH, Kind.FUNGAL -> 4 + r.int(2)
-            Kind.VOLCANIC, Kind.SCORCHED -> 1 + r.int(2); Kind.BARREN -> r.int(3); else -> 2
-        }
-        val list = ArrayList<Species>()
-        for (i in 0 until n) list.add(make(i, Rng(Rng.mix(sp.seed, 0x5BEC1E5L + i * 977L))))
-        // Which animal each is drawn as: from its own seed (so nothing else about it changes), a different one for each
-        // species on the world where there are enough
-        val used = HashSet<String>()
-        for (s in list) {
-            val pool = when (s.plan) { QUAD -> QUAD_MODELS; BIPED -> BIPED_MODELS; HOPPER -> HOPPER_MODELS; else -> FLYER_MODELS }
-            val start = Rng(Rng.mix(s.seed, 0x40DE1)).int(pool.size)
-            val pick = (0 until pool.size).map { pool[(start + it) % pool.size] }.firstOrNull { it !in used } ?: pool[start]
-            s.model = pick; used.add(pick)
-        }
-        species = list
-    }
-
-    private fun make(i: Int, r: Rng): Species {
-        val plan = when { i == 0 -> QUAD; r.chance(0.25f) -> FLYER; r.chance(0.35f) -> HOPPER; r.chance(0.5f) -> BIPED; else -> QUAD }
-        val size = when (plan) { FLYER -> 0.5f + r.f() * 1.1f; HOPPER -> 0.4f + r.f() * 0.9f; else -> 0.6f + r.f() * r.f() * 3.2f }
-        // Colours: from the world's own palette, shifted, with a paler belly
-        val h = r.f()
-        val a = FloatArray(3); val b = FloatArray(3)
-        PlanetSpec.hsv(h, 0.35f + r.f() * 0.5f, 0.45f + r.f() * 0.45f, a)
-        PlanetSpec.hsv(h + 0.08f + r.f() * 0.2f, 0.2f + r.f() * 0.3f, 0.7f + r.f() * 0.25f, b)
-        val nameEnd = when (plan) {
-            QUAD -> arrayOf("Grazer", "Stomper", "Horn", "Ox", "Lumber", "Mossback", "Herder", "Bison", "Treader")
-            BIPED -> arrayOf("Strider", "Runner", "Stilt", "Darter", "Lopers", "Walker", "Sentinel")
-            HOPPER -> arrayOf("Hopper", "Skip", "Bounder", "Springer", "Leaper", "Bouncer")
-            else -> arrayOf("Glider", "Wing", "Soarer", "Flitter")
-        }
-        val first = Names.system(r.nextLong()).split(' ', '-')[0]
-        val name = "$first ${nameEnd[r.int(nameEnd.size)]}"
-        return Species(i, name, plan, size, a, b,
-            speed = (2.2 + r.d() * 2.5) * (if (plan == FLYER) 3.0 else 1.0) * sqrt(size.toDouble()),
-            herd = if (plan == FLYER) 1 + r.int(3) else 1 + r.int(5),
-            bodyLen = when (plan) { QUAD -> 1.1f + r.f() * 0.6f; BIPED -> 0.8f + r.f() * 0.4f; HOPPER -> 0.7f + r.f() * 0.3f; else -> 0.7f },
-            bodyH = 0.45f + r.f() * 0.25f,
-            legLen = when (plan) { QUAD -> 0.5f + r.f() * 0.5f; BIPED -> 0.9f + r.f() * 0.5f; HOPPER -> 0.55f + r.f() * 0.3f; else -> 0.25f },
-            neck = if (plan == BIPED) 0.4f + r.f() * 0.4f else r.f() * 0.25f,
-            headR = 0.22f + r.f() * 0.12f, tailLen = 0.2f + r.f() * 0.7f, horns = plan == QUAD && r.chance(0.5f), seed = r.nextLong())
+        species = speciesOf(body.spec)
     }
 
     /** Builds a species' body parts (in its own units: a body about a metre long, scaled by its size when drawn). */
@@ -297,6 +252,61 @@ class Fauna(private val body: Body) {
 
     companion object {
         const val QUAD = 0; const val BIPED = 1; const val HOPPER = 2; const val FLYER = 3
+
+        /** The same animals a world always has, without standing the herds up. Used by the discoveries log. */
+        fun speciesOf(spec: PlanetSpec): List<Species> {
+            val r = Rng(Rng.mix(spec.seed, 0xFA0A))
+            val n = if (!spec.hasAir) 0 else when (spec.kind) {
+                Kind.LUSH -> 5 + r.int(2); Kind.OCEAN -> 3 + r.int(2); Kind.EXOTIC -> 3 + r.int(2)
+                Kind.DESERT, Kind.FROZEN, Kind.TOXIC, Kind.GLACIAL -> 2 + r.int(2)
+                Kind.MARSH, Kind.FUNGAL -> 4 + r.int(2)
+                Kind.VOLCANIC, Kind.SCORCHED -> 1 + r.int(2); Kind.BARREN -> r.int(3); else -> 2
+            }
+            val list = ArrayList<Species>()
+            for (i in 0 until n) list.add(makeSpecies(i, Rng(Rng.mix(spec.seed, 0x5BEC1E5L + i * 977L))))
+            val used = HashSet<String>()
+            for (s in list) {
+                val pool = when (s.plan) { QUAD -> QUAD_MODELS; BIPED -> BIPED_MODELS; HOPPER -> HOPPER_MODELS; else -> FLYER_MODELS }
+                val start = Rng(Rng.mix(s.seed, 0x40DE1)).int(pool.size)
+                val pick = (0 until pool.size).map { pool[(start + it) % pool.size] }.firstOrNull { it !in used } ?: pool[start]
+                s.model = pick; used.add(pick)
+            }
+            return list
+        }
+
+        /** How that animal gets about, in plain words. */
+        fun gait(plan: Int): String = when (plan) {
+            QUAD -> "Walks on four legs"
+            BIPED -> "Walks on two legs"
+            HOPPER -> "Hops"
+            else -> "Flies"
+        }
+
+        private fun makeSpecies(i: Int, r: Rng): Species {
+            val plan = when { i == 0 -> QUAD; r.chance(0.25f) -> FLYER; r.chance(0.35f) -> HOPPER; r.chance(0.5f) -> BIPED; else -> QUAD }
+            val size = when (plan) { FLYER -> 0.5f + r.f() * 1.1f; HOPPER -> 0.4f + r.f() * 0.9f; else -> 0.6f + r.f() * r.f() * 3.2f }
+            val h = r.f()
+            val a = FloatArray(3); val b = FloatArray(3)
+            PlanetSpec.hsv(h, 0.35f + r.f() * 0.5f, 0.45f + r.f() * 0.45f, a)
+            PlanetSpec.hsv(h + 0.08f + r.f() * 0.2f, 0.2f + r.f() * 0.3f, 0.7f + r.f() * 0.25f, b)
+            val nameEnd = when (plan) {
+                QUAD -> arrayOf("Grazer", "Stomper", "Horn", "Ox", "Lumber", "Mossback", "Herder", "Bison", "Treader")
+                BIPED -> arrayOf("Strider", "Runner", "Stilt", "Darter", "Lopers", "Walker", "Sentinel")
+                HOPPER -> arrayOf("Hopper", "Skip", "Bounder", "Springer", "Leaper", "Bouncer")
+                else -> arrayOf("Glider", "Wing", "Soarer", "Flitter")
+            }
+            val first = Names.system(r.nextLong()).split(' ', '-')[0]
+            val name = "$first ${nameEnd[r.int(nameEnd.size)]}"
+            return Species(i, name, plan, size, a, b,
+                speed = (2.2 + r.d() * 2.5) * (if (plan == FLYER) 3.0 else 1.0) * sqrt(size.toDouble()),
+                herd = if (plan == FLYER) 1 + r.int(3) else 1 + r.int(5),
+                bodyLen = when (plan) { QUAD -> 1.1f + r.f() * 0.6f; BIPED -> 0.8f + r.f() * 0.4f; HOPPER -> 0.7f + r.f() * 0.3f; else -> 0.7f },
+                bodyH = 0.45f + r.f() * 0.25f,
+                legLen = when (plan) { QUAD -> 0.5f + r.f() * 0.5f; BIPED -> 0.9f + r.f() * 0.5f; HOPPER -> 0.55f + r.f() * 0.3f; else -> 0.25f },
+                neck = if (plan == BIPED) 0.4f + r.f() * 0.4f else r.f() * 0.25f,
+                headR = 0.22f + r.f() * 0.12f, tailLen = 0.2f + r.f() * 0.7f, horns = plan == QUAD && r.chance(0.5f), seed = r.nextLong())
+        }
+
         /** The made animals each body plan can be (see tools/convert_creatures.py). */
         val QUAD_MODELS = arrayOf("cow", "horse", "zebra", "wolf", "dog", "cat")
         val BIPED_MODELS = arrayOf("horse", "zebra", "dog", "cat")

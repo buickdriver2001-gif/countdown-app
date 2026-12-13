@@ -532,7 +532,7 @@ class ShipModel {
         val ta = p.u("uTintAmt")
         if (ta >= 0) gl.uniform1f(ta, 0.25f)
         val at = s.leviPos
-        M4.model(model, (at.x - s.cam.x).toFloat(), (at.y - s.cam.y).toFloat(), (at.z - s.cam.z).toFloat(), s.leviFrame, 1f)
+        M4.model(model, (at.x - s.cam.x).toFloat(), (at.y - s.cam.y).toFloat(), (at.z - s.cam.z).toFloat(), s.leviFrame, 3.2f)
         gl.uniformMatrix4fv(p.u("uModel"), model)
         gl.bindVertexArray(an.vao)
         gl.drawElements(Gl.TRIANGLES, an.count, Gl.UNSIGNED_SHORT, 0)

@@ -286,13 +286,19 @@ internal object MapUi {
         }
         if (Leviathans.has(sys.index)) {
             val a = Leviathans.anchor(sys.index)
+            val starOn = place(0.0, 0.0, 0.0)
+            val sx0 = q.x; val sy0 = q.y
             if (place(a.x, a.y, a.z)) {
-                fill.shader = null; fill.color = Color.rgb(120, 230, 210); fill.alpha = 230
-                diamond(c, q.x, q.y, 6f * d)
-                hits.add(Hit(q.x, q.y, 16f * d, -6))
-                if (planetSel == -6) brackets(c, d, q.x, q.y, 14f * d)
-                mono.alpha = 230; mono.textSize = 8.5f * d; mono.color = Color.rgb(170, 255, 220)
-                c.drawText("LEVIATHAN", q.x + 12f * d, q.y + 3f * d, mono)
+                if (starOn) {
+                    dashed.color = Color.rgb(80, 230, 200); dashed.alpha = 170; dashed.strokeWidth = 1.3f * d
+                    c.drawLine(sx0, sy0, q.x, q.y, dashed)
+                }
+                fill.shader = null; fill.color = Color.rgb(80, 230, 200); fill.alpha = 240
+                diamond(c, q.x, q.y, 8f * d)
+                hits.add(Hit(q.x, q.y, 22f * d, -6))
+                if (planetSel == -6) brackets(c, d, q.x, q.y, 16f * d)
+                mono.alpha = 240; mono.textSize = 10f * d; mono.color = Color.rgb(170, 255, 220)
+                c.drawText("LEVIATHAN", q.x + 14f * d, q.y + 4f * d, mono)
             }
         }
         val goal = trackPoint(sys, if (you) tracked else if (onCourse) aimNav else -1, stX, stY, stZ, you && stName.isNotEmpty())
@@ -308,16 +314,16 @@ internal object MapUi {
         val steps = doubleArrayOf(5e4, 1e5, 2e5, 5e5, 1e6, 2e6, 5e6, 1e7, 2e7, 5e7, 1e8)
         var step = steps.last()
         for (s in steps) if (s >= want * 0.65) { step = s; break }
-        val bw = (step * sc).toFloat().coerceAtMost(w * 0.4f)
-        val bx = 18 * d; val byy = h - 36 * d
+        val bw = (step * sc).toFloat().coerceAtMost(w * 0.34f)
+        val bx = 18 * d; val byy = 108 * d
         ring.color = CYAN; ring.alpha = 200; ring.strokeWidth = 1.3f * d
         c.drawLine(bx, byy, bx + bw, byy, ring)
         c.drawLine(bx, byy - 4 * d, bx, byy + 1, ring)
         c.drawLine(bx + bw, byy - 4 * d, bx + bw, byy + 1, ring)
         mono.alpha = 200; mono.textSize = 9 * d; mono.color = Color.rgb(205, 240, 255)
         c.drawText(Units.dist(step), bx, byy - 6 * d, mono)
-        mono.alpha = 140; mono.textSize = 10 * d
-        c.drawText(placeLine, 18 * d, h - 16 * d, mono)
+        mono.alpha = 170; mono.textSize = 10 * d
+        c.drawText(placeLine, 18 * d, 128 * d, mono)
         val worlds = sys.planets.count { !it.moon }
         val moons = sys.planets.count { it.moon }
         val sub = buildString {
@@ -328,7 +334,7 @@ internal object MapUi {
             else if (sys.giant != null) append("  ·  GAS GIANT")
             if (sys.belt != null || sys.kuiper != null) append("  ·  METEOR BELT")
             if (sys.meteors != null) append("  ·  METEORS")
-            append("  ·  DRAG TO TURN  ·  TWO FINGERS TO MOVE")
+            if (Leviathans.has(sys.index)) append("  ·  LEVIATHAN")
         }
         bar(c, d, w, 2, sys.name.uppercase(), sub, centre = true)
         when (planetSel) {
@@ -354,7 +360,7 @@ internal object MapUi {
             }
             -6 -> if (Leviathans.has(sys.index)) {
                 val a = Leviathans.anchor(sys.index)
-                card(c, d, w, h, "Leviathan", "NEUTRAL", hypot(a.x, hypot(a.y, a.z)), "It will not attack you. A pirate battleship is another story.", away, you, Game.NAV_LEVI, tracked, onCourse, aimNav)
+                card(c, d, w, h, "Leviathan", "NEUTRAL", hypot(a.x, hypot(a.y, a.z)), "It will not attack you. The teal line leads to it.", away, you, Game.NAV_LEVI, tracked, onCourse, aimNav)
             }
         }
     }
@@ -439,7 +445,8 @@ internal object MapUi {
     private fun card(c: Canvas, d: Float, w: Float, h: Float, name: String, kindLine: String, distM: Double, extra: String, away: String, you: Boolean, code: Int, tracked: Int, onCourse: Boolean, aimNav: Int) {
         val cw = 286 * d
         val ch = (168 + (if (extra.isNotEmpty()) 17 else 0) + (if (away.isNotEmpty()) 17 else 0)) * d
-        val r = RectF(w - cw - 16 * d, h - ch - 16 * d, w - 16 * d, h - 16 * d)
+        val foot = 156 * d
+        val r = RectF(w - cw - 16 * d, max(96 * d, h - ch - foot), w - 16 * d, h - foot)
         panel(c, d, r)
         var y = r.top + 28 * d
         title.textSize = 18 * d
