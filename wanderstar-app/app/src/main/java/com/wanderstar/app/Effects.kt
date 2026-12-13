@@ -2,8 +2,11 @@ package com.wanderstar.app
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -23,6 +26,10 @@ class Effects {
     private val order = LongArray(PUFFS)
     private var np = 0
 
+    private var rvao = 0; private var rvbo = 0
+    private val rbuf: ByteBuffer = ByteBuffer.allocateDirect(ROPE_VERTS * 9 * 4).order(ByteOrder.nativeOrder())
+    private var ropeTris = 0
+
     fun init(gl: Gl) {
         vao = gl.genVertexArray(); vbo = gl.genBuffer()
         gl.bindVertexArray(vao)
@@ -40,6 +47,14 @@ class Effects {
         gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, Gl.FLOAT, false, 48, 12)
         gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, Gl.FLOAT, false, 48, 28)
         gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, Gl.FLOAT, false, 48, 36)
+        gl.bindVertexArray(0)
+        rvao = gl.genVertexArray(); rvbo = gl.genBuffer()
+        gl.bindVertexArray(rvao)
+        gl.bindBuffer(Gl.ARRAY_BUFFER, rvbo)
+        gl.bufferData(Gl.ARRAY_BUFFER, rbuf.capacity(), null, Gl.STREAM_DRAW)
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, Gl.FLOAT, false, 36, 0)
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, Gl.FLOAT, false, 36, 12)
+        gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, Gl.FLOAT, false, 36, 24)
         gl.bindVertexArray(0)
         for (d in dust) { d[0] = rng.range(0f, BOX); d[1] = rng.range(0f, BOX); d[2] = rng.range(0f, BOX) }
     }
@@ -64,7 +79,6 @@ class Effects {
         else if (s.worm) wormMouth(s)
         if (s.leviLaser > 0.01f) leviBeam(s)
         if (s.gun && s.beam > 0.01f) beam(s)
-        if (s.tether) tether(s)
         s.combat?.let { combat(s, it, ship) }
         s.cab?.let { cabFx(s, it) }
         if (np > 0) drawPuffs(gl, pp, vp, s, enc)
@@ -540,21 +554,123 @@ class Effects {
         }
     }
 
-    /** The spacewalk line: a soft glow and a bright core, from the hatch to the suit. */
-    private fun tether(s: Scene) {
+    /**
+     * The spacewalk tether: a rope from the hatch to the waist. No simulation, just a line with a little sag
+     * and a small loop where it clips on.
+     */
+    fun drawRope(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, enc: Float) {
+        if (!s.tether || rvao == 0) return
         val ax = s.tetherFrom.x - s.cam.x; val ay = s.tetherFrom.y - s.cam.y; val az = s.tetherFrom.z - s.cam.z
-        var bx = s.tetherTo.x - s.cam.x; var by = s.tetherTo.y - s.cam.y; var bz = s.tetherTo.z - s.cam.z
+        val bx = s.tetherTo.x - s.cam.x; val by = s.tetherTo.y - s.cam.y; val bz = s.tetherTo.z - s.cam.z
         val dx = bx - ax; val dy = by - ay; val dz = bz - az
         val len = sqrt(dx * dx + dy * dy + dz * dz)
-        if (len < 0.4) return
-        // Keep the near end out of the eyes
-        val pull = min(1.4, len * 0.2)
-        bx -= dx / len * pull; by -= dy / len * pull; bz -= dz / len * pull
-        val taut = (len / Game.TETHER).coerceIn(0.0, 1.0).toFloat()
-        val w = max(0.05, len * 0.004)
-        val pulse = 0.85f + 0.15f * kotlin.math.sin(s.time * 6.0).toFloat()
-        strip(ax, ay, az, bx, by, bz, w * 2.4, 0.15f, 0.45f + 0.25f * taut, 0.7f, (0.28f + 0.35f * taut) * pulse)
-        strip(ax, ay, az, bx, by, bz, w * 0.45, 0.55f, 0.9f, 1f, (1.15f + 0.6f * taut) * pulse)
+        if (len < 0.08) return
+        val up = s.shipFrame.up
+        var sx = -up.x; var sy = -up.y; var sz = -up.z
+        if (abs(sx * dx + sy * dy + sz * dz) > 0.82 * len) {
+            val rgt = s.shipFrame.right
+            sx = rgt.x; sy = rgt.y; sz = rgt.z
+        }
+        val sag = min(2.2, len * 0.05)
+        val n = ROPE_SEGS
+        val px = DoubleArray(n + 1); val py = DoubleArray(n + 1); val pz = DoubleArray(n + 1)
+        for (i in 0..n) {
+            val t = i.toDouble() / n
+            val droop = sin(Math.PI * t) * sag
+            px[i] = ax + dx * t + sx * droop
+            py[i] = ay + dy * t + sy * droop
+            pz[i] = az + dz * t + sz * droop
+        }
+        rbuf.clear(); ropeTris = 0
+        tube(px, py, pz, 0.042, 0.58f, 0.52f, 0.42f)
+        val loop = 12
+        val lx = DoubleArray(loop + 1); val ly = DoubleArray(loop + 1); val lz = DoubleArray(loop + 1)
+        var ux = s.shipFrame.right.x; var uy = s.shipFrame.right.y; var uz = s.shipFrame.right.z
+        var vx = s.shipFrame.fwd.x; var vy = s.shipFrame.fwd.y; var vz = s.shipFrame.fwd.z
+        val belt = 0.16
+        for (i in 0..loop) {
+            val a = 2.0 * Math.PI * i / loop
+            val c = cos(a) * belt; val sn = sin(a) * belt
+            lx[i] = bx + ux * c + vx * sn
+            ly[i] = by + uy * c + vy * sn
+            lz[i] = bz + uz * c + vz * sn
+        }
+        tube(lx, ly, lz, 0.026, 0.50f, 0.45f, 0.36f)
+        if (ropeTris == 0) return
+        rbuf.flip()
+        gl.useProgram(p.id)
+        gl.uniformMatrix4fv(p.u("uVP"), vp)
+        gl.uniform1f(p.u("uEnc"), enc)
+        gl.disable(Gl.BLEND)
+        gl.depthMask(true)
+        gl.enable(Gl.CULL_FACE)
+        gl.bindVertexArray(rvao)
+        gl.bindBuffer(Gl.ARRAY_BUFFER, rvbo)
+        gl.bufferData(Gl.ARRAY_BUFFER, rbuf.capacity(), null, Gl.STREAM_DRAW)
+        gl.bufferSubData(Gl.ARRAY_BUFFER, 0, rbuf.limit(), rbuf)
+        gl.drawArrays(Gl.TRIANGLES, 0, ropeTris * 3)
+        gl.bindVertexArray(0)
+    }
+
+    /** A tube along the points. The ends stay open. */
+    private fun tube(px: DoubleArray, py: DoubleArray, pz: DoubleArray, rad: Double, cr: Float, cg: Float, cb: Float) {
+        val n = px.size - 1
+        if (n < 1) return
+        val sides = ROPE_SIDES
+        val ux = DoubleArray(n + 1); val uy = DoubleArray(n + 1); val uz = DoubleArray(n + 1)
+        val vx = DoubleArray(n + 1); val vy = DoubleArray(n + 1); val vz = DoubleArray(n + 1)
+        var rx = 0.0; var ry = 1.0; var rz = 0.0
+        for (i in 0..n) {
+            var tx: Double; var ty: Double; var tz: Double
+            if (i == 0) { tx = px[1] - px[0]; ty = py[1] - py[0]; tz = pz[1] - pz[0] }
+            else if (i == n) { tx = px[n] - px[n - 1]; ty = py[n] - py[n - 1]; tz = pz[n] - pz[n - 1] }
+            else { tx = px[i + 1] - px[i - 1]; ty = py[i + 1] - py[i - 1]; tz = pz[i + 1] - pz[i - 1] }
+            var tl = sqrt(tx * tx + ty * ty + tz * tz)
+            if (tl < 1e-8) { tx = 0.0; ty = 0.0; tz = 1.0; tl = 1.0 }
+            tx /= tl; ty /= tl; tz /= tl
+            var sdx = rx - tx * (rx * tx + ry * ty + rz * tz)
+            var sdy = ry - ty * (rx * tx + ry * ty + rz * tz)
+            var sdz = rz - tz * (rx * tx + ry * ty + rz * tz)
+            var sl = sqrt(sdx * sdx + sdy * sdy + sdz * sdz)
+            if (sl < 1e-5) {
+                val ax = if (abs(tx) < 0.9) 1.0 else 0.0
+                val ay = if (abs(tx) < 0.9) 0.0 else 1.0
+                val dot = ax * tx + ay * ty
+                sdx = ax - tx * dot; sdy = ay - ty * dot; sdz = -tz * dot
+                sl = sqrt(sdx * sdx + sdy * sdy + sdz * sdz).coerceAtLeast(1e-8)
+            }
+            rx = sdx / sl; ry = sdy / sl; rz = sdz / sl
+            ux[i] = rx; uy[i] = ry; uz[i] = rz
+            vx[i] = ty * rz - tz * ry; vy[i] = tz * rx - tx * rz; vz[i] = tx * ry - ty * rx
+        }
+        for (i in 0 until n) {
+            for (k in 0 until sides) {
+                val a0 = 2.0 * Math.PI * k / sides
+                val a1 = 2.0 * Math.PI * (k + 1) / sides
+                val braid = if (k % 2 == 0) 1f else 0.78f
+                val r = cr * braid; val g = cg * braid; val b = cb * braid
+                val p00 = ring(px, py, pz, ux, uy, uz, vx, vy, vz, i, cos(a0), sin(a0), rad)
+                val p10 = ring(px, py, pz, ux, uy, uz, vx, vy, vz, i + 1, cos(a0), sin(a0), rad)
+                val p11 = ring(px, py, pz, ux, uy, uz, vx, vy, vz, i + 1, cos(a1), sin(a1), rad)
+                val p01 = ring(px, py, pz, ux, uy, uz, vx, vy, vz, i, cos(a1), sin(a1), rad)
+                ropeVert(p00, r, g, b); ropeVert(p01, r, g, b); ropeVert(p11, r, g, b); ropeTris++
+                ropeVert(p00, r, g, b); ropeVert(p11, r, g, b); ropeVert(p10, r, g, b); ropeTris++
+            }
+        }
+    }
+
+    private fun ring(px: DoubleArray, py: DoubleArray, pz: DoubleArray, ux: DoubleArray, uy: DoubleArray, uz: DoubleArray, vx: DoubleArray, vy: DoubleArray, vz: DoubleArray, seg: Int, c: Double, sn: Double, rad: Double): DoubleArray {
+        val ox = ux[seg] * c + vx[seg] * sn
+        val oy = uy[seg] * c + vy[seg] * sn
+        val oz = uz[seg] * c + vz[seg] * sn
+        return doubleArrayOf(px[seg] + ox * rad, py[seg] + oy * rad, pz[seg] + oz * rad, ox, oy, oz)
+    }
+
+    private fun ropeVert(p: DoubleArray, cr: Float, cg: Float, cb: Float) {
+        if (rbuf.remaining() < 36) return
+        rbuf.putFloat(p[0].toFloat()); rbuf.putFloat(p[1].toFloat()); rbuf.putFloat(p[2].toFloat())
+        rbuf.putFloat(p[3].toFloat()); rbuf.putFloat(p[4].toFloat()); rbuf.putFloat(p[5].toFloat())
+        rbuf.putFloat(cr); rbuf.putFloat(cg); rbuf.putFloat(cb)
     }
 
     private fun streaks(s: Scene) {
@@ -813,6 +929,10 @@ class Effects {
 
     companion object {
         const val MAX = 1600
+        const val ROPE_SEGS = 16
+        const val ROPE_SIDES = 6
+        /** The line plus the belt loop, six sides, two triangles each. */
+        const val ROPE_VERTS = (ROPE_SEGS + 12) * ROPE_SIDES * 6
         /** How many explosion sprites a frame can have, and their kinds (as in puff.frag). */
         const val PUFFS = 2400
         const val FIRE = 0; const val SMOKE = 1; const val RING = 2; const val GLOW = 3; const val NOZZLE = 4

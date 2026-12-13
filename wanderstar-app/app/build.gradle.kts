@@ -11,8 +11,8 @@ android {
         applicationId = "com.wanderstar.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1000022
-        versionName = "1.000.022"
+        versionCode = 1000023
+        versionName = "1.000.023"
         manifestPlaceholders["appLabel"] = "Wanderstar"
     }
 

@@ -571,7 +571,14 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.tether = eva
         if (eva) {
             scene.tetherFrom.set(tetherAt)
-            scene.tetherTo.set(walkPos).add(frame.up, 1.05)
+            scene.tetherTo.set(walkPos).add(frame.up, 1.0)
+            val hx = tetherAt.x - walkPos.x; val hy = tetherAt.y - walkPos.y; val hz = tetherAt.z - walkPos.z
+            val hl = sqrt(hx * hx + hy * hy + hz * hz)
+            if (hl > 0.4) {
+                scene.tetherTo.x += hx / hl * 0.15
+                scene.tetherTo.y += hy / hl * 0.15
+                scene.tetherTo.z += hz / hl * 0.15
+            }
         }
         scene.gun = mode == Mode.WALK && !eva
         if (mode != Mode.WALK) scene.beam = 0f
