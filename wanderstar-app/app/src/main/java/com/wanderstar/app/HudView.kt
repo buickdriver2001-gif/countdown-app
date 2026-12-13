@@ -499,23 +499,24 @@ class HudView(context: Context, private val input: Input, private val actions: (
         c.drawText("%,d CR   ·   CARGO %d/%d".format(s.credits, s.cargoUsed, s.cargoCap), 16 * d, ty, mono)
         if (s.goal.isNotEmpty()) { ty += 15 * d; mono.color = Color.rgb(255, 210, 120); c.drawText("◆ ${s.goal.uppercase()}", 16 * d, ty, mono); mono.color = Color.rgb(200, 240, 255) }
         if (s.surveyOn && s.survey.isNotEmpty()) {
-            val x = min(268 * d, w * 0.46f)
-            val pw = min(250 * d, w - x - 16 * d)
+            val x = 8 * d
+            val top = 8 * d + panelH + 8 * d
+            val pw = 242 * d
             val ph = 54 * d
             fill.color = Color.argb(160, 4, 22, 18)
-            c.drawRect(x, 14 * d, x + pw, 14 * d + ph, fill)
+            c.drawRect(x, top, x + pw, top + ph, fill)
             val green = Color.rgb(130, 255, 196)
             accent.color = green; accent.alpha = 230
-            c.drawLine(x, 14 * d, x + 16 * d, 14 * d, accent)
-            c.drawLine(x, 14 * d, x, 28 * d, accent)
-            c.drawLine(x + pw, 14 * d + ph, x + pw - 16 * d, 14 * d + ph, accent)
-            c.drawLine(x + pw, 14 * d + ph, x + pw, 14 * d + ph - 14 * d, accent)
+            c.drawLine(x, top, x + 16 * d, top, accent)
+            c.drawLine(x, top, x, top + 14 * d, accent)
+            c.drawLine(x + pw, top + ph, x + pw - 16 * d, top + ph, accent)
+            c.drawLine(x + pw, top + ph, x + pw, top + ph - 14 * d, accent)
             mono.color = green; mono.alpha = 230; mono.textSize = 9 * d
-            c.drawText("ANALYSIS", x + 10 * d, 28 * d, mono)
+            c.drawText("ANALYSIS", x + 10 * d, top + 14 * d, mono)
             mono.color = Color.WHITE; mono.textSize = 11 * d
-            c.drawText(s.survey, x + 10 * d, 44 * d, mono)
+            c.drawText(s.survey, x + 10 * d, top + 30 * d, mono)
             mono.color = Color.rgb(255, 214, 120); mono.textSize = 10 * d
-            c.drawText(s.surveyNote, x + 10 * d, 58 * d, mono)
+            c.drawText(s.surveyNote, x + 10 * d, top + 44 * d, mono)
             accent.color = CYAN
             mono.color = Color.rgb(200, 240, 255)
         }
@@ -661,6 +662,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
         var y = h / 2 + dy * (h / 2 - iy)
         val gaugeTop = h - 112f * d
         if (overGauges(x, y, w, h)) y = gaugeTop
+        y = clearWanted(x, y, w)
         val sz = 8 * d
         accent.alpha = 210
         for (k in 0..1) {
@@ -677,8 +679,17 @@ class HudView(context: Context, private val input: Input, private val actions: (
         var lx = x - dx * 26 * d
         var ly = y - dy * 18 * d + 4 * d
         if (overGauges(lx, ly, w, h)) ly = gaugeTop - 6 * d
+        ly = clearWanted(lx, ly, w)
         c.drawText(name.uppercase(), lx, ly, mono)
         mono.textAlign = Paint.Align.LEFT
+    }
+
+    /** The wanted stars sit top middle. Marks must not be written through them. */
+    private fun clearWanted(x: Float, y: Float, w: Float): Float {
+        val on = shown.wanted > 0.05f || shown.hunted || shown.bsOn
+        if (!on) return y
+        val bottom = 78f * d
+        return if (y < bottom && x > w / 2 - 170f * d && x < w / 2 + 170f * d) bottom else y
     }
 
     /** The fuel, shield and hull sit in the bottom middle. Marks must not be written through them. */
