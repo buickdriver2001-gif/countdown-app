@@ -410,7 +410,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         mode = Mode.LANDED
         orbitYaw = 2.4; orbitPitch = 0.25
         discover(b)
-        tip("start", "GET OUT to explore on foot, or TAKE OFF to fly")
+        tip("start", "TAKE OFF to fly")
     }
 
     /** A place on dry, fairly level ground with the sun about [sunAngle] degrees from overhead (golden light). */
@@ -724,9 +724,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** Call it in from another system, from far off, or when the small ship is dry and cannot fly the last stretch. */
     fun canCallCorvette(): Boolean = mode == Mode.FLY && !aboard && cvDockT < 0 && !canBoard() &&
         (cvSys != system || pos.dist(cvPos) > 12_000 || shipFuel <= 0.001)
-    /** Out in space, not pulsing: you can climb out on the tether. */
-    fun canSpacewalk(): Boolean = mode == Mode.FLY && !pulsing && cvDockT < 0 && deathT < 0 &&
-        scene.bodies.all { it.altitude(pos) > it.spec.airHeight + 500 }
+    /** You stay in the ship. There is no climb-out. */
+    fun canSpacewalk(): Boolean = false
 
     /** Why a hyperdrive jump can't start right now ("" if it can). */
     fun warpBlocked(): String = when {
@@ -1069,17 +1068,6 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             fromFrame.set(frame)
             val f = V3(frame.fwd.x, frame.fwd.y, frame.fwd.z).add(up, -frame.fwd.dot(up)).norm()
             toFrame.look(f, up)
-        } else if (input.exit) {
-            mode = Mode.WALK
-            // Step out on the left side
-            val up = V3(pos.x - b.pos.x, pos.y - b.pos.y, pos.z - b.pos.z).norm()
-            val side = V3(-frame.right.x, -frame.right.y, -frame.right.z)
-            walkPos.set(pos).add(side, 4.0)
-            val d = V3(walkPos.x - b.pos.x, walkPos.y - b.pos.y, walkPos.z - b.pos.z).norm()
-            walkPos.set(b.pos).add(d, b.world.groundRadius(d.x, d.y, d.z, 0.8f) + 0.02)
-            walkFwd.set(frame.fwd).add(up, -frame.fwd.dot(up)).norm()
-            walkPitch = -0.05; walkVv = 0.0; fuel = 1.0
-            tip("walk", "Hold DIG to dig with the terrain tool, or SWITCH TO BUILD to heap ground up. Tap BOARD by the ship to fly")
         }
     }
 

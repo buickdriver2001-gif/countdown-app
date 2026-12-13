@@ -216,7 +216,6 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 if (s.canSuper || s.superOn) want.add(Btn("superpulse", if (s.superOn) "STOP\nSUPER" else "SUPER\nPULSE", false))
                 if (s.canLand) want.add(Btn("land", "LAND", false))
                 if (s.canTrade) want.add(Btn("trade", "TRADE", false))
-                if (s.canExit) want.add(Btn("eva", "EXIT", false))
                 if (s.canDock) want.add(Btn("dock", "DOCK", false))
                 if (s.aboardCv) want.add(Btn("cvlaunch", "LAUNCH", false))
                 else if (s.canBoard) want.add(Btn("cvdock", "BOARD", false))
@@ -227,7 +226,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
             }
             Game.Mode.DOCKED -> { want.add(Btn("station", "STATION", false)); want.add(Btn("undock", "UNDOCK", false)) }
             Game.Mode.LANDED -> {
-                want.add(Btn("takeoff", "TAKE\nOFF", false)); want.add(Btn("exit", "GET\nOUT", false))
+                want.add(Btn("takeoff", "TAKE\nOFF", false))
                 if (s.shipFuel < 0.97f) want.add(Btn("refuel", "REFUEL", false))
             }
             Game.Mode.WALK -> {
