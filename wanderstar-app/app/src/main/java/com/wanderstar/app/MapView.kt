@@ -792,7 +792,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         if (dt > 0.05) dt = 0.05
         layoutSticks()
         val reach = stickReach.toDouble().coerceAtLeast(1.0)
-        if (moveId >= 0) pan((moveKx / reach).coerceIn(-1.0, 1.0), (-moveKy / reach).coerceIn(-1.0, 1.0), dt)
+        if (moveId >= 0) pan(-(moveKx / reach).coerceIn(-1.0, 1.0), (moveKy / reach).coerceIn(-1.0, 1.0), dt)
         if (lookId >= 0) orbit(-(lookKx / reach).coerceIn(-1.0, 1.0) * 1.35 * dt, -(lookKy / reach).coerceIn(-1.0, 1.0) * 1.15 * dt)
         if (zoomId >= 0) dolly((-zoomKy / reach).coerceIn(-1.0, 1.0), dt)
     }
