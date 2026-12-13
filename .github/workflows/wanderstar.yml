@@ -29,3 +29,13 @@ jobs:
           files: |
             wanderstar-app/Wanderstar.apk
             wanderstar-app/Wanderstar-Test.apk
+      - name: Keep one download link that always has the newest build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete wanderstar-latest --repo "${{ github.repository }}" --yes --cleanup-tag || true
+          gh release create wanderstar-latest Wanderstar.apk Wanderstar-Test.apk \
+            --repo "${{ github.repository }}" \
+            --title "Wanderstar (newest)" \
+            --latest=false \
+            --notes "$(printf '%s\n' 'This link always has the newest Wanderstar.' '' 'Install Wanderstar.apk.' 'Wanderstar-Test.apk is only for testing.')"
