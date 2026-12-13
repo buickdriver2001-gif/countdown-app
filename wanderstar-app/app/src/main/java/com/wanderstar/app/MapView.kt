@@ -29,7 +29,7 @@ import kotlin.math.sqrt
 /**
  * The galaxy from above: its glowing arms and core behind every one of its star systems, the one you're in,
  * how far the hyperdrive reaches, where you've been, where missions and your course lead. The left stick
- * moves through the chart, the right stick turns it, and the middle stick zooms. Tap a star to see its worlds.
+ * zooms, and the right stick looks around. Tap a star to see its worlds.
  */
 @SuppressLint("ViewConstructor")
 class MapView(context: Context, private val onJump: (Int) -> Unit, private val onClose: () -> Unit, private val onCourse: (Int) -> Unit, private val onTrack: (Int, Int) -> Unit, private val onSeek: (Int) -> Unit) : View(context) {
@@ -117,15 +117,13 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     private val leviRect = RectF()
     private val m = Matrix()
 
-    /** On-screen sticks: move, turn, zoom. Held until the finger lifts. */
+    /** On-screen sticks: zoom on the left, look on the right. Held until the finger lifts. */
     private var moveCx = 0f; private var moveCy = 0f
     private var lookCx = 0f; private var lookCy = 0f
-    private var zoomCx = 0f; private var zoomCy = 0f
     private var stickReach = 50f
     private var moveKx = 0f; private var moveKy = 0f
     private var lookKx = 0f; private var lookKy = 0f
-    private var zoomKy = 0f
-    private var moveId = -1; private var lookId = -1; private var zoomId = -1
+    private var moveId = -1; private var lookId = -1
     private var dragId = -1
     private var stickClock = 0L
 
@@ -603,7 +601,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             else "THE FAR SHORE: ${lyLabel(Universe.fromHome(Universe.UNIVERSES - 1) - Universe.fromHome())} ON  ·  $left ${if (left == 1) "RIFT" else "RIFTS"} TO CROSS", 18 * d, h - 186 * d, mono)
         mono.color = Color.rgb(205, 240, 255)
         mono.alpha = 140; mono.textSize = 10 * d
-        c.drawText("LEFT STICK MOVES  ·  RIGHT STICK TURNS  ·  MIDDLE STICK ZOOMS", 18 * d, h - 168 * d, mono)
+        c.drawText("LEFT STICK ZOOMS  ·  RIGHT STICK LOOKS", 18 * d, h - 168 * d, mono)
         if (gSelected >= 0) universeCard(c, w, h)
     }
 
@@ -655,7 +653,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         invalidate()
     }
 
-    // ---- Touch: sticks move, turn and zoom. A drag still turns. A tap still picks. ----
+    // ---- Touch: the left stick zooms, the right stick looks. A drag still turns. A tap still picks. ----
 
     private var downX = 0f; private var downY = 0f; private var lastX = 0f; private var lastY = 0f
     private var moved = false
@@ -690,9 +688,8 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
                     val x = e.getX(i); val y = e.getY(i)
                     if (id == moveId) placeKnob(x, y, moveCx, moveCy, true)
                     else if (id == lookId) placeKnob(x, y, lookCx, lookCy, false)
-                    else if (id == zoomId) zoomKy = (y - zoomCy).coerceIn(-stickReach, stickReach)
                 }
-                if (pinchDist > 0f && e.pointerCount >= 2 && moveId < 0 && lookId < 0 && zoomId < 0) {
+                if (pinchDist > 0f && e.pointerCount >= 2 && moveId < 0 && lookId < 0) {
                     val sp = spread(e)
                     val mx = (e.getX(0) + e.getX(1)) * 0.5f
                     val my = (e.getY(0) + e.getY(1)) * 0.5f
@@ -728,15 +725,15 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
                 if (e.actionMasked == MotionEvent.ACTION_UP || e.pointerCount <= 1) pinchDist = 0f
             }
             MotionEvent.ACTION_CANCEL -> {
-                moveId = -1; lookId = -1; zoomId = -1
-                moveKx = 0f; moveKy = 0f; lookKx = 0f; lookKy = 0f; zoomKy = 0f
+                moveId = -1; lookId = -1
+                moveKx = 0f; moveKy = 0f; lookKx = 0f; lookKy = 0f
                 dragId = -1; pinchDist = 0f
             }
         }
         return true
     }
 
-    private fun sticksHeld() = moveId >= 0 || lookId >= 0 || zoomId >= 0
+    private fun sticksHeld() = moveId >= 0 || lookId >= 0
 
     private fun layoutSticks() {
         val w = width.toFloat(); val h = height.toFloat()
@@ -746,8 +743,6 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         moveCy = h - 84f * d
         lookCx = w - 76f * d
         lookCy = moveCy
-        zoomCx = (moveCx + lookCx) * 0.5f
-        zoomCy = moveCy
     }
 
     private fun claimStick(id: Int, x: Float, y: Float): Boolean {
@@ -757,12 +752,6 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         }
         if (lookId < 0 && hypot(x - lookCx, y - lookCy) <= grab) {
             lookId = id; placeKnob(x, y, lookCx, lookCy, false); return true
-        }
-        val hw = 36f * d; val hh = stickReach + 12f * d
-        if (zoomId < 0 && abs(x - zoomCx) <= hw && abs(y - zoomCy) <= hh) {
-            zoomId = id
-            zoomKy = (y - zoomCy).coerceIn(-stickReach, stickReach)
-            return true
         }
         return false
     }
@@ -777,7 +766,6 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     private fun releaseStick(id: Int) {
         if (id == moveId) { moveId = -1; moveKx = 0f; moveKy = 0f }
         if (id == lookId) { lookId = -1; lookKx = 0f; lookKy = 0f }
-        if (id == zoomId) { zoomId = -1; zoomKy = 0f }
     }
 
     /** Applies the sticks. The chart keeps moving while a finger is down. */
@@ -792,9 +780,8 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         if (dt > 0.05) dt = 0.05
         layoutSticks()
         val reach = stickReach.toDouble().coerceAtLeast(1.0)
-        if (moveId >= 0) pan(-(moveKx / reach).coerceIn(-1.0, 1.0), (moveKy / reach).coerceIn(-1.0, 1.0), dt)
+        if (moveId >= 0) dolly((-moveKy / reach).coerceIn(-1.0, 1.0), dt)
         if (lookId >= 0) orbit(-(lookKx / reach).coerceIn(-1.0, 1.0) * 1.35 * dt, -(lookKy / reach).coerceIn(-1.0, 1.0) * 1.15 * dt)
-        if (zoomId >= 0) dolly((-zoomKy / reach).coerceIn(-1.0, 1.0), dt)
     }
 
     private fun orbit(dyaw: Double, dpitch: Double) {
@@ -820,29 +807,17 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         }
     }
 
-    /** Moves the camera through the chart. [nx] is right, [ny] is up the screen. */
-    private fun pan(nx: Double, ny: Double, dt: Double) {
-        if (nx == 0.0 && ny == 0.0) return
-        val dist = if (systemMap) sysDist else if (universe) udist else gdist
-        if (dist < 1.0) return
-        val yaw = if (systemMap) sysYaw else if (universe) uyaw else gyaw
-        val pitch = if (systemMap) sysPitch else if (universe) upitch else gpitch
-        val s = dist * 0.48 * dt
-        val cy = cos(yaw); val sy = sin(yaw)
-        val cp = cos(pitch); val sp = sin(pitch)
-        val dx = cy * nx * s + sy * sp * ny * s
-        val dy = cp * ny * s
-        val dz = sy * nx * s - cy * sp * ny * s
-        if (systemMap) { spx += dx; spy += dy; spz += dz }
-        else if (universe) { upx += dx; upy += dy; upz += dz }
-        else { gpx += dx; gpy += dy; gpz += dz }
-    }
-
     private fun drawControls(c: Canvas, w: Float, h: Float) {
         layoutSticks()
-        drawPad(c, moveCx, moveCy, moveKx, moveKy, "MOVE")
-        drawPad(c, lookCx, lookCy, lookKx, lookKy, "TURN")
-        drawZoom(c)
+        drawPad(c, moveCx, moveCy, moveKx, moveKy, "ZOOM")
+        drawPad(c, lookCx, lookCy, lookKx, lookKy, "LOOK")
+        mono.textAlign = Paint.Align.CENTER
+        mono.textSize = 8f * d
+        mono.alpha = 140
+        mono.color = Color.rgb(205, 240, 255)
+        c.drawText("IN", moveCx, moveCy - stickReach + 14f * d, mono)
+        c.drawText("OUT", moveCx, moveCy + stickReach - 6f * d, mono)
+        mono.textAlign = Paint.Align.LEFT
     }
 
     private fun drawPad(c: Canvas, cx: Float, cy: Float, kx: Float, ky: Float, name: String) {
@@ -859,30 +834,6 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         mono.alpha = 190
         mono.color = Color.rgb(205, 240, 255)
         c.drawText(name, cx, cy - stickReach - 6f * d, mono)
-        mono.textAlign = Paint.Align.LEFT
-    }
-
-    private fun drawZoom(c: Canvas) {
-        val hw = 20f * d
-        val hh = stickReach
-        val r = RectF(zoomCx - hw, zoomCy - hh, zoomCx + hw, zoomCy + hh)
-        fill.shader = null
-        fill.color = Color.argb(46, 110, 228, 255)
-        c.drawRoundRect(r, hw, hw, fill)
-        ring.style = Paint.Style.STROKE
-        ring.color = CYAN; ring.alpha = 110; ring.strokeWidth = 1.6f * d
-        c.drawRoundRect(r, hw, hw, ring)
-        fill.color = Color.argb(210, 236, 248, 255)
-        c.drawCircle(zoomCx, zoomCy + zoomKy, 14f * d, fill)
-        mono.textAlign = Paint.Align.CENTER
-        mono.textSize = 9f * d
-        mono.alpha = 190
-        mono.color = Color.rgb(205, 240, 255)
-        c.drawText("ZOOM", zoomCx, zoomCy - hh - 6f * d, mono)
-        mono.textSize = 8f * d
-        mono.alpha = 140
-        c.drawText("IN", zoomCx, zoomCy - hh + 12f * d, mono)
-        c.drawText("OUT", zoomCx, zoomCy + hh - 4f * d, mono)
         mono.textAlign = Paint.Align.LEFT
     }
 
