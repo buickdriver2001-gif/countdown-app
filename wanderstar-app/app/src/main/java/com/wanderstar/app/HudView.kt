@@ -284,6 +284,37 @@ class HudView(context: Context, private val input: Input, private val actions: (
             b.x = p[0]; b.y = p[1]; b.r = if (k == 0) r * 1.12f else r * 0.92f
         }
         for (id in TOP) buttons.firstOrNull { it.id == id }?.let { val p = spotPos(id, w, h); it.x = p[0]; it.y = p[1]; it.r = 19 * d }
+        keepClear(w, h)
+    }
+
+    /** A short screen stacks the upper buttons on CAM, MAP and MENU. Drop them, then step them left until they clear. */
+    private fun keepClear(w: Float, h: Float) {
+        val gap = 8f * d
+        val ceiling = 56f * d
+        fun overlaps(a: Btn, b: Btn) = hypot(a.x - b.x, a.y - b.y) < a.r + b.r + gap
+        for (b in buttons) {
+            if (b.id in TOP) continue
+            if (b.y - b.r < ceiling) b.y = ceiling + b.r
+        }
+        repeat(buttons.size) {
+            var moved = false
+            for (a in buttons) {
+                if (a.id in TOP) continue
+                for (b in buttons) {
+                    if (a === b || !overlaps(a, b)) continue
+                    val need = a.r + b.r + gap
+                    if (b.id in TOP) a.y = b.y + need
+                    else if (a.y <= b.y) a.x = b.x - need
+                    moved = true
+                }
+            }
+            if (!moved) return@repeat
+        }
+        for (b in buttons) {
+            if (b.id in TOP) continue
+            b.x = b.x.coerceIn(b.r, max(b.r, w - b.r))
+            b.y = b.y.coerceIn(ceiling + b.r, max(b.r, h - b.r))
+        }
     }
 
     /** Where a spot is: where you put it, or its usual place (both mirrored if the stick's on the right). */
@@ -518,15 +549,8 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 c.drawRect(cx - pw / 2, by + 11 * d, cx - pw / 2 + pw * s.courseProgress.coerceIn(0f, 1f), by + 13 * d, fill)
             }
         }
-        // Middle: a segmented sight with a dot when flying into a fight (hidden the rest of the time), a small dot on foot to aim the tool
-        if (s.mode == Game.Mode.FLY && fighting(s)) {
-            val cx = w / 2; val cy = h / 2
-            accent.alpha = 150
-            val rr = 14 * d
-            for (k in 0 until 4) c.drawArc(RectF(cx - rr, cy - rr, cx + rr, cy + rr), k * 90f + 15f, 60f, false, accent)
-            fill.color = Color.argb(200, 150, 235, 255); c.drawCircle(cx, cy, 1.6f * d, fill)
-            c.drawLine(cx - rr - 9 * d, cy, cx - rr - 3 * d, cy, accent); c.drawLine(cx + rr + 3 * d, cy, cx + rr + 9 * d, cy, accent)
-        } else if (s.mode == Game.Mode.WALK) {
+        // Middle: a small dot on foot, to aim the tool
+        if (s.mode == Game.Mode.WALK) {
             fill.color = Color.argb(170, 170, 240, 255); c.drawCircle(w / 2, h / 2, 2.2f * d, fill)
             accent.alpha = 110; c.drawCircle(w / 2, h / 2, 8 * d, accent)
             if (s.spacewalk) {
@@ -788,21 +812,10 @@ class HudView(context: Context, private val input: Input, private val actions: (
                 accent.color = CYAN
             }
         }
-        // Where the guns point: a small sight that swings out as you turn and catches up with the ring in the middle
-        val nx = s.nose[0] * w; val ny = s.nose[1] * h
-        if (!nx.isNaN() && fighting(s)) {
-            line.alpha = 230; line.strokeWidth = 1.8f * d
-            c.drawCircle(nx, ny, 5 * d, line)
-            c.drawLine(nx - 9 * d, ny, nx - 5 * d, ny, line); c.drawLine(nx + 5 * d, ny, nx + 9 * d, ny, line)
-            line.strokeWidth = 1.6f * d
-        }
         // Hit flashes round the edges: blue on the shield, red on the hull
         if (s.shieldHit > 0.02f) edgeFlash(c, w, h, Color.argb((s.shieldHit * 90).toInt(), 90, 200, 255))
         if (s.hurt > 0.02f) edgeFlash(c, w, h, Color.argb((s.hurt * 140).toInt(), 255, 40, 30))
     }
-
-    /** In a fight (pirates or a battleship about, something locked on, or your guns firing): the gun sights show. */
-    private fun fighting(s: HudState) = s.pirates > 0 || s.bsOn || s.lockOn || input.fire
 
     private fun edgeFlash(c: Canvas, w: Float, h: Float, col: Int) {
         val t = 40 * d
