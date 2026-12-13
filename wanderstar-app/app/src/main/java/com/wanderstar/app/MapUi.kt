@@ -284,23 +284,6 @@ internal object MapUi {
                 c.drawText("WORMHOLE", q.x + 12f * d, q.y + 3f * d, mono)
             }
         }
-        if (Leviathans.has(sys.index)) {
-            val a = Leviathans.anchor(sys.index)
-            val starOn = place(0.0, 0.0, 0.0)
-            val sx0 = q.x; val sy0 = q.y
-            if (place(a.x, a.y, a.z)) {
-                if (starOn) {
-                    dashed.color = Color.rgb(80, 230, 200); dashed.alpha = 170; dashed.strokeWidth = 1.3f * d
-                    c.drawLine(sx0, sy0, q.x, q.y, dashed)
-                }
-                fill.shader = null; fill.color = Color.rgb(80, 230, 200); fill.alpha = 240
-                diamond(c, q.x, q.y, 8f * d)
-                hits.add(Hit(q.x, q.y, 22f * d, -6))
-                if (planetSel == -6) brackets(c, d, q.x, q.y, 16f * d)
-                mono.alpha = 240; mono.textSize = 10f * d; mono.color = Color.rgb(170, 255, 220)
-                c.drawText("LEVIATHAN", q.x + 14f * d, q.y + 4f * d, mono)
-            }
-        }
         val goal = trackPoint(sys, if (you) tracked else if (onCourse) aimNav else -1, stX, stY, stZ, you && stName.isNotEmpty())
         if (you && goal != null && place(shipX, shipY, shipZ)) {
             val ax = q.x; val ay = q.y
@@ -334,7 +317,6 @@ internal object MapUi {
             else if (sys.giant != null) append("  ·  GAS GIANT")
             if (sys.belt != null || sys.kuiper != null) append("  ·  METEOR BELT")
             if (sys.meteors != null) append("  ·  METEORS")
-            if (Leviathans.has(sys.index)) append("  ·  LEVIATHAN")
         }
         bar(c, d, w, 2, sys.name.uppercase(), sub, centre = true)
         when (planetSel) {

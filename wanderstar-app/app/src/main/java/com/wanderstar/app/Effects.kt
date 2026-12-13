@@ -61,6 +61,7 @@ class Effects {
         if (s.heat > 0.01f && s.shipShown) flames(s)
         if (s.warp > 0.01f) tunnel(s)
         if (s.tube > 0.5f) wormhole(s)
+        else if (s.worm) wormMouth(s)
         if (s.leviLaser > 0.01f) leviBeam(s)
         if (s.gun && s.beam > 0.01f) beam(s)
         if (s.tether) tether(s)
@@ -711,6 +712,44 @@ class Effects {
             val hot = r.f()
             strip(px, py, pz, px - dx * len, py - dy * len, pz - dz * len, 0.35 + 0.5 * r.f(), 1f, 0.45f + 0.35f * hot, 0.15f + 0.2f * hot, s.heat * (1.5f + 2f * hot))
         }
+    }
+
+    /** The mouth sitting in a system: a violet ring up close, and a small beacon you can see from far away. */
+    private fun wormMouth(s: Scene) {
+        val x = s.wormPos.x - s.cam.x
+        val y = s.wormPos.y - s.cam.y
+        val z = s.wormPos.z - s.cam.z
+        val dist = sqrt(x * x + y * y + z * z).coerceAtLeast(1.0)
+        var fx = -s.wormPos.x; var fy = -s.wormPos.y; var fz = -s.wormPos.z
+        var fl = sqrt(fx * fx + fy * fy + fz * fz)
+        if (fl < 1.0) { fx = 0.0; fy = 0.0; fz = 1.0; fl = 1.0 }
+        fx /= fl; fy /= fl; fz /= fl
+        var rx = fy; var ry = -fx; var rz = 0.0
+        var rl = sqrt(rx * rx + ry * ry + rz * rz)
+        if (rl < 1e-4) { rx = 0.0; ry = fz; rz = -fy; rl = sqrt(ry * ry + rz * rz).coerceAtLeast(1e-6) }
+        rx /= rl; ry /= rl; rz /= rl
+        val ux = fy * rz - fz * ry
+        val uy = fz * rx - fx * rz
+        val uz = fx * ry - fy * rx
+        val t = s.time
+        if (dist < 80_000) {
+            val spin = t * 0.6
+            val ringR = 520.0
+            val n = 16
+            for (k in 0 until n) {
+                val a0 = spin + k * 6.2831853 / n
+                val a1 = a0 + 6.2831853 / n
+                fun pt(a: Double, rad: Double): Triple<Double, Double, Double> {
+                    val c = kotlin.math.cos(a); val sn = kotlin.math.sin(a)
+                    return Triple(x + (rx * c + ux * sn) * rad, y + (ry * c + uy * sn) * rad, z + (rz * c + uz * sn) * rad)
+                }
+                val p0 = pt(a0, ringR); val p1 = pt(a1, ringR)
+                strip(p0.first, p0.second, p0.third, p1.first, p1.second, p1.third, 26.0, 0.55f, 0.28f, 1f, 1.7f)
+            }
+        }
+        val glow = if (dist < 2500) 220.0 else min(7000.0, max(900.0, dist * 0.016))
+        puff(x, y, z, glow, 0.45f, 0.25f, 1f, 1.5f, ((t * 0.05) % 1.0).toFloat(), 0.15f, RING)
+        puff(x, y, z, glow * 0.45, 0.75f, 0.55f, 1f, 0.9f, 0.2f, 0f, GLOW)
     }
 
     private fun wormhole(s: Scene) {

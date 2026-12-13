@@ -5,8 +5,8 @@ import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
- * A space leviathan in some systems of every galaxy. It does not fight the player.
- * [pinned] is the system the mystery scan pointed at, so that one always has the creature.
+ * Several space leviathans in every galaxy, in random systems within one light jump of where that galaxy begins.
+ * They are not marked on the map. You only find one by flying into its system. It does not fight you.
  */
 object Leviathans {
     @Volatile var pinned = -1
@@ -18,7 +18,7 @@ object Leviathans {
     fun has(sys: Int): Boolean {
         if (sys !in 0 until Galaxy.COUNT) return false
         ensure()
-        return sys == pinned || sys in have
+        return sys in have
     }
 
     /** Where it swims around, in system metres. In the Solar System it waits past Mars, not out at Pluto. */
@@ -51,12 +51,10 @@ object Leviathans {
         return best
     }
 
-    /** Systems in this galaxy that have one. */
+    /** Systems in this galaxy that have one. Not shown on the map. */
     fun systems(): List<Int> {
         ensure()
-        val out = ArrayList(have)
-        if (pinned in 0 until Galaxy.COUNT && pinned !in have) out.add(pinned)
-        return out
+        return ArrayList(have)
     }
 
     private fun ensure() {
@@ -65,12 +63,25 @@ object Leviathans {
         cacheSeed = Galaxy.SEED
         cacheSky = sky
         have.clear()
-        // Home: one always swims past Mars, so it can be found without a treasure hunt.
-        if (sky && Galaxy.COUNT > 0) have.add(0)
-        var i = 7
-        while (i < Galaxy.COUNT) {
-            if (Rng(Rng.mix(Galaxy.seedOf(i), 0x1E11)).chance(0.62f)) have.add(i)
-            i += 11
+        val rng = Rng(Rng.mix(Galaxy.SEED, 0x1E11))
+        val reach = Galaxy.JUMP_RANGE
+        val want = 6
+        fun near(from: Int): Int {
+            val pool = ArrayList<Int>()
+            for (i in 0 until Galaxy.COUNT) {
+                if (i == from || i in have) continue
+                val d = Galaxy.distance(from, i)
+                if (d > 8f && d <= reach) pool.add(i)
+            }
+            if (pool.isEmpty()) return -1
+            return pool[rng.int(pool.size)]
+        }
+        var guard = 0
+        while (have.size < want && guard < 40) {
+            guard++
+            val s = near(0)
+            if (s < 0) break
+            have.add(s)
         }
     }
 }

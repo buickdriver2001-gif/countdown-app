@@ -345,24 +345,6 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             c.drawLine(hx, hy, sx(course), sy(course), dashed)
             ring.color = GOLD; c.drawCircle(sx(course), sy(course), dot + 7 * d, ring)
         }
-        if (mysterySys in 0 until Galaxy.COUNT && gok[mysterySys]) {
-            ring.color = Color.rgb(120, 255, 210); ring.alpha = 230; ring.strokeWidth = 1.6f * d
-            c.drawCircle(sx(mysterySys), sy(mysterySys), dot + 8 * d, ring)
-            mono.alpha = 220; mono.textSize = 8.5f * d; mono.color = Color.rgb(170, 255, 220)
-            c.drawText("FAR LEVIATHAN", sx(mysterySys) + dot + 6 * d, sy(mysterySys) - 8 * d, mono)
-            mono.color = Color.rgb(205, 240, 255)
-        }
-        for (s in Leviathans.systems()) {
-            if (s >= gok.size || !gok[s] || s == mysterySys) continue
-            ring.color = TEAL; ring.alpha = 220; ring.strokeWidth = 1.4f * d
-            diamond(c, gsx[s], gsy[s], dot + 6 * d, ring)
-            if (s == here || s == selected || Galaxy.distance(here, s) < 30f || gdist < 55.0) {
-                mono.alpha = 210; mono.textSize = 8f * d; mono.color = TEAL
-                c.drawText("LEVIATHAN", gsx[s] + dot + 8 * d, gsy[s] + 12 * d, mono)
-            }
-        }
-        mono.color = Color.rgb(205, 240, 255)
-        // The chosen star, and the way to it
         if (selected >= 0 && selected != here && selected != course) {
             dashed.color = CYAN; dashed.alpha = 200
             c.drawLine(hx, hy, sx(selected), sy(selected), dashed)
@@ -861,13 +843,6 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         drawPad(c, moveCx, moveCy, moveKx, moveKy, "MOVE")
         drawPad(c, lookCx, lookCy, lookKx, lookKy, "TURN")
         drawZoom(c)
-        val showing = if (systemMap) chartIndex() else here
-        val label = if (Leviathans.has(showing)) "GO TO LEVIATHAN" else "FIND LEVIATHAN"
-        val bw = 176 * d
-        val bh = 32 * d
-        leviRect.set(18 * d, 60 * d, 18 * d + bw, 60 * d + bh)
-        button(c, leviRect, label, true, filled = false, gold = false)
-        // button() leaves the text paint centred sometimes; it resets to left
     }
 
     private fun drawPad(c: Canvas, cx: Float, cy: Float, kx: Float, ky: Float, name: String) {
@@ -943,10 +918,6 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
 
     private fun tap(x: Float, y: Float) {
         if (closeRect.contains(x, y)) { onClose(); return }
-        if (leviRect.contains(x, y)) {
-            onSeek(if (systemMap) chartIndex() else if (!universe && selected >= 0) selected else -1)
-            return
-        }
         if (modeRect.contains(x, y)) { cycle(); return }
         if (systemMap) { tapSystemMap(x, y); return }
         if (universe) { tapUniverse(x, y); return }
@@ -986,10 +957,6 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         sys.belt?.let { maxR = kotlin.math.max(maxR, it.radius + it.halfWidth) }
         sys.kuiper?.let { maxR = kotlin.math.max(maxR, it.radius + it.halfWidth) }
         Highways.mouth(sys.index)?.let { maxR = kotlin.math.max(maxR, hypot(it.x, hypot(it.y, it.z))) }
-        if (Leviathans.has(sys.index)) {
-            val a = Leviathans.anchor(sys.index)
-            maxR = kotlin.math.max(maxR, hypot(a.x, hypot(a.y, a.z)))
-        }
         sysMax = maxR
         sysYaw = 0.5; sysPitch = 0.95
         sysDist = maxR * 2.15

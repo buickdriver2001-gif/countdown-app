@@ -301,8 +301,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private var gaveRes = -1
     private var gaveQty = 0
 
-    /** The scanner button is up until a leviathan has been pinned. If that pin is lost, it comes back. */
-    fun showMysteryScan() = mystery < 0 && !inTube && mode != Mode.WARP && mode != Mode.DOCKED
+    /** The scanner button is up once, until you have heard that leviathans are not marked. */
+    fun showMysteryScan() = !mysteryDone && !inTube && mode != Mode.WARP && mode != Mode.DOCKED
 
     /** The other pilot close enough to trade with, if any. */
     fun tradePartner(): Room.Pilot? {
@@ -2802,13 +2802,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 val wb = wh?.getOrNull(1)?.toIntOrNull() ?: -1
                 val wg = wh?.getOrNull(2)?.toIntOrNull() ?: gx
                 val wu = wh?.getOrNull(3)?.toIntOrNull() ?: uv
-                if (wa >= 0 && wb >= 0 && wa != wb) {
-                    Highways.introA = wa
-                    Highways.introB = wb
-                    Highways.introGalaxy = wg
-                    Highways.introUniverse = wu
-                    Highways.opened = kv["whopen"]?.getOrNull(0) == "1"
-                } else Highways.clearPin()
+                if (wa >= 0 && wb >= 0 && wa != wb) Highways.restore(wa, wb, wg, wu, kv["whopen"]?.getOrNull(0) == "1")
+                else Highways.clearPin()
             } else Highways.clearPin()
             enter(s)
             if (Highways.introA < 0) {
@@ -3106,23 +3101,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
 
     /** Once, until pressed: pins a far system in this galaxy. The course stays after that. */
     fun scanMystery() {
-        if (mysteryDone && mystery >= 0) return
+        if (mysteryDone) return
         mysteryDone = true
-        val rng = Rng(Rng.mix(Galaxy.SEED, 0x5C4A))
-        var best = (system + Galaxy.COUNT / 3) % Galaxy.COUNT
-        var bestD = -1f
-        repeat(30) {
-            val s = rng.int(Galaxy.COUNT)
-            if (s == system) return@repeat
-            val d = Galaxy.distance(system, s)
-            if (d in 35f..260f && d > bestD) { bestD = d; best = s }
-        }
-        if (best == system) best = (system + 40) % Galaxy.COUNT
-        if (bestD < 0) bestD = Galaxy.distance(system, best)
-        mystery = best
-        mysteryGalaxy = galaxy
-        Leviathans.pinned = best
-        say("A leviathan is near ${Galaxy.name(best)}, ${bestD.toInt()} light years out. The gold course stays. It will not attack you. It is not one of your missions.")
+        mystery = -1
+        mysteryGalaxy = -1
+        Leviathans.pinned = -1
+        say("Leviathans swim in a few systems you can reach with one jump. They are not on the map. You only see one when you fly into its system.")
     }
 
     /**
