@@ -665,7 +665,7 @@ class ShipModel {
         begin(gl, p, vp, s, s.cam, sunDir, sunCol, amb, gnd, 0f, env, enc, 0f)
         for (m in missiles) {
             val x = m.pos.x - s.cam.x; val y = m.pos.y - s.cam.y; val z = m.pos.z - s.cam.z
-            if (x * x + y * y + z * z > 4e6) continue
+            if (x * x + y * y + z * z > (if (m.heavy) 2.5e8 else 4e6)) continue
             val l = m.vel.len()
             if (l < 1e-6) continue
             val f = V3(m.vel.x / l, m.vel.y / l, m.vel.z / l)
@@ -673,7 +673,7 @@ class ShipModel {
             val a = m.life * 5.0
             val t1 = V3().cross(f, ref).norm(); val t2 = V3().cross(t1, f)
             missileFrame.look(f, V3(t1.x * cos(a) + t2.x * sin(a), t1.y * cos(a) + t2.y * sin(a), t1.z * cos(a) + t2.z * sin(a)))
-            M4.model(model, x.toFloat(), y.toFloat(), z.toFloat(), missileFrame, 1f)
+            M4.model(model, x.toFloat(), y.toFloat(), z.toFloat(), missileFrame, if (m.heavy) 8f else 1f)
             gl.uniformMatrix4fv(p.u("uModel"), model)
             drawMesh(gl, p, mm)
         }

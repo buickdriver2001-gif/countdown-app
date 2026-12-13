@@ -85,14 +85,14 @@ class Battleship(val pos: V3, val frame: Frame, val look: Long = 1L) {
 }
 
 /** A laser bolt in flight. */
-class Bolt(val pos: V3, val vel: V3, var life: Double, val mine: Boolean, val damage: Double = Combat.PIRATE_DAMAGE, val big: Boolean = false) {
+class Bolt(val pos: V3, val vel: V3, var life: Double, val mine: Boolean, val damage: Double = Combat.PIRATE_DAMAGE, val big: Boolean = false, val heavy: Boolean = false) {
     val last = V3(pos.x, pos.y, pos.z)
     /** Where it was fired from (its glowing tail never reaches back past the gun). */
     val origin = V3(pos.x, pos.y, pos.z)
 }
 
 /** A homing missile: it speeds up, turns after its target, and bursts close to it. */
-class Missile(val pos: V3, val vel: V3, val target: Target?) {
+class Missile(val pos: V3, val vel: V3, val target: Target?, val heavy: Boolean = false) {
     var life = 7.0
     val last = V3(pos.x, pos.y, pos.z)
     /** Where it was launched from (its flame never reaches back past the launcher). */
@@ -150,8 +150,8 @@ class Combat(private val g: Game) {
     private var bsCool = 0.0
     /** The looks (paint, turrets, name) of the battleship hunting you (0: none yet; saved, so it's the same one later). */
     var bsLook = 0L
-    /** Your last shot: where from (for the muzzle flash) and how long ago. */
-    val shotFrom = V3(); var shotAge = 9.0; private set
+    /** Your last shot: where from (for the muzzle flash) and how long ago. A battleship fires both bow guns. */
+    val shotFrom = V3(); val shotFrom2 = V3(); var shotTwin = false; var shotHeavy = false; var shotAge = 9.0; private set
     private val tmp = V3()
     /** Clear every bolt once the loop over them is done. */
     private var wipeBolts = false
@@ -470,8 +470,8 @@ class Combat(private val g: Game) {
     fun launch() {
         if (missileCd > 0) { g.combatSay("Missile reloading: ${missileCd.toInt() + 1} s"); return }
         val f = g.frame
-        val from = V3(g.pos.x, g.pos.y, g.pos.z).add(f.up, -0.9).add(f.fwd, 1.5)
-        missiles.add(Missile(from, V3(g.vel.x, g.vel.y, g.vel.z).add(f.fwd, 120.0), lock))
+        val from = if (g.aboardCorvette) hullPoint(0.0, -6.0, 108.0) else V3(g.pos.x, g.pos.y, g.pos.z).add(f.up, -0.9).add(f.fwd, 1.5)
+        missiles.add(Missile(from, V3(g.vel.x, g.vel.y, g.vel.z).add(f.fwd, if (g.aboardCorvette) 220.0 else 120.0), lock, g.aboardCorvette))
         missileCd = MISSILE_COOLDOWN
         g.combatEvent("missile")
         g.combatShake(0.3)
@@ -549,18 +549,32 @@ class Combat(private val g: Game) {
 
     private fun shoot() {
         val f = g.frame
-        // The cannons under each wing, firing in turn (the model's +x is the ship's left)
-        val side = if (leftGun) -1.0 else 1.0
-        leftGun = !leftGun
-        val from = V3(g.pos.x, g.pos.y, g.pos.z).add(f.right, side * 1.9).add(f.up, -0.25).add(f.fwd, 2.5)
-        // Lined up on the lead ring: the shot goes true
-        val dir = if (onTarget) V3(lead.x - from.x, lead.y - from.y, lead.z - from.z).norm() else V3(f.fwd.x, f.fwd.y, f.fwd.z)
-        bolts.add(Bolt(from, V3(g.vel.x, g.vel.y, g.vel.z).add(dir, MY_BOLT), if (battleship != null) 6.0 else 1.15, true, MY_DAMAGE))
-        shotFrom.set(from); shotAge = 0.0
+        if (g.aboardCorvette) {
+            val left = hullPoint(16.0, 8.0, 104.0)
+            val right = hullPoint(-16.0, 8.0, 104.0)
+            val dirL = if (onTarget) V3(lead.x - left.x, lead.y - left.y, lead.z - left.z).norm() else V3(f.fwd.x, f.fwd.y, f.fwd.z)
+            val dirR = if (onTarget) V3(lead.x - right.x, lead.y - right.y, lead.z - right.z).norm() else V3(f.fwd.x, f.fwd.y, f.fwd.z)
+            val kick = V3(g.vel.x, g.vel.y, g.vel.z)
+            bolts.add(Bolt(left, V3(kick.x, kick.y, kick.z).add(dirL, MY_BOLT), 2.6, true, MY_DAMAGE * 1.4, heavy = true))
+            bolts.add(Bolt(right, V3(kick.x, kick.y, kick.z).add(dirR, MY_BOLT), 2.6, true, MY_DAMAGE * 1.4, heavy = true))
+            shotFrom.set(left); shotFrom2.set(right); shotTwin = true; shotHeavy = true
+        } else {
+            val side = if (leftGun) -1.0 else 1.0
+            leftGun = !leftGun
+            val from = V3(g.pos.x, g.pos.y, g.pos.z).add(f.right, side * 1.9).add(f.up, -0.25).add(f.fwd, 2.5)
+            val dir = if (onTarget) V3(lead.x - from.x, lead.y - from.y, lead.z - from.z).norm() else V3(f.fwd.x, f.fwd.y, f.fwd.z)
+            bolts.add(Bolt(from, V3(g.vel.x, g.vel.y, g.vel.z).add(dir, MY_BOLT), if (battleship != null) 6.0 else 1.15, true, MY_DAMAGE))
+            shotFrom.set(from); shotTwin = false; shotHeavy = false
+        }
+        shotAge = 0.0
         fireT = 1.0 / FIRE_RATE
-        g.combatShake(0.1)
+        g.combatShake(if (g.aboardCorvette) 0.22 else 0.1)
         g.combatEvent("laser")
     }
+
+    /** A point on your battleship: model +x is port, +y up, +z toward the bow (metres). */
+    private fun hullPoint(x: Double, y: Double, z: Double) =
+        V3(g.pos.x, g.pos.y, g.pos.z).add(g.frame.right, -x).add(g.frame.up, y).add(g.frame.fwd, z)
 
     // ---- Bolts, hits and explosions ----
 

@@ -276,6 +276,8 @@ class Effects {
             when {
                 // A battleship's heavy bolt: a thick orange slug, still a bolt
                 b.big -> { len = 36.0; w = 2.6; head = 2.2; wake = 70.0; r = 1f; gc = 0.42f; bc = 0.06f; k = 2.2f }
+                // Your battleship: two long green beams from the bow guns
+                b.mine && b.heavy -> { len = 120.0; w = 4.6; head = 6.0; wake = 200.0; r = 0.35f; gc = 1f; bc = 0.45f; k = 2.8f }
                 // Yours: a short green bolt, the way a blaster shot reads, not a white blob
                 b.mine -> { len = 22.0; w = 0.72; head = 1.1; wake = 28.0; r = 0.15f; gc = 1f; bc = 0.2f; k = 1.7f }
                 // Pirates': a short red bolt
@@ -303,11 +305,18 @@ class Effects {
             }
         }
         // The flash at your cannon's muzzle as it fires
-        if (c.shotAge < 0.12 && s.shipShown) {
-            val k = (1.0 - c.shotAge / 0.12).toFloat()
+        if (c.shotAge < 0.14 && s.shipShown) {
+            val k = (1.0 - c.shotAge / 0.14).toFloat()
             val f = s.shipFrame
-            val x = c.shotFrom.x - cx; val y = c.shotFrom.y - cy; val z = c.shotFrom.z - cz
-            strip(x - f.fwd.x * 0.4, y - f.fwd.y * 0.4, z - f.fwd.z * 0.4, x + f.fwd.x * 6.0, y + f.fwd.y * 6.0, z + f.fwd.z * 6.0, 0.45, 0.2f, 1f, 0.25f, 2.4f * k)
+            fun flash(at: V3, heavy: Boolean) {
+                val x = at.x - cx; val y = at.y - cy; val z = at.z - cz
+                val len = if (heavy) 48.0 else 6.0
+                val w = if (heavy) 3.2 else 0.45
+                strip(x - f.fwd.x * 0.4, y - f.fwd.y * 0.4, z - f.fwd.z * 0.4, x + f.fwd.x * len, y + f.fwd.y * len, z + f.fwd.z * len, w, 0.35f, 1f, 0.45f, (if (heavy) 3.2f else 2.4f) * k)
+                if (heavy) puff(x + f.fwd.x * 8.0, y + f.fwd.y * 8.0, z + f.fwd.z * 8.0, 7.0, 0.5f, 1f, 0.6f, 2.2f * k, 0f, 0f, GLOW)
+            }
+            flash(c.shotFrom, c.shotHeavy)
+            if (c.shotTwin) flash(c.shotFrom2, true)
         }
         for (m in c.missiles) {
             if (quads > MAX - 80) break
@@ -318,18 +327,20 @@ class Effects {
             // tail, white-hot inside, orange round it, flickering, and a hot glow at the nozzle
             val flick = 0.82f + 0.18f * kotlin.math.sin(s.time * 73.0 + m.life * 13).toFloat()
             // (its flame reaches back no further than where it was launched)
+            val scale = if (m.heavy) 5.0 else 1.0
             val mr = m.pos.dist(m.origin)
-            val nx = x - dx * MISSILE_TAIL; val ny = y - dy * MISSILE_TAIL; val nz = z - dz * MISSILE_TAIL
-            val fl = kotlin.math.min(9.0 * flick, mr); val fc = kotlin.math.min(4.0, mr)
-            if (mr > MISSILE_TAIL) {
-                strip(nx, ny, nz, nx - dx * fl, ny - dy * fl, nz - dz * fl, 1.1, 1f, 0.45f, 0.12f, -2.6f * flick)
-                strip(nx, ny, nz, nx - dx * fc, ny - dy * fc, nz - dz * fc, 0.45, 1f, 0.85f, 0.55f, -4f * flick)
-                puff(nx, ny, nz, 2.4, 1f, 0.7f, 0.4f, 1.6f * flick, 0f, 0f, GLOW)
+            val nx = x - dx * MISSILE_TAIL * scale; val ny = y - dy * MISSILE_TAIL * scale; val nz = z - dz * MISSILE_TAIL * scale
+            val fl = kotlin.math.min(9.0 * flick * scale, mr); val fc = kotlin.math.min(4.0 * scale, mr)
+            if (mr > MISSILE_TAIL * scale) {
+                strip(nx, ny, nz, nx - dx * fl, ny - dy * fl, nz - dz * fl, 1.1 * scale, 1f, 0.45f, 0.12f, -2.6f * flick)
+                strip(nx, ny, nz, nx - dx * fc, ny - dy * fc, nz - dz * fc, 0.45 * scale, 1f, 0.85f, 0.55f, -4f * flick)
+                puff(nx, ny, nz, 2.4 * scale, 1f, 0.7f, 0.4f, 1.6f * flick, 0f, 0f, GLOW)
             }
             // In air it leaves smoke. In space it leaves a thin hot exhaust, the way a missile actually looks out there.
             val air = inAir(s, m.pos.x, m.pos.y, m.pos.z)
-            if (air) smokeTrail(m.trail, 0.0, cx, cy, cz, x - dx * (MISSILE_TAIL + 6.0), y - dy * (MISSILE_TAIL + 6.0), z - dz * (MISSILE_TAIL + 6.0))
-            else exhaustTrail(m.trail, 0.0, cx, cy, cz, x - dx * (MISSILE_TAIL + 2.0), y - dy * (MISSILE_TAIL + 2.0), z - dz * (MISSILE_TAIL + 2.0))
+            val tail = MISSILE_TAIL * scale + if (m.heavy) 6.0 else 0.0
+            if (air) smokeTrail(m.trail, 0.0, cx, cy, cz, x - dx * (tail + 6.0), y - dy * (tail + 6.0), z - dz * (tail + 6.0))
+            else exhaustTrail(m.trail, 0.0, cx, cy, cz, x - dx * (tail + 2.0), y - dy * (tail + 2.0), z - dz * (tail + 2.0))
         }
         for (sm in c.smokes) {
             val t = sm.trail[0]
