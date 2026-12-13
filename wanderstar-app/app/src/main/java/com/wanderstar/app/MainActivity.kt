@@ -62,6 +62,7 @@ class MainActivity : Activity() {
     private var tradeSig = ""
     private lateinit var roomStatus: TextView
     private lateinit var roomCode: TextView
+    private lateinit var tradeSignal: TextView
     private lateinit var pilotName: EditText
     private lateinit var joinCode: EditText
     private lateinit var menuContinue: TextView
@@ -423,12 +424,13 @@ class MainActivity : Activity() {
         roomStatus.gravity = Gravity.CENTER
         col.addView(roomStatus)
         col.addView(button("Leave the room") { Room.leave(); paintRoom() })
-        col.addView(button("Trade signal on / off") {
+        tradeSignal = button("Trade signal: OFF") {
             val on = !Room.wantTrade
             loop.game?.setTradeSignal(on) ?: Room.setWant(on)
             paintRoom()
             hud.message(if (on) "Trade signal on. Their screen shows WANTS TO TRADE." else "Trade signal off.")
-        })
+        }
+        col.addView(tradeSignal)
         col.addView(note("I WANT TO TRADE puts a marker on the other pilots that says WANTS TO TRADE. Fly to within about half a kilometre. A TRADE button appears. In the trade screen, GIVE is free and SELL waits until they tap BUY."))
         col.addView(button("Back") { show(pausePanel) })
     }
@@ -444,6 +446,16 @@ class MainActivity : Activity() {
         roomCode.text = if (linked || Room.code.length == 4) Room.code else ""
         val who = if (linked) Room.pilots().joinToString("\n") { "● ${it.name}" } else ""
         roomStatus.text = Room.status + if (who.isEmpty()) "" else "\n$who"
+        paintTradeSignal()
+    }
+
+    /** The trade button itself says whether the signal is on. */
+    private fun paintTradeSignal() {
+        if (!::tradeSignal.isInitialized) return
+        val on = Room.wantTrade
+        tradeSignal.text = if (on) "Trade signal: ON" else "Trade signal: OFF"
+        (tradeSignal.background as? CutDrawable)?.setColor(
+            if (on) Color.argb(220, 30, 120, 170) else Color.argb(170, 8, 20, 38))
     }
 
     private fun field(hint: String) = EditText(this).apply {
