@@ -183,7 +183,7 @@ class ShipModel {
         return if (pirateMesh[k] != null) PIRATE_NOZZLES[k] else PIRATES[k].engines.map { floatArrayOf(it[0], it[1], PIRATES[k].tail - 0.55f, it[2]) }.toTypedArray()
     }
     /** Height of the hull's belly above the feet of the legs, fully down. */
-    val legHeight = 1.55f
+    val legHeight = 2.05f
 
     /** Builds and uploads one piece of the models each call (so no single frame takes long); true once all are done. */
     fun initPart(gl: Gl, part: Int): Boolean {
@@ -1437,14 +1437,24 @@ class ShipModel {
     }
 
     private fun buildGear(b: Builder) {
-        // Three legs: one under the nose, two further back, each with a foot
+        // Three full-length landing assemblies: one under the nose and two aft.
+        // The collars and diagonal braces keep the struts visibly connected to the belly.
         val legs = arrayOf(floatArrayOf(0f, 3.0f), floatArrayOf(1.4f, -2.4f), floatArrayOf(-1.4f, -2.4f))
         val foot = -legHeight
+        val collar = Mat(lin(floatArrayOf(0.62f, 0.65f, 0.68f)), 0.55f, 0.32f)
         for (l in legs) {
             val x = l[0]; val z = l[1]
-            cylinder(b, x, -0.45f, z, x, foot + 0.12f, z + 0.05f, 0.09f, metal)
-            cylinder(b, x, -0.6f, z - 0.25f, x, foot + 0.3f, z + 0.02f, 0.05f, darkMetal)
-            ellipsoid(b, x, foot + 0.07f, z + 0.05f, 0.34f, 0.08f, 0.42f, 6, 16, darkMetal, false)
+            val upperX = x * 0.78f
+            // Main hydraulic leg, running from a clear belly mount to just above the foot.
+            cylinder(b, upperX, -0.52f, z, x, foot + 0.22f, z + 0.05f, 0.13f, metal)
+            // Reinforced rear brace prevents the leg reading as a short cut-off peg.
+            cylinder(b, upperX, -0.72f, z - 0.34f, x, foot + 0.48f, z - 0.02f, 0.075f, darkMetal)
+            // Bright mounting collar and lower shock sleeve.
+            cylinder(b, upperX, -0.58f, z, upperX, -0.82f, z, 0.18f, collar)
+            cylinder(b, x, foot + 0.42f, z + 0.02f, x, foot + 0.18f, z + 0.04f, 0.16f, darkMetal)
+            // Wide, flat landing shoe.
+            ellipsoid(b, x, foot + 0.07f, z + 0.05f, 0.4f, 0.09f, 0.46f, 8, 18, darkMetal, false)
+            ellipsoid(b, x, foot + 0.14f, z + 0.05f, 0.29f, 0.035f, 0.34f, 6, 16, collar, false)
         }
     }
 
