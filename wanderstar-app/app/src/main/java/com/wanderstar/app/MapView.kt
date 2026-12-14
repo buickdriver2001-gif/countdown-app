@@ -310,7 +310,8 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         var pen = false
         for (i in 0..64) {
             val a = i / 64.0 * 6.283185307
-            MapCam.project(gcam, gcam.fx + kotlin.math.cos(a) * range, gcam.fy, gcam.fz + kotlin.math.sin(a) * range, min(w, h) * 0.92f, w, h, gp)
+            // The camera can pan independently; the hyperdrive reach must remain centred on the player's star.
+            MapCam.project(gcam, Galaxy.x[here] + kotlin.math.cos(a) * range, 0.0, Galaxy.z[here] + kotlin.math.sin(a) * range, min(w, h) * 0.92f, w, h, gp)
             if (!gp.ok) { pen = false; continue }
             if (!pen) path.moveTo(gp.x, gp.y) else path.lineTo(gp.x, gp.y)
             pen = true
