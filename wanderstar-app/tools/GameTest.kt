@@ -950,6 +950,36 @@ fun main() {
         }
     }
 
+    // Meeting up with friends: a jump to a chosen system (in this galaxy or another), arriving by its trade station
+    run {
+        val g = Game(FakeGpu(), { it.terrain.dispose() }); Universe.load(0); Galaxy.reload(0); g.start()
+        val said = ArrayList<String>()
+        fun run(sec: Double) { var t = 0.0; while (t < sec) { g.step(1.0 / 30); t += 1.0 / 30; said.addAll(g.takeMessages()) } }
+        run(1.0)
+        val here = g.system
+        val there = Galaxy.inReach(here, 200f).first { it != here && it != Galaxy.CORE }
+        g.input.meetTo = intArrayOf(Universe.current, g.galaxy, there); run(0.2)
+        check(g.mode == Game.Mode.LANDED && g.system == here && said.any { it.contains("Take off") }, "landed, going to a meeting point asks you to take off first")
+        g.input.takeOff = true; run(3.0)
+        g.input.test = "space"; run(0.5)
+        said.clear()
+        g.input.meetTo = intArrayOf(Universe.current, g.galaxy, there); run(7.0)
+        val toStation = g.pos.dist(g.scene.stationPos)
+        println("meeting point: now in ${g.sys.name} (${g.system}, wanted $there), ${toStation.toInt()} m from the station, mode ${g.mode}; ${said.joinToString(" | ")}")
+        check(g.system == there && g.mode == Game.Mode.FLY && toStation in 1200.0..2000.0, "a meeting point in this galaxy: there, by its trade station")
+        // another galaxy
+        val g0 = g.galaxy
+        val og = (g0 + 5) % Universe.COUNT
+        said.clear()
+        g.input.meetTo = intArrayOf(Universe.current, og, 3); run(7.0)
+        println("meeting point in another galaxy: now galaxy ${g.galaxy} (${Galaxy.galaxyName}), system ${g.system} ${g.sys.name}, ${g.pos.dist(g.scene.stationPos).toInt()} m from its station; ${said.joinToString(" | ")}")
+        check(g.galaxy == og && g.system == 3 && g.mode == Game.Mode.FLY && g.pos.dist(g.scene.stationPos) < 2000.0, "a meeting point in another galaxy: there too")
+        // another universe: refused
+        said.clear()
+        g.input.meetTo = intArrayOf((Universe.current + 1) % Universe.UNIVERSES, 0, 0); run(0.2)
+        check(g.galaxy == og && said.any { it.contains("another universe") }, "a meeting point in another universe is refused")
+        Universe.load(0); Galaxy.reload(0)
+    }
     println(if (problems == 0) "ALL GOOD" else "PROBLEMS: $problems")
     println("systems in reach of home: ${Galaxy.inReach(Galaxy.home).size}")
 }

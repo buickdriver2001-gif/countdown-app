@@ -53,6 +53,12 @@ object Room {
     /** This pilot is asking to trade. The others see a marker. */
     @Volatile var wantTrade = false
 
+    /**
+     * A meeting point someone in the room set: a system (in a universe and galaxy) for everyone to go to together.
+     * [heard] is when this phone heard of it (the newest one heard wins, whatever the phones' clocks say).
+     */
+    class Meet(val universe: Int, val galaxy: Int, val system: Int, val name: String, val by: String, val stamp: Long, val heard: Long)
+
     /** A trade message from another pilot. */
     class Deal(val from: String, val seq: Long, val kind: Char, val res: Int, val qty: Int, val price: Int)
 
@@ -63,6 +69,8 @@ object Room {
     @Volatile private var socket: SSLSocket? = null
     private var myId = ""
     private var myName = "Pilot"
+    /** The meeting point this pilot set (null: none). */
+    private var myMeet: Meet? = null
     private var joined = 0L
     private var hosting = false
 
@@ -89,6 +97,7 @@ object Room {
         var pux = 0.0; var puy = 1.0; var puz = 0.0
         var ship = 0; var big = false; var onFoot = false
         var course = -1; var cruise = 0.0; var gcourse = -1
+        var meet: Meet? = null
         var ac = 0.0; var bc = 0.0
         var want = false
         var credits = 0
@@ -116,7 +125,7 @@ object Room {
         code = ""
         wantTrade = false
         try { socket?.close() } catch (_: Exception) {}
-        synchronized(gate) { tracks.clear(); snapReady = false; outbox.clear(); inbox.clear() }
+        synchronized(gate) { tracks.clear(); snapReady = false; outbox.clear(); inbox.clear(); myMeet = null }
         status = "Left the room. You're flying alone"
     }
 
@@ -140,6 +149,30 @@ object Room {
             snapReady = true
         }
     }
+
+    /** Sets a meeting point for everyone in the room: the system [system] of galaxy [galaxy] in universe [universe]. */
+    fun proposeMeet(universe: Int, galaxy: Int, system: Int, name: String) {
+        val now = System.currentTimeMillis()
+        synchronized(gate) { myMeet = Meet(universe, galaxy, system, cleanName(name), "You", now, now) }
+    }
+
+    /** The room's meeting point: the newest one anyone set (null: none yet). */
+    fun meeting(): Meet? = synchronized(gate) {
+        var best = myMeet
+        val now = System.currentTimeMillis()
+        for (t in tracks.values) {
+            if (now - t.seen > STALE) continue
+            val m = t.meet ?: continue
+            if (best == null || m.heard > best.heard) best = m
+        }
+        best
+    }
+
+    /** Which of eight places beside a meeting point this pilot takes (so ships arriving together don't overlap). */
+    fun mySlot(): Int = synchronized(gate) { (myId.hashCode() and 0x7fffffff) % 8 }
+
+    /** A system's name made safe to send (no commas or dots, which split the message). */
+    private fun cleanName(n: String) = n.filter { it != ',' && it != '.' && it != '\n' }.take(40)
 
     /** Ask the others to trade, or stop asking. */
     fun setWant(on: Boolean) { wantTrade = on }
@@ -210,6 +243,7 @@ object Room {
             tracks.clear()
             outbox.clear()
             inbox.clear()
+            myMeet = null
             snapReady = false
             status = if (host) "Opening room $room…" else "Joining $room…"
             linked = false
@@ -314,10 +348,13 @@ object Room {
     private fun payload(): String {
         val s: String
         synchronized(gate) {
+            // (the meeting point goes last, as two fields older versions simply ignore)
+            val m = myMeet
+            val meet = if (m == null) "-" else "${m.universe}.${m.galaxy}.${m.system}.${m.stamp}"
             s = String.format(Locale.US,
-                "%s,%s,%d,%d,%d,%.1f,%.1f,%.1f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%d,%d,%d,%.4f,%d,%d,%d,%d,%s",
+                "%s,%s,%d,%d,%d,%.1f,%.1f,%.1f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%d,%d,%d,%.4f,%d,%d,%d,%d,%s,%s,%s",
                 myId, myName, uni, gal, sys, x, y, z, fx, fy, fz, ux, uy, uz, ship, if (big) 1 else 0, joined, course, cruise, gcourse, if (onFoot) 1 else 0,
-                if (wantTrade) 1 else 0, credits, hold.joinToString("."))
+                if (wantTrade) 1 else 0, credits, hold.joinToString("."), meet, m?.name ?: "")
         }
         return s
     }
@@ -380,6 +417,15 @@ object Room {
             t.credits = f.getOrNull(22)?.toIntOrNull() ?: 0
             val bits = f.getOrNull(23)?.split('.') ?: emptyList()
             for (i in t.cargo.indices) t.cargo[i] = bits.getOrNull(i)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+            // Their meeting point, if they've set one (heard now if it's new)
+            val mf = f.getOrNull(24)?.split('.')
+            if (mf != null && mf.size == 4) {
+                val mu = mf[0].toIntOrNull(); val mg = mf[1].toIntOrNull(); val ms = mf[2].toIntOrNull(); val mst = mf[3].toLongOrNull()
+                if (mu != null && mg != null && ms != null && mst != null && mu in 0 until Universe.UNIVERSES && mg in 0 until Universe.COUNT && ms >= 0) {
+                    val old = t.meet
+                    if (old == null || old.stamp != mst) t.meet = Meet(mu, mg, ms, cleanName(f.getOrNull(25) ?: ""), t.name, mst, now)
+                }
+            } else if (f.getOrNull(24) == "-") t.meet = null
             t.seen = now
         }
     }

@@ -61,6 +61,7 @@ class MainActivity : Activity() {
     private lateinit var tradeNote: TextView
     private var tradeSig = ""
     private lateinit var roomStatus: TextView
+    private lateinit var meetStatus: TextView
     private lateinit var roomCode: TextView
     private lateinit var tradeSignal: TextView
     private lateinit var pilotName: EditText
@@ -431,6 +432,40 @@ class MainActivity : Activity() {
         roomStatus = note("")
         roomStatus.gravity = Gravity.CENTER
         col.addView(roomStatus)
+        // Spawning together: a meeting point anyone in the room can set, and a button to jump there
+        meetStatus = note("")
+        meetStatus.gravity = Gravity.CENTER
+        col.addView(meetStatus)
+        col.addView(button("Meet at my system") {
+            val g = loop.game
+            if (!Room.linked || g == null || g.system < 0) { hud.message("Host or join a room first"); return@button }
+            val gal = g.galaxy
+            val name = Galaxy.name(g.system) + if (gal != 0 || Universe.current != 0) " (${Universe.name(gal)})" else ""
+            Room.proposeMeet(Universe.current, gal, g.system, name)
+            paintRoom()
+        })
+        col.addView(button("Meet at the star on my course") {
+            val g = loop.game
+            if (!Room.linked || g == null) { hud.message("Host or join a room first"); return@button }
+            val c = g.course
+            if (c < 0) { hud.message("Set a course to a star on the map first"); return@button }
+            val gal = g.galaxy
+            val name = Galaxy.name(c) + if (gal != 0 || Universe.current != 0) " (${Universe.name(gal)})" else ""
+            Room.proposeMeet(Universe.current, gal, c, name)
+            paintRoom()
+        })
+        col.addView(button("Meet at Sol (where everyone starts)") {
+            if (!Room.linked) { hud.message("Host or join a room first"); return@button }
+            Room.proposeMeet(0, 0, RealSky.SOL, "Sol")
+            paintRoom()
+        })
+        col.addView(button("Go to the meeting point", true) {
+            val m = Room.meeting()
+            if (!Room.linked || m == null) { hud.message("No meeting point yet: set one above, or wait for a friend to"); return@button }
+            loop.input.meetTo = intArrayOf(m.universe, m.galaxy, m.system)
+            // (back to the game, to see the jump)
+            resume()
+        })
         col.addView(button("Leave the room") { Room.leave(); paintRoom() })
         tradeSignal = button("Trade signal: OFF") {
             val on = !Room.wantTrade
@@ -454,6 +489,12 @@ class MainActivity : Activity() {
         roomCode.text = if (linked || Room.code.length == 4) Room.code else ""
         val who = if (linked) Room.pilots().joinToString("\n") { "● ${it.name}" } else ""
         roomStatus.text = Room.status + if (who.isEmpty()) "" else "\n$who"
+        val m = if (linked) Room.meeting() else null
+        if (::meetStatus.isInitialized) meetStatus.text = when {
+            !linked -> "In a room, you can pick a system to meet in, and jump there together."
+            m == null -> "Meeting point: none yet. Set one, and everyone in the room can jump to it."
+            else -> "Meeting point: ${m.name}, set by ${m.by}"
+        }
         paintTradeSignal()
     }
 
@@ -1539,7 +1580,7 @@ class MainActivity : Activity() {
         private val HOW = listOf(
             "Wanderstar is a galaxy of ${"%,d".format(Galaxy.COUNT)} star systems, every planet and moon a whole world you can fly down to, land on and walk around. Each world is made fresh from the galaxy's seed: oceans, deserts, frozen wastes, lava worlds, toxic swamps and stranger places.",
             "Flying: drag the left side of the screen to steer (a stick appears under your thumb). Hold BOOST to go faster and BRAKE to slow down. With nothing held, the ship creeps at 1 mph, so you can line up a dock. Hold BOOST and it climbs to the old cruising speed, then on to full boost. Drag the right side to look round the ship: the view swings back behind it when you let go, or tap CAM (top right) for free look, where it stays wherever you leave it.",
-            "Play together: from the pause menu, one of you taps Play together and Host a room. Tell the other the 4-character code. They tap Join with that code. Up to 3 pilots. You see each other's ships in the same system. On the system map their mark moves as they fly. On the galaxy map it moves around their star, and slides to the next star while they cruise. On the universe map it moves around their galaxy, and slides across while they cross to another. The marks keep moving while the map is open. Tap Trade signal if you want to trade. Their marker says WANTS TO TRADE. Meet within about half a kilometre and tap TRADE. GIVE is free. SELL waits until they tap BUY.",
+            "Play together: from the pause menu, one of you taps Play together and Host a room. Tell the other the 4-character code. They tap Join with that code. Up to 3 pilots. You see each other's ships in the same system. On the system map their mark moves as they fly. On the galaxy map it moves around their star, and slides to the next star while they cruise. On the universe map it moves around their galaxy, and slides across while they cross to another. The marks keep moving while the map is open. To start out together, anyone in the room can set a meeting point (their own system, the star on their course, or Sol), and everyone taps Go to the meeting point: from open space it jumps you there, by the trade station. Tap Trade signal if you want to trade. Their marker says WANTS TO TRADE. Meet within about half a kilometre and tap TRADE. GIVE is free. SELL waits until they tap BUY.",
             "The real sky: the galaxy you start in is the Milky Way. You wake on Earth, in the Solar System: Mercury, Venus, Earth and the Moon, Mars, the asteroid belt, Jupiter, Saturn, Uranus, Neptune and Pluto, in that order. The nearest stars (Proxima Centauri, Sirius, Vega and the others) sit at their real distances from the Sun. On the universe map, Andromeda is 2.5 million light years out, with the Magellanic Clouds close by and the other nearby galaxies where they really are. The rest of each galaxy is drawn smaller, so you can still cross it.",
             "Wormholes and leviathans: the first time you load this update, a wormhole mouth is in the system you are in. It is a real opening you can see from far away. Fly into it and you travel a tunnel, then come out in a random system. Turn around before the tunnel bends if you want to come back out where you entered. After you go through, more mouths can appear in other systems. Leviathans are not on the map. Each galaxy has several. You only see one when you arrive. It swims, and it will not attack you. A pirate battleship near it gets destroyed.",
             "Personal battleship: a capital ship (a free model, the Imperial) is parked in the system, marked YOUR SHIP. Fly up to the stern and slow down, then tap BOARD. It will not pull you in from far away. The battleship has its own fuel tank, so an empty starship does not empty it. LAUNCH puts you back in the small ship. CALL brings the battleship to you.",

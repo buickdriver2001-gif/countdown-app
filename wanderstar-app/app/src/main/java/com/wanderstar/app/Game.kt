@@ -42,6 +42,8 @@ class Input {
     @Volatile var exit = false
     @Volatile var board = false
     @Volatile var warpTo = -1
+    /** Go to the room's meeting point: universe, galaxy, system (null: no request). */
+    @Volatile var meetTo: IntArray? = null
     /** Held: the terrain tool fires. */
     @Volatile var fire = false
     /** The terrain tool switches between digging and building. */
@@ -147,6 +149,11 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** A line about a wormhole that moved, shown with the arrival message. */
     private var highwayNote: String? = null
     private var warpLoaded = false
+    /** This jump is to the room's meeting point: in this galaxy, arriving by the station. */
+    private var meeting = false
+    private var meetGalaxy = 0
+    /** The newest meeting point heard of (so a new one is announced once). */
+    private var meetHeard = 0L
     private var warpBoom = false
 
     /** Planets entered so far ("system:planet"), and star systems been to. */
@@ -173,6 +180,13 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             frame.fwd.x, frame.fwd.y, frame.fwd.z, frame.up.x, frame.up.y, frame.up.z,
             design, aboard, walking && !eva, course, cruise, galaxyCourse, credits, hold)
         if (!Room.linked) { roomNames = ""; return }
+        // A new meeting point from someone else: said once
+        Room.meeting()?.let { m ->
+            if (m.heard > meetHeard) {
+                meetHeard = m.heard
+                if (m.by != "You") say("${m.by} set a meeting point: ${m.name}. Open Play together and tap Go to the meeting point")
+            }
+        }
         val n = Room.pilotNames()
         if (n == roomNames) return
         val prev = roomNames.split('\n').filter { it.isNotEmpty() }.toSet()
@@ -503,6 +517,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         input.takeLook(look)
         val nv = input.nav
         if (nv != -1) { input.nav = -1; pickNav(if (nv == -2) -1 else nv) }
+        val mt = input.meetTo
+        if (mt != null) { input.meetTo = null; startMeet(mt[0], mt[1], mt[2]) }
         val lp = input.lockPick
         if (lp != -1) { input.lockPick = -1; combat.pirates.getOrNull(lp)?.let { combat.pick(it); say("Locked on") } }
         val crs = input.course
@@ -2604,12 +2620,18 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         pulseAmt = min(1.0, t / 1.2)
         scene.warp = clampD((t - 1.0) / 0.6, 0.0, 1.0).toFloat() * (1f - clampD((t - 4.0) / 0.5, 0.0, 1.0).toFloat())
         scene.flash = (clampD(1 - abs(t - 4.1) / 0.45, 0.0, 1.0)).toFloat()
-        pos.add(frame.fwd, dt * 4000.0 * min(1.0, t))
+        // (arriving at a meeting point, the ship holds where it came out, by the station, while the jump's light fades)
+        if (!(meeting && warpLoaded)) pos.add(frame.fwd, dt * 4000.0 * min(1.0, t))
         scene.vel.set(frame.fwd).scale(4000.0)
         if (t > 4.0 && scene.flash > 0.3f && !warpBoom) { warpBoom = true; event("jump") }
         if (!warpLoaded && t > 2.4) {
             warpLoaded = true
-            if (wormhole) {
+            if (meeting) {
+                // The meeting point: its galaxy (if it's another), its system, by its trade station
+                if (meetGalaxy != galaxy) switchGalaxy(meetGalaxy)
+                enter(warpTarget.coerceIn(0, Galaxy.COUNT - 1))
+                arriveAtMeeting()
+            } else if (wormhole) {
                 // Out the far end, in another galaxy altogether (or, through the Rift, on the edge of the next universe's first)
                 val from = galaxy
                 if (crossing) crossUniverse() else switchGalaxy(wormholeTo)
@@ -2628,7 +2650,11 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (t > 4.6) {
             mode = Mode.FLY; speed = 400.0; vel.set(frame.fwd).scale(400.0); pulseAmt = 0.0
             scene.warp = 0f; scene.flash = 0f
-            if (wormhole && crossing) {
+            if (meeting) {
+                meeting = false
+                speed = 40.0; vel.set(frame.fwd).scale(40.0)
+                say("At the meeting point: ${sys.name}${if (galaxy != 0 || Universe.current != 0) ", ${Universe.name(galaxy)}" else ""}. The trade station is ahead")
+            } else if (wormhole && crossing) {
                 wormhole = false; crossing = false; stretchAmt = 0.0
                 say(if (Universe.toFarShore == 0) "You've reached the Far Shore, ${lyText(Universe.fromHome())} from where you began"
                     else "Through the Rift: you're in ${Universe.title()}, ${lyText(Universe.fromHome())} from home")
@@ -2643,6 +2669,39 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 say(if (note.isNullOrEmpty()) base else "$base. $note")
             }
         }
+    }
+
+    /**
+     * Off to the room's meeting point, as a hyperdrive jump: from open space, out of any planet's air, and free (it's
+     * to meet your friends, wherever they are in this universe). Another universe is too far: crossing one leaves
+     * everything you've found behind, so that only happens through the Rift.
+     */
+    private fun startMeet(u: Int, g: Int, s: Int) {
+        if (mode == Mode.WARP || deathT >= 0) return
+        if (u != Universe.current) { say("The meeting point is in another universe (${Universe.title(u)}). You can only meet in the same universe"); return }
+        if (g !in 0 until Universe.COUNT || s < 0) return
+        if (g == galaxy && s == system) { say("You're already at the meeting point: ${sys.name}"); return }
+        if (cab?.holding == true) { say("Wait for the fuel cab to finish"); return }
+        if (mode != Mode.FLY || inTube) { say("Take off and fly out into space first, then go to the meeting point"); return }
+        if (pulsing) { say("Drop out of the pulse first, then go to the meeting point"); return }
+        if (!canWarp()) { say("Fly out of the air first (as for a hyperdrive jump), then go to the meeting point"); return }
+        course = -1; galaxyCourse = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0
+        mode = Mode.WARP; t = 0.0; warpTarget = s; warpFrom = system; warpLoaded = false; warpBoom = false
+        meeting = true; meetGalaxy = g
+        pulsing = false
+        combat.leftSystem()
+        say("Jumping to the meeting point")
+    }
+
+    /** At the meeting point: in front of the trade station's bay, each pilot a little apart from the others. */
+    private fun arriveAtMeeting() {
+        val sp = scene.stationPos; val sf = scene.stationFwd; val su = scene.stationUp
+        val side = V3().cross(sf, su).norm()
+        val k = Room.mySlot()
+        pos.set(sp).add(sf, 1500.0 + (k / 4) * 60.0).add(side, ((k % 4) - 1.5) * 55.0)
+        frame.look(V3(sp.x - pos.x, sp.y - pos.y, sp.z - pos.z).norm(), su)
+        snapCamera()
+        gear = 0.0
     }
 
     /** Puts the ship in space near the system's most inviting planet, facing it. */
