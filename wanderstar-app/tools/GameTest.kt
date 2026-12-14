@@ -1,6 +1,10 @@
 import com.wanderstar.app.*
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.round
+import kotlin.math.PI
 
 /** Plays the game without drawing: walking, flying out to space, pulsing to another planet, landing, warping, saving. */
 class FakeGpu : Terrain.Gpu {
@@ -980,6 +984,38 @@ fun main() {
         check(g.galaxy == og && said.any { it.contains("another universe") }, "a meeting point in another universe is refused")
         Universe.load(0); Galaxy.reload(0)
     }
+    // The home galaxy's generated disk keeps four clear, repeatable spiral arms.
+    run {
+        Universe.load(0)
+        val first = Galaxy.Data(0)
+        val again = Galaxy.Data(0)
+        check(first.arms == 4 && first.count == again.count, "the home galaxy keeps its four-arm layout")
+        var residualTotal = 0.0
+        var samples = 0
+        var verticalTotal = 0.0
+        for (i in 100 until first.count - 1) {
+            val radius = kotlin.math.hypot(first.x[i].toDouble(), first.z[i].toDouble())
+            if (radius < 360.0) continue
+            val angle = atan2(first.z[i], first.x[i])
+            val armStep = (2.0 * PI / first.arms)
+            val woundAngle = angle - radius / 390.0
+            val nearestArm = round(woundAngle / armStep)
+            residualTotal += abs(woundAngle - nearestArm * armStep)
+            verticalTotal += abs(first.y[i].toDouble())
+            samples++
+            if (i % 997 == 0) {
+                check(first.x[i] == again.x[i] && first.y[i] == again.y[i] && first.z[i] == again.z[i],
+                    "galaxy star positions are deterministic")
+            }
+        }
+        val meanArmOffset = if (samples > 0) residualTotal / samples else 99.0
+        val meanHeight = if (samples > 0) verticalTotal / samples else 99.0
+        println("galaxy layout: $samples disk stars, mean arm offset ${"%.3f".format(meanArmOffset)} rad, mean height ${"%.1f".format(meanHeight)} ly")
+        check(samples > 5000 && meanArmOffset < 0.18, "the home galaxy has defined spiral arms")
+        check(meanHeight < 20.0, "the home galaxy forms a thin stellar disk")
+        Universe.load(0); Galaxy.reload(0)
+    }
+
     println(if (problems == 0) "ALL GOOD" else "PROBLEMS: $problems")
     println("systems in reach of home: ${Galaxy.inReach(Galaxy.home).size}")
 }
