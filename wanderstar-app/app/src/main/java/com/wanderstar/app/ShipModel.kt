@@ -183,7 +183,7 @@ class ShipModel {
         return if (pirateMesh[k] != null) PIRATE_NOZZLES[k] else PIRATES[k].engines.map { floatArrayOf(it[0], it[1], PIRATES[k].tail - 0.55f, it[2]) }.toTypedArray()
     }
     /** Height of the hull's belly above the feet of the legs, fully down. */
-    val legHeight = 2.05f
+    val legHeight = 3.15f
 
     /** Builds and uploads one piece of the models each call (so no single frame takes long); true once all are done. */
     fun initPart(gl: Gl, part: Int): Boolean {
