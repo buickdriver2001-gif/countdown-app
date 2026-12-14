@@ -884,7 +884,40 @@ class MainActivity : Activity() {
     // ---- Keeping your place ----
 
     private fun saveNow() {
-        loop.lastSave?.let { prefs.edit().putString("game", it).commit() }
+        loop.lastSave?.let { persistSave(it) }
+    }
+
+    /** The save, from preferences or the file copy. An update keeps both. */
+    private fun readSave(): String? {
+        val p = prefs.getString("game", null)
+        if (!p.isNullOrBlank()) return p
+        return readFile("wanderstar-save.txt")
+    }
+
+    private fun readBackup(): String? {
+        val p = prefs.getString("game.bak", null)
+        if (!p.isNullOrBlank()) return p
+        return readFile("wanderstar-save.bak")
+    }
+
+    private fun readFile(name: String): String? = try {
+        val f = java.io.File(filesDir, name)
+        if (f.isFile && f.length() > 0) f.readText() else null
+    } catch (_: Exception) { null }
+
+    /** Writes the save and keeps the previous one, so a bad write cannot erase where you were. */
+    private fun persistSave(text: String) {
+        if (text.isBlank()) return
+        val cur = prefs.getString("game", null)
+        val ed = prefs.edit().putString("game", text)
+        if (!cur.isNullOrBlank() && cur != text) ed.putString("game.bak", cur)
+        ed.commit()
+        try {
+            val f = java.io.File(filesDir, "wanderstar-save.txt")
+            val bak = java.io.File(filesDir, "wanderstar-save.bak")
+            if (f.isFile && f.length() > 0) f.copyTo(bak, overwrite = true)
+            f.writeText(text)
+        } catch (_: Exception) {}
     }
 
     override fun onPause() {
@@ -1074,6 +1107,8 @@ class MainActivity : Activity() {
         @Volatile var ready = false
         @Volatile var lastSave: String? = null
         @Volatile var newGame = false
+        /** A save was there but could not be read. Don't write a new game over it until you actually play. */
+        @Volatile var holdSave = false
         /** The main menu's been put up over the game (once it's loaded). */
         var menuShown = false
         @Volatile var quality = 3
@@ -1121,8 +1156,15 @@ class MainActivity : Activity() {
             }
             if (game == null) {
                 val g = Game(r, { r.release(it) }, input)
-                val saved = prefs.getString("game", null)
-                if (saved == null || !g.load(saved)) g.start()
+                val saved = readSave()
+                val bak = readBackup()
+                if (saved == null || !g.load(saved)) {
+                    if (bak != null && bak != saved && g.load(bak)) persistSave(bak)
+                    else {
+                        g.start()
+                        if (saved != null || bak != null) holdSave = true
+                    }
+                }
                 // One small step so everything the picture needs is set up, before the menu takes the camera
                 g.step(0.001)
                 game = g
@@ -1150,6 +1192,7 @@ class MainActivity : Activity() {
             }
             if (newGame) {
                 newGame = false
+                holdSave = false
                 g.discovered.clear(); g.visited.clear()
                 g.start()
             }
@@ -1229,8 +1272,14 @@ class MainActivity : Activity() {
                 hud.message("Graphics eased to ${when (quality) { 2 -> "Sharp"; 1 -> "Balanced"; else -> "Smooth" }} to keep things smooth (change it in Settings)")
                 sinceChange = 0.0
             }
+            if (holdSave && !atMenu) holdSave = false
             sinceSave += dt
-            if (sinceSave > 5 || lastSave == null) { sinceSave = 0.0; lastSave = g.save() }
+            if (!holdSave && (sinceSave > 5 || lastSave == null)) {
+                sinceSave = 0.0
+                lastSave = g.save()
+                val text = lastSave
+                if (text != null) persistSave(text)
+            }
             // Ready to show once the ground near the camera has been built (or after a while regardless)
             if (!ready && (frames > 240 || (frames > 20 && (g.near?.terrain?.pending ?: 0) < 4))) ready = true
         }

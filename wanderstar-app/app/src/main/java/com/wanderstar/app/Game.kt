@@ -2723,7 +2723,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         sb.append("mode ").append(m).append('\n')
         fun v(n: String, x: V3) = sb.append(n).append(' ').append(x.x - b.pos.x).append(' ').append(x.y - b.pos.y).append(' ').append(x.z - b.pos.z).append('\n')
         fun d(n: String, x: V3) = sb.append(n).append(' ').append(x.x).append(' ').append(x.y).append(' ').append(x.z).append('\n')
-        v("pos", if (mode == Mode.LANDING) to else pos)
+        val here = if (mode == Mode.LANDING) to else pos
+        v("pos", here)
+        d("abs", here)
+        sb.append("spd ").append(if (mode == Mode.LANDED || mode == Mode.WALK) 0.0 else speed).append('\n')
         d("fwd", if (mode == Mode.LANDING) toFrame.fwd else frame.fwd)
         d("up", if (mode == Mode.LANDING) toFrame.up else frame.up)
         sb.append("ship ").append(design).append('\n')
@@ -2877,8 +2880,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             if (uv != Universe.current) { Universe.load(uv); Galaxy.reload(gx) } else Galaxy.load(gx)
             crossing = false; wormhole = false
             galaxy = gx
-            val s = kv["sys"]!![0].toInt()
-            if (s !in 0 until Galaxy.COUNT) return false
+            val s0 = kv["sys"]?.getOrNull(0)?.toIntOrNull()
+            val s = if (s0 != null && s0 in 0 until Galaxy.COUNT) s0 else Galaxy.home
             elsewhere.clear(); galaxiesSeen.clear(); galaxiesSeen.add(gx)
             for (line in text.lines()) {
                 if (!line.startsWith("elsewhere ")) continue
@@ -2929,21 +2932,47 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
                 Highways.pin(s)
                 say("A violet wormhole is in this system. Fly into the mouth. Go through it and more can appear in other systems. Most systems have none.")
             }
-            val bi = kv["body"]!![0].toInt()
-            val b = scene.bodies.firstOrNull { it.spec.index == bi } ?: return false
-            fun v(n: String) = kv[n]!!.let { V3(it[0].toDouble(), it[1].toDouble(), it[2].toDouble()) }
-            val p = v("pos")
-            pos.set(b.pos).add(p)
-            frame.look(v("fwd"), v("up"))
-            if (kv["mode"]?.get(0) == "landed") {
-                // Back down on the ground exactly
-                landAt(b, p.norm())
-                frame.look(v("fwd"), frame.up)
+            val bi = kv["body"]?.getOrNull(0)?.toIntOrNull()
+            var b = if (bi != null) scene.bodies.firstOrNull { it.spec.index == bi } else null
+            fun vec(n: String): V3? {
+                val t = kv[n] ?: return null
+                if (t.size < 3) return null
+                val x = t[0].toDoubleOrNull() ?: return null
+                val y = t[1].toDoubleOrNull() ?: return null
+                val z = t[2].toDoubleOrNull() ?: return null
+                return V3(x, y, z)
+            }
+            val rel = vec("pos")
+            val absPos = vec("abs")
+            if (b == null && absPos != null) b = scene.bodies.minByOrNull { it.pos.dist(absPos) }
+            if (b == null) b = scene.bodies.firstOrNull() ?: return false
+            val fwd = vec("fwd") ?: V3(0.0, 0.0, 1.0)
+            val up = vec("up") ?: V3(0.0, 1.0, 0.0)
+            val spot = rel
+            val landed = kv["mode"]?.getOrNull(0) == "landed" && bi != null && b.spec.index == bi && spot != null
+            if (landed && spot != null) {
+                pos.set(b.pos).add(spot)
+                landAt(b, spot.norm())
+                frame.look(fwd, frame.up)
                 mode = Mode.LANDED
                 orbitYaw = 2.4; orbitPitch = 0.25
+                speed = 0.0
             } else {
-                mode = Mode.FLY; speed = 60.0; gear = 0.0
-                vel.set(frame.fwd).scale(60.0)
+                when {
+                    bi != null && b.spec.index == bi && rel != null -> pos.set(b.pos).add(rel)
+                    absPos != null -> pos.set(absPos)
+                    rel != null -> pos.set(b.pos).add(rel)
+                    else -> {
+                        val (pick, d) = arrivalPoint()
+                        pos.set(pick.pos).add(d, pick.R * 3.0 + 8000)
+                    }
+                }
+                frame.look(fwd, up)
+                mode = Mode.FLY
+                speed = (kv["spd"]?.getOrNull(0)?.toDoubleOrNull() ?: 60.0).coerceIn(0.0, 4000.0)
+                if (speed < 1.0) speed = 60.0
+                gear = 0.0
+                vel.set(frame.fwd).scale(speed)
             }
             near = b
             kv["corvette"]?.let { v ->
