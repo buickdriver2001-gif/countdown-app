@@ -305,19 +305,29 @@ fun main() {
     check(g.combat.heat > 0.5, "shooting pirates down makes you wanted (${"%.2f".format(g.combat.heat)})")
     check(g.credits > c0k, "salvages their loot")
     check(g.canPulse() || g.scene.bodies.any { it.altitude(g.pos) < it.spec.airHeight + 3000 }, "pulse drive free again")
-    // Shooting where you look: swing the view a quarter turn to the right and fire; the shot goes that way, not out of the nose
+    // Shooting where you look: the shots leave the guns at the nose and go the way you're looking, as far as the guns swing
     run(0.5) { g.combat.pirates.clear() }
-    g.input.looking = true; g.input.addLook((-Math.PI / 2 / 0.006).toFloat(), 0f); run(0.05)
-    val lookNow = g.lookDir()
-    g.combat.bolts.clear()
-    g.input.fire = true; g.step(dt); g.input.fire = false
-    val myShot = g.combat.bolts.firstOrNull { it.mine }
-    val shotDir = if (myShot != null) V3(myShot.vel.x - g.vel.x, myShot.vel.y - g.vel.y, myShot.vel.z - g.vel.z).norm() else V3()
-    println("looking round: view ${"%.2f".format(lookNow.dot(g.frame.fwd))} along the nose; shot ${"%.3f".format(shotDir.dot(lookNow))} along the view, ${"%.2f".format(shotDir.dot(g.frame.fwd))} along the nose")
-    check(lookNow.dot(g.frame.fwd) < 0.2, "the view swings round off the nose")
-    check(myShot != null && shotDir.dot(lookNow) > 0.995, "a shot goes the way you're looking, not out of the nose")
-    check(myShot != null && myShot.pos.dist(g.pos) > 5.0, "and leaves from outside the hull on that side")
-    // A missile locked on to a pirate behind you leaves heading for it, not out of the nose
+    fun fireOnce(): Bolt? { g.combat.bolts.clear(); g.input.fire = true; g.step(dt); g.input.fire = false; return g.combat.bolts.firstOrNull { it.mine } }
+    fun relDir(b: Bolt) = V3(b.vel.x - g.vel.x, b.vel.y - g.vel.y, b.vel.z - g.vel.z).norm()
+    fun ahead(b: Bolt) = V3(b.pos.x - g.pos.x, b.pos.y - g.pos.y, b.pos.z - g.pos.z).dot(g.frame.fwd)
+    // (a little to the right: within the guns' swing, so straight where you're looking)
+    g.input.looking = true; g.input.addLook((-0.4 / 0.006).toFloat(), 0f); run(0.05)
+    val look1 = g.lookDir()
+    val shot1 = fireOnce()
+    println("looking a little right: view ${"%.2f".format(look1.dot(g.frame.fwd))} along the nose; shot ${"%.3f".format(if (shot1 != null) relDir(shot1).dot(look1) else 0.0)} along the view, ${"%.1f".format(if (shot1 != null) ahead(shot1) else 0.0)} m ahead")
+    check(shot1 != null && relDir(shot1).dot(look1) > 0.995, "a shot goes the way you're looking")
+    check(shot1 != null && ahead(shot1) > 3.0, "from the guns at the nose")
+    // (a quarter turn round: past the guns' swing, so at its edge, toward where you're looking, still from the nose)
+    // (after the guns have recharged: seven shots a second)
+    g.input.addLook((-(Math.PI / 2 - 0.4) / 0.006).toFloat(), 0f); run(0.25)
+    val look2 = g.lookDir()
+    val shot2 = fireOnce()
+    val d2 = if (shot2 != null) relDir(shot2) else V3()
+    println("looking round: view ${"%.2f".format(look2.dot(g.frame.fwd))} along the nose; shot ${"%.2f".format(d2.dot(g.frame.fwd))} along the nose, ${"%.2f".format(d2.dot(look2))} toward the view, ${"%.1f".format(if (shot2 != null) ahead(shot2) else 0.0)} m ahead")
+    check(look2.dot(g.frame.fwd) < 0.2, "the view swings round off the nose")
+    check(shot2 != null && d2.dot(g.frame.fwd) > kotlin.math.cos(Combat.FIRE_ARC) - 0.01 && d2.dot(look2) > 0.5 && ahead(shot2) > 3.0,
+        "looking right round, a shot still leaves the nose, swung toward where you're looking")
+    // A missile locked on to a pirate behind you leaves from the front, then curves round to it
     g.input.looking = false; run(9.5) { g.combat.pirates.clear() }
     g.combat.spawn(0); run(0.05)
     val aft = g.combat.pirates.firstOrNull()
@@ -327,9 +337,15 @@ fun main() {
         g.combat.launch()
         val ms = g.combat.missiles.drop(before).firstOrNull()
         val toIt = V3(aft.pos.x - g.pos.x, aft.pos.y - g.pos.y, aft.pos.z - g.pos.z).norm()
-        val md = if (ms != null) V3(ms.vel.x - g.vel.x, ms.vel.y - g.vel.y, ms.vel.z - g.vel.z).norm() else V3()
-        println("missile at a pirate behind: ${"%.2f".format(toIt.dot(g.frame.fwd))} along the nose; missile ${"%.2f".format(md.dot(toIt))} toward it")
-        check(ms != null && md.dot(toIt) > 0.9, "a locked missile leaves heading for its target, even behind you")
+        val leftAhead = if (ms != null) V3(ms.pos.x - g.pos.x, ms.pos.y - g.pos.y, ms.pos.z - g.pos.z).dot(g.frame.fwd) else 0.0
+        val d0 = if (ms != null) ms.pos.dist(aft.pos) else 0.0
+        var closest = d0
+        var tm = 0.0
+        while (ms != null && tm < 6.0 && ms in g.combat.missiles) { g.step(dt); tm += dt; g.takeMessages(); if (ms in g.combat.missiles) closest = minOf(closest, ms.pos.dist(aft.pos)) }
+        val struck = ms != null && ms !in g.combat.missiles && tm < 6.0 && ms.life > 0
+        println("missile at a pirate behind (${"%.2f".format(toIt.dot(g.frame.fwd))} along the nose): left ${"%.1f".format(leftAhead)} m ahead, ${d0.toInt()} m off; closest ${closest.toInt()} m after ${"%.1f".format(tm)} s, struck $struck")
+        check(ms != null && leftAhead > 0.0, "a missile leaves from the front of the ship")
+        check(ms != null && (struck || closest < d0 * 0.3), "and curves round to a locked target behind you")
     }
     g.combat.pirates.clear(); g.combat.missiles.clear(); run(9.5) { g.combat.pirates.clear() }
     // A missile at a locked pirate, and the lock chasing it with hands off the stick

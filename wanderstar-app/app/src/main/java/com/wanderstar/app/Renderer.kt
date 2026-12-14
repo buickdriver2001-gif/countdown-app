@@ -1795,6 +1795,25 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         gl.uniform1f(pFinal.u("uPulse"), s.pulse)
         gl.uniform1f(pFinal.u("uCruise"), s.cruise)
         gl.uniform1f(pFinal.u("uSuper"), s.superPulse)
+        // Where on the screen you're travelling toward, and how much it's in view (the pulse's rush comes from there)
+        run {
+            val v = s.vel; val sp = v.len()
+            val d = if (sp > 1.0) V3(v.x / sp, v.y / sp, v.z / sp) else V3(s.shipFrame.fwd.x, s.shipFrame.fwd.y, s.shipFrame.fwd.z)
+            val cf = s.camFrame
+            val x = d.dot(cf.right); val y = d.dot(cf.up); val z = d.dot(cf.fwd)
+            val th = kotlin.math.tan(s.fov / 2.0)
+            val aspect = width.toDouble() / max(1, height)
+            var fx = 0.5; var fy = 0.5; var ahead = 0.0
+            if (z > 0.02) {
+                val nx = x / (z * th * aspect); val ny = y / (z * th)
+                fx = 0.5 + 0.5 * nx; fy = 0.5 + 0.5 * ny
+                val out = max(kotlin.math.abs(nx), kotlin.math.abs(ny))
+                ahead = smoothstepD(0.15, 0.55, z) * (1.0 - smoothstepD(0.95, 1.6, out))
+            }
+            gl.uniform2f(pFinal.u("uFocus"), fx.coerceIn(-0.5, 1.5).toFloat(), fy.coerceIn(-0.5, 1.5).toFloat())
+            gl.uniform1f(pFinal.u("uAhead"), ahead.toFloat())
+            if (System.getProperty("ws.focus") != null) println("FOCUS d=$d cam=${cf.fwd} z=$z f=($fx,$fy) ahead=$ahead pulse=${s.pulse}")
+        }
         gl.uniform1f(pFinal.u("uFlash"), s.flash)
         gl.uniform1f(pFinal.u("uCurtain"), s.curtain)
         gl.uniform1f(pFinal.u("uDeath"), s.death)
@@ -2014,4 +2033,10 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         private const val CORVETTE = 10
         private const val BOLTS = 11
     }
+
+/** 0 below [a], 1 above [b], smooth between. */
+private fun smoothstepD(a: Double, b: Double, x: Double): Double {
+    val t = ((x - a) / (b - a)).coerceIn(0.0, 1.0)
+    return t * t * (3 - 2 * t)
+}
 }

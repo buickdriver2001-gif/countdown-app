@@ -268,7 +268,7 @@ class Effects {
         puff(x, y, z, size * 0.8, 0.85f, 0.92f, 1f, 2.2f * k, 0.2f, 0f, NOZZLE)
     }
 
-    /** Laser bolts (yours green, pirates' red), pirates' exhausts, explosions. */
+    /** Laser bolts (yours blue, pirates' red), pirates' exhausts, explosions. */
     private fun combat(s: Scene, c: Combat, ship: ShipModel) {
         val cx = s.cam.x; val cy = s.cam.y; val cz = s.cam.z
         for (b in c.bolts) {
@@ -288,10 +288,10 @@ class Effects {
             when {
                 // A battleship's heavy bolt: a thick orange slug, still a bolt
                 b.big -> { len = 36.0; w = 2.6; head = 2.2; wake = 70.0; r = 1f; gc = 0.42f; bc = 0.06f; k = 2.2f }
-                // Your battleship: two long green beams from the bow guns
-                b.mine && b.heavy -> { len = 120.0; w = 4.6; head = 6.0; wake = 200.0; r = 0.35f; gc = 1f; bc = 0.45f; k = 2.8f }
-                // Yours: a short green bolt, the way a blaster shot reads, not a white blob
-                b.mine -> { len = 22.0; w = 0.72; head = 1.1; wake = 28.0; r = 0.15f; gc = 1f; bc = 0.2f; k = 1.7f }
+                // Your battleship: two long blue beams from the bow guns
+                b.mine && b.heavy -> { len = 120.0; w = 4.6; head = 6.0; wake = 200.0; r = 0.3f; gc = 0.6f; bc = 1f; k = 2.8f }
+                // Yours: a short blue bolt, the way a blaster shot reads, not a white blob
+                b.mine -> { len = 22.0; w = 0.72; head = 1.1; wake = 28.0; r = 0.18f; gc = 0.5f; bc = 1f; k = 1.7f }
                 // Pirates': a short red bolt
                 else -> { len = 18.0; w = 0.65; head = 1.0; wake = 22.0; r = 1f; gc = 0.12f; bc = 0.05f; k = 1.7f }
             }
@@ -316,19 +316,25 @@ class Effects {
                 strip(mx, my, mz, mx + w.shotDir.x * 160.0 * fl, my + w.shotDir.y * 160.0 * fl, mz + w.shotDir.z * 160.0 * fl, 30.0, 1f, 0.55f, 0.2f, -2.5f * fl)
             }
         }
-        // The flash at your cannon's muzzle as it fires
+        // The flash at your cannon's muzzle as it fires: on the ship, at the gun the shot left, along the way it went
+        // (kept in the ship's own frame, so it rides with the ship however fast it's going)
         if (c.shotAge < 0.14 && s.shipShown) {
             val k = (1.0 - c.shotAge / 0.14).toFloat()
             val f = s.shipFrame
-            fun flash(at: V3, heavy: Boolean) {
-                val x = at.x - cx; val y = at.y - cy; val z = at.z - cz
+            fun flash(local: V3, dl: V3, heavy: Boolean) {
+                val x = s.shipPos.x - cx + f.right.x * local.x + f.up.x * local.y + f.fwd.x * local.z
+                val y = s.shipPos.y - cy + f.right.y * local.x + f.up.y * local.y + f.fwd.y * local.z
+                val z = s.shipPos.z - cz + f.right.z * local.x + f.up.z * local.y + f.fwd.z * local.z
+                val dx = f.right.x * dl.x + f.up.x * dl.y + f.fwd.x * dl.z
+                val dy = f.right.y * dl.x + f.up.y * dl.y + f.fwd.y * dl.z
+                val dz = f.right.z * dl.x + f.up.z * dl.y + f.fwd.z * dl.z
                 val len = if (heavy) 48.0 else 6.0
                 val w = if (heavy) 3.2 else 0.45
-                strip(x - f.fwd.x * 0.4, y - f.fwd.y * 0.4, z - f.fwd.z * 0.4, x + f.fwd.x * len, y + f.fwd.y * len, z + f.fwd.z * len, w, 0.35f, 1f, 0.45f, (if (heavy) 3.2f else 2.4f) * k)
-                if (heavy) puff(x + f.fwd.x * 8.0, y + f.fwd.y * 8.0, z + f.fwd.z * 8.0, 7.0, 0.5f, 1f, 0.6f, 2.2f * k, 0f, 0f, GLOW)
+                strip(x - dx * 0.2, y - dy * 0.2, z - dz * 0.2, x + dx * len, y + dy * len, z + dz * len, w, 0.3f, 0.62f, 1f, (if (heavy) 3.2f else 2.4f) * k)
+                puff(x + dx * (if (heavy) 8.0 else 0.6), y + dy * (if (heavy) 8.0 else 0.6), z + dz * (if (heavy) 8.0 else 0.6), if (heavy) 7.0 else 0.9, 0.5f, 0.75f, 1f, (if (heavy) 2.2f else 1.4f) * k, 0f, 0f, GLOW)
             }
-            flash(c.shotFrom, c.shotHeavy)
-            if (c.shotTwin) flash(c.shotFrom2, true)
+            flash(c.shotLocal, c.shotDirLocal, c.shotHeavy)
+            if (c.shotTwin) flash(c.shotLocal2, c.shotDirLocal2, true)
         }
         for (m in c.missiles) {
             if (quads > MAX - 80) break

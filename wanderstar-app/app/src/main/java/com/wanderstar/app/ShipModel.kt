@@ -1755,7 +1755,7 @@ class ShipModel {
     companion object {
         /** Laser bolts' cores (glowing; the light's colour), lengths and radii (metres): yours, your battleship's,
          * pirates', a battleship's heavy guns. */
-        val BOLT_CORE = arrayOf(floatArrayOf(0.55f, 1f, 0.6f), floatArrayOf(0.5f, 1f, 0.62f), floatArrayOf(1f, 0.42f, 0.36f), floatArrayOf(1f, 0.62f, 0.3f))
+        val BOLT_CORE = arrayOf(floatArrayOf(0.32f, 0.58f, 1f), floatArrayOf(0.3f, 0.56f, 1f), floatArrayOf(1f, 0.42f, 0.36f), floatArrayOf(1f, 0.62f, 0.3f))
         val BOLT_LEN = doubleArrayOf(22.0, 120.0, 18.0, 36.0)
         val BOLT_R = doubleArrayOf(0.13, 0.6, 0.12, 0.5)
         private fun c(r: Float, g: Float, b: Float) = floatArrayOf(r, g, b)

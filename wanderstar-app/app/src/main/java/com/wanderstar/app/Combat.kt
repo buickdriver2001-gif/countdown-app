@@ -152,6 +152,9 @@ class Combat(private val g: Game) {
     var bsLook = 0L
     /** Your last shot: where from (for the muzzle flash) and how long ago. A battleship fires both bow guns. */
     val shotFrom = V3(); val shotFrom2 = V3(); var shotTwin = false; var shotHeavy = false; var shotAge = 9.0; private set
+    /** Where the last shot left your ship and which way it went, in the ship's own frame (right, up, forward), so its
+     * muzzle flash rides with the ship (an absolute point would be left behind at speed: a "backfire"). */
+    val shotLocal = V3(); val shotLocal2 = V3(); val shotDirLocal = V3(); val shotDirLocal2 = V3()
     private val tmp = V3()
     /** Clear every bolt once the loop over them is done. */
     private var wipeBolts = false
@@ -470,15 +473,16 @@ class Combat(private val g: Game) {
     fun launch() {
         if (missileCd > 0) { g.combatSay("Missile reloading: ${missileCd.toInt() + 1} s"); return }
         val f = g.frame
-        val tube = if (g.aboardCorvette) hullPoint(0.0, -6.0, 108.0) else V3(g.pos.x, g.pos.y, g.pos.z).add(f.up, -0.9).add(f.fwd, 1.5)
-        // It leaves heading for what it's locked on to (wherever that is), or else where you're looking
+        // (the launcher at the front, under the nose)
+        val tube = if (g.aboardCorvette) hullPoint(0.0, -6.0, 108.0) else V3(g.pos.x, g.pos.y, g.pos.z).add(f.up, -0.6).add(f.fwd, nose() * 0.7)
+        // It leaves forward, turned toward what it's locked on to (or else where you're looking) as far as the
+        // launcher allows; a target further round, even behind you, it curves back to after it's away
         val tg = lock
         val dir = if (tg != null) {
             val lp = leadPoint(tube, g.vel, tg.pos, tg.vel, MISSILE_SPEED) ?: tg.pos
-            V3(lp.x - tube.x, lp.y - tube.y, lp.z - tube.z).norm()
-        } else aimFrom(tube)
-        val from = muzzle(tube, dir, if (g.aboardCorvette) 80.0 else 8.0)
-        missiles.add(Missile(from, V3(g.vel.x, g.vel.y, g.vel.z).add(dir, if (g.aboardCorvette) 220.0 else 120.0), lock, g.aboardCorvette))
+            withinArc(V3(lp.x - tube.x, lp.y - tube.y, lp.z - tube.z).norm(), MISSILE_ARC)
+        } else aimFrom(tube, MISSILE_ARC)
+        missiles.add(Missile(tube, V3(g.vel.x, g.vel.y, g.vel.z).add(dir, if (g.aboardCorvette) 220.0 else 120.0), lock, g.aboardCorvette))
         missileCd = MISSILE_COOLDOWN
         g.combatEvent("missile")
         g.combatShake(0.3)
@@ -556,37 +560,67 @@ class Combat(private val g: Game) {
     }
 
     /**
-     * Which way a shot from [from] goes: at the locked target's lead point when you're aiming near it, otherwise
-     * the way you're looking, even if the ship points somewhere else.
+     * Which way a shot from [from] (a gun at the front of the ship) goes: at the locked target's lead point when you're
+     * aiming near it, otherwise the way you're looking. Never further off the nose than [arc] radians: the guns are at
+     * the front and swing only so far, so a shot always leaves forward (look right round and it goes at the edge of
+     * that arc, toward where you're looking).
      */
-    private fun aimFrom(from: V3): V3 {
-        if (leadOn && angleTo(lead) < AIM_ASSIST) return V3(lead.x - from.x, lead.y - from.y, lead.z - from.z).norm()
-        return g.lookDir()
+    private fun aimFrom(from: V3, arc: Double = FIRE_ARC): V3 {
+        if (leadOn && angleTo(lead) < AIM_ASSIST) {
+            val d = V3(lead.x - from.x, lead.y - from.y, lead.z - from.z).norm()
+            if (acos(g.frame.fwd.dot(d).coerceIn(-1.0, 1.0)) <= arc) return d
+        }
+        return withinArc(g.lookDir(), arc)
     }
 
-    /** Where a shot leaves your ship: its gun, or (firing well off the nose) just outside the hull on that side. */
-    private fun muzzle(gun: V3, dir: V3, clear: Double): V3 =
-        if (g.frame.fwd.dot(dir) > 0.3) gun else V3(g.pos.x, g.pos.y, g.pos.z).add(dir, clear)
+    /** [d] (unit), turned toward the nose until it's no more than [arc] radians off it. */
+    private fun withinArc(d: V3, arc: Double): V3 {
+        val f = g.frame.fwd
+        val c = f.dot(d).coerceIn(-1.0, 1.0)
+        val off = acos(c)
+        if (off <= arc) return V3(d.x, d.y, d.z)
+        // (the way off the nose it points; straight behind, any side will do: up)
+        var sx = d.x - f.x * c; var sy = d.y - f.y * c; var sz = d.z - f.z * c
+        var sl = kotlin.math.sqrt(sx * sx + sy * sy + sz * sz)
+        if (sl < 1e-6) { sx = g.frame.up.x; sy = g.frame.up.y; sz = g.frame.up.z; sl = 1.0 }
+        val ca = kotlin.math.cos(arc); val sa = kotlin.math.sin(arc)
+        return V3(f.x * ca + sx / sl * sa, f.y * ca + sy / sl * sa, f.z * ca + sz / sl * sa).norm()
+    }
+
+    /** [p] (absolute) and [d] (a direction) in your ship's own frame: right, up, forward. */
+    private fun toLocal(p: V3, out: V3): V3 {
+        val f = g.frame; val x = p.x - g.pos.x; val y = p.y - g.pos.y; val z = p.z - g.pos.z
+        return out.set(x * f.right.x + y * f.right.y + z * f.right.z, x * f.up.x + y * f.up.y + z * f.up.z, x * f.fwd.x + y * f.fwd.y + z * f.fwd.z)
+    }
+    private fun dirLocal(d: V3, out: V3): V3 {
+        val f = g.frame
+        return out.set(d.x * f.right.x + d.y * f.right.y + d.z * f.right.z, d.x * f.up.x + d.y * f.up.y + d.z * f.up.z, d.x * f.fwd.x + d.y * f.fwd.y + d.z * f.fwd.z)
+    }
+
+    /** How far forward of its middle the nose of your ship is (metres), by design (its model's length). */
+    private fun nose(): Double = NOSE.getOrElse(g.scene.shipDesign) { 4.5 }
 
     private fun shoot() {
         val f = g.frame
         if (g.aboardCorvette) {
-            val dirL = aimFrom(hullPoint(16.0, 8.0, 104.0))
-            val dirR = aimFrom(hullPoint(-16.0, 8.0, 104.0))
-            val left = muzzle(hullPoint(16.0, 8.0, 104.0), dirL, 75.0).add(f.right, if (f.fwd.dot(dirL) > 0.3) 0.0 else 8.0)
-            val right = muzzle(hullPoint(-16.0, 8.0, 104.0), dirR, 75.0).add(f.right, if (f.fwd.dot(dirR) > 0.3) 0.0 else -8.0)
+            // (the bow guns, at the front of the hull)
+            val left = hullPoint(16.0, 8.0, 104.0)
+            val right = hullPoint(-16.0, 8.0, 104.0)
+            val dirL = aimFrom(left); val dirR = aimFrom(right)
             val kick = V3(g.vel.x, g.vel.y, g.vel.z)
             bolts.add(Bolt(left, V3(kick.x, kick.y, kick.z).add(dirL, MY_BOLT), 2.6, true, MY_DAMAGE * 1.4, heavy = true))
             bolts.add(Bolt(right, V3(kick.x, kick.y, kick.z).add(dirR, MY_BOLT), 2.6, true, MY_DAMAGE * 1.4, heavy = true))
             shotFrom.set(left); shotFrom2.set(right); shotTwin = true; shotHeavy = true
+            toLocal(left, shotLocal); toLocal(right, shotLocal2); dirLocal(dirL, shotDirLocal); dirLocal(dirR, shotDirLocal2)
         } else {
+            // Left and right guns in turn, just ahead of the nose
             val side = if (leftGun) -1.0 else 1.0
             leftGun = !leftGun
-            val gun = V3(g.pos.x, g.pos.y, g.pos.z).add(f.right, side * 1.9).add(f.up, -0.25).add(f.fwd, 2.5)
+            val gun = V3(g.pos.x, g.pos.y, g.pos.z).add(f.right, side * 1.1).add(f.up, 0.2).add(f.fwd, nose() + 0.4)
             val dir = aimFrom(gun)
-            val from = muzzle(gun, dir, 9.0).add(f.right, if (f.fwd.dot(dir) > 0.3) 0.0 else side * 1.2)
-            bolts.add(Bolt(from, V3(g.vel.x, g.vel.y, g.vel.z).add(dir, MY_BOLT), if (battleship != null) 6.0 else 1.15, true, MY_DAMAGE))
-            shotFrom.set(from); shotTwin = false; shotHeavy = false
+            bolts.add(Bolt(gun, V3(g.vel.x, g.vel.y, g.vel.z).add(dir, MY_BOLT), if (battleship != null) 6.0 else 1.15, true, MY_DAMAGE))
+            shotFrom.set(gun); shotTwin = false; shotHeavy = false
+            toLocal(gun, shotLocal); dirLocal(dir, shotDirLocal)
         }
         shotAge = 0.0
         fireT = 1.0 / FIRE_RATE
@@ -870,6 +904,12 @@ class Combat(private val g: Game) {
         const val ASSIST = 0.05
         /** Aiming this close (radians) to a locked target's lead point, your shots go straight to it. */
         const val AIM_ASSIST = 0.12
+        /** How far off the nose (radians) your guns swing, and a missile can leave the launcher. */
+        const val FIRE_ARC = 0.7
+        const val MISSILE_ARC = 1.05
+        /** How far forward of its middle each ship's nose is (metres), by design: Kestrel, Longreach, Bulwark, Wren,
+         * Seraph, Comet (their models' lengths). */
+        val NOSE = doubleArrayOf(4.5, 7.0, 5.0, 4.8, 6.0, 7.0)
         /**
          * Pirate ships (ShipModel.PIRATES), and the paints they come in: the colour a ship comes out on average (linear
          * rgb; its light and shade kept) and how far it's repainted (none first: as the model's painted).

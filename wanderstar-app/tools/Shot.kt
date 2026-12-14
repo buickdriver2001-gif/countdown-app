@@ -323,6 +323,10 @@ fun setUp(v: String, s: Scene, b: Body) {
             s.engine = (System.getenv("ENGINE") ?: "1.0").toFloat()
             System.getenv("FOV")?.let { s.fov = it.toFloat() }
             if (System.getenv("NOSHIP") != null) { s.shipShown = false; s.engine = 0f }
+            System.getenv("TRAVEL")?.let { pv ->
+                val k = pv.toFloat(); s.pulse = k; s.superPulse = (System.getenv("SUPER") ?: "0").toFloat(); s.cruise = 0f
+                s.vel.set(f.fwd).scale(16000.0 * k)
+            }
         }
         "portrait" -> {
             // For the ships menu: the ship three-quarters on from the front, a world behind it
