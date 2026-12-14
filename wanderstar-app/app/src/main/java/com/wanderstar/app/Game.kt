@@ -2214,6 +2214,22 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         }
     }
 
+    /**
+     * The last start never got going: you're put safely in this system's station hangar, with everything you had
+     * (ship, credits, cargo, missions). Used once, when the app comes back after a start that stalled.
+     */
+    fun rescueToStation() {
+        val sp = scene.stationPos; val sf = scene.stationFwd
+        pos.set(sp).add(sf, BAY)
+        frame.look(V3(-sf.x, -sf.y, -sf.z), scene.stationUp)
+        speed = 0.0; vel.set(0.0, 0.0, 0.0)
+        pulsing = false; cruising = false; inTube = false
+        mode = Mode.DOCKED; dockT = 1.0
+        hangarT = 0.5; leaveT = -1.0; hangarAng = 0.0; scene.hangar = true; scene.curtain = 1f
+        scene.shipShown = true
+        say("Wanderstar couldn't start where you left off, so you're safe in ${scene.stationName}'s hangar. Everything you had is here.")
+    }
+
     /** After being shot down: towed to the station and mended; you come round in its hangar, your cargo gone. */
     private fun towedIn() {
         synchronized(lock) { cargo.fill(0) }

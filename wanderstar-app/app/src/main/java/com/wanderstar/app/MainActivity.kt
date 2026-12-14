@@ -1118,6 +1118,8 @@ class MainActivity : Activity() {
         private var sinceChange = 0.0
         private var sinceSave = 0.0
         private var frames = 0
+        private var okFrames = 0
+        private var startedOk = false
 
         override fun onSurfaceCreated(unused: GL10?, config: EGLConfig?) {
             val r = renderer ?: Renderer(gl) { name -> assets.open("shaders/$name").bufferedReader().use { it.readText() } }.also { nr ->
@@ -1155,16 +1157,24 @@ class MainActivity : Activity() {
                 return
             }
             if (game == null) {
+                // How many starts in a row never reached the game: after one, you're put safe at the station;
+                // after two, the backup save is used; after three, a fresh start (your save is kept, not overwritten)
+                val stalls = prefs.getInt("startStalls", 0)
+                prefs.edit().putInt("startStalls", stalls + 1).commit()
                 val g = Game(r, { r.release(it) }, input)
-                val saved = readSave()
-                val bak = readBackup()
-                if (saved == null || !g.load(saved)) {
-                    if (bak != null && bak != saved && g.load(bak)) persistSave(bak)
+                val saved = if (stalls >= 2) null else readSave()
+                val bak = if (stalls >= 3) null else readBackup()
+                var resumed = try { saved != null && g.load(saved) } catch (_: Exception) { false }
+                if (!resumed) {
+                    resumed = try { bak != null && bak != saved && g.load(bak) } catch (_: Exception) { false }
+                    if (resumed) { if (stalls < 2) persistSave(bak!!) }
                     else {
                         g.start()
-                        if (saved != null || bak != null) holdSave = true
+                        if (readSave() != null || readBackup() != null) holdSave = true
                     }
                 }
+                // (a stalled start last time: not back to the same spot, but safe in the station)
+                if (stalls >= 1 && resumed) { try { g.rescueToStation() } catch (_: Exception) {} }
                 // One small step so everything the picture needs is set up, before the menu takes the camera
                 g.step(0.001)
                 game = g
@@ -1282,6 +1292,8 @@ class MainActivity : Activity() {
             }
             // Ready to show once the ground near the camera has been built (or after a while regardless)
             if (!ready && (frames > 240 || (frames > 20 && (g.near?.terrain?.pending ?: 0) < 4))) ready = true
+            // (a few seconds of running game after that: this start worked)
+            if (ready && !startedOk) { okFrames++; if (okFrames > 120) { startedOk = true; prefs.edit().putInt("startStalls", 0).apply() } }
         }
 
         private fun report(g: Game, r: Renderer) {
