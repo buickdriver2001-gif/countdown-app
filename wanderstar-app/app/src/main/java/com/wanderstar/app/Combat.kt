@@ -470,8 +470,15 @@ class Combat(private val g: Game) {
     fun launch() {
         if (missileCd > 0) { g.combatSay("Missile reloading: ${missileCd.toInt() + 1} s"); return }
         val f = g.frame
-        val from = if (g.aboardCorvette) hullPoint(0.0, -6.0, 108.0) else V3(g.pos.x, g.pos.y, g.pos.z).add(f.up, -0.9).add(f.fwd, 1.5)
-        missiles.add(Missile(from, V3(g.vel.x, g.vel.y, g.vel.z).add(f.fwd, if (g.aboardCorvette) 220.0 else 120.0), lock, g.aboardCorvette))
+        val tube = if (g.aboardCorvette) hullPoint(0.0, -6.0, 108.0) else V3(g.pos.x, g.pos.y, g.pos.z).add(f.up, -0.9).add(f.fwd, 1.5)
+        // It leaves heading for what it's locked on to (wherever that is), or else where you're looking
+        val tg = lock
+        val dir = if (tg != null) {
+            val lp = leadPoint(tube, g.vel, tg.pos, tg.vel, MISSILE_SPEED) ?: tg.pos
+            V3(lp.x - tube.x, lp.y - tube.y, lp.z - tube.z).norm()
+        } else aimFrom(tube)
+        val from = muzzle(tube, dir, if (g.aboardCorvette) 80.0 else 8.0)
+        missiles.add(Missile(from, V3(g.vel.x, g.vel.y, g.vel.z).add(dir, if (g.aboardCorvette) 220.0 else 120.0), lock, g.aboardCorvette))
         missileCd = MISSILE_COOLDOWN
         g.combatEvent("missile")
         g.combatShake(0.3)
@@ -542,18 +549,32 @@ class Combat(private val g: Game) {
         }
     }
 
+    /** How far [p] is from where you're aiming: the way you're looking from the ship (its nose unless you look round). */
     private fun angleTo(p: V3): Double {
         val d = V3(p.x - g.pos.x, p.y - g.pos.y, p.z - g.pos.z).norm()
-        return acos(g.frame.fwd.dot(d).coerceIn(-1.0, 1.0))
+        return acos(g.lookDir().dot(d).coerceIn(-1.0, 1.0))
     }
+
+    /**
+     * Which way a shot from [from] goes: at the locked target's lead point when you're aiming near it, otherwise
+     * the way you're looking, even if the ship points somewhere else.
+     */
+    private fun aimFrom(from: V3): V3 {
+        if (leadOn && angleTo(lead) < AIM_ASSIST) return V3(lead.x - from.x, lead.y - from.y, lead.z - from.z).norm()
+        return g.lookDir()
+    }
+
+    /** Where a shot leaves your ship: its gun, or (firing well off the nose) just outside the hull on that side. */
+    private fun muzzle(gun: V3, dir: V3, clear: Double): V3 =
+        if (g.frame.fwd.dot(dir) > 0.3) gun else V3(g.pos.x, g.pos.y, g.pos.z).add(dir, clear)
 
     private fun shoot() {
         val f = g.frame
         if (g.aboardCorvette) {
-            val left = hullPoint(16.0, 8.0, 104.0)
-            val right = hullPoint(-16.0, 8.0, 104.0)
-            val dirL = if (onTarget) V3(lead.x - left.x, lead.y - left.y, lead.z - left.z).norm() else V3(f.fwd.x, f.fwd.y, f.fwd.z)
-            val dirR = if (onTarget) V3(lead.x - right.x, lead.y - right.y, lead.z - right.z).norm() else V3(f.fwd.x, f.fwd.y, f.fwd.z)
+            val dirL = aimFrom(hullPoint(16.0, 8.0, 104.0))
+            val dirR = aimFrom(hullPoint(-16.0, 8.0, 104.0))
+            val left = muzzle(hullPoint(16.0, 8.0, 104.0), dirL, 75.0).add(f.right, if (f.fwd.dot(dirL) > 0.3) 0.0 else 8.0)
+            val right = muzzle(hullPoint(-16.0, 8.0, 104.0), dirR, 75.0).add(f.right, if (f.fwd.dot(dirR) > 0.3) 0.0 else -8.0)
             val kick = V3(g.vel.x, g.vel.y, g.vel.z)
             bolts.add(Bolt(left, V3(kick.x, kick.y, kick.z).add(dirL, MY_BOLT), 2.6, true, MY_DAMAGE * 1.4, heavy = true))
             bolts.add(Bolt(right, V3(kick.x, kick.y, kick.z).add(dirR, MY_BOLT), 2.6, true, MY_DAMAGE * 1.4, heavy = true))
@@ -561,8 +582,9 @@ class Combat(private val g: Game) {
         } else {
             val side = if (leftGun) -1.0 else 1.0
             leftGun = !leftGun
-            val from = V3(g.pos.x, g.pos.y, g.pos.z).add(f.right, side * 1.9).add(f.up, -0.25).add(f.fwd, 2.5)
-            val dir = if (onTarget) V3(lead.x - from.x, lead.y - from.y, lead.z - from.z).norm() else V3(f.fwd.x, f.fwd.y, f.fwd.z)
+            val gun = V3(g.pos.x, g.pos.y, g.pos.z).add(f.right, side * 1.9).add(f.up, -0.25).add(f.fwd, 2.5)
+            val dir = aimFrom(gun)
+            val from = muzzle(gun, dir, 9.0).add(f.right, if (f.fwd.dot(dir) > 0.3) 0.0 else side * 1.2)
             bolts.add(Bolt(from, V3(g.vel.x, g.vel.y, g.vel.z).add(dir, MY_BOLT), if (battleship != null) 6.0 else 1.15, true, MY_DAMAGE))
             shotFrom.set(from); shotTwin = false; shotHeavy = false
         }
@@ -846,6 +868,8 @@ class Combat(private val g: Game) {
         const val LOSE = 7000.0
         /** How far off the lead ring your sight can be and still have shots go true (radians). */
         const val ASSIST = 0.05
+        /** Aiming this close (radians) to a locked target's lead point, your shots go straight to it. */
+        const val AIM_ASSIST = 0.12
         /**
          * Pirate ships (ShipModel.PIRATES), and the paints they come in: the colour a ship comes out on average (linear
          * rgb; its light and shade kept) and how far it's repainted (none first: as the model's painted).

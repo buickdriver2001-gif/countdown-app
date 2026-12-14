@@ -302,6 +302,33 @@ fun main() {
     check(g.combat.heat > 0.5, "shooting pirates down makes you wanted (${"%.2f".format(g.combat.heat)})")
     check(g.credits > c0k, "salvages their loot")
     check(g.canPulse() || g.scene.bodies.any { it.altitude(g.pos) < it.spec.airHeight + 3000 }, "pulse drive free again")
+    // Shooting where you look: swing the view a quarter turn to the right and fire; the shot goes that way, not out of the nose
+    run(0.5) { g.combat.pirates.clear() }
+    g.input.looking = true; g.input.addLook((-Math.PI / 2 / 0.006).toFloat(), 0f); run(0.05)
+    val lookNow = g.lookDir()
+    val firedAt = g.combat.bolts.size
+    g.input.fire = true; g.step(dt); g.input.fire = false
+    val myShot = g.combat.bolts.drop(firedAt).firstOrNull { it.mine }
+    val shotDir = if (myShot != null) V3(myShot.vel.x - g.vel.x, myShot.vel.y - g.vel.y, myShot.vel.z - g.vel.z).norm() else V3()
+    println("looking round: view ${"%.2f".format(lookNow.dot(g.frame.fwd))} along the nose; shot ${"%.3f".format(shotDir.dot(lookNow))} along the view, ${"%.2f".format(shotDir.dot(g.frame.fwd))} along the nose")
+    check(lookNow.dot(g.frame.fwd) < 0.2, "the view swings round off the nose")
+    check(myShot != null && shotDir.dot(lookNow) > 0.995, "a shot goes the way you're looking, not out of the nose")
+    check(myShot != null && myShot.pos.dist(g.pos) > 5.0, "and leaves from outside the hull on that side")
+    // A missile locked on to a pirate behind you leaves heading for it, not out of the nose
+    g.input.looking = false; run(9.5) { g.combat.pirates.clear() }
+    g.combat.spawn(0); run(0.05)
+    val aft = g.combat.pirates.firstOrNull()
+    if (aft != null) {
+        g.combat.pick(aft)
+        val before = g.combat.missiles.size
+        g.combat.launch()
+        val ms = g.combat.missiles.drop(before).firstOrNull()
+        val toIt = V3(aft.pos.x - g.pos.x, aft.pos.y - g.pos.y, aft.pos.z - g.pos.z).norm()
+        val md = if (ms != null) V3(ms.vel.x - g.vel.x, ms.vel.y - g.vel.y, ms.vel.z - g.vel.z).norm() else V3()
+        println("missile at a pirate behind: ${"%.2f".format(toIt.dot(g.frame.fwd))} along the nose; missile ${"%.2f".format(md.dot(toIt))} toward it")
+        check(ms != null && md.dot(toIt) > 0.9, "a locked missile leaves heading for its target, even behind you")
+    }
+    g.combat.pirates.clear(); g.combat.missiles.clear(); run(9.5) { g.combat.pirates.clear() }
     // A missile at a locked pirate, and the lock chasing it with hands off the stick
     val heatWas = g.combat.heat
     g.combat.heat = 0.0

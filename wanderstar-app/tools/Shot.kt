@@ -22,7 +22,7 @@ fun main(args: Array<String>) {
         val w = im.width; val h = im.height; val px = IntArray(w * h); im.getRGB(0, 0, w, h, px, 0, w); ShipModel.Image(w, h, px) } }
     r.init()
     while (!r.initStep()) Thread.sleep(5)
-    r.resize(1280, 720, 1f)
+    r.resize((System.getenv("W") ?: "1280").toInt(), (System.getenv("H") ?: "720").toInt(), 1f)
     val wantWeather = System.getenv("WEATHER")?.toIntOrNull()
     System.getenv("CLOUDSTEPS")?.toIntOrNull()?.let { r.cloudSteps = it }
     if (System.getenv("GFX") == "1") { r.shadowSize = 2048; r.smoothEdges = true; r.airReflections = true; Foliage.reach = 1.4 }
@@ -307,6 +307,23 @@ fun setUp(v: String, s: Scene, b: Body) {
             s.shipShown = System.getenv("NOSHIP") == null
             s.combat = c
         }
+        "icon" -> {
+            // The app icon: the ship from AZ degrees round from its nose, EL up, DIST metres off; ENGINE as given
+            setUp("ship", s, b)
+            val f = s.shipFrame
+            val az = Math.toRadians((System.getenv("AZ") ?: "140").toDouble())
+            val el = Math.toRadians((System.getenv("EL") ?: "18").toDouble())
+            val dist = (System.getenv("DIST") ?: "14").toDouble()
+            val h = V3(f.fwd.x * kotlin.math.cos(az) + f.right.x * kotlin.math.sin(az), f.fwd.y * kotlin.math.cos(az) + f.right.y * kotlin.math.sin(az), f.fwd.z * kotlin.math.cos(az) + f.right.z * kotlin.math.sin(az))
+            val dir = V3(h.x * kotlin.math.cos(el) + f.up.x * kotlin.math.sin(el), h.y * kotlin.math.cos(el) + f.up.y * kotlin.math.sin(el), h.z * kotlin.math.cos(el) + f.up.z * kotlin.math.sin(el)).norm()
+            s.cam.set(s.shipPos).add(dir, dist)
+            val aimUp = (System.getenv("AIMUP") ?: "0").toDouble()
+            val tgt = V3(s.shipPos.x, s.shipPos.y, s.shipPos.z).add(f.up, aimUp)
+            s.camFrame.look(V3(tgt.x - s.cam.x, tgt.y - s.cam.y, tgt.z - s.cam.z).norm(), f.up)
+            s.engine = (System.getenv("ENGINE") ?: "1.0").toFloat()
+            System.getenv("FOV")?.let { s.fov = it.toFloat() }
+            if (System.getenv("NOSHIP") != null) { s.shipShown = false; s.engine = 0f }
+        }
         "portrait" -> {
             // For the ships menu: the ship three-quarters on from the front, a world behind it
             setUp("ship", s, b)
@@ -346,7 +363,13 @@ fun setUp(v: String, s: Scene, b: Body) {
             while (tt < until) { cab.step(0.05, s.shipPos, f); tt += 0.05 }
             s.cab = cab
             println("cab: ${cab.phase}, ${"%.0f".format(cab.pos.dist(s.shipPos))} m away, hose ${"%.2f".format(cab.hose)}, flash ${"%.2f".format(cab.flashAge)}")
-            if (v == "cab") {
+            if (System.getenv("CABCAM") != null) {
+                // Close on the cab itself: CABCAM = forward, right, up metres from it in its own frame
+                val cc = System.getenv("CABCAM")!!.split(',').map { it.toDouble() }
+                val cf = cab.frame
+                s.cam.set(cab.pos).add(cf.fwd, cc[0]).add(cf.right, cc[1]).add(cf.up, cc[2])
+                s.camFrame.look(V3(cab.pos.x - s.cam.x, cab.pos.y - s.cam.y, cab.pos.z - s.cam.z).norm(), cf.up)
+            } else if (v == "cab") {
                 // From behind and above your starboard quarter, to see the hose across
                 s.cam.set(s.shipPos).add(f.fwd, -26.0).add(f.right, 20.0).add(f.up, 10.0)
                 val mid = V3(s.shipPos.x, s.shipPos.y, s.shipPos.z).add(f.right, 12.0).add(f.fwd, 1.0)
@@ -439,7 +462,7 @@ fun setUp(v: String, s: Scene, b: Body) {
             s.cam.set(bl.radius, 300.0, 0.0)
             s.camFrame.look(V3(0.15, -0.05, 1.0).norm(), V3(0.0, 1.0, 0.0))
             s.shipShown = false
-            val a = Asteroids(); a.update(s.system!!, s.cam); s.rocks = a.near
+            val a = Asteroids(); a.update(s.system!!, s.cam, s.time); s.rocks = a.near
             println("rocks near: ${a.near.size}")
         }
         "giant", "nebula" -> {

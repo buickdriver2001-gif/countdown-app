@@ -2646,6 +2646,19 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         lagFwd.set(frame.fwd); lagUp.set(frame.up)
     }
 
+    /**
+     * Which way you're looking from the ship: its nose, turned by however far you've swung the view round it
+     * (straight ahead when you're not looking around). Your guns and missiles fire this way.
+     */
+    fun lookDir(): V3 {
+        if (mode != Mode.FLY) return V3(frame.fwd.x, frame.fwd.y, frame.fwd.z)
+        val cy = cos(orbitYaw); val sy = sin(orbitYaw); val cp = cos(orbitPitch); val sp = sin(orbitPitch)
+        val f = frame
+        return V3(f.fwd.x * cy * cp - f.right.x * sy * cp - f.up.x * sp,
+            f.fwd.y * cy * cp - f.right.y * sy * cp - f.up.y * sp,
+            f.fwd.z * cy * cp - f.right.z * sy * cp - f.up.z * sp).norm()
+    }
+
     private fun camera(b: Body, dt: Double) {
         val cam = scene.cam
         val cf = scene.camFrame

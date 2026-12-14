@@ -154,6 +154,9 @@ class ShipModel {
     private var rockVao = 0; private var rockCount = 0
     private var cabVao = 0; private var cabCount = 0
     private var hoseVao = 0; private var hoseCount = 0
+    /** Laser bolts as solid glowing bodies (a unit spindle, 0..1 along z, radius 1), one per colour: yours,
+     * your battleship's, pirates', a battleship's heavy guns. */
+    private val boltVao = IntArray(4); private var boltCount = 0
     private var hoseEndVao = 0; private var hoseEndCount = 0
     private val rockFrame = Frame()
     private val turretFrame = Frame()
@@ -240,6 +243,10 @@ class ShipModel {
                 val cb = Builder(); buildCab(cb)
                 val (cv2, ci2) = cb.finish(); cabVao = upload(gl, cv2, ci2); cabCount = ci2.size
                 // The hose: a unit tube (radius 1, 0..1 along z), stretched piece by piece along its sagging line
+                for ((k, col) in BOLT_CORE.withIndex()) {
+                    val bb = Builder(); ellipsoid(bb, 0f, 0f, 0.5f, 1f, 1f, 0.5f, 10, 12, Mat(col, 0f, 0.4f, 1f), false)
+                    val (bv, bi) = bb.finish(); boltVao[k] = upload(gl, bv, bi); boltCount = bi.size
+                }
                 val hb = Builder(); cylinder(hb, 0f, 0f, 0f, 0f, 0f, 1f, 1f, Mat(lin(floatArrayOf(0.12f, 0.12f, 0.13f)), 0.1f, 0.75f, -1f))
                 val (hv, hi) = hb.finish(); hoseVao = upload(gl, hv, hi); hoseCount = hi.size
                 val he = Builder(); cylinder(he, 0f, 0f, 0f, 0f, 0f, 1f, 1f, Mat(floatArrayOf(1f, 0.72f, 0.25f), 0f, 0.4f, 1f))
@@ -857,6 +864,38 @@ class ShipModel {
             drawMesh(gl, p, mm)
         }
         gl.bindVertexArray(0)
+    }
+
+    /**
+     * Laser bolts as solid glowing 3D bodies, so they read from any side (even end on, or coming at you), never
+     * reaching back past the gun they came from. Their soft glow is drawn over them with the other effects.
+     */
+    fun drawBolts(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, bolts: List<Bolt>, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float) {
+        if (boltVao[0] == 0 || bolts.isEmpty()) return
+        begin(gl, p, vp, s, s.cam, sunDir, sunCol, amb, gnd, 0f, env, enc, 0f)
+        gl.uniform1f(p.u("uSteady"), 2.6f)
+        for (k in 0 until 4) {
+            var bound = false
+            for (b in bolts) {
+                val kind = when { b.big -> 3; b.mine && b.heavy -> 1; b.mine -> 0; else -> 2 }
+                if (kind != k) continue
+                val x = b.pos.x - s.cam.x; val y = b.pos.y - s.cam.y; val z = b.pos.z - s.cam.z
+                if (x * x + y * y + z * z > (if (b.big) 2.5e8 else 4e7)) continue
+                val l = b.vel.len(); if (l < 1e-6) continue
+                val dx = b.vel.x / l; val dy = b.vel.y / l; val dz = b.vel.z / l
+                val len = BOLT_LEN[k]; val run = b.pos.dist(b.origin)
+                val back = kotlin.math.min(len, run)
+                if (back < 0.3) continue
+                val head = V3(b.pos.x + dx * len * 0.06, b.pos.y + dy * len * 0.06, b.pos.z + dz * len * 0.06)
+                val tail = V3(b.pos.x - dx * back, b.pos.y - dy * back, b.pos.z - dz * back)
+                if (!bound) { gl.bindVertexArray(boltVao[k]); bound = true }
+                segment(tail, head, BOLT_R[k], s)
+                gl.uniformMatrix4fv(p.u("uModel"), model)
+                gl.drawElements(Gl.TRIANGLES, boltCount, Gl.UNSIGNED_SHORT, 0)
+            }
+        }
+        gl.bindVertexArray(0)
+        gl.uniform1f(p.u("uSteady"), 0f)
     }
 
     fun drawRocks(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, rocks: List<Rock>, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray, env: Int, enc: Float) {
@@ -1714,6 +1753,11 @@ class ShipModel {
     }
 
     companion object {
+        /** Laser bolts' cores (glowing; the light's colour), lengths and radii (metres): yours, your battleship's,
+         * pirates', a battleship's heavy guns. */
+        val BOLT_CORE = arrayOf(floatArrayOf(0.55f, 1f, 0.6f), floatArrayOf(0.5f, 1f, 0.62f), floatArrayOf(1f, 0.42f, 0.36f), floatArrayOf(1f, 0.62f, 0.3f))
+        val BOLT_LEN = doubleArrayOf(22.0, 120.0, 18.0, 36.0)
+        val BOLT_R = doubleArrayOf(0.13, 0.6, 0.12, 0.5)
         private fun c(r: Float, g: Float, b: Float) = floatArrayOf(r, g, b)
         val DESIGNS = arrayOf(
             Design("Kestrel", "Fighter", "Quick and nimble, with an engine pod on each wingtip: the ship you start with.", 1f, 1.15f, 1f,
