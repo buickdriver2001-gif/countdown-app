@@ -46,24 +46,30 @@ object Galaxy {
             val r = Rng(seed)
             val stars = count - 1
             for (i in 0 until stars) {
-                // Arms winding out from a bright core; most stars in the arms, some scattered between
-                val core = r.chance(if (arms == 0) 1f else 0.16f)
+                // Build a compact central bulge and distinct, logarithmic spiral arms.
+                val core = r.chance(if (arms == 0) 1f else 0.13f)
                 val rad: Float
                 val ang: Float
                 if (core) {
                     rad = if (arms == 0) (-ln(1f - r.f() * 0.98f) * 260f * size).coerceAtMost(1400f * size)
-                          else (-ln(1f - r.f() * 0.98f) * 90f).coerceAtMost(420f)
+                          else (-ln(1f - r.f() * 0.98f) * 72f).coerceAtMost(360f)
                     ang = r.f() * 2f * PI.toFloat()
                 } else {
-                    val raw = 120f + r.f().pow(0.8f) * 1300f
+                    // Favour the inner disk without leaving the outer arms empty.
+                    val raw = 90f + r.f().pow(1.25f) * 1330f
                     rad = raw * size
                     val arm = r.int(arms)
-                    val spread = (r.f() - 0.5f) * (0.9f - 0.35f * raw / 1400f) * (if (r.chance(0.25f)) 2.6f else 1f)
-                    ang = arm * (2f * PI.toFloat() / arms) + raw / 360f + spread
+                    val armWidth = 0.18f + 0.10f * (raw / 1420f)
+                    val offset = (r.f() + r.f() - 1f) * armWidth
+                    val rareScatter = if (r.chance(0.08f)) 1.65f else 1f
+                    val spread = offset * rareScatter
+                    ang = arm * (2f * PI.toFloat() / arms) + raw / 390f + spread
                 }
-                x[i] = cos(ang) * rad + (r.f() - 0.5f) * 40f
-                z[i] = sin(ang) * rad + (r.f() - 0.5f) * 40f
-                y[i] = (r.f() - 0.5f) * (if (core) 110f else 60f) * (1f - rad / (1800f * size))
+                x[i] = cos(ang) * rad + (r.f() - 0.5f) * 14f
+                z[i] = sin(ang) * rad + (r.f() - 0.5f) * 14f
+                val thickness = if (core) 76f else 26f
+                val diskFade = (1f - rad / (1900f * size)).coerceAtLeast(0.12f)
+                y[i] = (r.f() + r.f() - 1f) * thickness * diskFade
                 val k = r.f()
                 kind[i] = when {
                     k < 0.36f -> STAR_YELLOW
