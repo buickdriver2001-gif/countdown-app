@@ -1820,7 +1820,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (aboard) cvFuel = n else shipFuel = n
     }
     /** The battleship drinks more. The small ship's usual rate is unchanged. */
-    private fun fuelUse() = fuelThrift() * if (aboard) 1.55 else 1.0
+    private fun fuelUse() = fuelThrift() * if (aboard) 1.25 else 1.0
     /** The fuel cab coming, alongside or leaving (null: none). */
     var cab: FuelCab? = null; private set
     private var dryWarned = false
@@ -3572,11 +3572,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         const val NAV_FAUNA = 5000
         /** Hands off the stick, the ship creeps at one mile an hour. Boost climbs to the old cruise, then to full. */
         const val IDLE_MPS = 0.44704
-        /** Fuel burnt a second: pulsing, cruising between the stars, boosting; a hyperdrive jump's share of a tank. */
-        const val PULSE_BURN = 1.0 / 210
-        const val CRUISE_BURN = 1.0 / 195
-        const val BOOST_BURN = 1.0 / 500
-        const val WARP_COST = 0.25
+        /** Fuel burnt a second: pulsing, cruising between the stars, boosting; a hyperdrive jump's share of a tank.
+         * (a quarter of what they once were: a tank goes four times as far) */
+        const val PULSE_BURN = 1.0 / 840
+        const val CRUISE_BURN = 1.0 / 780
+        const val BOOST_BURN = 1.0 / 2000
+        const val WARP_COST = 0.0625
         /** The super pulse crosses the light years this much faster, burning fuel this much faster (so 1.5x a trip's fuel). */
         const val SUPER_SPEED = 2.0
         const val SUPER_BURN = 3.0
@@ -3586,7 +3587,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         const val REFUEL_UNITS = 5
         const val REFUEL_AMOUNT = 0.25
 
-        const val LAUNCH_COST = 0.34
+        /** A take-off's share of the launch fuel (a full load lasts eight take-offs). */
+        const val LAUNCH_COST = 0.125
         const val SCAN_COOLDOWN = 8.0
         const val SCAN_SHOWS = 25.0
         const val SCAN_RANGE = 160.0
