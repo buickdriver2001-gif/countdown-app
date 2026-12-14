@@ -1227,7 +1227,8 @@ class MainActivity : Activity() {
             }
             val g = game ?: return
             val now = System.nanoTime()
-            val dt = ((now - last) / 1e9).coerceIn(0.0, 0.1)
+            val frameSeconds = ((now - last) / 1e9).coerceIn(0.001, 0.25)
+            val dt = frameSeconds.coerceAtMost(0.1)
             last = now
             if (quality != appliedQuality) {
                 // A new graphics setting: start a little under its most pixels, and adjust from there
@@ -1315,7 +1316,9 @@ class MainActivity : Activity() {
             }
             // Keep up: fewer pixels when the phone struggles, more again when it's coping easily
             frames++
-            avg = avg * 0.95 + dt * 0.05
+            // Use real frame time, not the physics delta capped at 0.1s.
+            // Otherwise slow rendering is hidden from the automatic quality adjustment.
+            avg = avg * 0.95 + frameSeconds * 0.05
             sinceChange += dt
             // (steps in below about 37 fps, so it stays smooth rather than rescuing a slideshow; back up only with room to spare)
             if (frames > 20 && sinceChange > 1.2 && avg > 0.027 && scale > 0.55f) {
