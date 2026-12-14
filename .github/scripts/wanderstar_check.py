@@ -64,6 +64,12 @@ def main():
     p.shot("main-menu")
     time.sleep(8)
     p.shot("main-menu-later")
+    # The emulator uses software rendering. Start at the lowest graphics preset so the
+    # virtual phone can exercise menus and gameplay without its renderer starving Android.
+    if p.tap("Settings", 3):
+        p.shot("initial-settings")
+        p.tap("Smooth", 2)
+        p.tap("Back", 3, scroll=True)
     if not p.tap("Start", 3):
         p.tap("Continue", 3)
     time.sleep(6)
@@ -125,7 +131,6 @@ def main():
         p.shot("settings")
         p.tap("Smooth", 2)
         p.shot("settings-smooth")
-        p.tap("Balanced", 2)
         p.tap("Stick on left", 2, scroll=True)                   # (scrolls the button into view; already chosen)
         if p.tap("Arrange buttons", 3):
             p.shot("arrange-buttons")
