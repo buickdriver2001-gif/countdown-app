@@ -423,7 +423,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         mode = Mode.LANDED
         orbitYaw = 2.4; orbitPitch = 0.25
         discover(b)
-        tip("start", "TAKE OFF to fly. Your first job is to find the mysterious space creature.")
+        tip("start", "GET OUT to explore on foot, or TAKE OFF to fly. Your first job is to find the mysterious space creature.")
         ensureHunt()
     }
 
@@ -492,7 +492,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     fun step(dtIn: Double) {
         val dt = min(dtIn, 0.05)
         if (deathT >= 0) { deathStep(dt); return }
-        if (eva || mode == Mode.WALK) {
+        // (no spacewalks: anyone left outside in space is back in the cockpit. On a planet you can get out and walk)
+        if (eva) {
             eva = false
             mode = Mode.FLY
             speed = 0.0
@@ -1092,6 +1093,19 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.engine = 0f; scene.boost = 0f; scene.vel.set(0.0, 0.0, 0.0)
         vel.set(0.0, 0.0, 0.0); speed = 0.0
         if (input.refuel) refuelFromCargo()
+        if (input.exit) {
+            // Step out on the left side, onto the ground
+            mode = Mode.WALK
+            val up = V3(pos.x - b.pos.x, pos.y - b.pos.y, pos.z - b.pos.z).norm()
+            val side = V3(-frame.right.x, -frame.right.y, -frame.right.z)
+            walkPos.set(pos).add(side, 4.0)
+            val d = V3(walkPos.x - b.pos.x, walkPos.y - b.pos.y, walkPos.z - b.pos.z).norm()
+            walkPos.set(b.pos).add(d, b.world.groundRadius(d.x, d.y, d.z, 0.8f) + 0.02)
+            walkFwd.set(frame.fwd).add(up, -frame.fwd.dot(up)).norm()
+            walkPitch = -0.05; walkVv = 0.0; fuel = 1.0
+            tip("walk", "Hold DIG to dig with the terrain tool, or SWITCH TO BUILD to heap ground up. Tap BOARD by the ship to fly")
+            return
+        }
         if (input.takeOff && launchOk()) {
             mode = Mode.TAKEOFF; t = 0.0
             from.set(pos)

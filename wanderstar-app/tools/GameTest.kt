@@ -82,7 +82,8 @@ fun main() {
     check(g.altitude > -0.3 && g.altitude < 0.8, "still standing after digging (alt ${g.altitude})")
     g.input.swap = true; run(0.1)
     check(g.toolBuild, "swaps to building")
-    g.input.addLook(0f, -60f); run(0.1)
+    // (turned well aside first, so the mound goes on untouched ground and not in the slope of the hole just dug)
+    g.input.addLook(300f, -60f); run(0.1)
     g.input.fire = true; run(0.05)
     val aim2 = V3(g.scene.beamEnd.x, g.scene.beamEnd.y, g.scene.beamEnd.z)
     run(1.5); g.input.fire = false

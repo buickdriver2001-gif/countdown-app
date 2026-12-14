@@ -228,7 +228,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
             }
             Game.Mode.DOCKED -> { want.add(Btn("station", "STATION", false)); want.add(Btn("undock", "UNDOCK", false)) }
             Game.Mode.LANDED -> {
-                want.add(Btn("takeoff", "TAKE\nOFF", false))
+                want.add(Btn("takeoff", "TAKE\nOFF", false)); want.add(Btn("exit", "GET\nOUT", false))
                 if (s.shipFuel < 0.97f) want.add(Btn("refuel", "REFUEL", false))
             }
             Game.Mode.WALK -> {
