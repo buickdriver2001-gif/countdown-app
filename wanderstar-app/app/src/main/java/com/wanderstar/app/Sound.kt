@@ -15,8 +15,9 @@ import kotlin.math.sin
  */
 class Sound {
     @Volatile var engine = 0f
-    /** 0 when the ship's engines are off altogether (out walking), 1 otherwise. */
-    @Volatile var hum = 1f
+    /** 0 when the ship's engines are off altogether (out walking, paused, or the game still loading), 1 otherwise.
+     * (It starts at 0: nothing but the music plays until the game is up and says the engines are running.) */
+    @Volatile var hum = 0f
     @Volatile var wind = 0f
     @Volatile var jet = 0f
     @Volatile var pulse = 0f
@@ -25,8 +26,8 @@ class Sound {
     /** The terrain tool's beam: 0 off, 1 digging, 2 building (a lower, softer note). */
     @Volatile var beam = 0
     @Volatile var on = true
-    /** The music, mixed in under everything else. */
-    val music = Music(RATE)
+    /** The music: a stream of its own, on a thread of its own (see [Music]). */
+    val music = Music()
     @Volatile private var thump = 0f
     @Volatile private var boom = 0f
 
@@ -42,6 +43,8 @@ class Sound {
     private var pool: SoundPool? = null
     private val ids = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val loaded = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Int, Boolean>())
+    /** Recordings that could not be read at all (only these fall back to a made-up stand-in). */
+    private val failed = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Int, Boolean>())
     private var lastStep = 0
     /**
      * Recorded loops (assets/sfx/loops: raw 16-bit mono at [RATE], made seamless by tools/make_loops.py): the engines'
@@ -57,7 +60,7 @@ class Sound {
             val p = SoundPool.Builder().setMaxStreams(14)
                 .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
                 .build()
-            p.setOnLoadCompleteListener { _, id, status -> if (status == 0) loaded.add(id) }
+            p.setOnLoadCompleteListener { _, id, status -> if (status == 0) loaded.add(id) else failed.add(id) }
             val dir = java.io.File(ctx.cacheDir, "sfx").apply { mkdirs() }
             for (n in ctx.assets.list("sfx") ?: emptyArray()) {
                 if (!n.endsWith(".ogg")) continue
@@ -75,37 +78,62 @@ class Sound {
             }
             if (got.all { it.size > RATE / 2 }) loops = got.toTypedArray()
         } catch (_: Exception) { }
-        // Copy the songs out in the background. Decoding them all here filled memory and the game never opened.
+        // The songs: found in the background (they are not decoded here: that once filled memory and the game never opened).
+        val app = ctx.applicationContext
+        music.openAsset = { n -> app.assets.openFd(n) }
         Thread({
-            try { prepareMusic(ctx) } catch (_: Throwable) {}
-        }, "music").apply { isDaemon = true }.start()
+            try { prepareMusic(app) } catch (_: Throwable) {}
+        }, "music-find").apply { isDaemon = true }.start()
     }
 
-    /** Copies the free songs to the cache so they can be streamed. Does not decode them. */
+    /**
+     * Finds the free songs. They play straight out of the APK, where they're stored as they are, so the music can
+     * start at once. A song that can't be opened that way (an APK that squeezed it) is copied to the cache and played
+     * from there instead. The world songs come first, so the music at opening never waits for the rest.
+     */
     private fun prepareMusic(ctx: Context) {
-        fun bank(names: Array<String>): Array<java.io.File> {
-            val dir = java.io.File(ctx.cacheDir, "music").apply { mkdirs() }
-            val out = ArrayList<java.io.File>()
+        val dir = java.io.File(ctx.cacheDir, "music")
+        fun bank(names: Array<String>): Array<Music.Song> {
+            val out = ArrayList<Music.Song>()
             for (n in names) {
+                val f = java.io.File(dir, n.substringAfterLast('/'))
+                val direct = try { ctx.assets.openFd(n).use { it.length > 1000 } } catch (_: Throwable) { false }
+                if (direct) {
+                    out.add(Music.Song(n, null))
+                    // (an older version's copy of it isn't needed any more)
+                    try { if (f.exists()) f.delete() } catch (_: Throwable) {}
+                    continue
+                }
                 try {
-                    val f = java.io.File(dir, n.substringAfterLast('/'))
-                    if (!f.exists() || f.length() < 1000) ctx.assets.open(n).use { i -> f.outputStream().use { o -> i.copyTo(o) } }
-                    if (f.length() > 1000) out.add(f)
+                    dir.mkdirs()
+                    // Copied to a spare name and renamed once whole, so a copy cut short is never played
+                    val size = ctx.assets.open(n).use { i -> var t = 0L; val b = ByteArray(65536); while (true) { val k = i.read(b); if (k < 0) break; t += k }; t }
+                    if (!f.exists() || f.length() != size) {
+                        val tmp = java.io.File(dir, f.name + ".part")
+                        ctx.assets.open(n).use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+                        if (tmp.length() == size) { f.delete(); tmp.renameTo(f) } else tmp.delete()
+                    }
+                    if (f.exists() && f.length() == size && size > 1000) out.add(Music.Song(null, f))
                 } catch (_: Throwable) {}
             }
             return out.toTypedArray()
         }
         val planet = bank(arrayOf("music/planet_calm.ogg", "music/planet_heaven.ogg", "music/planet_ambient.ogg"))
+        // (the world songs can play while the others are found)
+        if (planet.isNotEmpty()) music.songs = arrayOf(planet, emptyArray(), emptyArray())
         val space = bank(arrayOf("music/space_temple.ogg", "music/space_array.ogg"))
         val chase = bank(arrayOf("music/chase_battle.ogg", "music/chase_fight.ogg", "music/chase_shooter.mp3"))
-        if (planet.isNotEmpty() || space.isNotEmpty() || chase.isNotEmpty()) music.files = arrayOf(planet, space, chase)
+        if (planet.isNotEmpty() || space.isNotEmpty() || chase.isNotEmpty()) music.songs = arrayOf(planet, space, chase)
     }
 
     /** Plays a recorded sound at [vol] (0..1) and [rate] (pitch, 0.5..2); false if it isn't loaded. */
     fun sample(name: String, vol: Float = 1f, rate: Float = 1f): Boolean {
         val p = pool ?: return false
         val id = ids[name] ?: return false
-        if (id !in loaded) return false
+        if (id in failed) return false
+        // Still being read in (the first second or two after opening): stay quiet. The made-up stand-ins are bursts of
+        // noise, and sounded like static at start-up.
+        if (id !in loaded) return true
         if (on) try { p.play(id, vol, vol, 1, 0, rate.coerceIn(0.5f, 2f)) } catch (_: Exception) {}
         return true
     }
@@ -128,7 +156,9 @@ class Sound {
     fun start() {
         if (running) return
         try {
-            val buf = maxOf(AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT), BLOCK * 4)
+            // Room for several blocks (about a fifth of a second), so a moment's hold-up (the game loading, a
+            // pause for memory) doesn't run it dry: a mixer run dry crackles
+            val buf = maxOf(AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT) * 2, BLOCK * 2 * 8)
             val t = AudioTrack.Builder()
                 .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
                 .setAudioFormat(AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
@@ -142,6 +172,8 @@ class Sound {
         } catch (_: Exception) {
             running = false
         }
+        // (the music has its own stream and thread: it plays even if the mixer could not start)
+        music.start()
     }
 
     fun stop() {
@@ -153,6 +185,8 @@ class Sound {
     }
 
     private fun play(t: AudioTrack) {
+        // Ahead of the game's other work, as sound should be: held up, it runs dry and crackles
+        try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO) } catch (_: Throwable) {}
         val out = ShortArray(BLOCK)
         var seed = 12345
         fun noise(): Float { seed = seed * 1103515245 + 12345; return ((seed ushr 9) and 0xffff) / 32768f - 1f }
@@ -291,9 +325,8 @@ class Sound {
                         }
                     }
                 }
-                val tune = music.next()
-                // Sound effects follow the sound switch. Music has its own switch, so it can play on its own.
-                val v = (s / (1f + kotlin.math.abs(s))) * vol + tune
+                // Sound effects follow the sound switch. Music has its own switch and its own stream (see [Music]).
+                val v = (s / (1f + kotlin.math.abs(s))) * vol
                 out[i] = (v * 26000f).toInt().coerceIn(-32767, 32767).toShort()
             }
             try { if (t.write(out, 0, BLOCK) < 0) running = false } catch (_: Exception) { running = false }

@@ -1266,8 +1266,8 @@ class MainActivity : Activity() {
             if (!quiet && g.scene.pulse > 0.35f) { if (!heardPulse) sound.sample("pulse_on", 0.8f); heardPulse = true } else heardPulse = false
             if (!quiet && g.superPulsing) { if (!heardSuper) sound.sample("super_on", 0.9f); heardSuper = true } else heardSuper = false
             sound.beam = if (walking && !paused && g.scene.beam > 0.5f) (if (g.toolBuild) 2 else 1) else 0
-            // The music: a fight, out in space, or on a world
-            sound.music.mood = when {
+            // The music: a fight, out in space, or on a world (at the main menu the opening music carries on)
+            if (!atMenu) sound.music.mood = when {
                 g.combat.pirates.isNotEmpty() || g.combat.battleship != null -> 2
                 (g.mode == Game.Mode.FLY || g.mode == Game.Mode.WARP) && !g.inAir && g.altitude > 20_000 -> 1
                 else -> 0
