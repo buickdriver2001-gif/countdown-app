@@ -1445,16 +1445,19 @@ class ShipModel {
         for (l in legs) {
             val x = l[0]; val z = l[1]
             val upperX = x * 0.78f
-            // Main hydraulic leg, running from a clear belly mount to just above the foot.
-            cylinder(b, upperX, -0.52f, z, x, foot + 0.22f, z + 0.05f, 0.13f, metal)
-            // Reinforced rear brace prevents the leg reading as a short cut-off peg.
-            cylinder(b, upperX, -0.72f, z - 0.34f, x, foot + 0.48f, z - 0.02f, 0.075f, darkMetal)
-            // Bright mounting collar and lower shock sleeve.
-            cylinder(b, upperX, -0.58f, z, upperX, -0.82f, z, 0.18f, collar)
-            cylinder(b, x, foot + 0.42f, z + 0.02f, x, foot + 0.18f, z + 0.04f, 0.16f, darkMetal)
-            // Wide, flat landing shoe.
-            ellipsoid(b, x, foot + 0.07f, z + 0.05f, 0.4f, 0.09f, 0.46f, 8, 18, darkMetal, false)
-            ellipsoid(b, x, foot + 0.14f, z + 0.05f, 0.29f, 0.035f, 0.34f, 6, 16, collar, false)
+            // The upper mount deliberately reaches inside the hull so no leg appears detached.
+            ellipsoid(b, upperX, 0.02f, z, 0.34f, 0.20f, 0.42f, 8, 16, darkMetal, false)
+            cylinder(b, upperX, 0.12f, z, upperX, -0.38f, z, 0.19f, collar)
+            // Full-length hydraulic strut from the hull mount to the lower shock assembly.
+            cylinder(b, upperX, 0.08f, z, x, foot + 0.22f, z + 0.05f, 0.15f, metal)
+            // A substantial diagonal brace ties the strut into the reinforced belly mount.
+            cylinder(b, upperX, -0.12f, z - 0.42f, x, foot + 0.48f, z - 0.02f, 0.09f, darkMetal)
+            // Lower shock sleeve and piston.
+            cylinder(b, x, foot + 0.58f, z + 0.02f, x, foot + 0.18f, z + 0.04f, 0.18f, darkMetal)
+            cylinder(b, x, foot + 0.62f, z + 0.02f, x, foot + 0.43f, z + 0.03f, 0.105f, collar)
+            // Wide, reinforced landing shoe.
+            ellipsoid(b, x, foot + 0.07f, z + 0.05f, 0.46f, 0.10f, 0.52f, 8, 18, darkMetal, false)
+            ellipsoid(b, x, foot + 0.15f, z + 0.05f, 0.32f, 0.04f, 0.37f, 6, 16, collar, false)
         }
     }
 
