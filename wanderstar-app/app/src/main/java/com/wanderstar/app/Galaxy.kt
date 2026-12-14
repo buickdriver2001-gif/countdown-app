@@ -47,7 +47,7 @@ object Galaxy {
             val stars = count - 1
             for (i in 0 until stars) {
                 // Build a compact central bulge and distinct, logarithmic spiral arms.
-                val core = r.chance(if (arms == 0) 1f else 0.13f)
+                val core = r.chance(if (arms == 0) 1f else 0.055f)
                 val rad: Float
                 val ang: Float
                 if (core) {
@@ -59,11 +59,11 @@ object Galaxy {
                     val raw = 90f + r.f().pow(1.25f) * 1330f
                     rad = raw * size
                     val arm = r.int(arms)
-                    val armWidth = 0.18f + 0.10f * (raw / 1420f)
+                    val armWidth = 0.14f + 0.07f * (raw / 1420f)
                     val offset = (r.f() + r.f() - 1f) * armWidth
-                    val rareScatter = if (r.chance(0.08f)) 1.65f else 1f
+                    val rareScatter = if (r.chance(0.06f)) 1.5f else 1f
                     val spread = offset * rareScatter
-                    ang = arm * (2f * PI.toFloat() / arms) + raw / 390f + spread
+                    ang = arm * (2f * PI.toFloat() / arms) + raw / 240f + spread
                 }
                 x[i] = cos(ang) * rad + (r.f() - 0.5f) * 14f
                 z[i] = sin(ang) * rad + (r.f() - 0.5f) * 14f
