@@ -269,6 +269,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** Seconds since CALL, or -1 when it is not on its way. It drops out, then closes in. */
     private var cvCallT = -1.0
     private var cvDropped = false
+    /** Already in this system: it flies over from where it is, instead of vanishing and jumping back in. */
+    private var cvLocal = false
+    private var cvLocalTime = 40.0
+    private val cvRecall = V3()
     private val cvInFrom = V3()
     private val cvPos = V3()
     private val cvFrame = Frame()
@@ -336,7 +340,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.bodies.clear()
         system = index
         riftWarned = false
-        if (cvCallT >= 0) { cvCallT = -1.0; cvDropped = false; say("The battleship turned back") }
+        if (cvCallT >= 0) { cvCallT = -1.0; cvDropped = false; cvLocal = false; say("The battleship turned back") }
         visited.add(index)
         visitedCopy = HashSet(visited)
         val s = Galaxy.system(index)
@@ -395,7 +399,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         hazard = 1.0; life = 1.0; health = 1.0; launchFuel = 1.0; shipFuel = 1.0; cvFuel = 1.0; warned = 0
         cab = null; scene.cab = null; dryWarned = false
         hangarT = 0.0; leaveT = -1.0; curtainOut = 0.0; scene.hangar = false; scene.curtain = 0f
-        aboard = false; cvSys = -1; cvDockT = -1.0; cvCallT = -1.0; cvDropped = false
+        aboard = false; cvSys = -1; cvDockT = -1.0; cvCallT = -1.0; cvDropped = false; cvLocal = false
         eva = false
         deathT = -1.0; scene.death = 0f
         inTube = false
@@ -744,7 +748,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     fun canCallCorvette(): Boolean = cvCallT < 0 && mode == Mode.FLY && !aboard && cvDockT < 0 && !canBoard() &&
         (cvSys != system || pos.dist(cvPos) > 12_000 || shipFuel <= 0.001)
     /** -1 if it is not on its way, otherwise seconds until it holds ahead of you. */
-    fun battleshipEta(): Float = if (cvCallT < 0) -1f else max(0.0, CV_ARRIVE - cvCallT).toFloat()
+    fun battleshipEta(): Float = if (cvCallT < 0) -1f else max(0.0, (if (cvLocal) CV_DROP + cvLocalTime else CV_ARRIVE) - cvCallT).toFloat()
     /** 0 while it is still jumping in, 1 once it has dropped out and is closing, -1 if you did not call it. */
     fun battleshipCall(): Int = when {
         cvCallT < 0 -> -1
@@ -3139,8 +3143,23 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         }
     }
 
-    /** Drops the corvette out of hyperspace kilometres off, then it eases in the way a fuel cab does. */
+    /** Drops the corvette out of hyperspace if it is in another system. If it is already here, it flies over from where it sits. */
     private fun summonCorvette() {
+        if (cvSys == system) {
+            val d = pos.dist(cvPos)
+            if (d < 220.0) {
+                say("Your battleship is already beside you. Fly to the stern and slow down, then tap BOARD.")
+                return
+            }
+            cvLocal = true
+            cvDropped = true
+            cvCallT = CV_DROP
+            cvRecall.set(cvPos)
+            cvLocalTime = (16.0 + d / 900.0).coerceAtMost(75.0)
+            say("Your battleship is coming from where it is. About ${cvLocalTime.toInt()} seconds.")
+            return
+        }
+        cvLocal = false
         cvCallT = 0.0
         cvDropped = false
         cvSys = -1
@@ -3150,8 +3169,35 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private fun battleshipCallStep(dt: Double) {
         if (cvCallT < 0) return
         if (mode != Mode.FLY || inTube || aboard) {
-            cvCallT = -1.0; cvDropped = false
+            cvCallT = -1.0; cvDropped = false; cvLocal = false
             say("The battleship turned back")
+            return
+        }
+        if (cvLocal) {
+            cvCallT += dt
+            val u = ((cvCallT - CV_DROP) / cvLocalTime).coerceIn(0.0, 1.0)
+            val inv = 1.0 - u
+            val e = 1.0 - inv * inv * inv
+            val hold = holdAhead()
+            cvPos.set(
+                cvRecall.x + (hold.x - cvRecall.x) * e,
+                cvRecall.y + (hold.y - cvRecall.y) * e,
+                cvRecall.z + (hold.z - cvRecall.z) * e
+            )
+            val nose = V3(hold.x - cvPos.x, hold.y - cvPos.y, hold.z - cvPos.z)
+            if (nose.len() > 8.0) cvFrame.look(nose.norm(), frame.up)
+            scene.corvetteThrust = (0.45 + 0.55 * (1.0 - u)).toFloat()
+            if (u >= 1.0) {
+                cvCallT = -1.0
+                cvDropped = false
+                cvLocal = false
+                cvPos.set(hold)
+                cvFrame.look(frame.fwd, frame.up)
+                scene.corvetteThrust = 0.45f
+                say(if (shipFuel <= 0.001)
+                    "The battleship is here. Tap BOARD."
+                    else "Battleship in. Fly to the stern and slow down, then tap BOARD.")
+            }
             return
         }
         cvCallT += dt
@@ -3581,8 +3627,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         /** Seconds from CALL until the battleship drops out, and until it is holding ahead of you. Same pace as a fuel cab. */
         const val CV_DROP = 6.0
         const val CV_ARRIVE = 90.0
-        /** Metres off it drops out of hyperspace. */
-        const val CV_DROP_DIST = 7000.0
+        /** Metres off it drops out of hyperspace, when it was not already in this system. */
+        const val CV_DROP_DIST = 1800.0
         const val PULSE_SPEED = 16000.0
         /** Marks a message as a tip (help for newcomers, which can be turned off). */
         const val TIP = "\u0001"
@@ -3602,10 +3648,11 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         /** Hands off the stick, the ship creeps at one mile an hour. Boost climbs to the old cruise, then to full. */
         const val IDLE_MPS = 0.44704
         /** Fuel burnt a second: pulsing, cruising between the stars, boosting; a hyperdrive jump's share of a tank.
-         * (a quarter of what they once were: a tank goes four times as far) */
-        const val PULSE_BURN = 1.0 / 840
-        const val CRUISE_BURN = 1.0 / 780
-        const val BOOST_BURN = 1.0 / 2000
+         * Pulse: a full tank covers about 80,000 miles. Boost: about 22,000 miles at full boost.
+         * A 4,000 mile hop is roughly 5% of a tank on pulse, or 18% on boost. */
+        const val PULSE_BURN = 1.0 / 8400
+        const val CRUISE_BURN = 1.0 / 3120
+        const val BOOST_BURN = 1.0 / 40000
         const val WARP_COST = 0.0625
         /** The super pulse crosses the light years this much faster, burning fuel this much faster (so 1.5x a trip's fuel). */
         const val SUPER_SPEED = 2.0

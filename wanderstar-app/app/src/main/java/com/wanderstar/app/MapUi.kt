@@ -17,21 +17,36 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * A camera that orbits a point. Used by every map, so a drag turns the view and a pinch moves in and out.
- * [P.s] is pixels per world-unit at that point, so a planet's real radius becomes its size on screen.
+ * A flat top-down chart. X runs across the screen, Z runs down it, and [View.dist] is how many
+ * world-units tall the view is (with [project]'s focal). Pinch changes that. Drag slides the focus.
  */
 internal object MapCam {
     class View {
-        var yaw = 0.45
-        var pitch = 0.72
+        var yaw = 0.0
+        var pitch = 0.0
         var dist = 100.0
         var fx = 0.0; var fy = 0.0; var fz = 0.0
+        /** Top-down: ignore height, so the chart stays a flat map. */
+        var flat = true
     }
     class P {
         var x = 0f; var y = 0f; var z = 1f; var s = 0f; var ok = false
     }
     fun project(v: View, wx: Double, wy: Double, wz: Double, focal: Float, sw: Float, sh: Float, o: P) {
-        val x = wx - v.fx; val y = wy - v.fy; val z = wz - v.fz
+        val x = wx - v.fx; val z = wz - v.fz
+        if (v.flat) {
+            val s = focal / v.dist.toFloat().coerceAtLeast(1e-4f)
+            val cy = kotlin.math.cos(v.yaw); val sy = kotlin.math.sin(v.yaw)
+            val x1 = x * cy + z * sy
+            val z1 = -x * sy + z * cy
+            o.ok = true
+            o.z = v.dist.toFloat()
+            o.s = s
+            o.x = sw * 0.5f + x1.toFloat() * s
+            o.y = sh * 0.5f + z1.toFloat() * s
+            return
+        }
+        val y = wy - v.fy
         val cy = kotlin.math.cos(v.yaw); val sy = kotlin.math.sin(v.yaw)
         val x1 = x * cy + z * sy
         val z1 = -x * sy + z * cy
@@ -58,6 +73,8 @@ internal object MapUi {
     val centreR = RectF()
     val modeR = RectF()
     val courseR = RectF()
+    /** The info card, so a tap on it does not count as tapping the map behind it. */
+    val infoR = RectF()
     val hits = ArrayList<Hit>(16)
 
     class Hit(val sx: Float, val sy: Float, val rad: Float, val planet: Int)
@@ -122,8 +139,7 @@ internal object MapUi {
     }
 
     /**
-     * The solar system in 3D. Drag turns it, pinch moves in and out.
-     * Each world is drawn at its real size and in its own colours. The star is this system's star.
+     * The solar system from above. Drag slides it, pinch zooms. Each world is drawn at its real size.
      */
     fun drawSystem(
         c: Canvas, w: Float, h: Float, d: Float, sys: StarSystem,
@@ -135,10 +151,14 @@ internal object MapUi {
         paints(d)
         hits.clear()
         courseR.setEmpty()
+        infoR.setEmpty()
         fill.style = Paint.Style.FILL
         fill.shader = null
         val view = sysView
-        view.yaw = yaw; view.pitch = pitch; view.dist = dist
+        view.flat = true
+        view.yaw = 0.0
+        view.pitch = 0.0
+        view.dist = dist
         view.fx = ox; view.fy = oy; view.fz = oz
         val focal = min(w, h) * 0.9f
         val q = sysP
@@ -176,7 +196,7 @@ internal object MapUi {
             hits.add(Hit(q.x, q.y, rad + 6 * d, hit))
             if (planetSel == hit) brackets(c, d, q.x, q.y, rad + 8 * d)
             mono.alpha = 210; mono.textSize = 9f * d; mono.color = Color.rgb(205, 240, 255)
-            if (q.y > 74 * d) c.drawText(g.name.uppercase(), q.x + rad + 4 * d, q.y + 3 * d, mono)
+            if (planetSel == hit && q.y > 74 * d) c.drawText(g.name.uppercase(), q.x + rad + 4 * d, q.y + 3 * d, mono)
         }
 
         // Far things first, so a near world sits in front of a far one.
@@ -204,9 +224,9 @@ internal object MapUi {
                 world(c, px, py, rad, col, p.hasAir)
                 hits.add(Hit(px, py, rad + 6 * d, id))
                 if (id == planetSel) brackets(c, d, px, py, rad + 7 * d)
-                if (!p.moon || real > 6f * d || id == planetSel) {
+                if (id == planetSel && py > 74 * d && py < h - 40 * d) {
                     mono.alpha = 220; mono.textSize = 9f * d; mono.color = Color.rgb(205, 240, 255)
-                    if (py > 74 * d && py < h - 40 * d) c.drawText(p.name.uppercase(), px + rad + 4 * d, py + 3 * d, mono)
+                    c.drawText(p.name.uppercase(), px + rad + 4 * d, py + 3 * d, mono)
                 }
             } else if (id == gi) {
                 val g = sys.giant ?: continue
@@ -223,7 +243,7 @@ internal object MapUi {
                 hits.add(Hit(gx, gy, rad + 6 * d, -2))
                 if (planetSel == -2) brackets(c, d, gx, gy, rad + 8 * d)
                 mono.alpha = 210; mono.textSize = 9f * d; mono.color = Color.rgb(205, 240, 255)
-                if (gy > 74 * d) c.drawText(g.name.uppercase(), gx + rad + 4 * d, gy + 3 * d, mono)
+                if (planetSel == -2 && gy > 74 * d) c.drawText(g.name.uppercase(), gx + rad + 4 * d, gy + 3 * d, mono)
             } else if (id == gi + 1) {
                 place(stX, stY, stZ)
                 fill.shader = null; fill.color = GOLD
@@ -231,7 +251,7 @@ internal object MapUi {
                 hits.add(Hit(q.x, q.y, 14 * d, -3))
                 if (planetSel == -3) brackets(c, d, q.x, q.y, 12 * d)
                 mono.alpha = 220; mono.textSize = 8.5f * d; mono.color = GOLD
-                c.drawText(stName.uppercase(), q.x + 10 * d, q.y + 3 * d, mono)
+                if (planetSel == -3) c.drawText(stName.uppercase(), q.x + 10 * d, q.y + 3 * d, mono)
             } else if (id == gi + 2) {
                 place(shipX, shipY, shipZ)
                 val ux = q.x; val uy = q.y
@@ -281,7 +301,7 @@ internal object MapUi {
                 hits.add(Hit(q.x, q.y, 16f * d, -5))
                 if (planetSel == -5) brackets(c, d, q.x, q.y, 14f * d)
                 mono.alpha = 230; mono.textSize = 8.5f * d; mono.color = Color.rgb(210, 180, 255)
-                c.drawText("WORMHOLE", q.x + 12f * d, q.y + 3f * d, mono)
+                if (planetSel == -5) c.drawText("WORMHOLE", q.x + 12f * d, q.y + 3f * d, mono)
             }
         }
         val goal = trackPoint(sys, if (you) tracked else if (onCourse) aimNav else -1, stX, stY, stZ, you && stName.isNotEmpty())
@@ -432,6 +452,7 @@ internal object MapUi {
         val tall = ch.coerceAtMost((bottomLimit - topLimit).coerceAtLeast(120 * d))
         val top = (bottomLimit - tall).coerceAtLeast(topLimit)
         val r = RectF(w - cw - 16 * d, top, w - 16 * d, min(top + tall, bottomLimit))
+        infoR.set(r)
         panel(c, d, r)
         var y = r.top + 28 * d
         title.textSize = 18 * d

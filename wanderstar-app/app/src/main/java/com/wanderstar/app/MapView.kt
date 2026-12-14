@@ -16,20 +16,17 @@ import android.graphics.Typeface
 import android.view.MotionEvent
 import android.view.View
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
-import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * The galaxy from above: its glowing arms and core behind every one of its star systems, the one you're in,
- * how far the hyperdrive reaches, where you've been, where missions and your course lead. The left stick
- * flies through the chart, and the right stick looks around. Tap a star to see its worlds.
+ * The charts from above: this system, its galaxy, and the universe. Drag slides the map, pinch zooms
+ * (a long way in, and back out). Tap a star, world or galaxy to see its name. Tap empty space to clear it.
  */
 @SuppressLint("ViewConstructor")
 class MapView(context: Context, private val onJump: (Int) -> Unit, private val onClose: () -> Unit, private val onCourse: (Int) -> Unit, private val onTrack: (Int, Int) -> Unit, private val onSeek: (Int) -> Unit) : View(context) {
@@ -74,10 +71,10 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     private var cx = 0f; private var cz = 0f; private var scale = 1f
     // Solar system chart: point at the middle (metres) and pixels per metre
     private var sysX = 0.0; private var sysZ = 0.0; private var sysScale = 0f; private var sysFit = 0.0002f
-    /** Orbit cameras: drag turns, pinch moves closer. Distances are light years (galaxy), millions of light years (universe) and metres (system). */
-    private var gyaw = 0.4; private var gpitch = 0.72; private var gdist = 0.0
-    private var uyaw = 0.35; private var upitch = 0.62; private var udist = 0.0
-    private var sysYaw = 0.55; private var sysPitch = 0.95; private var sysDist = 0.0; private var sysMax = 1.0e6
+    /** Orbit values kept so an old save still reads. The charts themselves are flat: drag pans, pinch zooms. */
+    private var gyaw = 0.0; private var gpitch = 0.0; private var gdist = 0.0
+    private var uyaw = 0.0; private var upitch = 0.0; private var udist = 0.0
+    private var sysYaw = 0.0; private var sysPitch = 0.0; private var sysDist = 0.0; private var sysMax = 1.0e6
     /** Where the camera has been slid to, in the chart's own units, from the place CENTRE returns to. */
     private var gpx = 0.0; private var gpy = 0.0; private var gpz = 0.0
     private var upx = 0.0; private var upy = 0.0; private var upz = 0.0
@@ -114,18 +111,10 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     private val path = Path()
     private val closeRect = RectF(); private val centreRect = RectF(); private val jumpRect = RectF(); private val courseRect = RectF()
     private val modeRect = RectF()
+    private val infoRect = RectF()
     private val leviRect = RectF()
     private val m = Matrix()
-
-    /** On-screen sticks: move on the left, look on the right. Held until the finger lifts. */
-    private var moveCx = 0f; private var moveCy = 0f
-    private var lookCx = 0f; private var lookCy = 0f
-    private var stickReach = 50f
-    private var moveKx = 0f; private var moveKy = 0f
-    private var lookKx = 0f; private var lookKy = 0f
-    private var moveId = -1; private var lookId = -1
     private var dragId = -1
-    private var stickClock = 0L
 
     private var ptsFor = -1
 
@@ -155,37 +144,43 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         ux = Universe.x[galaxy]; uz = Universe.z[galaxy]; uScale = 0f; udist = 0.0
         cx = Galaxy.x[here]; cz = Galaxy.z[here]
         scale = if (height > 0) height * 0.3f / range else 2f
-        gyaw = 0.4; gpitch = 0.72; gdist = range * 2.8
+        gyaw = 0.0; gpitch = 0.0; gdist = range * 2.8
         gpx = 0.0; gpy = 0.0; gpz = 0.0
         upx = 0.0; upy = 0.0; upz = 0.0
         spx = 0.0; spy = 0.0; spz = 0.0
-        sysYaw = 0.5; sysPitch = 0.95
+        sysYaw = 0.0; sysPitch = 0.0
         invalidate()
     }
 
     private fun sx(i: Int) = if (i in gsx.indices && gok[i]) gsx[i] else -9999f
     private fun sy(i: Int) = if (i in gsy.indices && gok[i]) gsy[i] else -9999f
 
-    /** The galaxy chart looks at your star, plus wherever two fingers have slid the view. */
+    /** The galaxy chart looks straight down at your star, plus wherever a finger has slid the view. */
     private fun aimGalaxy() {
-        gcam.yaw = gyaw; gcam.pitch = gpitch; gcam.dist = gdist
+        gcam.flat = true
+        gcam.yaw = 0.0
+        gcam.pitch = 0.0
+        gcam.dist = gdist
         gcam.fx = Galaxy.x[here].toDouble() + gpx
-        gcam.fy = Galaxy.y[here].toDouble() + gpy
+        gcam.fy = 0.0
         gcam.fz = Galaxy.z[here].toDouble() + gpz
     }
 
-    /** The universe chart looks at your galaxy, plus wherever two fingers have slid the view. */
+    /** The universe chart looks straight down at your galaxy, plus wherever a finger has slid the view. */
     private fun aimUniverse() {
         val home = galaxy.coerceIn(0, Universe.COUNT - 1)
-        gcam.yaw = uyaw; gcam.pitch = upitch; gcam.dist = udist
+        gcam.flat = true
+        gcam.yaw = 0.0
+        gcam.pitch = 0.0
+        gcam.dist = udist
         gcam.fx = Universe.x[home].toDouble() + upx
-        gcam.fy = Universe.y[home].toDouble() + upy
+        gcam.fy = 0.0
         gcam.fz = Universe.z[home].toDouble() + upz
     }
 
     /** Puts every star of this galaxy on the screen for this frame. A star's size is its own, in perspective. */
     private fun projectGalaxy(w: Float, h: Float) {
-        if (gdist < 1.0) gdist = range * 2.8
+        if (gdist < 0.02) gdist = range * 2.8
         aimGalaxy()
         val focal = min(w, h) * 0.92f
         scale = focal / gdist.toFloat()
@@ -200,7 +195,6 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
         if (w < 2f || h < 2f) return
-        driveSticks()
         val liveRoom = Room.linked || Room.code.isNotEmpty()
         // The system chart is small enough to paint every frame. Alone, the big charts paint straight to the screen.
         if (systemMap || !liveRoom) {
@@ -292,16 +286,10 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             c.drawCircle(gsx[i], gsy[i], rad * 2.3f, fill)
             starSphere(c, gsx[i], gsy[i], rad, rgb)
         }
-        if (scale > 1.2f) {
-            var shownN = 0
-            mono.textSize = 9.5f * d; mono.alpha = 150; mono.color = Color.rgb(205, 240, 255)
-            for (i in Galaxy.inReach(here, (w / scale * 0.6f).coerceAtMost(400f)).take(60)) {
-                if (i >= gok.size || !gok[i] || i == here) continue
-                val x = gsx[i]; val y = gsy[i]
-                if (x < 0 || y < 66 * d || x > w || y > h - 36 * d) continue
-                c.drawText(Galaxy.name(i).uppercase(), x + dot + 4 * d, y + 3 * d, mono)
-                if (++shownN > 40) break
-            }
+        if (selected >= 0 && selected != here && selected < gok.size && gok[selected]) {
+            mono.textSize = 10f * d; mono.alpha = 230; mono.color = Color.rgb(205, 240, 255)
+            val x = gsx[selected]; val y = gsy[selected]
+            if (x > 0 && y > 66 * d && x < w && y < h - 36 * d) c.drawText(Galaxy.name(selected).uppercase(), x + dot + 4 * d, y + 3 * d, mono)
         }
         if (Galaxy.CORE < gok.size && gok[Galaxy.CORE]) {
             val rift = Galaxy.isRift
@@ -365,7 +353,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             "YOU: ${Galaxy.name(here).uppercase()}  ·  ${"%,d".format(Galaxy.COUNT - 1)} STARS  ·  ${visited.size} VISITED")
         closeRect.set(MapUi.closeR); centreRect.set(MapUi.centreR); modeRect.set(MapUi.modeR)
         var lx = 18 * d
-        val ly = h - 176 * d
+        val ly = h - 42 * d
         for (k in 0 until 6) {
             fill.color = starRGB[k]; c.drawCircle(lx + 4 * d, ly - 4 * d, 3.5f * d, fill)
             mono.alpha = 170; mono.textSize = 9 * d
@@ -377,14 +365,14 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         val barLy = step
         val bw = barLy * scale
         ring.color = CYAN; ring.alpha = 200
-        val bx = w - 24 * d - bw; val byy = h - 168 * d
+        val bx = w - 24 * d - bw; val byy = h - 42 * d
         if (selected < 0 && bw > 20f && bw < w * 0.45f) {
             c.drawLine(bx, byy, bx + bw, byy, ring); c.drawLine(bx, byy - 4 * d, bx, byy + 1, ring); c.drawLine(bx + bw, byy - 4 * d, bx + bw, byy + 1, ring)
             mono.alpha = 200; mono.textAlign = Paint.Align.CENTER
             c.drawText("${barLy.toInt()} LY", bx + bw / 2, byy - 6 * d, mono)
             mono.textAlign = Paint.Align.LEFT
         }
-        if (selected >= 0) card(c, w, h)
+        if (selected >= 0) card(c, w, h) else infoRect.setEmpty()
     }
 
     /** How big this kind of star reads on the galaxy chart, in light years. A blue giant is wider than a red dwarf. */
@@ -423,6 +411,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         val ch = cardH(lines).coerceAtMost(bottomLimit - topLimit)
         val top = (bottomLimit - ch).coerceAtLeast(topLimit)
         val r = RectF(w - cw - 16 * d, top, w - 16 * d, min(top + ch, bottomLimit))
+        infoRect.set(r)
         cutPanel(c, r, Color.argb(232, 6, 14, 28))
         var y = r.top + 30 * d
         title.textSize = 18 * d
@@ -543,7 +532,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
 
     /** Every galaxy as a picture in space, around the one you're in. */
     private fun layUniverse(w: Float, h: Float) {
-        if (udist < 1.0) udist = 52.0
+        if (udist < 0.02) udist = 52.0
         aimUniverse()
         val focal = min(w, h) * 0.9f
         uScale = focal / udist.toFloat() * 14f
@@ -572,7 +561,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             c.restore()
             if (g in galaxiesSeen && g != galaxy) { ring.color = CYAN; ring.alpha = 150; ring.strokeWidth = 1.2f * d; c.drawCircle(x, y, r * 2.4f, ring) }
             // (Names stay clear of the heading at the top and the lines along the bottom)
-            if (g != galaxy && g != Universe.rift && (uScale > 9f * d || g == gSelected) && y > 66 * d && y < h - 50 * d) { mono.textSize = 9 * d; mono.alpha = 160; c.drawText(Universe.name(g).uppercase(), x + r * 2f, y + 3 * d, mono) }
+            if (g != galaxy && g != Universe.rift && g == gSelected && y > 66 * d && y < h - 50 * d) { mono.textSize = 9 * d; mono.alpha = 220; c.drawText(Universe.name(g).uppercase(), x + r * 2f, y + 3 * d, mono) }
         }
         // The Rift: always marked, however far out you look
         val rg = Universe.rift
@@ -581,7 +570,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             if (x > -40 && y > -40 && x < w + 40 && y < h + 40) {
                 ring.color = RIFT; ring.alpha = 230; ring.strokeWidth = 1.6f * d
                 c.drawCircle(x, y, 13 * d, ring); diamond(c, x, y, 19 * d, ring)
-                if (rg != galaxy && y > 66 * d && y < h - 50 * d) {
+                if (rg != galaxy && rg == gSelected && y > 66 * d && y < h - 50 * d) {
                     mono.textSize = 9.5f * d; mono.color = RIFT; mono.alpha = 235
                     c.drawText("THE RIFT", x + 22 * d, y - 1 * d, mono)
                     mono.textSize = 8.5f * d; mono.alpha = 180
@@ -609,11 +598,9 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         mono.textSize = 9.5f * d; mono.color = RIFT; mono.alpha = 210
         val left = Universe.toFarShore
         c.drawText(if (left == 0) "YOU'VE REACHED THE FAR SHORE, ${lyLabel(Universe.fromHome())} FROM HOME"
-            else "THE FAR SHORE: ${lyLabel(Universe.fromHome(Universe.UNIVERSES - 1) - Universe.fromHome())} ON  ·  $left ${if (left == 1) "RIFT" else "RIFTS"} TO CROSS", 18 * d, h - 186 * d, mono)
+            else "THE FAR SHORE: ${lyLabel(Universe.fromHome(Universe.UNIVERSES - 1) - Universe.fromHome())} ON  ·  $left ${if (left == 1) "RIFT" else "RIFTS"} TO CROSS", 18 * d, h - 40 * d, mono)
         mono.color = Color.rgb(205, 240, 255)
-        mono.alpha = 140; mono.textSize = 10 * d
-        c.drawText("LEFT STICK MOVES  ·  RIGHT STICK LOOKS", 18 * d, h - 168 * d, mono)
-        if (gSelected >= 0) universeCard(c, w, h)
+        if (gSelected >= 0) universeCard(c, w, h) else infoRect.setEmpty()
     }
 
     private fun universeCard(c: Canvas, w: Float, h: Float) {
@@ -624,6 +611,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         val ch = chWant.coerceAtMost((bottomLimit - topLimit).coerceAtLeast(120 * d))
         val top = (bottomLimit - ch).coerceAtLeast(topLimit)
         val r = RectF(w - cw - 16 * d, top, w - 16 * d, min(top + ch, bottomLimit))
+        infoRect.set(r)
         cutPanel(c, r, Color.argb(232, 6, 14, 28))
         var y = r.top + 30 * d
         title.textSize = 18 * d
@@ -650,7 +638,8 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     }
 
     private fun tapUniverse(x: Float, y: Float) {
-        if (centreRect.contains(x, y)) { uyaw = 0.35; upitch = 0.62; udist = 52.0; upx = 0.0; upy = 0.0; upz = 0.0; invalidate(); return }
+        if (centreRect.contains(x, y)) { udist = 52.0; upx = 0.0; upy = 0.0; upz = 0.0; invalidate(); return }
+        if (gSelected >= 0 && infoRect.contains(x, y) && !courseRect.contains(x, y)) return
         if (gSelected >= 0 && gSelected != galaxy && courseRect.contains(x, y)) {
             if (gSelected == galaxyCourse) { galaxyCourse = -1; onCourse(-2); invalidate() }
             else { galaxyCourse = gSelected; course = -1; onCourse(-1000 - gSelected) }
@@ -666,7 +655,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         invalidate()
     }
 
-    // ---- Touch: the left stick flies through the chart, the right stick looks. A drag still turns. A tap still picks. ----
+    // ---- Touch: one finger slides the chart, two fingers zoom. A tap picks. Tap empty space to clear. ----
 
     private var downX = 0f; private var downY = 0f; private var lastX = 0f; private var lastY = 0f
     private var moved = false
@@ -681,36 +670,23 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
                 val i = e.actionIndex
                 val id = e.getPointerId(i)
                 val x = e.getX(i); val y = e.getY(i)
-                layoutSticks()
-                if (claimStick(id, x, y)) stickClock = 0L
-                else if (dragId < 0 && pinchDist == 0f) {
-                    dragId = id
-                    downX = x; downY = y; lastX = x; lastY = y; moved = false
-                } else if (pinchDist == 0f && e.pointerCount >= 2) {
+                if (e.pointerCount >= 2 && pinchDist == 0f) {
                     pinchDist = spread(e)
                     midX = (e.getX(0) + e.getX(1)) * 0.5f
                     midY = (e.getY(0) + e.getY(1)) * 0.5f
                     moved = true
                     dragId = -1
+                } else if (dragId < 0 && pinchDist == 0f) {
+                    dragId = id
+                    downX = x; downY = y; lastX = x; lastY = y; moved = false
                 }
             }
             MotionEvent.ACTION_MOVE -> {
-                layoutSticks()
-                for (i in 0 until e.pointerCount) {
-                    val id = e.getPointerId(i)
-                    val x = e.getX(i); val y = e.getY(i)
-                    if (id == moveId) placeKnob(x, y, moveCx, moveCy, true)
-                    else if (id == lookId) placeKnob(x, y, lookCx, lookCy, false)
-                }
-                if (pinchDist > 0f && e.pointerCount >= 2 && moveId < 0 && lookId < 0) {
+                if (pinchDist > 0f && e.pointerCount >= 2) {
                     val sp = spread(e)
                     val mx = (e.getX(0) + e.getX(1)) * 0.5f
                     val my = (e.getY(0) + e.getY(1)) * 0.5f
-                    if (pinchDist > 0f && sp > 1f) {
-                        if (systemMap && sysDist > 1.0) sysDist = (sysDist * pinchDist / sp).coerceIn(max(6000.0, sysMax * 0.012), sysMax * 8.0)
-                        else if (universe) udist = (udist * pinchDist / sp).coerceIn(6.0, 280.0)
-                        else gdist = (gdist * pinchDist / sp).coerceIn(6.0, 2800.0)
-                    }
+                    if (pinchDist > 1f && sp > 1f) zoomBy(pinchDist / sp)
                     pinchDist = sp
                     slide(mx - midX, my - midY)
                     midX = mx; midY = my
@@ -721,7 +697,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
                         val x = e.getX(i); val y = e.getY(i)
                         val dx = x - lastX; val dy = y - lastY
                         if (hypot(x - downX, y - downY) > 8 * d) moved = true
-                        if (moved) orbit(dx * 0.007, -dy * 0.007)
+                        if (moved) slide(dx, dy)
                         lastX = x; lastY = y
                     }
                 }
@@ -730,167 +706,64 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
                 val i = e.actionIndex
                 val id = e.getPointerId(i)
-                releaseStick(id)
                 if (id == dragId) {
                     if (e.actionMasked == MotionEvent.ACTION_UP && !moved) tap(e.getX(i), e.getY(i))
                     dragId = -1
                 }
-                if (e.actionMasked == MotionEvent.ACTION_UP || e.pointerCount <= 1) pinchDist = 0f
+                if (e.pointerCount <= 2) pinchDist = 0f
+                if (e.actionMasked == MotionEvent.ACTION_POINTER_UP && e.pointerCount == 2) {
+                    val keep = if (i == 0) 1 else 0
+                    dragId = e.getPointerId(keep)
+                    lastX = e.getX(keep); lastY = e.getY(keep)
+                    downX = lastX; downY = lastY
+                    moved = true
+                }
             }
-            MotionEvent.ACTION_CANCEL -> {
-                moveId = -1; lookId = -1
-                moveKx = 0f; moveKy = 0f; lookKx = 0f; lookKy = 0f
-                dragId = -1; pinchDist = 0f
-            }
+            MotionEvent.ACTION_CANCEL -> { dragId = -1; pinchDist = 0f }
         }
         return true
     }
 
-    private fun sticksHeld() = moveId >= 0 || lookId >= 0
-
-    private fun layoutSticks() {
-        val w = width.toFloat(); val h = height.toFloat()
-        if (w < 2f || h < 2f) return
-        stickReach = 50f * d
-        moveCx = 76f * d
-        moveCy = h - 84f * d
-        val cardOn = when {
-            systemMap -> planetSel != -1
-            universe -> gSelected >= 0
-            else -> selected >= 0
-        }
-        lookCx = if (cardOn) (w - 322f * d - stickReach).coerceAtLeast(moveCx + stickReach * 2f + 18f * d) else w - 76f * d
-        lookCy = moveCy
-    }
-
-    private fun claimStick(id: Int, x: Float, y: Float): Boolean {
-        val grab = stickReach + 16f * d
-        if (moveId < 0 && hypot(x - moveCx, y - moveCy) <= grab) {
-            moveId = id; placeKnob(x, y, moveCx, moveCy, true); return true
-        }
-        if (lookId < 0 && hypot(x - lookCx, y - lookCy) <= grab) {
-            lookId = id; placeKnob(x, y, lookCx, lookCy, false); return true
-        }
-        return false
-    }
-
-    private fun placeKnob(x: Float, y: Float, cx: Float, cy: Float, move: Boolean) {
-        var dx = x - cx; var dy = y - cy
-        val l = hypot(dx, dy)
-        if (l > stickReach && l > 0f) { dx *= stickReach / l; dy *= stickReach / l }
-        if (move) { moveKx = dx; moveKy = dy } else { lookKx = dx; lookKy = dy }
-    }
-
-    private fun releaseStick(id: Int) {
-        if (id == moveId) { moveId = -1; moveKx = 0f; moveKy = 0f }
-        if (id == lookId) { lookId = -1; lookKx = 0f; lookKy = 0f }
-    }
-
-    /** Applies the sticks. The chart keeps moving while a finger is down. */
-    private fun driveSticks() {
-        val now = System.nanoTime()
-        val prev = stickClock
-        stickClock = now
-        if (!sticksHeld()) return
-        if (prev == 0L) return
-        var dt = (now - prev) / 1e9
-        if (dt <= 0.0) return
-        if (dt > 0.05) dt = 0.05
-        layoutSticks()
-        val reach = stickReach.toDouble().coerceAtLeast(1.0)
-        if (moveId >= 0) fly((moveKx / reach).coerceIn(-1.0, 1.0), (-moveKy / reach).coerceIn(-1.0, 1.0), dt)
-        if (lookId >= 0) orbit((lookKx / reach).coerceIn(-1.0, 1.0) * 1.35 * dt, (lookKy / reach).coerceIn(-1.0, 1.0) * 1.15 * dt)
-    }
-
-    private fun orbit(dyaw: Double, dpitch: Double) {
-        if (dyaw == 0.0 && dpitch == 0.0) return
-        if (systemMap) { sysYaw += dyaw; sysPitch = wrapTurn(sysPitch + dpitch) }
-        else if (universe) { uyaw += dyaw; upitch = wrapTurn(upitch + dpitch) }
-        else { gyaw += dyaw; gpitch = wrapTurn(gpitch + dpitch) }
-    }
-
-    /** Flies the view like a player. [nx] is strafe right, [ny] is forward (into what you're looking at). */
-    private fun fly(nx: Double, ny: Double, dt: Double) {
-        if (nx == 0.0 && ny == 0.0 || dt <= 0.0) return
-        val dist = if (systemMap) sysDist else if (universe) udist else gdist
-        if (dist < 1.0) return
-        val yaw = if (systemMap) sysYaw else if (universe) uyaw else gyaw
-        val pitch = if (systemMap) sysPitch else if (universe) upitch else gpitch
-        val s = dist * 0.65 * dt
-        val cp = cos(pitch); val sp = sin(pitch)
-        val cy = cos(yaw); val sy = sin(yaw)
-        val dx = (cy * nx - sy * cp * ny) * s
-        val dy = (sp * ny) * s
-        val dz = (sy * nx + cy * cp * ny) * s
-        if (systemMap) { spx += dx; spy += dy; spz += dz }
-        else if (universe) { upx += dx; upy += dy; upz += dz }
-        else { gpx += dx; gpy += dy; gpz += dz }
-        if (ny != 0.0) dolly(ny, dt)
-    }
-    private fun dolly(zoomIn: Double, dt: Double) {
-        if (zoomIn == 0.0 || dt <= 0.0) return
-        val factor = exp(-zoomIn * 0.95 * dt)
+    /** [factor] under 1 zooms in. The floor is far closer than the old 3D chart allowed. */
+    private fun zoomBy(factor: Float) {
+        if (factor <= 0f) return
         if (systemMap) {
             if (sysDist <= 1.0) return
-            sysDist = (sysDist * factor).coerceIn(max(6000.0, sysMax * 0.012), sysMax * 8.0)
+            sysDist = (sysDist * factor).coerceIn(80.0, (sysMax * 8.0).coerceAtLeast(80_000.0))
         } else if (universe) {
-            if (udist < 1.0) udist = 52.0
-            udist = (udist * factor).coerceIn(6.0, 280.0)
+            if (udist < 0.02) udist = 52.0
+            udist = (udist * factor).coerceIn(0.04, 480.0)
         } else {
-            if (gdist < 1.0) gdist = range * 2.8
-            gdist = (gdist * factor).coerceIn(6.0, 2800.0)
+            if (gdist < 0.02) gdist = range * 2.8
+            gdist = (gdist * factor).coerceIn(0.05, 3600.0)
         }
     }
 
+    private fun sticksHeld() = false
+
     private fun drawControls(c: Canvas, w: Float, h: Float) {
-        layoutSticks()
-        drawPad(c, moveCx, moveCy, moveKx, moveKy, "MOVE")
-        drawPad(c, lookCx, lookCy, lookKx, lookKy, "LOOK")
-    }
-
-    private fun drawPad(c: Canvas, cx: Float, cy: Float, kx: Float, ky: Float, name: String) {
-        fill.shader = null
-        fill.color = Color.argb(46, 110, 228, 255)
-        c.drawCircle(cx, cy, stickReach, fill)
-        ring.style = Paint.Style.STROKE
-        ring.color = CYAN; ring.alpha = 110; ring.strokeWidth = 1.6f * d
-        c.drawCircle(cx, cy, stickReach, ring)
-        fill.color = Color.argb(210, 236, 248, 255)
-        c.drawCircle(cx + kx, cy + ky, 16f * d, fill)
-        mono.textAlign = Paint.Align.CENTER
-        mono.textSize = 9f * d
-        mono.alpha = 190
-        mono.color = Color.rgb(205, 240, 255)
-        c.drawText(name, cx, cy - stickReach - 6f * d, mono)
         mono.textAlign = Paint.Align.LEFT
+        mono.textSize = 10f * d
+        mono.alpha = 150
+        mono.color = Color.rgb(205, 240, 255)
+        val hint = when {
+            systemMap -> "DRAG TO MOVE  ·  PINCH TO ZOOM  ·  TAP A WORLD"
+            universe -> "DRAG TO MOVE  ·  PINCH TO ZOOM  ·  TAP A GALAXY"
+            else -> "DRAG TO MOVE  ·  PINCH TO ZOOM  ·  TAP A STAR"
+        }
+        c.drawText(hint, 18 * d, h - 16 * d, mono)
     }
 
-    /** Full turn, so the chart can be looked at from underneath as well as from above. */
-    private fun wrapTurn(p: Double): Double {
-        val turn = Math.PI * 2
-        var v = p
-        while (v > Math.PI) v -= turn
-        while (v < -Math.PI) v += turn
-        return v
-    }
-
-    /** Slides the chart with two fingers. The stars follow the fingers. */
+    /** Slides the flat chart so the stars follow the finger. */
     private fun slide(dx: Float, dy: Float) {
         if (dx == 0f && dy == 0f) return
         val focal = min(width, height).toFloat() * (if (systemMap || universe) 0.9f else 0.92f)
         val dist = if (systemMap) sysDist else if (universe) udist else gdist
-        val yaw = if (systemMap) sysYaw else if (universe) uyaw else gyaw
-        val pitch = if (systemMap) sysPitch else if (universe) upitch else gpitch
-        if (dist < 1.0 || focal < 1f) return
+        if (dist < 1e-4 || focal < 1f) return
         val s = dist / focal.toDouble()
-        val cy = kotlin.math.cos(yaw); val sy = kotlin.math.sin(yaw)
-        val cp = kotlin.math.cos(pitch); val sp = kotlin.math.sin(pitch)
-        val mx = (-dx * s) * cy + (dy * s) * (sp * sy)
-        val my = (dy * s) * cp
-        val mz = (-dx * s) * sy - (dy * s) * (sp * cy)
-        if (systemMap) { spx += mx; spy += my; spz += mz }
-        else if (universe) { upx += mx; upy += my; upz += mz }
-        else { gpx += mx; gpy += my; gpz += mz }
+        if (systemMap) { spx -= dx * s; spz -= dy * s }
+        else if (universe) { upx -= dx * s; upz -= dy * s }
+        else { gpx -= dx * s; gpz -= dy * s }
     }
 
     private fun spread(e: MotionEvent) = hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1))
@@ -900,7 +773,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         if (modeRect.contains(x, y)) { cycle(); return }
         if (systemMap) { tapSystemMap(x, y); return }
         if (universe) { tapUniverse(x, y); return }
-        if (centreRect.contains(x, y)) { gyaw = 0.4; gpitch = 0.72; gdist = range * 2.8; gpx = 0.0; gpy = 0.0; gpz = 0.0; invalidate(); return }
+        if (centreRect.contains(x, y)) { gdist = range * 2.8; gpx = 0.0; gpy = 0.0; gpz = 0.0; invalidate(); return }
         if (selected >= 0 && jumpRect.contains(x, y)) {
             if (selected != here && Galaxy.distance(here, selected) <= range && canJump) onJump(selected)
             return
@@ -911,6 +784,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             else if (s != here) { course = s; galaxyCourse = -1; onCourse(s) }
             return
         }
+        if (selected >= 0 && infoRect.contains(x, y)) return
         // The nearest star to the tap, if it's close enough
         var best = -1; var bd = 32 * d
         projectGalaxy(width.toFloat(), height.toFloat())
@@ -937,7 +811,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         sys.kuiper?.let { maxR = kotlin.math.max(maxR, it.radius + it.halfWidth) }
         Highways.mouth(sys.index)?.let { maxR = kotlin.math.max(maxR, hypot(it.x, hypot(it.y, it.z))) }
         sysMax = maxR
-        sysYaw = 0.5; sysPitch = 0.95
+        sysYaw = 0.0; sysPitch = 0.0
         sysDist = maxR * 2.15
         spx = 0.0; spy = 0.0; spz = 0.0
     }
@@ -1001,6 +875,11 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
 
     /** Slides a mark by [nx, ny, nz] (about -1..1), turned with the chart, so small motion still shows. */
     private fun nudge(cam: MapCam.View, nx: Double, ny: Double, nz: Double, px: Float, py: Float, pixels: Float) {
+        if (cam.flat) {
+            nudgeX = px + (nx * pixels).toFloat()
+            nudgeY = py + (nz * pixels).toFloat()
+            return
+        }
         val cy = kotlin.math.cos(cam.yaw); val sy = kotlin.math.sin(cam.yaw)
         val x1 = nx * cy + nz * sy
         val z1 = -nx * sy + nz * cy
@@ -1025,7 +904,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     /** On the galaxy chart: sliding between stars while they cruise, and around a star while they fly inside it. */
     private fun drawGalaxyPilots(c: Canvas, w: Float, h: Float) {
         if (!Room.linked || here !in 0 until Galaxy.COUNT) return
-        if (gdist < 1.0) gdist = range * 2.8
+        if (gdist < 0.02) gdist = range * 2.8
         aimGalaxy()
         val focal = min(w, h) * 0.92f
         for (p in Room.pilots()) {
@@ -1055,7 +934,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     /** On the universe chart: around their galaxy while they fly its stars, or between galaxies while they cross. */
     private fun drawUniversePilots(c: Canvas, w: Float, h: Float) {
         if (!Room.linked) return
-        if (udist < 1.0) udist = 52.0
+        if (udist < 0.02) udist = 52.0
         aimUniverse()
         val focal = min(w, h) * 0.9f
         for (p in Room.pilots()) {
@@ -1103,7 +982,10 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
     private fun drawSystemPilots(c: Canvas, w: Float, h: Float, idx: Int) {
         if (!Room.linked || sysDist <= 1.0) return
         val view = MapCam.View()
-        view.yaw = sysYaw; view.pitch = sysPitch; view.dist = sysDist
+        view.flat = true
+        view.yaw = 0.0
+        view.dist = sysDist
+        view.fx = spx; view.fy = 0.0; view.fz = spz
         val focal = min(w, h) * 0.9f
         val q = MapCam.P()
         val nose = MapCam.P()
@@ -1153,6 +1035,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             }
             invalidate(); return
         }
+        if (planetSel != -1 && MapUi.infoR.contains(x, y)) return
         val hit = MapUi.hit(x, y, d)
         planetSel = if (hit == -999) -1 else hit
         invalidate()
