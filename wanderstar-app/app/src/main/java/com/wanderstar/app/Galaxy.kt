@@ -46,28 +46,30 @@ object Galaxy {
             val r = Rng(seed)
             val stars = count - 1
             for (i in 0 until stars) {
-                // Build a compact central bulge and distinct, logarithmic spiral arms.
-                val core = r.chance(if (arms == 0) 1f else 0.055f)
+                // A broad galactic bulge, diffuse disk stars, and wide, open spiral arms.
+                val core = r.chance(if (arms == 0) 1f else 0.105f)
                 val rad: Float
                 val ang: Float
                 if (core) {
                     rad = if (arms == 0) (-ln(1f - r.f() * 0.98f) * 260f * size).coerceAtMost(1400f * size)
-                          else (-ln(1f - r.f() * 0.98f) * 72f).coerceAtMost(360f)
+                          else (-ln(1f - r.f() * 0.98f) * 128f).coerceAtMost(560f)
                     ang = r.f() * 2f * PI.toFloat()
                 } else {
-                    // Favour the inner disk without leaving the outer arms empty.
-                    val raw = 90f + r.f().pow(1.25f) * 1330f
+                    // Most stars follow broad arms; the rest fill the spaces between them.
+                    val raw = 70f + r.f().pow(1.18f) * 1350f
                     rad = raw * size
-                    val arm = r.int(arms)
-                    val armWidth = 0.14f + 0.07f * (raw / 1420f)
-                    val offset = (r.f() + r.f() - 1f) * armWidth
-                    val rareScatter = if (r.chance(0.06f)) 1.5f else 1f
-                    val spread = offset * rareScatter
-                    ang = arm * (2f * PI.toFloat() / arms) + raw / 240f + spread
+                    if (r.chance(0.24f)) {
+                        ang = r.f() * 2f * PI.toFloat()
+                    } else {
+                        val arm = r.int(arms)
+                        val armWidth = 0.28f + 0.22f * (raw / 1420f)
+                        val offset = (r.f() + r.f() - 1f) * armWidth
+                        ang = arm * (2f * PI.toFloat() / arms) + raw / 430f + offset
+                    }
                 }
-                x[i] = cos(ang) * rad + (r.f() - 0.5f) * 14f
-                z[i] = sin(ang) * rad + (r.f() - 0.5f) * 14f
-                val thickness = if (core) 76f else 26f
+                x[i] = cos(ang) * rad + (r.f() - 0.5f) * 18f
+                z[i] = sin(ang) * rad + (r.f() - 0.5f) * 18f
+                val thickness = if (core) 110f else 42f
                 val diskFade = (1f - rad / (1900f * size)).coerceAtLeast(0.12f)
                 y[i] = (r.f() + r.f() - 1f) * thickness * diskFade
                 val k = r.f()
