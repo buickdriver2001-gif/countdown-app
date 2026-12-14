@@ -905,8 +905,11 @@ class MainActivity : Activity() {
         if (f.isFile && f.length() > 0) f.readText() else null
     } catch (_: Exception) { null }
 
+    /** Saves made while you play are written here, off the drawing thread, so writing never holds up a frame. */
+    private val saveExec = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "save").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+
     /** Writes the save and keeps the previous one, so a bad write cannot erase where you were. */
-    private fun persistSave(text: String) {
+    @Synchronized private fun persistSave(text: String) {
         if (text.isBlank()) return
         val cur = prefs.getString("game", null)
         val ed = prefs.edit().putString("game", text)
@@ -1273,11 +1276,12 @@ class MainActivity : Activity() {
             frames++
             avg = avg * 0.95 + dt * 0.05
             sinceChange += dt
-            if (frames > 20 && sinceChange > 1.2 && avg > 0.038 && scale > 0.55f) {
+            // (steps in below about 37 fps, so it stays smooth rather than rescuing a slideshow; back up only with room to spare)
+            if (frames > 20 && sinceChange > 1.2 && avg > 0.027 && scale > 0.55f) {
                 scale = maxOf(0.55f, scale - 0.12f); r.resize(width, height, scale); sinceChange = 0.0
-            } else if (sinceChange > 8 && avg < 0.022 && scale < MAX_SCALE[quality] - 0.01f) {
+            } else if (sinceChange > 8 && avg < 0.019 && scale < MAX_SCALE[quality] - 0.01f) {
                 scale = minOf(MAX_SCALE[quality], scale + 0.05f); r.resize(width, height, scale); sinceChange = 0.0
-            } else if (frames > 20 && sinceChange > 2.5 && avg > 0.042 && quality > 0 && !paused && !atMenu) {
+            } else if (frames > 20 && sinceChange > 2.5 && avg > 0.033 && scale <= 0.56f && quality > 0 && !paused && !atMenu) {
                 quality -= 1
                 hud.message("Graphics eased to ${when (quality) { 2 -> "Sharp"; 1 -> "Balanced"; else -> "Smooth" }} to keep things smooth (change it in Settings)")
                 sinceChange = 0.0
@@ -1288,7 +1292,7 @@ class MainActivity : Activity() {
                 sinceSave = 0.0
                 lastSave = g.save()
                 val text = lastSave
-                if (text != null) persistSave(text)
+                if (text != null) saveExec.execute { persistSave(text) }
             }
             // Ready to show once the ground near the camera has been built (or after a while regardless)
             if (!ready && (frames > 240 || (frames > 20 && (g.near?.terrain?.pending ?: 0) < 4))) ready = true
