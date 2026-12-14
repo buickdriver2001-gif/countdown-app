@@ -525,6 +525,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         faunaStep(b, p, dt)
         survival(b, dt)
         scanStep(dt)
+        burnRate = 0.0
         when (mode) {
             Mode.FLY -> {
                 if (inTube) tubeFly(dt) else fly(b, dt)
@@ -953,6 +954,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             boosting -> BOOST_BURN
             else -> 0.0
         }
+        burnRate = if (tank() > 0) burn * fuelUse() else 0.0
         if (burn > 0 && tank() > 0) {
             setTank(tank() - burn * dt * fuelUse())
             if (tank() <= 0) runDry()
@@ -1815,6 +1817,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     // ---- Ship fuel, and the fuel cab ----
     /** The small ship's tank (0..1). The battleship does not share it. */
     var shipFuel = 1.0; private set
+    /** How fast the tank you're flying on is draining right now (share of a tank a second; 0 when it isn't). */
+    var burnRate = 0.0; private set
     /** The battleship's own tank (0..1). It stays full when you board from an empty starship. */
     var cvFuel = 1.0; private set
     /** The tank of whichever ship you are flying. */
@@ -2333,9 +2337,9 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     /** A note on the fuel a cruise of [ly] needs. [superOk] adds the super-pulse cost, only when a super pulse can make that trip. */
     private fun fuelNote(ly: Double, superOk: Boolean): String {
         val need = cruiseFuel(ly)
-        return if (need > tank() + 0.005) " It takes about ${(need * 100).toInt()}% of a tank and you have ${(tank() * 100).toInt()}%: refuel first, or call a fuel cab if you run dry"
-        else " It takes about ${(need * 100).toInt()}% of a tank" +
-            (if (superOk) " (${(need * SUPER_BURN / SUPER_SPEED * 100).toInt()}% by super pulse)" else "")
+        return if (need > tank() + 0.005) " It takes ${if (need < 0.01) "" else "about "}${tankPct(need)} of a tank and you have ${(tank() * 100).toInt()}%: refuel first, or call a fuel cab if you run dry"
+        else " It takes ${if (need < 0.01) "" else "about "}${tankPct(need)} of a tank" +
+            (if (superOk) " (${tankPct(need * SUPER_BURN / SUPER_SPEED)} by super pulse)" else "")
     }
 
     /** Seconds of cruising for the whole course (or to system [to]). */
@@ -3307,6 +3311,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         val boosting = input.boost && shipFuel > 0
         tubeU += (if (boosting) 0.085 else 0.038) * along * dt
         if (boosting) {
+            burnRate = BOOST_BURN * fuelThrift()
             shipFuel = max(0.0, shipFuel - BOOST_BURN * dt * fuelThrift())
             speed += (160.0 * ship.speed - speed) * min(1.0, dt * 0.8)
         } else speed += (IDLE_MPS - speed) * min(1.0, dt * 0.7)
@@ -3664,12 +3669,14 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         /** Hands off the stick, the ship creeps at one mile an hour. Boost climbs to the old cruise, then to full. */
         const val IDLE_MPS = 0.44704
         /** Fuel burnt a second: pulsing, cruising between the stars, boosting; a hyperdrive jump's share of a tank.
-         * (against the first release: pulse 1/200 the burn, cruising between stars 1/100, boost 1/400, a jump 1/12)
-         * Pulse: a full tank covers about 400,000 miles, so a 4,000 mile hop is about 1%. Boost: about 110,000 miles. */
-        const val PULSE_BURN = 1.0 / 42000
-        const val CRUISE_BURN = 1.0 / 19500
-        const val BOOST_BURN = 1.0 / 200000
-        const val WARP_COST = 0.02
+         * (against the first release: pulse 1/100 the burn, cruising between stars 1/50, boost 1/200, a jump 1/8)
+         * Pulse: a full tank covers about 200,000 miles, so a 4,000 mile hop is about 2%. Boost: about 55,000 miles. */
+        const val PULSE_BURN = 1.0 / 21000
+        /** A share of a tank as words: "12%", or "under 1%" rather than a misleading 0%. */
+        fun tankPct(f: Double): String = if (f > 0 && f < 0.01) "under 1%" else "${(f * 100).toInt()}%"
+        const val CRUISE_BURN = 1.0 / 9750
+        const val BOOST_BURN = 1.0 / 100000
+        const val WARP_COST = 0.03
         /** The super pulse crosses the light years this much faster, burning fuel this much faster (so 1.5x a trip's fuel). */
         const val SUPER_SPEED = 2.0
         const val SUPER_BURN = 3.0

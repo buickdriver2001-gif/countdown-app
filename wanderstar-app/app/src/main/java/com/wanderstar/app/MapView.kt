@@ -450,8 +450,8 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         } else if (courseOk && s != course) {
             mono.alpha = 170; mono.textSize = 9 * d
             val ly = dist.toDouble()
-            c.drawText("OR CRUISE THERE: ${timeText(cruiseSeconds(ly))} · ${(cruiseFuel(ly) * 100).toInt()}% FUEL", r.left + 16 * d, jumpRect.top - 21 * d, mono)
-            c.drawText("OR SUPER PULSE: ${timeText(cruiseSeconds(ly) / Game.SUPER_SPEED)} · ${(cruiseFuel(ly) * Game.SUPER_BURN / Game.SUPER_SPEED * 100).toInt()}% FUEL", r.left + 16 * d, jumpRect.top - 8 * d, mono)
+            c.drawText("OR CRUISE THERE: ${timeText(cruiseSeconds(ly))} · ${Game.tankPct(cruiseFuel(ly)).uppercase()} FUEL", r.left + 16 * d, jumpRect.top - 21 * d, mono)
+            c.drawText("OR SUPER PULSE: ${timeText(cruiseSeconds(ly) / Game.SUPER_SPEED)} · ${Game.tankPct(cruiseFuel(ly) * Game.SUPER_BURN / Game.SUPER_SPEED).uppercase()} FUEL", r.left + 16 * d, jumpRect.top - 8 * d, mono)
         }
     }
 
@@ -630,8 +630,8 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             body.color = Color.rgb(225, 235, 248); body.alpha = 230
         } else { c.drawText("Black hole at its heart: ${Units.dist(Universe.holeKm(g) * 1000.0).lowercase()} horizon", r.left + 16 * d, y, body); y += 17 * d }
         if (g != galaxy) {
-            c.drawText("Cruise there: about ${timeText(cruiseSeconds(mly * 1e6)).lowercase()} · ${(cruiseFuel(mly * 1e6) * 100).toInt()}% of a tank", r.left + 16 * d, y, body); y += 17 * d
-            c.drawText("Super pulse: about ${timeText(cruiseSeconds(mly * 1e6) / Game.SUPER_SPEED).lowercase()} · ${(cruiseFuel(mly * 1e6) * Game.SUPER_BURN / Game.SUPER_SPEED * 100).toInt()}% of a tank", r.left + 16 * d, y, body)
+            c.drawText("Cruise there: about ${timeText(cruiseSeconds(mly * 1e6)).lowercase()} · ${Game.tankPct(cruiseFuel(mly * 1e6))} of a tank", r.left + 16 * d, y, body); y += 17 * d
+            c.drawText("Super pulse: about ${timeText(cruiseSeconds(mly * 1e6) / Game.SUPER_SPEED).lowercase()} · ${Game.tankPct(cruiseFuel(mly * 1e6) * Game.SUPER_BURN / Game.SUPER_SPEED)} of a tank", r.left + 16 * d, y, body)
         }
         courseRect.set(r.left + 16 * d, r.bottom - 52 * d, r.right - 16 * d, r.bottom - 16 * d)
         if (g != galaxy) button(c, courseRect, if (g == galaxyCourse) "CLEAR COURSE" else "SET COURSE", true, gold = true)

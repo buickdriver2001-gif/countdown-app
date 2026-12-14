@@ -570,7 +570,8 @@ fun main() {
     println("fuel test: ${(g.pos.dist(g.scene.stationPos) / 1000).toInt()} km from the station, can pulse ${g.canPulse()}")
     val f0 = g.shipFuel
     g.input.pulse = true; run(10.0)
-    check(g.pulsing && g.shipFuel < f0 - 0.0001 && g.shipFuel > f0 - 0.001, "the pulse drive burns fuel, a two-hundredth as fast as it once did (${(f0 * 100).toInt()}% to ${(g.shipFuel * 100).toInt()}%)")
+    check(kotlin.math.abs(g.burnRate - Game.PULSE_BURN) < 1e-9, "the fuel bar's rate shows the pulse drive's burn (${"%.3f".format(g.burnRate * 6000)}%/min)")
+    check(g.pulsing && g.shipFuel < f0 - 0.0001 && g.shipFuel > f0 - 0.001, "the pulse drive burns fuel, a hundredth as fast as it once did (${(f0 * 100).toInt()}% to ${(g.shipFuel * 100).toInt()}%)")
     if (g.pulsing) { g.input.pulse = true; run(3.0) }
     g.pos.set(openSpot)
     g.input.test = "dry"; run(0.2)

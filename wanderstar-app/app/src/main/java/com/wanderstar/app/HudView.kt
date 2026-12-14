@@ -88,7 +88,7 @@ class HudState {
     var surveyNote = ""
     var surveyOn = false
     /** The ship's tank (0..1); a fuel cab can be called; the cab's state (-1 none, else [FuelCab.Phase] ordinal), seconds till it's alongside, how full the fill. */
-    var shipFuel = 1f; var cabCall = false; var cabPhase = -1; var cabEta = 0f; var cabFill = 0f
+    var shipFuel = 1f; var fuelRate = 0f; var cabCall = false; var cabPhase = -1; var cabEta = 0f; var cabFill = 0f
     /** A called battleship: -1 none, 0 still jumping in, 1 closing. Seconds until it holds. */
     var cvCall = -1; var cvEta = -1f
     /** Close enough to another pilot to open the trade screen. The mystery scan is still waiting. */
@@ -136,7 +136,7 @@ class HudState {
         wanted = o.wanted; hunted = o.hunted; System.arraycopy(o.bsm, 0, bsm, 0, 5); bsOn = o.bsOn; bsTurrets = o.bsTurrets; bsExposed = o.bsExposed; lockOn = o.lockOn
         hazard = o.hazard; life = o.life; health = o.health; hazardName = o.hazardName; launchFuel = o.launchFuel; scanCd = o.scanCd; scanAge = o.scanAge
         survey = o.survey; surveyNote = o.surveyNote; surveyOn = o.surveyOn
-        shipFuel = o.shipFuel; cabCall = o.cabCall; cabPhase = o.cabPhase; cabEta = o.cabEta; cabFill = o.cabFill; cvCall = o.cvCall; cvEta = o.cvEta; nearName = o.nearName; starDist = o.starDist; cabHeld = o.cabHeld; superOn = o.superOn
+        shipFuel = o.shipFuel; fuelRate = o.fuelRate; cabCall = o.cabCall; cabPhase = o.cabPhase; cabEta = o.cabEta; cabFill = o.cabFill; cvCall = o.cvCall; cvEta = o.cvEta; nearName = o.nearName; starDist = o.starDist; cabHeld = o.cabHeld; superOn = o.superOn
         canTrade = o.canTrade; mysteryScan = o.mysteryScan
         for (i in 0 until count) { names[i] = o.names[i]; mx[i] = o.mx[i]; my[i] = o.my[i]; dist[i] = o.dist[i]; span[i] = o.span[i]; kind[i] = o.kind[i]; ax[i] = o.ax[i]; ay[i] = o.ay[i] }
     }
@@ -783,8 +783,32 @@ class HudView(context: Context, private val input: Input, private val actions: (
             mono.textSize = 8.5f * d; mono.alpha = 210
             mono.textAlign = Paint.Align.RIGHT; c.drawText(name, bx - 6 * d, y + 5 * d, mono); mono.textAlign = Paint.Align.LEFT
         }
-        bar(by - 18 * d, s.shipFuel, if (s.shipFuel < 0.15f) RED else Color.argb(230, 255, 214, 90),
-            if (s.shipFuel <= 0f) (if (s.aboardCv) "BATTLESHIP · EMPTY" else "FUEL · EMPTY") else if (s.aboardCv) "BATTLESHIP FUEL" else "FUEL")
+        // Fuel: a taller bar, with how much is left and how fast it's going written across its middle
+        val fy = by - 22 * d; val fh = 10 * d
+        fill.color = Color.argb(140, 4, 12, 24); c.drawRect(bx, fy, bx + bw, fy + fh, fill)
+        fill.color = if (s.shipFuel < 0.15f) RED else Color.argb(230, 255, 214, 90)
+        c.drawRect(bx, fy, bx + bw * s.shipFuel.coerceIn(0f, 1f), fy + fh, fill)
+        mono.textSize = 8.5f * d; mono.alpha = 210
+        mono.textAlign = Paint.Align.RIGHT
+        c.drawText(if (s.shipFuel <= 0f) (if (s.aboardCv) "BATTLESHIP · EMPTY" else "FUEL · EMPTY") else if (s.aboardCv) "BATTLESHIP FUEL" else "FUEL", bx - 6 * d, fy + fh - 2 * d, mono)
+        mono.textAlign = Paint.Align.CENTER
+        val pctLeft = (s.shipFuel * 100f).coerceIn(0f, 100f)
+        val perMin = s.fuelRate * 6000f
+        val rate = when {
+            perMin <= 0f -> "IDLE"
+            perMin < 0.1f -> "-%.2f%%/MIN".format(perMin)
+            else -> "-%.1f%%/MIN".format(perMin)
+        }
+        val label = "${if (pctLeft >= 10f) pctLeft.toInt().toString() else "%.1f".format(pctLeft)}%  ·  $rate"
+        mono.textSize = 7.5f * d
+        val monoCol = mono.color
+        // (dark under the letters so they read on the yellow and on the dark part alike)
+        mono.style = Paint.Style.STROKE; mono.strokeWidth = 2.2f * d; mono.color = Color.argb(220, 6, 10, 20)
+        c.drawText(label, bx + bw / 2, fy + fh - 2.3f * d, mono)
+        mono.style = Paint.Style.FILL; mono.color = Color.WHITE; mono.alpha = 240
+        c.drawText(label, bx + bw / 2, fy + fh - 2.3f * d, mono)
+        mono.color = monoCol
+        mono.textAlign = Paint.Align.LEFT
         bar(by - 9 * d, s.shield, Color.argb(230, 100, 210, 255), "SHIELD")
         bar(by, s.hull, if (s.hull < 0.3f) RED else Color.argb(230, 255, 170, 80), "HULL")
         // The fuel cab: on its way, alongside and filling, or done
