@@ -147,6 +147,22 @@ def main():
     p.tap("Carry on", 3)
     p.alive("coming back")
 
+    # A real cold restart is important: progress must survive Android removing the process,
+    # not just returning from the background with the old game still in memory.
+    p.step("Saving progress and relaunching from a cold start")
+    p.sh(f"am force-stop {PKG}")
+    time.sleep(2)
+    start()
+    time.sleep(20)
+    p.shot("cold-start-menu")
+    if not p.tap("Continue", 5):
+        p.crashes.append("saved game did not offer Continue after a cold restart")
+        p.log("  !! saved game did not offer Continue after a cold restart")
+    else:
+        time.sleep(8)
+        p.shot("loaded-after-restart")
+    p.alive("cold restart and saved-game load")
+
     p.step("Flying on")
     p.sh(f"dumpsys gfxinfo {PKG} reset")
     hold_spot(0, 8000)
