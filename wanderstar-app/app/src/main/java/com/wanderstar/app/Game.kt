@@ -1955,7 +1955,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         scene.crystalGlow = if (scanAge < SCAN_SHOWS) (min(1.0, scanAge / 0.6) * min(1.0, (SCAN_SHOWS - scanAge) / 3.0)).toFloat() else 0f
         if (!input.scan) return
         input.scan = false
-        if (mode != Mode.WALK && mode != Mode.FLY) { say("Not while doing that"); return }
+        // (from the ship too, landed or flying: you can't get out now, so the scanner works from the cockpit)
+        if (mode != Mode.WALK && mode != Mode.FLY && mode != Mode.LANDED) { say("Not while doing that"); return }
         if (scanCd > 0) { say("Scanner recharging: ${scanCd.toInt() + 1} s"); return }
         val b = near
         val at = if (mode == Mode.WALK) walkPos else pos
@@ -1966,12 +1967,15 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         else { survey = "Worlds are marked"; surveyNote = "Tap one to fly toward it"; say(surveyNote) }
     }
 
+    /** How far a scan reaches: on foot, or (further) from the ship. */
+    fun scanReach(): Double = if (mode == Mode.WALK) SCAN_RANGE else SHIP_SCAN_RANGE
+
     /** One scan, in the style of an analysis visor: tag the creatures in range, and one new plant of this world. */
     private fun surveyWorld(b: Body, at: V3): String {
         val f = b.fauna ?: Fauna(b).also { b.fauna = it }
         val rel = V3(at.x - b.pos.x, at.y - b.pos.y, at.z - b.pos.z)
         if (b.spec.hasAir && b.altitude(at) < 800) f.update(0.0, rel, mode == Mode.WALK)
-        val range = if (mode == Mode.WALK) SCAN_RANGE else 450.0
+        val range = scanReach()
         var credits = 0
         var newFauna = 0
         var newFlora = 0
@@ -3705,6 +3709,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         const val SCAN_COOLDOWN = 8.0
         const val SCAN_SHOWS = 25.0
         const val SCAN_RANGE = 160.0
+        /** A scan from the ship, landed or low over the ground, reaches this far (metres). */
+        const val SHIP_SCAN_RANGE = 450.0
         const val TURRET_REWARD = 350
         const val BATTLESHIP_REWARD = 12000
         const val BOUNTY_PER_STAR = 700

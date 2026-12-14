@@ -1021,7 +1021,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
     /** A tap at (x, y): a pirate there is locked on to; a planet or the station there becomes the target (tap again to clear). */
     private fun markerTap(x: Float, y: Float) {
         val s = shown
-        if (s.mode != Game.Mode.FLY && s.mode != Game.Mode.WALK) return
+        if (s.mode != Game.Mode.FLY && s.mode != Game.Mode.WALK && s.mode != Game.Mode.LANDED) return
         val w = width.toFloat(); val h = height.toFloat()
         val reach = 38 * d
         for (k in 0 until min(s.pirates, 4)) {
@@ -1032,7 +1032,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
         for (i in 0 until s.count) {
             if (!markShown(s, i)) continue
             // On foot only the scanned animals can be tapped (to analyse them)
-            if (s.mode == Game.Mode.WALK && s.code[i] < Game.NAV_FAUNA) continue
+            if ((s.mode == Game.Mode.WALK || s.mode == Game.Mode.LANDED) && s.code[i] < Game.NAV_FAUNA) continue
             val mx = s.mx[i] * w; val my = s.my[i] * h
             if (mx.isNaN()) continue
             val dd = hypot(mx - x, my - y)

@@ -1436,10 +1436,12 @@ class MainActivity : Activity() {
                 }
                 // What the scanner found: animals (tap to analyse) and crystal deposits
                 val wb = g.near
-                if (g.mode == Game.Mode.WALK && g.scanAge < Game.SCAN_SHOWS && wb != null) {
+                // (on foot, or from the ship landed or low over the ground)
+                val lowShip = wb != null && (g.mode == Game.Mode.LANDED || (g.mode == Game.Mode.FLY && wb.spec.hasAir && wb.altitude(g.pos) < 900))
+                if ((g.mode == Game.Mode.WALK || lowShip) && g.scanAge < Game.SCAN_SHOWS && wb != null) {
                     val tmp = FloatArray(5)
-                    // Your ship, however far off it is (with an arrow at the edge when it's out of view)
-                    if (n < 16) {
+                    // Your ship, however far off it is (with an arrow at the edge when it's out of view), when you're out of it
+                    if (n < 16 && g.mode == Game.Mode.WALK) {
                         r.project(g.pos.x - g.scene.cam.x, g.pos.y - g.scene.cam.y, g.pos.z - g.scene.cam.z, tmp)
                         s.code[n] = -1
                         s.names[n] = HudView.SHIP_MARK; s.kind[n] = "Ship"
@@ -1451,7 +1453,7 @@ class MainActivity : Activity() {
                     if (fa != null) for (cr in fa.near.sortedBy { it.pos.dist(V3(sc.x - wb.pos.x, sc.y - wb.pos.y, sc.z - wb.pos.z)) }.take(6)) {
                         if (n >= 16) break
                         val wx = wb.pos.x + cr.pos.x; val wy = wb.pos.y + cr.pos.y; val wz = wb.pos.z + cr.pos.z
-                        if (V3(wx, wy, wz).dist(sc) > Game.SCAN_RANGE) continue
+                        if (V3(wx, wy, wz).dist(sc) > g.scanReach()) continue
                         val lift = cr.species.size * 1.5 / cr.pos.len()
                         r.project(wx + cr.pos.x * lift - g.scene.cam.x, wy + cr.pos.y * lift - g.scene.cam.y, wz + cr.pos.z * lift - g.scene.cam.z, tmp)
                         val known = g.foundFauna.contains("${g.system}:${wb.spec.index}:${cr.species.index}")
@@ -1463,7 +1465,7 @@ class MainActivity : Activity() {
                     for (dp in g.scene.deposits.take(4)) {
                         if (n >= 16) break
                         val wx = wb.pos.x + dp.local.x; val wy = wb.pos.y + dp.local.y; val wz = wb.pos.z + dp.local.z
-                        if (V3(wx, wy, wz).dist(sc) > Game.SCAN_RANGE) continue
+                        if (V3(wx, wy, wz).dist(sc) > g.scanReach()) continue
                         r.project(wx - g.scene.cam.x, wy - g.scene.cam.y, wz - g.scene.cam.z, tmp)
                         s.code[n] = -1
                         s.names[n] = Trade.RES[dp.res].name; s.kind[n] = "Crystals"

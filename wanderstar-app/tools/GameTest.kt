@@ -22,7 +22,6 @@ fun main() {
     println("start: mode ${g.mode} on ${g.near?.spec?.name} alt ${"%.2f".format(g.altitude)} discovered ${g.discovered}")
     check(g.mode == Game.Mode.LANDED, "starts landed")
     check(g.altitude in 1.2..2.2, "ship sits on its legs (alt ${g.altitude})")
-
     // Out and about
     g.input.exit = true; run(0.2)
     check(g.mode == Game.Mode.WALK, "walks out")
@@ -48,12 +47,15 @@ fun main() {
     println("animals: ${fa?.species?.size ?: 0} kinds here (${fa?.species?.joinToString { it.name }}), ${fa?.near?.size ?: 0} nearby")
     check(!g.near!!.spec.hasAir || fa != null && fa.species.isNotEmpty(), "a world with air has animals")
     if (fa != null && fa.species.isNotEmpty()) {
+        // (the scan may already have logged it: then analysing it says so and pays nothing; otherwise it pays once)
+        val known = g.foundFauna.contains("${g.system}:${g.near!!.spec.index}:0")
+        val n0 = g.foundFauna.size
         val c0 = g.credits
         g.input.nav = Game.NAV_FAUNA; run(0.1)
-        check(g.credits > c0 && g.foundFauna.size == 1, "analysing a new creature pays (+${g.credits - c0} cr)")
-        val c1 = g.credits
+        check(if (known) g.credits == c0 else g.credits > c0 && g.foundFauna.size == n0 + 1, "analysing a new creature pays (+${g.credits - c0} cr)")
+        val c1 = g.credits; val n1 = g.foundFauna.size
         g.input.nav = Game.NAV_FAUNA; run(0.1)
-        check(g.credits == c1 && g.foundFauna.size == 1, "but only the first time")
+        check(g.credits == c1 && g.foundFauna.size == n1, "but only the first time")
         val gs = Game(FakeGpu(), { it.terrain.dispose() })
         check(gs.load(g.save()) && gs.foundFauna == g.foundFauna && kotlin.math.abs(gs.life - g.life) < 0.01, "discoveries and the suit are saved")
     }
@@ -306,9 +308,9 @@ fun main() {
     run(0.5) { g.combat.pirates.clear() }
     g.input.looking = true; g.input.addLook((-Math.PI / 2 / 0.006).toFloat(), 0f); run(0.05)
     val lookNow = g.lookDir()
-    val firedAt = g.combat.bolts.size
+    g.combat.bolts.clear()
     g.input.fire = true; g.step(dt); g.input.fire = false
-    val myShot = g.combat.bolts.drop(firedAt).firstOrNull { it.mine }
+    val myShot = g.combat.bolts.firstOrNull { it.mine }
     val shotDir = if (myShot != null) V3(myShot.vel.x - g.vel.x, myShot.vel.y - g.vel.y, myShot.vel.z - g.vel.z).norm() else V3()
     println("looking round: view ${"%.2f".format(lookNow.dot(g.frame.fwd))} along the nose; shot ${"%.3f".format(shotDir.dot(lookNow))} along the view, ${"%.2f".format(shotDir.dot(g.frame.fwd))} along the nose")
     check(lookNow.dot(g.frame.fwd) < 0.2, "the view swings round off the nose")
@@ -910,6 +912,25 @@ fun main() {
         // A new game: back in the first universe
         gr.start()
         check(Universe.current == 0 && gr.galaxy == 0 && Galaxy.galaxyName == "Wanderer's Reach" && Galaxy.SEED == Galaxy.BASE_SEED, "a new game starts back in the first universe")
+    }
+
+    // Scanning from the cockpit, landed (you can't get out of the ship): the animals round you are logged and paid for
+    run {
+        val g = Game(FakeGpu(), { it.terrain.dispose() }); Universe.load(0); Galaxy.reload(0); g.start()
+        fun run(sec: Double) { var t = 0.0; while (t < sec) { g.step(1.0 / 30); t += 1.0 / 30; g.takeMessages() } }
+        run(1.0)
+        val cr0 = g.credits; val known0 = g.foundFauna.size
+        g.input.scan = true; run(0.2)
+        check(g.foundFauna.size > known0 && g.credits > cr0, "a scan from the landed ship logs the animals round it (+${g.credits - cr0} cr)")
+        // and tapping a creature's marker analyses it (one not yet known, if there's one in reach; otherwise a known one)
+        val wb = g.near!!
+        val rel = V3(g.pos.x - wb.pos.x, g.pos.y - wb.pos.y, g.pos.z - wb.pos.z)
+        val cr = wb.fauna?.near?.firstOrNull { it.pos.dist(rel) < g.scanReach() }
+        if (cr != null) {
+            val said = ArrayList<String>()
+            g.input.nav = Game.NAV_FAUNA + cr.species.index; g.step(1.0 / 30); said.addAll(g.takeMessages())
+            check(said.any { it.contains(cr.species.name) }, "tapping a creature's marker from the ship analyses it (${said.joinToString()})")
+        }
     }
 
     println(if (problems == 0) "ALL GOOD" else "PROBLEMS: $problems")
