@@ -66,7 +66,7 @@ def main():
     p.shot("main-menu-later")
     # The emulator uses software rendering. Start at the lowest graphics preset so the
     # virtual phone can exercise menus and gameplay without its renderer starving Android.
-    if p.tap("Settings", 3):
+    if p.tap("Settings", 3, scroll=True):
         p.shot("initial-settings")
         p.tap("Smooth", 2)
         p.tap("Back", 3, scroll=True)
@@ -127,7 +127,7 @@ def main():
     p.step("The pause menu: settings, how to play")
     p.tap_xy(int(p.W - 30 * p.D), int(30 * p.D), 3)
     p.shot("paused")
-    if p.tap("Settings", 2):
+    if p.tap("Settings", 2, scroll=True):
         p.shot("settings")
         p.tap("Smooth", 2)
         p.shot("settings-smooth")
@@ -137,7 +137,7 @@ def main():
             p.tap_xy(int(p.W / 2 + 68 * p.D), int(83 * p.D), 3)     # DONE
             p.shot("arranged")
         p.tap("Back", 2, scroll=True)
-    if p.tap("How to play", 2):
+    if p.tap("How to play", 2, scroll=True):
         p.shot("how-to-play")
         p.tap("Back", 2, scroll=True)
     p.tap("Carry on", 3)
