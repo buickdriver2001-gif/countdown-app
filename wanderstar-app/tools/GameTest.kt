@@ -570,7 +570,7 @@ fun main() {
     println("fuel test: ${(g.pos.dist(g.scene.stationPos) / 1000).toInt()} km from the station, can pulse ${g.canPulse()}")
     val f0 = g.shipFuel
     g.input.pulse = true; run(10.0)
-    check(g.pulsing && g.shipFuel < f0 - 0.008 && g.shipFuel > f0 - 0.02, "the pulse drive burns fuel, a quarter as fast as it once did (${(f0 * 100).toInt()}% to ${(g.shipFuel * 100).toInt()}%)")
+    check(g.pulsing && g.shipFuel < f0 - 0.0001 && g.shipFuel > f0 - 0.001, "the pulse drive burns fuel, a two-hundredth as fast as it once did (${(f0 * 100).toInt()}% to ${(g.shipFuel * 100).toInt()}%)")
     if (g.pulsing) { g.input.pulse = true; run(3.0) }
     g.pos.set(openSpot)
     g.input.test = "dry"; run(0.2)
@@ -616,8 +616,8 @@ fun main() {
         }
         g.input.my = 0f; g.input.boost = false
         println("fuel cab: dropped in ${(dropDist / 1000).toInt()} km off, alongside after ${alongsideAt.toInt()} s, closest ${minGap.toInt()} m, top speed while filling ${"%.1f".format(fillSpeed)}, gone after ${tc.toInt()} s; tank ${(g.shipFuel * 100).toInt()}%, paid ${cr0 - g.credits} cr")
-        check(dropDist > 5000, "it drops out of hyperspace kilometres away")
-        check(alongsideAt in 85.0..95.0, "it takes about a minute and a half to come alongside (${alongsideAt.toInt()} s)")
+        check(dropDist > 2000, "it drops out of hyperspace a couple of kilometres away")
+        check(alongsideAt in 8.0..13.0, "it takes about ten seconds to come alongside (${alongsideAt.toInt()} s)")
         check(minGap > 15, "it never runs into you (${minGap.toInt()} m)")
         check(fillSpeed < 1.0, "your ship holds still while the hose is connected")
         check(g.shipFuel >= 0.999 && cr0 - g.credits == Game.CAB_PRICE, "it fills you up and charges ${Game.CAB_PRICE} cr")
@@ -629,7 +629,8 @@ fun main() {
     // A cab that's called and then left behind (you jump away) costs nothing
     g.input.test = "dry"; run(0.2); g.takeEvents()
     val cr1 = g.credits
-    g.input.cab = true; run(20.0)
+    // (jumping while it's still on its way in: it arrives in ten seconds)
+    g.input.cab = true; run(4.0)
     g.input.test = "fuel"; run(0.1)
     val away = Galaxy.inReach(g.system, g.jumpRange.toFloat()).firstOrNull { it != g.system && it != Galaxy.CORE }
     if (away != null) {

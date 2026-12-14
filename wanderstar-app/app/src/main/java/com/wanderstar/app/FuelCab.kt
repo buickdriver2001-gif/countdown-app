@@ -6,7 +6,7 @@ import kotlin.math.pow
 
 /**
  * A fuel cab, called when you've run dry out in space. A few seconds after the call it drops out of hyperspace
- * some kilometres off, then comes in slowly to hold alongside your starboard side (about a minute and a half after
+ * some kilometres off, then comes in slowly to hold alongside your starboard side (about ten seconds after
  * the call). It runs a hose across to your ship, fills you up over half a minute, reels the hose back in, turns away
  * and jumps out.
  *
@@ -125,15 +125,15 @@ class FuelCab {
 
     companion object {
         /** Seconds from the call until it drops out of hyperspace, and until it's alongside. */
-        const val DROP = 6.0
-        const val ARRIVE = 90.0
+        const val DROP = 2.0
+        const val ARRIVE = 10.0
         /** Seconds to run the hose out, to fill you up, to reel it in, and from peeling away to the jump. */
         const val HOOK = 3.5
         const val FILL = 30.0
         const val UNHOOK = 3.0
         const val JUMP = 4.0
         /** Metres off it drops out of hyperspace. */
-        const val DROP_DIST = 7000.0
+        const val DROP_DIST = 2500.0
         /** Where it holds: metres off your starboard side, and up. */
         const val SIDE = 24.0
         const val RISE = 2.0

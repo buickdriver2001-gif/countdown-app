@@ -1824,7 +1824,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (aboard) cvFuel = n else shipFuel = n
     }
     /** The battleship drinks more. The small ship's usual rate is unchanged. */
-    private fun fuelUse() = fuelThrift() * if (aboard) 1.25 else 1.0
+    private fun fuelUse() = fuelThrift() * if (aboard) 1.1 else 1.0
     /** The fuel cab coming, alongside or leaving (null: none). */
     var cab: FuelCab? = null; private set
     private var dryWarned = false
@@ -3648,12 +3648,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         /** Hands off the stick, the ship creeps at one mile an hour. Boost climbs to the old cruise, then to full. */
         const val IDLE_MPS = 0.44704
         /** Fuel burnt a second: pulsing, cruising between the stars, boosting; a hyperdrive jump's share of a tank.
-         * Pulse: a full tank covers about 80,000 miles. Boost: about 22,000 miles at full boost.
-         * A 4,000 mile hop is roughly 5% of a tank on pulse, or 18% on boost. */
-        const val PULSE_BURN = 1.0 / 8400
-        const val CRUISE_BURN = 1.0 / 3120
-        const val BOOST_BURN = 1.0 / 40000
-        const val WARP_COST = 0.0625
+         * (against the first release: pulse 1/200 the burn, cruising between stars 1/100, boost 1/400, a jump 1/12)
+         * Pulse: a full tank covers about 400,000 miles, so a 4,000 mile hop is about 1%. Boost: about 110,000 miles. */
+        const val PULSE_BURN = 1.0 / 42000
+        const val CRUISE_BURN = 1.0 / 19500
+        const val BOOST_BURN = 1.0 / 200000
+        const val WARP_COST = 0.02
         /** The super pulse crosses the light years this much faster, burning fuel this much faster (so 1.5x a trip's fuel). */
         const val SUPER_SPEED = 2.0
         const val SUPER_BURN = 3.0
@@ -3663,8 +3663,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         const val REFUEL_UNITS = 5
         const val REFUEL_AMOUNT = 0.25
 
-        /** A take-off's share of the launch fuel (a full load lasts eight take-offs). */
-        const val LAUNCH_COST = 0.125
+        /** A take-off's share of the launch fuel (a full load lasts twenty-five take-offs). */
+        const val LAUNCH_COST = 0.04
         const val SCAN_COOLDOWN = 8.0
         const val SCAN_SHOWS = 25.0
         const val SCAN_RANGE = 160.0
