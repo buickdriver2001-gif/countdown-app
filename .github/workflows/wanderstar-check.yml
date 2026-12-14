@@ -6,6 +6,10 @@ on:
   workflow_run:
     workflows: ["Build Wanderstar APK"]
     types: [completed]
+  push:
+    paths:
+      - '.github/scripts/wanderstar_check.py'
+      - '.github/workflows/wanderstar-check.yml'
   workflow_dispatch:
     inputs:
       build:
