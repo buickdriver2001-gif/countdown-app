@@ -23,7 +23,7 @@ object GalaxyArt {
     fun pixels(arms: Int, tint: Int, n: Int = 96): IntArray {
         val ac = TINT[((tint % 4) + 4) % 4]
         val r0 = Rng(Rng.mix(0x6A1A7A27L, (arms * 31 + tint).toLong()))
-        val k = if (arms <= 2) 2.0f else 1.6f
+        val k = if (arms <= 2) 2.35f else 1.9f
         // Knots of new stars along the arms
         val kx = FloatArray(36); val ky = FloatArray(36); val kb = FloatArray(36)
         val knots = if (arms > 0) 36 else 0
@@ -40,14 +40,14 @@ object GalaxyArt {
             val th = atan2(fy, fx)
             val core = exp(-r * r * 55f)
             val b = if (arms == 0) exp(-r * 4.2f) * 1.1f + 1.2f * exp(-r * r * 40f) else {
-                val arm = (0.5f + 0.5f * cos(arms * (th - k * ln(r + 0.02f)))).pow(2.4f)
+                val arm = (0.5f + 0.5f * cos(arms * (th - k * ln(r + 0.02f)))).pow(3.0f)
                 val ss = ((r - 0.06f) / 0.22f).coerceIn(0f, 1f)
-                exp(-r * 3f) * (0.28f + 1f * arm * ss) + 1.3f * core
+                exp(-r * 3.5f) * (0.12f + 1.25f * arm * ss) + 1.55f * core
             }
             var kn = 0f
             for (i in 0 until knots) {
                 val dx = fx - kx[i]; val dy = fy - ky[i]
-                val d2 = (dx * dx + dy * dy) / (0.035f * 0.035f)
+                val d2 = (dx * dx + dy * dy) / (0.027f * 0.027f)
                 if (d2 < 9f) kn += kb[i] * exp(-d2)
             }
             val edge = ((1f - r) / 0.25f).coerceIn(0f, 1f)
