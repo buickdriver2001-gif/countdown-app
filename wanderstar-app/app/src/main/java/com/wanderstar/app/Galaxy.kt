@@ -57,14 +57,18 @@ object Galaxy {
                 } else {
                     // Most stars follow broad arms; the rest fill the spaces between them.
                     val raw = 70f + r.f().pow(1.18f) * 1350f
-                    rad = raw * size
-                    if (r.chance(0.24f)) {
+                    if (r.chance(0.22f)) {
+                        // A diffuse inter-arm population keeps the disk full without erasing its shape.
+                        rad = raw * size
                         ang = r.f() * 2f * PI.toFloat()
                     } else {
                         val arm = r.int(arms)
-                        val armWidth = 0.28f + 0.22f * (raw / 1420f)
+                        // Broad arms have real visual width, with a little radial spread as well.
+                        val radialSpread = (r.f() + r.f() - 1f) * (55f + raw * 0.075f)
+                        rad = (raw + radialSpread).coerceAtLeast(24f) * size
+                        val armWidth = 0.52f + 0.34f * (raw / 1420f)
                         val offset = (r.f() + r.f() - 1f) * armWidth
-                        ang = arm * (2f * PI.toFloat() / arms) + raw / 430f + offset
+                        ang = arm * (2f * PI.toFloat() / arms) + raw / 390f + offset
                     }
                 }
                 x[i] = cos(ang) * rad + (r.f() - 0.5f) * 18f
