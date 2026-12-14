@@ -397,7 +397,7 @@ fun main() {
     t = 0.0
     while (t < 200 && g.system == sp0) { if (g.combat.jammed) g.combat.reset(); g.step(dt); t += dt; g.takeMessages() }
     println("super pulse to ${Galaxy.name(dest2)}: ${t.toInt()} s (a cruise takes ${normalT.toInt()} s), ${((fs - g.shipFuel) * 100).toInt()}% of a tank (a cruise takes ${(normalF * 100).toInt()}%)")
-    check(g.system == dest2 && t < normalT * 0.75, "super pulse turns you round, lines up and gets there in about half the time (${t.toInt()} s)")
+    check(g.system == dest2 && t < normalT * 0.4, "super pulse turns you round, lines up and gets there in a fraction of the time (${t.toInt()} s)")
     check(fs - g.shipFuel > normalF * 1.25, "and burns more fuel than a cruise")
     // To the black hole at the galaxy's heart, into it, and out through a wormhole in another galaxy
     val visitedHere = g.visited.size
@@ -618,7 +618,7 @@ fun main() {
         g.input.my = 0f; g.input.boost = false
         println("fuel cab: dropped in ${(dropDist / 1000).toInt()} km off, alongside after ${alongsideAt.toInt()} s, closest ${minGap.toInt()} m, top speed while filling ${"%.1f".format(fillSpeed)}, gone after ${tc.toInt()} s; tank ${(g.shipFuel * 100).toInt()}%, paid ${cr0 - g.credits} cr")
         check(dropDist > 2000, "it drops out of hyperspace a couple of kilometres away")
-        check(alongsideAt in 8.0..13.0, "it takes about ten seconds to come alongside (${alongsideAt.toInt()} s)")
+        check(alongsideAt in 11.0..13.5, "it comes alongside ten seconds after it appears (${alongsideAt.toInt()} s)")
         check(minGap > 15, "it never runs into you (${minGap.toInt()} m)")
         check(fillSpeed < 1.0, "your ship holds still while the hose is connected")
         check(g.shipFuel >= 0.999 && cr0 - g.credits == Game.CAB_PRICE, "it fills you up and charges ${Game.CAB_PRICE} cr")

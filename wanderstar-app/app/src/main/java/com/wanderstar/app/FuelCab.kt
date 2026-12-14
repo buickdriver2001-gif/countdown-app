@@ -126,7 +126,8 @@ class FuelCab {
     companion object {
         /** Seconds from the call until it drops out of hyperspace, and until it's alongside. */
         const val DROP = 2.0
-        const val ARRIVE = 10.0
+        /** (ten seconds from when it drops out of hyperspace and you see it, to alongside) */
+        const val ARRIVE = DROP + 10.0
         /** Seconds to run the hose out, to fill you up, to reel it in, and from peeling away to the jump. */
         const val HOOK = 3.5
         const val FILL = 30.0

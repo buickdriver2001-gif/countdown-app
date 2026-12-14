@@ -2426,8 +2426,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (aimSystem != to) clearAim()
         val ly = Galaxy.distance(system, to).toDouble()
         val how = if (changed && pulsing && !inAir) " The ship is turning onto it now."
-            else if (ly > jumpRange) " It's past the hyperdrive (${lyText(jumpRange.toDouble())}): out of the air, PULSE at the gold marker, or tap SUPER PULSE (twice as fast, and it uses more fuel)."
-            else ": out of the air, PULSE at the gold marker to cruise, or tap SUPER PULSE (twice as fast, and it uses more fuel)."
+            else if (ly > jumpRange) " It's past the hyperdrive (${lyText(jumpRange.toDouble())}): out of the air, PULSE at the gold marker, or tap SUPER PULSE (six times as fast, and it uses more fuel)."
+            else ": out of the air, PULSE at the gold marker to cruise, or tap SUPER PULSE (six times as fast, and it uses more fuel)."
         say("Course set for ${Galaxy.name(to)}$how" + fuelNote(ly, true))
     }
 
@@ -2437,7 +2437,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (changed) { galaxyCourse = g; course = -1; cruise = 0.0; cruising = false; cruiseCharge = 0.0; nav = -1 }
         clearAim()
         val how = if (changed && pulsing && !inAir) " The ship is turning onto it now."
-            else " Out of the air, PULSE at the gold marker to cruise, or tap SUPER PULSE (twice as fast, and it uses more fuel)."
+            else " Out of the air, PULSE at the gold marker to cruise, or tap SUPER PULSE (six times as fast, and it uses more fuel)."
         say("Course set for ${Universe.name(g)}, ${lyText(courseLy())} away.$how" + fuelNote(courseLy(), true))
     }
 
@@ -3677,9 +3677,10 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         const val CRUISE_BURN = 1.0 / 9750
         const val BOOST_BURN = 1.0 / 100000
         const val WARP_COST = 0.03
-        /** The super pulse crosses the light years this much faster, burning fuel this much faster (so 1.5x a trip's fuel). */
-        const val SUPER_SPEED = 2.0
-        const val SUPER_BURN = 3.0
+        /** The super pulse goes six times as fast as a pulse or a cruise (three times what it once did), and burns fuel
+         * faster in step with that speed: per light year it costs 1.5x a cruise, the same premium it always had. */
+        const val SUPER_SPEED = 6.0
+        const val SUPER_BURN = 9.0
         /** A full tank at a station; a fuel cab (with the fill); crystals for a top-up when landed and how much it gives. */
         const val FUEL_PRICE = 300.0
         const val CAB_PRICE = 450

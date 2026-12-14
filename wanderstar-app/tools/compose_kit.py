@@ -306,13 +306,16 @@ def nature_parts(kit, out_dir):
     m.write(out_dir + '/asteroid_c')
 
 def fuel_cab(kit, out_dir):
-    """The fuel cab (cab.wsm): Kenney's craft_cargoB, its two long side hulls the tanks, 20 m long, nose +z, x port, in
-    cab yellow with dark trim; the openings at the front of its side hulls lit as headlamps, those at the back as its
-    engines (FuelCab.ENGINES). Its middle about the origin (y from -3.2)."""
+    """The fuel cab (cab.wsm + cab.jpg): Kenney's craft_cargoB (CC0), its two long side hulls the tanks, 20 m long,
+    nose +z, x port, in a taxi's livery: cab yellow, black trim, a black-and-white checker band along both sides and a
+    lit roof sign. The openings at the front of its side hulls are lit as headlamps, those at the back as its engines
+    (FuelCab.ENGINES). Its middle about the origin (y from -3.2). The texture (cab.jpg) carries the livery: its top
+    half is plain yellow, its bottom half the side band, laid on each side face along the cab's length."""
     P = lambda n: 'Models/OBJ format/%s.obj' % n
     dark = (0.08, 0.08, 0.09)
-    paint = lambda mat, kd, ke: {'metalDark': ((0.98, 0.76, 0.1), 0.25, 0.35, 0.0), 'metal': ((0.8, 0.81, 0.83), 0.7, 0.3, 0.0),
-                                 'metalRed': ((0.14, 0.14, 0.15), 0.6, 0.4, 0.0)}.get(mat, (dark, 0.5, 0.5, 0.0))
+    body = (1.0, 1.0, 1.0)     # (the texture gives the yellow)
+    paint = lambda mat, kd, ke: {'metalDark': (body, 0.15, 0.4, 0.0), 'metal': (body, 0.15, 0.4, 0.0),
+                                 'metalRed': (body, 0.15, 0.4, 0.0)}.get(mat, (dark, 0.5, 0.5, 0.0))
     m = Mesh(); m.add(kit, P('craft_cargoB'), T(0, -3.2, 0) @ S(8.0), paint)
     dk = tuple(c ** 2.2 for c in dark)
     for i, v in enumerate(m.v):
@@ -321,7 +324,62 @@ def fuel_cab(kit, out_dir):
             m.v[i] = (*v[:6], 1.0, 0.85, 0.55, 0.0, 0.4, 0.5, v[12], v[13])     # headlamps
         elif abs(v[0]) > 2.5 and v[2] < -7.5:
             m.v[i] = (*v[:6], 1.0, 0.45, 0.15, 0.0, 0.4, 0.45, v[12], v[13])    # engines
+    # The livery: body faces looking out to either side get the checker band, the rest plain yellow
+    zs = [v[2] for v in m.v]; z0, z1 = min(zs), max(zs)
+    side = [k for k in range(0, len(m.v), 3) if m.v[k][6] > 0.99 and m.v[k][11] <= 0 and all(abs(m.v[k + q][3]) > 0.8 for q in range(3))]
+    ys = [m.v[k + q][1] for k in side for q in range(3)]; y0, y1 = min(ys), max(ys)
+    sides = set(side)
+    for k in range(0, len(m.v), 3):
+        for q in range(3):
+            v = m.v[k + q]
+            if k in sides:
+                u = (v[2] - z0) / (z1 - z0); vv = 0.5 + 0.5 * (v[1] - y0) / max(1e-6, y1 - y0)
+                m.v[k + q] = (*v[:12], u, vv * 0.999)
+            else:
+                m.v[k + q] = (*v[:12], 0.5, 0.25)
+    # The roof sign: a small box on top, lit warm white
+    top = max(v[1] for v in m.v)
+    def box(cx, cy, cz, sx, sy, sz, rgb, glow):
+        lin = tuple(c ** 2.2 for c in rgb) if glow <= 0 else rgb
+        for ax in range(3):
+            for sg in (-1, 1):
+                n = [0, 0, 0]; n[ax] = sg
+                a1, a2 = [a for a in range(3) if a != ax]
+                corners = []
+                for (p1, p2) in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                    c = [0, 0, 0]; c[ax] = sg; c[a1] = p1; c[a2] = p2
+                    corners.append((cx + c[0] * sx, cy + c[1] * sy, cz + c[2] * sz))
+                # wind so the face looks outward
+                e1 = np.subtract(corners[1], corners[0]); e2 = np.subtract(corners[2], corners[0])
+                if np.dot(np.cross(e1, e2), n) < 0: corners = corners[::-1]
+                for tri in ((0, 1, 2), (0, 2, 3)):
+                    for t in tri: m.v.append((*corners[t], *n, *lin, 0.0, 0.5, glow, 0.5, 0.25))
+    box(0.0, top + 0.45, 1.2, 1.1, 0.45, 0.55, (1.0, 0.86, 0.45), 1.2)
+    box(0.0, top + 0.04, 1.2, 1.25, 0.06, 0.7, (0.05, 0.05, 0.055), 0.0)
     m.write(out_dir + '/cab')
+    tex = cab_livery()
+    tex.save(out_dir + '/cab.jpg', quality=92)
+    print('cab livery: %d side triangles, side band y %.2f..%.2f, length z %.1f..%.1f' % (len(side), y0, y1, z0, z1))
+
+def cab_livery(W=512):
+    """The cab's texture: top half plain cab yellow; bottom half the side band (yellow, a black line, two rows of
+    black and white checks, a black line, yellow)."""
+    Y = (247, 193, 27); K = (18, 18, 20); Wt = (240, 240, 235)
+    im = Image.new('RGB', (W, W), Y)
+    from PIL import ImageDraw
+    d = ImageDraw.Draw(im)
+    h0 = W // 2
+    band_top = h0 + int(W * 0.5 * 0.40); band_bot = h0 + int(W * 0.5 * 0.62)
+    line = max(2, W // 128)
+    d.rectangle((0, band_top - line, W, band_top), fill=K)
+    d.rectangle((0, band_bot, W, band_bot + line), fill=K)
+    rows = 2; n = 22
+    sh = (band_bot - band_top) / rows; sw = W / n
+    for r in range(rows):
+        for c in range(n):
+            col = K if (r + c) % 2 == 0 else Wt
+            d.rectangle((int(c * sw), int(band_top + r * sh), int((c + 1) * sw) - 1, int(band_top + (r + 1) * sh) - 1), fill=col)
+    return im
 
 def comet(kit, out_dir):
     """The Comet (comet.wsm), the racer you can buy: Kenney's craft_speederD, 11 m long, nose +z, x port, belly at
