@@ -26,7 +26,7 @@ object Galaxy {
         val seed = if (first) BASE_SEED else Rng.mix(Universe.baseSeed, index * 7919L + 13)
         private val shape = Rng(seed xor 0x6A1AL)
         /** Spiral arms (0: a round, armless galaxy), its size against the first one's, and its star count (with the core). */
-        val arms0 = if (first) 4 else if (shape.chance(0.15f)) 0 else 2 + shape.int(5)
+        val arms0 = if (first) 4 else { shape.chance(0.15f); 2 + shape.int(5) }
         val size0 = if (first) 1f else 0.6f + shape.f() * 1.1f
         val count0 = (if (first) 12000 else (6000 + shape.int(10000))) + 1
         val hole0 = if (first) 42_000.0 else 16_000.0 + shape.d() * 80_000.0
@@ -277,13 +277,14 @@ object Universe {
         RealSky.arms(g)?.let { return it }
         if (home(g)) return 4
         val shape = Rng(Rng.mix(baseSeed, g * 7919L + 13) xor 0x6A1AL)
-        return if (shape.chance(0.15f)) 0 else 2 + shape.int(5)
+        shape.chance(0.15f) // Keep the seeded shape sequence stable; generated galaxies are always spiral.
+        return 2 + shape.int(5)
     }
 
     fun shape(g: Int): String = when (arms(g)) { 0 -> "Round (elliptical)"; else -> "${arms(g)}-armed spiral" }
 
     /** The galaxy's shape numbers, past its arms (drawn in the same order [Galaxy.Data] draws them). */
-    private fun shapeRng(g: Int) = Rng(Rng.mix(baseSeed, g * 7919L + 13) xor 0x6A1AL).also { if (!it.chance(0.15f)) it.int(5) }
+    private fun shapeRng(g: Int) = Rng(Rng.mix(baseSeed, g * 7919L + 13) xor 0x6A1AL).also { it.chance(0.15f); it.int(5) }
 
     /** Its size against the first galaxy's, its star systems, and its black hole's event horizon in km (as [Galaxy.Data] makes them). */
     fun size(g: Int): Float { RealSky.size(g)?.let { return it }; if (home(g)) return 1f; val r = shapeRng(g); return 0.6f + r.f() * 1.1f }
