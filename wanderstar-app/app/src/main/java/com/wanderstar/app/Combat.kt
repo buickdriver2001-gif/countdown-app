@@ -259,7 +259,8 @@ class Combat(private val g: Game) {
     /** Hard separation after they move, so two ships cannot sit inside each other. */
     private fun unstick() {
         val n = pirates.size
-        val gap = 110.0
+        // (well apart: a dozen-metre ship only 110 m from another looked stacked on it from a kilometre off)
+        val gap = PIRATE_GAP
         if (n >= 2) {
             repeat(3) {
                 for (i in 0 until n) {
@@ -372,9 +373,11 @@ class Combat(private val g: Game) {
             if (o === p) continue
             val dx = p.pos.x - o.pos.x; val dy = p.pos.y - o.pos.y; val dz = p.pos.z - o.pos.z
             val d2 = dx * dx + dy * dy + dz * dz
-            if (d2 < 180.0 * 180.0 && d2 > 0.25) {
+            // (they steer apart well before the hard limit, so a group spreads out rather than bunching up)
+            val keep = PIRATE_GAP * 2.0
+            if (d2 < keep * keep && d2 > 0.25) {
                 val d = sqrt(d2)
-                goal.add(V3(dx / d, dy / d, dz / d), (180.0 - d) * 7.0)
+                goal.add(V3(dx / d, dy / d, dz / d), (keep - d) * 7.0)
             }
         }
         for (b in g.scene.bodies) {
@@ -904,6 +907,8 @@ class Combat(private val g: Game) {
         const val ASSIST = 0.05
         /** Aiming this close (radians) to a locked target's lead point, your shots go straight to it. */
         const val AIM_ASSIST = 0.12
+        /** The closest two pirates ever come to each other (metres, middle to middle). */
+        const val PIRATE_GAP = 230.0
         /** How far off the nose (radians) your guns swing, and a missile can leave the launcher. */
         const val FIRE_ARC = 0.7
         const val MISSILE_ARC = 1.05
