@@ -39,43 +39,18 @@ object Galaxy {
         val key: Int = Universe.key(index)
         /** Its heart is the Rift, the way into the next universe. */
         val rift: Boolean = Universe.rift == index
+        /** How its spiral is shaped: its own winding, arm width, bar and bulge. */
+        val look: Look = if (first) HOME_LOOK else Look.of(seed, arms)
         val x = FloatArray(count); val y = FloatArray(count); val z = FloatArray(count)
         val kind = IntArray(count)
 
         init {
             val r = Rng(seed)
             val stars = count - 1
+            val at = FloatArray(3)
             for (i in 0 until stars) {
-                // A broad galactic bulge, diffuse disk stars, and wide, open spiral arms.
-                val core = r.chance(if (arms == 0) 1f else 0.105f)
-                val rad: Float
-                val ang: Float
-                if (core) {
-                    rad = if (arms == 0) (-ln(1f - r.f() * 0.98f) * 260f * size).coerceAtMost(1400f * size)
-                          else (-ln(1f - r.f() * 0.98f) * 128f).coerceAtMost(560f)
-                    ang = r.f() * 2f * PI.toFloat()
-                } else {
-                    // Most stars follow broad arms; the rest fill the spaces between them.
-                    val raw = 70f + r.f().pow(1.18f) * 1350f
-                    if (r.chance(0.22f)) {
-                        // A diffuse inter-arm population keeps the disk full without erasing its shape.
-                        rad = raw * size
-                        ang = r.f() * 2f * PI.toFloat()
-                    } else {
-                        val arm = r.int(arms)
-                        // Broad arms have real visual width, with a little radial spread as well.
-                        val radialSpread = (r.f() + r.f() - 1f) * (55f + raw * 0.075f)
-                        rad = (raw + radialSpread).coerceAtLeast(24f) * size
-                        val armWidth = 0.52f + 0.34f * (raw / 1420f)
-                        val offset = (r.f() + r.f() - 1f) * armWidth
-                        ang = arm * (2f * PI.toFloat() / arms) + raw / 390f + offset
-                    }
-                }
-                x[i] = cos(ang) * rad + (r.f() - 0.5f) * 18f
-                z[i] = sin(ang) * rad + (r.f() - 0.5f) * 18f
-                val thickness = if (core) 110f else 42f
-                val diskFade = (1f - rad / (1900f * size)).coerceAtLeast(0.12f)
-                y[i] = (r.f() + r.f() - 1f) * thickness * diskFade
+                lay(look, size, r, at)
+                x[i] = at[0]; y[i] = at[1]; z[i] = at[2]
                 val k = r.f()
                 kind[i] = when {
                     k < 0.36f -> STAR_YELLOW
@@ -90,6 +65,128 @@ object Galaxy {
             x[stars] = 0f; y[stars] = 0f; z[stars] = 0f; kind[stars] = STAR_HOLE
             if (first) RealSky.layStars(x, y, z, kind)
         }
+    }
+
+    /**
+     * How a galaxy's spiral is shaped. Each generated galaxy draws its own from its seed, so no two look alike:
+     * tightly or loosely wound arms, slim or broad ones, a bar across the heart or none, a small or big bulge.
+     */
+    class Look(
+        val arms: Int,
+        /** How fast the arms open out (the tangent of their pitch): small winds tight, large opens wide. */
+        val pitch: Float,
+        /** How far out the arms begin (disk units). A barred galaxy's arms start at the bar's ends. */
+        val start: Float,
+        /** Half the bar's length (disk units, 0 for none) and the way it points. */
+        val bar: Float, val barAngle: Float,
+        /** The bulge's scale, the arms' width, how much they feather, and each arm's starting angle. */
+        val bulge: Float, val width: Float, val feather: Float, val phase: FloatArray,
+        /** One of four colours for its picture on the universe map. */
+        val tint: Int,
+    ) {
+        /** The angle arm [j] has wound round to at [raw] disk units out. */
+        fun wound(j: Int, raw: Float): Float = phase[j] + ln(max(raw, start) / start) / pitch
+
+        companion object {
+            /** A generated galaxy's look, from its seed (its own draws, so nothing else about the galaxy shifts). */
+            fun of(seed: Long, arms: Int): Look {
+                val n = max(arms, 1)
+                val r = Rng(seed xor 0x10C4A5L)
+                val turn = 2f * PI.toFloat()
+                val pitch = 0.2f + 0.26f * r.f() + 0.025f * (n - 2).coerceAtLeast(0)
+                val barred = r.chance(0.45f)
+                val bar = if (barred) 160f + 200f * r.f() else { r.f(); 0f }
+                val barAngle = r.f() * turn
+                val start = if (barred) bar else 90f + 110f * r.f()
+                val bulge = 95f + 80f * r.f()
+                val width = 0.75f + 0.55f * r.f()
+                val feather = 0.03f + 0.08f * r.f()
+                val spin = r.f() * turn
+                val phase = FloatArray(n) { j ->
+                    val jitter = (r.f() - 0.5f)
+                    if (barred) barAngle + PI.toFloat() * (j % 2) + (j / 2) * (PI.toFloat() / ((n + 1) / 2)) + jitter * 0.24f
+                    else spin + j * turn / n + jitter * 0.45f * (PI.toFloat() / n)
+                }
+                return Look(arms, pitch, start, bar, barAngle, bulge, width, feather, phase, r.int(4))
+            }
+        }
+    }
+
+    /** The Milky Way: four arms wound fairly tight, from the ends of a bar about 27° off the Sun's line to the heart. */
+    val HOME_LOOK: Look = run {
+        val barAngle = kotlin.math.atan2(210f, 640f) + 0.47f
+        val pi = PI.toFloat()
+        Look(4, 0.24f, 300f, 300f, barAngle, 128f, 1f, 0.05f,
+            floatArrayOf(barAngle, barAngle + pi, barAngle + pi / 2f, barAngle + 1.5f * pi), 0)
+    }
+
+    /**
+     * Lays one star of a galaxy shaped by [look] (scaled by [size]) from its own random draws, into [out] (x, y, z).
+     * A broad bulge, a bar across the heart in some, a diffuse disk gathered gently towards the arms, and the arms
+     * themselves, each with real width. It always makes the same draws for a star, so a star's kind (drawn after)
+     * never depends on the shape.
+     */
+    fun lay(look: Look, size: Float, r: Rng, out: FloatArray) {
+        val arms = look.arms
+        val core = r.chance(if (arms == 0) 1f else 0.105f)
+        var px: Float
+        var pz: Float
+        if (core) {
+            val rr = if (arms == 0) (-ln(1f - r.f() * 0.98f) * 260f * size).coerceAtMost(1400f * size)
+                     else (-ln(1f - r.f() * 0.98f) * look.bulge).coerceAtMost(look.bulge * 4.4f)
+            val a = r.f() * 2f * PI.toFloat()
+            px = cos(a) * rr; pz = sin(a) * rr
+            if (look.bar > 0f && arms > 0) {
+                // A barred galaxy's bulge is drawn out along its bar
+                val c = cos(look.barAngle); val s = sin(look.barAngle)
+                val along = px * c + pz * s
+                val side = (pz * c - px * s) * 0.6f
+                px = c * along - s * side; pz = s * along + c * side
+            }
+        } else {
+            val raw = 70f + r.f().pow(1.18f) * 1350f
+            if (r.chance(0.22f)) {
+                // The diffuse disk between the arms, a little thicker where the arms pass
+                val a0 = r.f() * 2f * PI.toFloat()
+                val n = max(arms, 1)
+                val a = a0 - (0.5f / n) * sin(n * (a0 - look.wound(0, raw)))
+                px = cos(a) * raw * size; pz = sin(a) * raw * size
+            } else {
+                val arm = r.int(arms)
+                val radialSpread = (r.f() + r.f() - 1f) * (55f + raw * 0.075f)
+                val rr = (raw + radialSpread).coerceAtLeast(24f)
+                val offset = r.f() + r.f() - 1f
+                val end = if (arm % 2 == 0) 0f else PI.toFloat()
+                if (look.bar > 0f && raw < look.bar && radialSpread > 0f) {
+                    // Along the bar: out from the heart to one of its ends, in a band
+                    val along = rr.coerceAtMost(look.bar * 1.08f) * (if (arm % 2 == 0) 1f else -1f)
+                    val side = offset * (look.bar * 0.3f + 26f)
+                    val c = cos(look.barAngle); val s = sin(look.barAngle)
+                    px = (c * along - s * side) * size; pz = (s * along + c * side) * size
+                } else if (look.bar > 0f && raw < look.bar) {
+                    // Round the bar: a soft lens of stars, thickest towards its ends
+                    val a = look.barAngle + end + offset * PI.toFloat() * 0.9f
+                    px = cos(a) * rr * size; pz = sin(a) * rr * size
+                } else {
+                    // The arm: about the same width all the way out, so it narrows in angle as it goes.
+                    // Near the heart of an unbarred galaxy the arms blend into an even glow round the bulge.
+                    val half = look.width * (52f + 0.1f * raw)
+                    var spread = (half / rr).coerceAtMost(0.85f * PI.toFloat() / arms)
+                    if (look.bar <= 0f) {
+                        val t = ((raw - 0.5f * look.start) / look.start).coerceIn(0f, 1f)
+                        spread += (2f * PI.toFloat() / arms - spread) * (1f - t)
+                    }
+                    val a = look.wound(arm, raw) + offset * spread + look.feather * sin(raw / 47f + arm * 1.9f)
+                    px = cos(a) * rr * size; pz = sin(a) * rr * size
+                }
+            }
+        }
+        out[0] = px + (r.f() - 0.5f) * 18f
+        out[2] = pz + (r.f() - 0.5f) * 18f
+        val rad = sqrt(px * px + pz * pz)
+        val thickness = if (core) 110f else 42f
+        val diskFade = (1f - rad / (1900f * size)).coerceAtLeast(0.12f)
+        out[1] = (r.f() + r.f() - 1f) * thickness * diskFade
     }
 
     @Volatile private var d = Data(0)
@@ -287,7 +384,14 @@ object Universe {
         return 2 + shape.int(5)
     }
 
-    fun shape(g: Int): String = when (arms(g)) { 0 -> "Round (elliptical)"; else -> "${arms(g)}-armed spiral" }
+    /** The galaxy's look (winding, bar, bulge) as [Galaxy.Data] makes it, without making its stars. */
+    fun look(g: Int): Galaxy.Look =
+        if (home(g)) Galaxy.HOME_LOOK else Galaxy.Look.of(Rng.mix(baseSeed, g * 7919L + 13), arms(g))
+
+    fun shape(g: Int): String = when (val a = arms(g)) {
+        0 -> "Round (elliptical)"
+        else -> if (look(g).bar > 0f) "Barred $a-armed spiral" else "$a-armed spiral"
+    }
 
     /** The galaxy's shape numbers, past its arms (drawn in the same order [Galaxy.Data] draws them). */
     private fun shapeRng(g: Int) = Rng(Rng.mix(baseSeed, g * 7919L + 13) xor 0x6A1AL).also { it.chance(0.15f); it.int(5) }

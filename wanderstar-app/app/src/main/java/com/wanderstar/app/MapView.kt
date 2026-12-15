@@ -558,7 +558,9 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
             val sz = r * 2.6f
             c.save(); c.translate(x, y); c.rotate(ang); c.scale(1f, tilt)
             spriteDst.set(-sz, -sz, sz, sz)
-            c.drawBitmap(galaxySprite(hue.coerceIn(0, 6), hue % 4), null, spriteDst, spritePaint)
+            // Its own picture (its real arms, winding and bar); a plain one stands in while that's being made
+            val pic = galaxyPicture(g, this) ?: galaxySprite(hue.coerceIn(0, 6), hue % 4)
+            c.drawBitmap(pic, null, spriteDst, spritePaint)
             c.restore()
             if (g in galaxiesSeen && g != galaxy) { ring.color = CYAN; ring.alpha = 150; ring.strokeWidth = 1.2f * d; c.drawCircle(x, y, r * 2.4f, ring) }
             // (Names stay clear of the heading at the top and the lines along the bottom)
@@ -866,7 +868,7 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         append(here); append(','); append(course); append(','); append(galaxyCourse); append(','); append(mysterySys); append('|')
         append(Galaxy.key); append(','); append(Universe.current); append('|')
         append(visited.size); append(','); append(goals.size); append(','); append(range); append('|')
-        append(dustFor)
+        append(dustFor); append(','); append(picsMade)
     }
 
     private val pilotCol = intArrayOf(Color.rgb(110, 228, 255), Color.rgb(255, 186, 92))
@@ -1050,6 +1052,38 @@ class MapView(context: Context, private val onJump: (Int) -> Unit, private val o
         @Volatile private var dustBitmap: Bitmap? = null
         @Volatile private var dustFor = -1
         @Volatile private var dustBusy = false
+
+        /** Each galaxy's own picture for the universe map, by its key (made off the screen's thread, once per universe). */
+        private const val PIC_N = 80
+        private val galaxyPics = java.util.concurrent.ConcurrentHashMap<Int, Bitmap>()
+        @Volatile private var picsFor = -1
+        @Volatile private var picsBusy = false
+        /** How many pictures are ready (the map redraws as more arrive). */
+        @Volatile private var picsMade = 0
+
+        /** Galaxy [g]'s own picture, or null while it's still being made. */
+        private fun galaxyPicture(g: Int, v: View): Bitmap? {
+            val u = Universe.current
+            if (picsFor != u && !picsBusy) {
+                picsBusy = true
+                galaxyPics.clear(); picsFor = u; picsMade = 0
+                Thread {
+                    try {
+                        for (k in 0 until Universe.COUNT) {
+                            if (Universe.current != u) break
+                            val key = u * Universe.COUNT + k
+                            val px = GalaxyArt.picture(Universe.look(k), key.toLong(), PIC_N)
+                            if (Universe.current != u) break
+                            galaxyPics[key] = Bitmap.createBitmap(px, PIC_N, PIC_N, Bitmap.Config.ARGB_8888)
+                            if (k % 32 == 31 || k == Universe.COUNT - 1) { picsMade = k + 1; v.postInvalidate() }
+                        }
+                    } catch (_: Throwable) {
+                        // Out of memory or the like: the plain pictures carry on standing in
+                    } finally { picsBusy = false }
+                }.apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+            }
+            return galaxyPics[u * Universe.COUNT + g]
+        }
 
         /** Coloured clouds of space dust for the map's background (painted off the screen's thread, once per galaxy). */
         private fun dust(g: Int, v: View): Bitmap? {

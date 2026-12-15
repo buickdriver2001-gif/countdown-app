@@ -984,35 +984,90 @@ fun main() {
         check(g.galaxy == og && said.any { it.contains("another universe") }, "a meeting point in another universe is refused")
         Universe.load(0); Galaxy.reload(0)
     }
-    // The home galaxy's generated disk keeps four clear, repeatable spiral arms.
+    // Every galaxy is a spiral (or, for a few real dwarfs, a round one), each shaped its own way, and its stars hug its arms.
     run {
         Universe.load(0)
         val first = Galaxy.Data(0)
         val again = Galaxy.Data(0)
         check(first.arms == 4 && first.count == again.count, "the home galaxy keeps its four-arm layout")
-        var residualTotal = 0.0
+        /** Mean angle from each outer disk star to its nearest arm, against what a shapeless disk would give (1.0). */
+        fun armHug(d: Galaxy.Data): Double {
+            val l = d.look
+            var total = 0.0; var n = 0
+            val inner = maxOf(360.0, l.bar + 120.0) * d.size
+            for (i in 0 until d.count - 1) {
+                val radius = kotlin.math.hypot(d.x[i].toDouble(), d.z[i].toDouble())
+                if (radius < inner) continue
+                val angle = kotlin.math.atan2(d.z[i], d.x[i]).toDouble()
+                var best = 9.0
+                for (j in 0 until d.arms) {
+                    var off = (angle - l.wound(j, (radius / d.size).toFloat())) % (2 * kotlin.math.PI)
+                    if (off > kotlin.math.PI) off -= 2 * kotlin.math.PI
+                    if (off < -kotlin.math.PI) off += 2 * kotlin.math.PI
+                    best = minOf(best, kotlin.math.abs(off))
+                }
+                total += best; n++
+            }
+            return if (n > 500) total / n / (kotlin.math.PI / (2 * d.arms)) else 9.0
+        }
         var samples = 0
         var verticalTotal = 0.0
         for (i in 100 until first.count - 1) {
             val radius = kotlin.math.hypot(first.x[i].toDouble(), first.z[i].toDouble())
             if (radius < 360.0) continue
-            val angle = atan2(first.z[i], first.x[i])
-            val armStep = (2.0 * PI / first.arms)
-            val woundAngle = angle - radius / 390.0
-            val nearestArm = round(woundAngle / armStep)
-            residualTotal += abs(woundAngle - nearestArm * armStep)
-            verticalTotal += abs(first.y[i].toDouble())
+            verticalTotal += kotlin.math.abs(first.y[i].toDouble())
             samples++
             if (i % 997 == 0) {
                 check(first.x[i] == again.x[i] && first.y[i] == again.y[i] && first.z[i] == again.z[i],
                     "galaxy star positions are deterministic")
             }
         }
-        val meanArmOffset = if (samples > 0) residualTotal / samples else 99.0
         val meanHeight = if (samples > 0) verticalTotal / samples else 99.0
-        println("galaxy layout: $samples disk stars, mean arm offset ${"%.3f".format(meanArmOffset)} rad, mean height ${"%.1f".format(meanHeight)} ly")
-        check(samples > 5000 && meanArmOffset < 0.18, "the home galaxy has defined spiral arms")
+        val homeHug = armHug(first)
+        println("galaxy layout: $samples disk stars, arm hug ${"%.2f".format(homeHug)} (1 = shapeless), mean height ${"%.1f".format(meanHeight)} ly")
+        check(samples > 5000 && homeHug < 0.7, "the home galaxy has defined spiral arms")
         check(meanHeight < 20.0, "the home galaxy forms a thin stellar disk")
+        check(first.look.bar > 0f, "the Milky Way has its bar")
+        // Generated galaxies, in this universe and the next: all spirals with clear arms, and no two alike
+        var worst = 0.0; var barred = 0; var made = 0
+        var pitchLo = 9f; var pitchHi = 0f
+        val seen = HashSet<String>()
+        for (u in 0..1) {
+            Universe.load(u)
+            for (g in 30 until 54) {
+                val d = Galaxy.Data(g)
+                if (RealSky.fact(g) != null) continue
+                made++
+                check(d.arms in 2..6, "a generated galaxy is a spiral (galaxy $g of universe $u has ${d.arms} arms)")
+                worst = maxOf(worst, armHug(d))
+                if (d.look.bar > 0f) barred++
+                pitchLo = minOf(pitchLo, d.look.pitch); pitchHi = maxOf(pitchHi, d.look.pitch)
+                seen.add("${d.arms}/${"%.3f".format(d.look.pitch)}/${d.look.bar.toInt()}")
+                // The universe map draws the same shape the galaxy really has
+                val l = Universe.look(g)
+                check(l.arms == d.arms && l.pitch == d.look.pitch && l.bar == d.look.bar && l.phase.contentEquals(d.look.phase),
+                    "the universe map's picture of galaxy $g matches its stars")
+            }
+        }
+        println("generated galaxies: $made, worst arm hug ${"%.2f".format(worst)}, barred $barred, pitch ${"%.2f".format(pitchLo)}..${"%.2f".format(pitchHi)}")
+        check(worst < 0.8, "every generated galaxy has clear arms")
+        check(seen.size == made, "no two generated galaxies are shaped alike")
+        check(barred in (made / 5)..(made * 7 / 10), "some galaxies are barred and some aren't")
+        check(pitchHi - pitchLo > 0.15f, "arms wind tightly in some galaxies and open wide in others")
+        // A star's kind never depends on its galaxy's shape: laying a star always takes the same draws
+        run {
+            val a = Rng(77); val b = Rng(77); val at = FloatArray(3)
+            var same = true
+            val other = Galaxy.Look.of(12345L, 6)
+            repeat(3000) { Galaxy.lay(Galaxy.HOME_LOOK, 1f, a, at); Galaxy.lay(other, 1.4f, b, at); if (a.f() != b.f()) same = false }
+            check(same, "a star's kind is drawn the same whatever its galaxy's shape")
+        }
+        // Its picture on the universe map: lit, and the same every time
+        Universe.load(0)
+        val p1 = GalaxyArt.picture(Universe.look(44), 44L)
+        val p2 = GalaxyArt.picture(Universe.look(44), 44L)
+        val lit = p1.count { (it ushr 24) > 40 }
+        check(p1.contentEquals(p2) && lit in 600..5000, "a galaxy's picture is drawn, the same each time ($lit lit pixels)")
         Universe.load(0); Galaxy.reload(0)
     }
 
