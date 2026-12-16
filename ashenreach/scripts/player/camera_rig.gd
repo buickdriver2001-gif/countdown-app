@@ -69,6 +69,9 @@ func _process(delta: float) -> void:
 	global_position = global_position.lerp(pivot, 1.0 - exp(-16.0 * delta))
 	rotation = Vector3(pitch, yaw, 0.0)
 	spring.spring_length = _base_len * float(GameState.settings.get("camera_distance", 1.0)) * (1.25 if player.lock_target and player.lock_target.height > 3.5 else 1.0)
+	# (with a wall right behind, the camera comes in close: the knight is hidden rather than filling the view)
+	if player.rig:
+		player.rig.visible = spring.get_hit_length() > 0.95
 	_shake = maxf(0.0, _shake - delta * 2.4)
 	if _shake > 0.0:
 		var s := _shake * _shake * 0.35

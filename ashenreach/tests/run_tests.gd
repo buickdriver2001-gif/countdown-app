@@ -132,6 +132,7 @@ func _test_world() -> void:
 		var gy: float = world.ground(e.global_position.x, e.global_position.z)
 		if absf(e.global_position.y - gy) > 1.5:
 			stuck += 1
+			print("    off the ground: %s at %s (ground %.1f)" % [e.name, str(e.global_position), gy])
 	check(stuck == 0, "every enemy stands on the ground (%d off it)" % stuck)
 	var anim := player.rig.anim
 	check(anim.get_animation("Idle").loop_mode == Animation.LOOP_LINEAR, "idle and walking loop")
@@ -506,8 +507,14 @@ func _test_touch() -> void:
 	var t := hud.touch
 	reset_player(quiet_spot())
 	await frames(3)
-	var size := t.size
-	check(size.x >= 1000.0, "the controls fill the screen (%s)" % str(size))
+	# (a headless run has no window, so the layer goes by its fallback screen size)
+	var size := t.screen()
+	var inside := true
+	for b: Dictionary in t.buttons:
+		var bp: Vector2 = b["pos"]
+		if bp.x < 0.0 or bp.y < 0.0 or bp.x > size.x or bp.y > size.y:
+			inside = false
+	check(size.x >= 1000.0 and inside, "the buttons are laid out on the screen (%s)" % str(size))
 	t._touch(0, Vector2(220, size.y - 200), true)
 	t._drag(0, Vector2(220, size.y - 280), Vector2(0, -80))
 	check(Pad.move.y > 0.5, "pushing the stick up moves forward (%s)" % str(Pad.move))

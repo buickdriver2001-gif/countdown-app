@@ -43,7 +43,7 @@ func setup(world_node: Node, kind_id: String, pos: Vector3, yaw: float, route: A
 	display_name = str(cfg["name"])
 	make_body(float(cfg["radius"]), float(cfg["height"]))
 	collision_layer = 4
-	collision_mask = 1 | 2 | 4
+	collision_mask = 1 | 2 | 4 | 16
 	max_hp = float(cfg["hp"])
 	hp = max_hp
 	max_poise = float(cfg["poise"])

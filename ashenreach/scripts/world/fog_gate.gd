@@ -24,7 +24,8 @@ func setup(w: Node, gate_width: float) -> void:
 	_wall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_wall)
 	_body = StaticBody3D.new()
-	_body.collision_layer = 1
+	# (its own layer: the knight and the dead are stopped by it, the camera is not)
+	_body.collision_layer = 16
 	var shape := BoxShape3D.new()
 	shape.size = Vector3(width, 7.0, 0.6)
 	var col := CollisionShape3D.new()

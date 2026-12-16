@@ -16,6 +16,7 @@ var _grass_nodes: Array[MultiMeshInstance3D] = []
 var _bodies: StaticBody3D
 var _graded := {}
 var _keep_out: Array = []
+var _solids: Array = []
 var _rng := RandomNumberGenerator.new()
 var tree_count := 0
 
@@ -96,7 +97,7 @@ func _mesh(mname: String, dark := 0.82, sat := 0.7) -> Mesh:
 			sm.albedo_color = Color(g.r, g.g, g.b, c.a)
 			sm.roughness = 0.9
 			sm.metallic = 0.0
-			sm.specular = 0.2
+			sm.metallic_specular = 0.2
 	_graded[key] = m
 	return m
 
@@ -205,12 +206,52 @@ func _solid_cylinder(x: float, z: float, r: float, h: float) -> void:
 	_bodies.add_child(col)
 
 func _solid_box(xf: Transform3D, box: AABB) -> void:
+	# (thin pieces such as fences still get a solid of some thickness)
+	var size := Vector3(maxf(box.size.x, 0.12), maxf(box.size.y, 0.12), maxf(box.size.z, 0.12))
 	var shape := BoxShape3D.new()
-	shape.size = box.size
+	shape.size = size
 	var col := CollisionShape3D.new()
 	col.shape = shape
 	col.transform = xf * Transform3D(Basis.IDENTITY, box.get_center())
 	_bodies.add_child(col)
+	_solids.append([xf, AABB(box.get_center() - size * 0.5, size)])
+
+## Moves [p] (on the ground) out of any solid built here, so nothing stands inside a wall or on a roof.
+func clear_spot(p: Vector3, clearance := 0.9) -> Vector3:
+	var q := p
+	for _pass in 4:
+		var moved := false
+		for s in _solids:
+			var xf: Transform3D = s[0]
+			var box: AABB = s[1]
+			var inv := xf.affine_inverse()
+			var lp := inv * q
+			# (only solids that reach the ground here count)
+			if lp.y < box.position.y - 0.5 or lp.y > box.end.y + 0.5:
+				continue
+			var sc := xf.basis.get_scale()
+			var mx := clearance / maxf(sc.x, 0.01)
+			var mz := clearance / maxf(sc.z, 0.01)
+			if lp.x < box.position.x - mx or lp.x > box.end.x + mx or lp.z < box.position.z - mz or lp.z > box.end.z + mz:
+				continue
+			# Out by the shortest way
+			var outs := [
+				[lp.x - (box.position.x - mx), Vector3(box.position.x - mx - 0.01, lp.y, lp.z)],
+				[(box.end.x + mx) - lp.x, Vector3(box.end.x + mx + 0.01, lp.y, lp.z)],
+				[lp.z - (box.position.z - mz), Vector3(lp.x, lp.y, box.position.z - mz - 0.01)],
+				[(box.end.z + mz) - lp.z, Vector3(lp.x, lp.y, box.end.z + mz + 0.01)],
+			]
+			var best: Array = outs[0]
+			for o: Array in outs:
+				if float(o[0]) < float(best[0]):
+					best = o
+			var out_local: Vector3 = best[1]
+			var w: Vector3 = xf * out_local
+			q = Vector3(w.x, terrain.height_at(w.x, w.z) + (p.y - terrain.height_at(p.x, p.z)), w.z)
+			moved = true
+		if not moved:
+			break
+	return q
 
 ## Puts a model (OBJ mesh or a scene) at x, z, solid if [solid], returns its node.
 func _place(path: String, x: float, z: float, yaw: float, s: float, solid := true, sink := 0.05, dark := 0.85) -> Node3D:

@@ -51,17 +51,25 @@ var _fps := 0
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_font = ThemeDB.fallback_font
 	_layout()
 	GameState.settings_changed.connect(_layout)
 	resized.connect(_layout)
 
+## The screen this layer covers (its own size; the window's while it has none yet).
+func screen() -> Vector2:
+	if size.x > 1.0 and size.y > 1.0:
+		return size
+	var vr := get_viewport_rect().size if is_inside_tree() else Vector2.ZERO
+	return vr if vr.x > 1.0 and vr.y > 1.0 else Vector2(1280.0, 720.0)
+
 func _layout() -> void:
 	buttons.clear()
 	var k := float(GameState.settings.get("button_scale", 1.0))
-	var w := size.x if size.x > 0.0 else 1280.0
-	var h := size.y if size.y > 0.0 else 720.0
+	var scr := screen()
+	var w := scr.x
+	var h := scr.y
 	for b in BASE_BUTTONS:
 		buttons.append({"id": b[0], "label": b[1], "pos": Vector2(w - float(b[2]) * k, h - float(b[3]) * k), "r": float(b[4]) * k, "color": b[5]})
 	var f: Array = FLASK_BTN
@@ -101,10 +109,11 @@ func _touch(i: int, p: Vector2, pressed: bool) -> void:
 			_touch_button[i] = b["id"]
 			_button_down(b["id"])
 			return
-		if p.x < size.x * 0.42 and _stick_finger < 0:
+		var scr := screen()
+		if p.x < scr.x * 0.42 and _stick_finger < 0:
 			_stick_finger = i
 			var r := 80.0 * float(GameState.settings.get("button_scale", 1.0))
-			_stick_origin = Vector2(clampf(p.x, r + 20.0, size.x * 0.42), clampf(p.y, r + 20.0, size.y - r - 20.0))
+			_stick_origin = Vector2(clampf(p.x, r + 20.0, scr.x * 0.42), clampf(p.y, r + 20.0, scr.y - r - 20.0))
 			_stick_pos = p
 			_update_stick()
 			Pad.touch_move = true
@@ -249,8 +258,8 @@ func _bar(r: Rect2, frac: float, col: Color, ghost := -1.0) -> void:
 func _draw() -> void:
 	if suppressed:
 		return
-	var W := size.x
-	var H := size.y
+	var W := screen().x
+	var H := screen().y
 	if player:
 		# Health (wider as it grows) and stamina
 		var hpw := clampf(player.max_hp * 0.95, 260.0, 560.0)

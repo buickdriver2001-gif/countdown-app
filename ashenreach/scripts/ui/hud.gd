@@ -25,7 +25,7 @@ func setup(w: World) -> void:
 	touch.world = w
 	touch.player = w.player
 	add_child(touch)
-	touch.set_anchors_preset(Control.PRESET_FULL_RECT)
+	touch.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	touch.menu_pressed.connect(open_pause)
 	player.said.connect(func(t): touch.toast(t))
 
@@ -80,12 +80,12 @@ func _open(kind: String, pause := false) -> VBoxContainer:
 	_menu_kind = kind
 	var shade := ColorRect.new()
 	shade.color = Color(0, 0, 0, 0.55)
-	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	shade.theme = _theme
 	add_child(shade)
 	_menu = shade
 	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	shade.add_child(center)
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(560, 0)

@@ -5,6 +5,7 @@ extends Node3D
 ## and the rules that bind them: death and waking, resting, the boss fight.
 
 var terrain: Terrain
+var forest: Forest
 var fx: Fx
 var player: Player
 var cam: CameraRig
@@ -65,7 +66,7 @@ func build() -> void:
 	_build_light()
 	_build_land()
 	_build_places()
-	var forest := Forest.new()
+	forest = Forest.new()
 	forest.name = "Forest"
 	add_child(forest)
 	forest.build(self)
@@ -137,15 +138,16 @@ func _update_light(delta: float) -> void:
 	sun.visible = day > 0.01
 	sun.light_color = Color(1.0, 0.86, 0.7).lerp(Color(1.0, 0.55, 0.3), clampf(dusk, 0.0, 1.0))
 	moon.rotation = Vector3(deg_to_rad(-50.0), deg_to_rad(140.0), 0.0)
-	moon.light_energy = (1.0 - day) * 0.32
+	moon.light_energy = (1.0 - day) * 0.62
 	moon.visible = day < 0.99
 	var night := 1.0 - day
-	sky_mat.sky_top_color = Color(0.22, 0.27, 0.36).lerp(Color(0.02, 0.03, 0.07), night)
+	sky_mat.sky_top_color = Color(0.22, 0.27, 0.36).lerp(Color(0.05, 0.07, 0.14), night)
 	var horizon := Color(0.58, 0.55, 0.52).lerp(Color(0.85, 0.48, 0.3), clampf(dusk, 0.0, 1.0) * 0.8)
-	sky_mat.sky_horizon_color = horizon.lerp(Color(0.06, 0.07, 0.12), night)
-	var fog_col := Color(0.52, 0.55, 0.6).lerp(Color(0.62, 0.45, 0.38), clampf(dusk, 0.0, 1.0) * 0.6).lerp(Color(0.05, 0.06, 0.1), night)
+	sky_mat.sky_horizon_color = horizon.lerp(Color(0.12, 0.14, 0.22), night)
+	var fog_col := Color(0.52, 0.55, 0.6).lerp(Color(0.62, 0.45, 0.38), clampf(dusk, 0.0, 1.0) * 0.6).lerp(Color(0.08, 0.1, 0.16), night)
 	env.fog_light_color = fog_col.lerp(Color(0.35, 0.38, 0.42), raining * 0.5)
-	env.ambient_light_energy = lerpf(0.75, 0.32, night) * (1.0 - raining * 0.2)
+	# (night is dark, but a moonlit dark you can still fight in)
+	env.ambient_light_energy = lerpf(0.75, 1.1, night) * (1.0 - raining * 0.2)
 	env.fog_density = _fog_base * (1.0 + raining * 0.9 + night * 0.35)
 
 var _fog_base := 0.012
@@ -346,7 +348,10 @@ func _spawn_enemies() -> void:
 		var route: Array = []
 		for pt in sp[4]:
 			route.append(at(float(pt[0]), float(pt[1]), 0.05))
-		en.setup(self, str(sp[0]), at(float(sp[1]), float(sp[2]), 0.05), deg_to_rad(float(sp[3])), route, bool(sp[5]))
+		var spot := forest.clear_spot(at(float(sp[1]), float(sp[2]), 0.05))
+		for r in route.size():
+			route[r] = forest.clear_spot(route[r])
+		en.setup(self, str(sp[0]), spot, deg_to_rad(float(sp[3])), route, bool(sp[5]))
 		en.spawn_id = "s%d" % i
 		en.player = player
 		enemies.append(en)
@@ -362,7 +367,7 @@ func _build_boss() -> void:
 	boss.name = "Boss"
 	add_child(boss)
 	var c := at(KEEP.x, KEEP.y)
-	boss.setup_boss(self, at(KEEP.x, KEEP.y - 6.0, 0.1), 0.0, c, 24.0)
+	boss.setup_boss(self, forest.clear_spot(at(KEEP.x, KEEP.y - 6.0, 0.1), 1.4), 0.0, c, 24.0)
 	boss.player = player
 	boss.rotation.y = PI
 	boss.defeated.connect(_on_boss_defeated)
@@ -396,11 +401,11 @@ func steer(who: Actor, dir: Vector3) -> Vector3:
 	var space := get_world_3d().direct_space_state
 	var from := who.global_position + Vector3.UP * 0.8
 	var out := dir
-	var q := PhysicsRayQueryParameters3D.create(from, from + dir * 2.2, 1)
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir * 2.2, 1 | 16)
 	if not space.intersect_ray(q).is_empty():
 		for ang in [0.7, -0.7, 1.3, -1.3]:
 			var d2 := dir.rotated(Vector3.UP, ang)
-			q = PhysicsRayQueryParameters3D.create(from, from + d2 * 2.2, 1)
+			q = PhysicsRayQueryParameters3D.create(from, from + d2 * 2.2, 1 | 16)
 			if space.intersect_ray(q).is_empty():
 				out = d2
 				break

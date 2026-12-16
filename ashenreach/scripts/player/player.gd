@@ -58,7 +58,7 @@ func setup(world_node: Node) -> void:
 	display_name = "You"
 	make_body(0.38, 1.85)
 	collision_layer = 2
-	collision_mask = 1 | 4
+	collision_mask = 1 | 4 | 16
 	equip_all(true)
 	refill()
 
@@ -455,7 +455,8 @@ func _state_dodge(delta: float) -> void:
 	var t := state_t / _dodge_len
 	# Invulnerable through the heart of the roll
 	iframes = t > 0.04 and t < 0.7
-	var speed := _dodge_dist / _dodge_len * 1.6 * clampf(1.0 - t, 0.0, 1.0)
+	# (fast at first, easing to a stop: over the whole roll this covers _dodge_dist)
+	var speed := _dodge_dist / _dodge_len * 2.0 * clampf(1.0 - t, 0.0, 1.0)
 	velocity.x = _dodge_dir.x * speed
 	velocity.z = _dodge_dir.z * speed
 	if t >= 0.72:
