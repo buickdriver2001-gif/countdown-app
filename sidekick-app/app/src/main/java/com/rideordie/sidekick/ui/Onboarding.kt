@@ -92,11 +92,11 @@ fun Onboarding(vm: SidekickViewModel, permits: Permits) {
             }
             else -> {
                 Title("Who's riding with you?")
-                Persona.entries.forEach { p -> Choice(p.title, p.blurb, vm.persona == p) { vm.setPersona(p) } }
+                Persona.entries.forEach { p -> Choice(p.title, p.blurb, vm.persona == p) { vm.choosePersona(p) } }
                 var name by remember(vm.persona) { mutableStateOf(vm.name) }
                 OutlinedTextField(name, {
                     name = it.take(24)
-                    if (name.isNotBlank()) vm.setName(name)
+                    if (name.isNotBlank()) vm.chooseName(name)
                 }, singleLine = true, label = { Text("Name") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             }
         }

@@ -127,9 +127,9 @@ private fun App(vm: SidekickViewModel) {
                 vm,
                 TalkActions(
                     talk = { withMic { vm.talk() } },
-                    handsFree = { on -> if (on) withMic { vm.setHandsFree(true) } else vm.setHandsFree(false) },
+                    handsFree = { on -> if (on) withMic { vm.switchHandsFree(true) } else vm.switchHandsFree(false) },
                     camera = { on -> if (on) withCam { vm.setCamera(true) } else vm.setCamera(false) },
-                    watch = { on -> if (on) withCam { vm.setWatching(true) } else vm.setWatching(false) },
+                    watch = { on -> if (on) withCam { vm.switchWatching(true) } else vm.switchWatching(false) },
                     look = { withCam { vm.lookNow() } },
                     openTracker = { screen = "tracker" },
                     openSettings = { screen = "settings" },

@@ -77,19 +77,19 @@ fun SettingsScreen(vm: SidekickViewModel, back: () -> Unit) {
                 Text("Gemma 4 has the most generous free allowance. Flash models are smarter but you get fewer free calls a day.",
                     color = Palette.TextLo, fontSize = 13.sp)
                 vm.models.forEach { m ->
-                    Choice(m.displayName, m.id, vm.model == m.id) { vm.setModel(m.id) }
+                    Choice(m.displayName, m.id, vm.model == m.id) { vm.chooseModel(m.id) }
                 }
             }
 
             Section("Personality")
             Persona.entries.forEach { p ->
-                Choice(p.title, p.blurb, vm.persona == p) { vm.setPersona(p) }
+                Choice(p.title, p.blurb, vm.persona == p) { vm.choosePersona(p) }
             }
             var name by remember(vm.name) { mutableStateOf(vm.name) }
             OutlinedTextField(name, { name = it.take(24) }, singleLine = true, label = { Text("Name") },
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
             if (name.trim() != vm.name) {
-                TextButton(onClick = { vm.setName(name) }) { Text("Save name", color = Palette.Teal) }
+                TextButton(onClick = { vm.chooseName(name) }) { Text("Save name", color = Palette.Teal) }
             }
 
             Section("Voice")

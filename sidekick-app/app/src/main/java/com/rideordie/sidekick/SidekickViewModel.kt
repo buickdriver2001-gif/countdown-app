@@ -255,7 +255,7 @@ class SidekickViewModel(app: Application) : AndroidViewModel(app) {
                 val pick = list?.let { GeminiClient.pickDefault(it) }
                 if (canRetry && pick != null && pick.id != sidekick.model) {
                     models = list.orEmpty()
-                    setModel(pick.id)
+                    chooseModel(pick.id)
                     info("The AI model changed, so I switched to ${pick.displayName}.")
                     return true
                 }
@@ -279,7 +279,7 @@ class SidekickViewModel(app: Application) : AndroidViewModel(app) {
         addLine(ChatLine("sidekick", out.say, now(), out.wiki?.title, out.wiki?.url, withPhoto))
         for (c in out.changes) addLine(ChatLine("info", c, now()))
         prefs.saveHistory(sidekick.historySnapshot())
-        out.watch?.let { setWatching(it) }
+        out.watch?.let { switchWatching(it) }
         speak(out.say)
     }
 
@@ -329,7 +329,7 @@ class SidekickViewModel(app: Application) : AndroidViewModel(app) {
         listen()
     }
 
-    fun setHandsFree(on: Boolean) {
+    fun switchHandsFree(on: Boolean) {
         handsFree = on
         if (on) {
             info("Hands-free is on. Say \"hey partner\", then your question.")
@@ -348,7 +348,7 @@ class SidekickViewModel(app: Application) : AndroidViewModel(app) {
         if (!on) {
             eyes.unbind()
             cameraReady = false
-            if (watching) setWatching(false)
+            if (watching) switchWatching(false)
         }
     }
 
@@ -370,7 +370,7 @@ class SidekickViewModel(app: Application) : AndroidViewModel(app) {
         return eyes.snap()
     }
 
-    fun setWatching(on: Boolean) {
+    fun switchWatching(on: Boolean) {
         if (on == watching) return
         watching = on
         watchJob?.cancel()
@@ -489,7 +489,7 @@ class SidekickViewModel(app: Application) : AndroidViewModel(app) {
                 hasKey = true
                 budget.reset()
                 models = list.filter { GeminiClient.pickDefault(listOf(it)) != null }
-                setModel(pick.id)
+                chooseModel(pick.id)
                 keyOk = true
                 keyStatus = "Your key works. Using ${pick.displayName}."
                 then(true)
@@ -518,21 +518,21 @@ class SidekickViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setModel(id: String) {
+    fun chooseModel(id: String) {
         prefs.model = id
         sidekick.model = id
         model = id
     }
 
-    fun setPersona(p: Persona) {
+    fun choosePersona(p: Persona) {
         val wasDefault = prefs.name == prefs.persona.defaultName
         prefs.persona = p
         persona = p
         sidekick.persona = p
-        if (wasDefault) setName(p.defaultName)
+        if (wasDefault) chooseName(p.defaultName)
     }
 
-    fun setName(n: String) {
+    fun chooseName(n: String) {
         prefs.name = n.ifBlank { persona.defaultName }
         name = prefs.name
         sidekick.name = name
