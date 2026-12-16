@@ -451,19 +451,28 @@ func _ui() -> void:
 	if hud:
 		var t := hud.touch
 		hud.set_playing(true)
+		var r := Touch.STICK * t.scale_k
+		var home := t._rest(true)
+		ok(home.x >= r and home.y <= t.size.y - r, "the move stick sits wholly on screen, bottom left")
+		var far := InputEventScreenTouch.new()
+		far.index = 1
+		far.pressed = true
+		far.position = Vector2(t.size.x * 0.3, t.size.y * 0.35)
+		t._input(far)
+		ok(t._move_id == -1, "a touch far from the stick doesn't grab it")
 		var press := InputEventScreenTouch.new()
 		press.index = 0
 		press.pressed = true
-		press.position = Vector2(4, t.size.y - 3)
+		press.position = home + Vector2(20, 10)
 		t._input(press)
-		var r := Touch.STICK * t.scale_k
-		ok(t._move_id == 0 and t._move_origin.x >= r and t._move_origin.y <= t.size.y - r, "a thumb at the very edge still gets a whole stick on screen")
+		ok(t._move_id == 0 and t._move_origin == home, "a thumb on the stick takes hold of it where it sits")
 		var drag := InputEventScreenDrag.new()
 		drag.index = 0
 		drag.position = Vector2(-300, t.size.y + 300)
 		t._input(drag)
-		ok(t._move_origin.x >= r and t._move_origin.y <= t.size.y - r, "dragging off the screen doesn't take the stick with it")
+		ok(t._move_origin == home, "sliding off the screen doesn't move the stick")
 		ok(Pad.move.length() > 0.9 and Pad.move.x < 0.0 and Pad.move.y < 0.0, "and still runs that way, full speed")
+		ok(t._move_knob.length() <= r + 0.01, "the knob stays at the stick's edge")
 		var lift := InputEventScreenTouch.new()
 		lift.index = 0
 		lift.pressed = false

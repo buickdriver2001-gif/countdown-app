@@ -1,9 +1,12 @@
 class_name Touch
 extends Control
-## The touch screen: a stick for each thumb that appears wherever it lands (left half moves, right half aims, and
-## pushing the aim stick past a third of the way fires), plus buttons for sprint, med kit and reload.
+## The touch screen: two stationary sticks, bottom left to move and bottom right to aim (pushing the aim stick past
+## a third of the way fires). The sticks never move; only their knobs follow the thumbs. Plus buttons for sprint,
+## med kit and reload.
 
-const STICK := 92.0
+const STICK := 100.0
+## How far from a stick a thumb can land and still take hold of it (times its size).
+const GRAB := 1.8
 const DEAD := 0.1
 
 var scale_k := 1.0
@@ -66,13 +69,14 @@ func _input(event: InputEvent) -> void:
 			# (touches on the top bar, where the gauges are, never start a stick)
 			if p.y < 120.0:
 				return
-			if p.x < size.x * 0.5 and _move_id == -1:
+			var reach := STICK * scale_k * GRAB
+			if p.x < size.x * 0.5 and _move_id == -1 and p.distance_to(_rest(true)) <= reach:
 				_move_id = t.index
 				_move_origin = _base_for(p, true)
 				_move_knob = (p - _move_origin).limit_length(STICK * scale_k)
 				Pad.touch_move = true
 				Pad.move = _value(_move_knob)
-			elif p.x >= size.x * 0.5 and _aim_id == -1:
+			elif p.x >= size.x * 0.5 and _aim_id == -1 and p.distance_to(_rest(false)) <= reach:
 				_aim_id = t.index
 				_aim_origin = _base_for(p, false)
 				_aim_knob = (p - _aim_origin).limit_length(STICK * scale_k)
@@ -104,32 +108,20 @@ func _input(event: InputEvent) -> void:
 			Pad.aim = _value(_aim_knob)
 			queue_redraw()
 
-func fixed() -> bool:
-	return bool(Game.settings.get("fixed_sticks", false))
+## A stick's base: always at its own place.
+func _base_for(_p: Vector2, left: bool) -> Vector2:
+	return _rest(left)
 
-## Where a stick's base goes for a thumb landing at [p]: right there (kept wholly on screen), or at its usual
-## place when the sticks are fixed.
-func _base_for(p: Vector2, left: bool) -> Vector2:
-	if fixed():
-		return _rest(left)
-	return _on_screen(p)
-
-## The base follows a thumb that slides past the edge of the stick (so it never feels stuck), but never off
-## the screen. Fixed sticks stay put.
-func _follow(origin: Vector2, thumb: Vector2, radius: float, left: bool) -> Vector2:
-	if fixed():
-		return _rest(left)
-	var off := thumb - origin
-	if off.length() > radius:
-		origin = thumb - off.normalized() * radius
-	return _on_screen(origin)
+## The base never moves, wherever the thumb slides (the knob just stays at the stick's edge).
+func _follow(_origin: Vector2, _thumb: Vector2, _radius: float, left: bool) -> Vector2:
+	return _rest(left)
 
 func _on_screen(p: Vector2) -> Vector2:
 	var m := STICK * scale_k + 14.0
 	return Vector2(clampf(p.x, m, size.x - m), clampf(p.y, 120.0 + m * 0.5, size.y - m))
 
 func _rest(left: bool) -> Vector2:
-	var at := Vector2(190.0 * scale_k, size.y - 150.0 * scale_k) if left else Vector2(size.x - 190.0 * scale_k, size.y - 150.0 * scale_k)
+	var at := Vector2(200.0 * scale_k, size.y - 170.0 * scale_k) if left else Vector2(size.x - 200.0 * scale_k, size.y - 170.0 * scale_k)
 	return _on_screen(at)
 
 ## The knob's offset as a stick value (y up), with a small dead zone and a smooth start.

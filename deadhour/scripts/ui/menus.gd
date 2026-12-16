@@ -222,7 +222,6 @@ func settings() -> void:
 	v.add_child(_toggle("AIM ASSIST", "aim_assist"))
 	v.add_child(_toggle("VIBRATION", "vibration"))
 	v.add_child(_slider("BUTTON SIZE", "button_scale", 0.7, 1.5))
-	v.add_child(_toggle("FIXED STICKS", "fixed_sticks"))
 	v.add_child(_toggle("SHOW FPS", "show_fps"))
 	_back_button(v)
 
@@ -303,8 +302,8 @@ static func _dot_icon(c: Color) -> Texture2D:
 func controls() -> void:
 	var v := _dialog("CONTROLS", 760)
 	var lines := [
-		["LEFT THUMB", "Touch anywhere on the left half and slide to run. (Settings: Fixed Sticks keeps both sticks in one place.)"],
-		["RIGHT THUMB", "Slide to aim. Push past the inner ring to fire."],
+		["LEFT STICK", "Bottom left. Push the knob to run; the stick itself stays put."],
+		["RIGHT STICK", "Bottom right. Push to aim; past the inner ring it fires."],
 		["SPRINT", "Sprint on and off. Uses stamina; aiming stops it."],
 		["MED", "Patch yourself up with a med kit."],
 		["RELOAD", "Reload early (it reloads by itself when empty)."],
