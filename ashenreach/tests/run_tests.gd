@@ -1,4 +1,4 @@
-extends SceneTree
+extends Node
 ## Headless checks of the whole game: the world builds, the knight moves, rolls, fights, blocks and parries, the
 ## enemies see, chase and strike, death drops your embers and resting brings back the dead, levelling and gear work,
 ## the boss fight runs through both phases, saves round-trip, and the touch controls do what they should.
@@ -16,15 +16,15 @@ func check(ok: bool, what: String) -> void:
 		failures += 1
 		print("  FAIL ", what)
 
-func _initialize() -> void:
+func _ready() -> void:
 	_run.call_deferred()
 
 func secs(t: float) -> void:
-	await create_timer(t).timeout
+	await get_tree().create_timer(t).timeout
 
 func frames(n: int) -> void:
 	for i in n:
-		await physics_frame
+		await get_tree().physics_frame
 
 func _run() -> void:
 	var t0 := Time.get_ticks_msec()
@@ -32,12 +32,12 @@ func _run() -> void:
 	GameState.started = true
 	world = World.new()
 	world.name = "World"
-	root.add_child(world)
+	get_tree().root.add_child(world)
 	world.freeze_time = true
 	world._rain_timer = 99999.0
 	hud = Hud.new()
 	hud.name = "Hud"
-	root.add_child(hud)
+	get_tree().root.add_child(hud)
 	hud.setup(world)
 	world.hud = hud
 	player = world.player
@@ -60,7 +60,7 @@ func _run() -> void:
 	await _test_graphics()
 	print("total %.1f s" % ((Time.get_ticks_msec() - t0) / 1000.0))
 	print("ALL TESTS PASSED" if failures == 0 else "TESTS FAILED: %d" % failures)
-	quit(0 if failures == 0 else 1)
+	get_tree().quit(0 if failures == 0 else 1)
 
 # ---- Helpers ----
 

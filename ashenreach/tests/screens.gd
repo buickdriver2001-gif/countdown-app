@@ -1,4 +1,4 @@
-extends SceneTree
+extends Node
 ## Pictures of the game for review (run on a desktop with a screen): the glade, a fight, the village, the
 ## graveyard, the Warden, a menu, and the forest at night. Saved into shots/.
 
@@ -6,16 +6,16 @@ var world: World
 var hud: Hud
 var player: Player
 
-func _initialize() -> void:
+func _ready() -> void:
 	_run.call_deferred()
 
 func secs(t: float) -> void:
-	await create_timer(t).timeout
+	await get_tree().create_timer(t).timeout
 
 func shot(name: String) -> void:
-	await process_frame
-	await process_frame
-	var img := root.get_viewport().get_texture().get_image()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var img := get_viewport().get_texture().get_image()
 	img.save_png(ProjectSettings.globalize_path("res://shots/%s.png" % name))
 	print("saved shots/%s.png %s" % [name, str(img.get_size())])
 
@@ -32,13 +32,13 @@ func _run() -> void:
 	GameState.started = true
 	world = World.new()
 	world.name = "World"
-	root.add_child(world)
+	get_tree().root.add_child(world)
 	world.freeze_time = true
 	world._rain_timer = 99999.0
 	world.time_of_day = 0.36
 	hud = Hud.new()
 	hud.name = "Hud"
-	root.add_child(hud)
+	get_tree().root.add_child(hud)
 	hud.setup(world)
 	world.hud = hud
 	player = world.player
@@ -111,4 +111,4 @@ func _run() -> void:
 	place(-40.0, 40.0, Vector3(0.6, 0, -0.8), 0.0, -0.15)
 	await secs(1.5)
 	await shot("10_rain_dusk")
-	quit(0)
+	get_tree().quit(0)
