@@ -37,4 +37,4 @@ jobs:
             --repo "${{ github.repository }}" \
             --title "Wanderstar (newest)" \
             --latest=false \
-            --notes "$(printf '%s\n' 'This link always has the newest Wanderstar.' '' 'Install Wanderstar.apk.' 'Wanderstar-Test.apk is only for testing.')"
+            --notes "$(printf '%s\n' 'This link always has the newest Wanderstar playtest.' '' 'This test build installs separately and does not replace your existing Wanderstar app or its saves.')"
