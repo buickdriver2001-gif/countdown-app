@@ -73,11 +73,9 @@ jobs:
         run: |
           sudo apt-get install -y -q xvfb libgl1-mesa-dri libglx-mesa0 mesa-vulkan-drivers >/dev/null 2>&1 || true
           mkdir -p shots
-          # The phone's own renderer (Vulkan, drawn in software here), then the simpler one
-          timeout 900 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-method mobile --rendering-driver vulkan \
-            res://tests/screens.tscn -- --shots=mobile 2>&1 | tee ../shots-log.txt | tail -40 || true
-          timeout 600 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-method gl_compatibility --rendering-driver opengl3 \
-            res://tests/screens.tscn -- --shots=compat 2>&1 | tee -a ../shots-log.txt | tail -20 || true
+          # (software OpenGL on the virtual desktop: the Vulkan renderer has no display here)
+          timeout 900 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-method gl_compatibility --rendering-driver opengl3 \
+            res://tests/screens.tscn -- --shots=compat 2>&1 | tee ../shots-log.txt | tail -30 || true
           ls -laR shots
       - name: Export the signed APK
         env:

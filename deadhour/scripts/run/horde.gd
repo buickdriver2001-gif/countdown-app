@@ -148,7 +148,7 @@ func _spawning(delta: float, target_pos: Vector3) -> void:
 	if alive_count() >= target:
 		return
 	if city_mode:
-		var p := find_spot(target_pos, 24.0, 40.0)
+		var p := find_spot(target_pos, 20.0, 36.0)
 		if p != Vector3.INF:
 			spawn(pick_kind(), p, run.city.nav, Zombie.CHASE)
 	else:

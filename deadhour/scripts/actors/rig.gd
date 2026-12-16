@@ -125,7 +125,7 @@ static func survivor_outfit() -> Dictionary:
 static func zombie_outfit(rng: RandomNumberGenerator, kind: String) -> Dictionary:
 	var skin: Color = SKINS[rng.randi_range(0, SKINS.size() - 1)]
 	var o := {"skin": skin, "hand": skin, "hair": HAIRS[rng.randi_range(0, HAIRS.size() - 1)],
-		"rot": rng.randf_range(0.75, 1.0), "blood": rng.randf_range(0.35, 1.0)}
+		"rot": rng.randf_range(0.75, 1.0), "blood": rng.randf_range(0.2, 0.7)}
 	var shirts := [Color(0.55, 0.12, 0.1), Color(0.15, 0.25, 0.45), Color(0.6, 0.55, 0.42), Color(0.2, 0.35, 0.22),
 		Color(0.42, 0.42, 0.45), Color(0.62, 0.45, 0.15), Color(0.32, 0.2, 0.38), Color(0.75, 0.72, 0.66)]
 	var trousers := [Color(0.12, 0.15, 0.25), Color(0.2, 0.2, 0.22), Color(0.36, 0.3, 0.22), Color(0.1, 0.1, 0.1)]
@@ -149,7 +149,7 @@ static func zombie_outfit(rng: RandomNumberGenerator, kind: String) -> Dictionar
 				"shoe": Color(0.28, 0.18, 0.08)}, true)
 		10:  # a big man in a vest
 			o.merge({"top": Color(0.18, 0.18, 0.18), "sleeve": skin, "trouser": Color(0.27, 0.27, 0.2),
-				"shoe": Color(0.1, 0.08, 0.06), "blood": 1.0}, true)
+				"shoe": Color(0.1, 0.08, 0.06), "blood": 0.85}, true)
 		11:  # out jogging
 			var s2: Color = [Color(0.85, 0.2, 0.3), Color(0.2, 0.6, 0.8), Color(0.9, 0.85, 0.2)][rng.randi_range(0, 2)]
 			o.merge({"top": s2, "sleeve": skin, "trouser": Color(0.08, 0.08, 0.1), "shoe": Color(0.85, 0.85, 0.85)}, true)

@@ -3,8 +3,8 @@ extends Camera3D
 ## The camera: high above and a little behind the survivor, looking ahead to where they aim, with a shake for
 ## gunfire and explosions.
 
-const OFFSET := Vector3(0.0, 23.0, 14.5)
-const ROOF_OFFSET := Vector3(0.0, 20.0, 12.5)
+const OFFSET := Vector3(0.0, 16.5, 10.0)
+const ROOF_OFFSET := Vector3(0.0, 15.5, 9.5)
 
 var target: Node3D
 var look_ahead := Vector3.ZERO

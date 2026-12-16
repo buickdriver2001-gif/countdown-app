@@ -76,10 +76,10 @@ void fragment() {
 	}
 	if (blood > 0.0) {
 		// dried and fresh blood, thickest round the mouth, chest and hands
-		float b = smoothstep(0.62 - 0.25 * blood, 0.72 - 0.25 * blood, noise(body * 4.3 + 11.0));
+		float b = smoothstep(0.7 - 0.14 * blood, 0.78 - 0.14 * blood, noise(body * 4.3 + 11.0));
 		float mouth = smoothstep(0.3, 0.0, length(body.xz) - 0.02) * step(1.45, body.y) * step(body.y, 1.62);
 		b = max(b, mouth * blood);
-		c = mix(c, mix(vec3(0.3, 0.02, 0.02), vec3(0.16, 0.02, 0.02), n1), clamp(b * blood, 0.0, 0.9));
+		c = mix(c, mix(vec3(0.26, 0.03, 0.02), vec3(0.14, 0.03, 0.02), n1), clamp(b * blood, 0.0, 0.75));
 		rough = mix(rough, 0.35, b * blood * 0.6);
 	}
 	if (burn > 0.0) {

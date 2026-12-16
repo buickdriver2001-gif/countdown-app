@@ -10,7 +10,7 @@ void fragment() {
 	float scene = texture(depth_tex, SCREEN_UV).r;
 	float me = FRAGCOORD.z;
 	// (the main renderers keep depth reversed, 1 near and 0 far; the compatibility renderer does not)
-	bool hidden = CURRENT_RENDERER == RENDERER_COMPATIBILITY ? me > scene + 0.0005 : me < scene - 0.00005;
+	bool hidden = CURRENT_RENDERER == RENDERER_COMPATIBILITY ? me > scene + 0.002 : me < scene - 0.0002;
 	if (!hidden) {
 		discard;
 	}

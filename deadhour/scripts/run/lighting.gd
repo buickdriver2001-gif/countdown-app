@@ -142,7 +142,7 @@ func set_night(n: float) -> void:
 		var elev2 := deg_to_rad(52.0)
 		sun_dir = Vector3(cos(elev2) * 0.5, -sin(elev2), -cos(elev2) * 0.85).normalized()
 		sun.light_color = Color(0.6, 0.7, 1.0)
-		sun.light_energy = lerpf(0.05, 0.42, (dark - 0.5) * 2.0)
+		sun.light_energy = lerpf(0.1, 0.6, (dark - 0.5) * 2.0)
 	sun.basis = Basis.looking_at(sun_dir, Vector3.UP)
 	var sky_day := Color(0.62, 0.5, 0.45)
 	var sky_dusk := Color(0.32, 0.2, 0.26)
@@ -152,13 +152,13 @@ func set_night(n: float) -> void:
 	env.fog_light_color = sky.lerp(Color(0.05, 0.06, 0.1), dark * 0.5)
 	env.fog_density = lerpf(0.005, 0.011, dark)
 	env.ambient_light_color = Color(0.62, 0.55, 0.55).lerp(Color(0.45, 0.38, 0.48), dusk).lerp(Color(0.3, 0.36, 0.55), dark)
-	env.ambient_light_energy = lerpf(0.55, 0.42, dark)
+	env.ambient_light_energy = lerpf(0.55, 0.62, dark)
 	# Street lights, windows and the light pools
 	var lit := smoothstep(0.3, 0.6, night)
 	_bulb_mat.albedo_color = Color(1.0, 0.85, 0.6) * lerpf(0.5, 3.0, lit)
 	_bulbs.visible = lit > 0.02
 	var c := _pool_mat.albedo_color
-	c.a = 0.34 * lit
+	c.a = 0.42 * lit
 	_pool_mat.albedo_color = c
 	_pools_mm.visible = lit > 0.02
 	for m in Batcher.window_materials:
@@ -167,7 +167,7 @@ func set_night(n: float) -> void:
 		m.emission = Color(1.0, 0.82, 0.55)
 		m.emission_energy_multiplier = 1.6 * lit
 	for l in _pool:
-		l.light_energy = 1.7 * lit
+		l.light_energy = 2.2 * lit
 
 func _process(delta: float) -> void:
 	_clock += delta
