@@ -1,0 +1,114 @@
+name: Build Dead Hour APK
+# Dead Hour is a Godot 4 project (deadhour/). Every push: import it, run its headless tests, take screenshots on a
+# virtual desktop, export a signed Android APK and publish it. Logs and screenshots go on the "deadhour-checks"
+# pre-release (not an app download).
+on:
+  push:
+    paths:
+      - 'deadhour/**'
+      - '.github/workflows/deadhour.yml'
+      - '.github/scripts/gdscript_lsp_check.py'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: deadhour
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GODOT_TAG: "4.8-stable"
+      GODOT_TPL: "4.8.stable"
+    defaults:
+      run:
+        working-directory: deadhour
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Get Godot and its export templates
+        working-directory: /tmp
+        run: |
+          set -e
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_TAG}"
+          wget -q "$base/Godot_v${GODOT_TAG}_linux.x86_64.zip"
+          unzip -q "Godot_v${GODOT_TAG}_linux.x86_64.zip"
+          sudo mv "Godot_v${GODOT_TAG}_linux.x86_64" /usr/local/bin/godot
+          wget -q "$base/Godot_v${GODOT_TAG}_export_templates.tpz"
+          unzip -q "Godot_v${GODOT_TAG}_export_templates.tpz"
+          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_TPL}"
+          mv templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TPL}/"
+          godot --version
+      - name: Point Godot at the Android tools
+        working-directory: /tmp
+        run: |
+          set -e
+          keytool -genkeypair -keystore "$HOME/debug.keystore" -storepass android -alias androiddebugkey -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" -noprompt
+          mkdir -p "$HOME/.config/godot"
+          for f in editor_settings-4.tres editor_settings-4.8.tres; do
+            printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\nexport/android/debug_keystore = "%s"\nexport/android/debug_keystore_user = "androiddebugkey"\nexport/android/debug_keystore_pass = "android"\n' \
+              "$ANDROID_SDK_ROOT" "$JAVA_HOME" "$HOME/debug.keystore" > "$HOME/.config/godot/$f"
+          done
+          cat "$HOME/.config/godot/editor_settings-4.8.tres"
+      - name: Import the project
+        run: |
+          godot --headless --path . --import 2>&1 | tee ../import-log.txt | tail -40
+      - name: Check every script compiles
+        id: compile
+        run: |
+          set -o pipefail
+          timeout 300 python3 ../.github/scripts/gdscript_lsp_check.py . 2>&1 | tee ../compile-log.txt
+      - name: Headless tests
+        run: |
+          set -o pipefail
+          timeout 900 godot --headless --path . res://tests/tests.tscn 2>&1 | tee ../test-log.txt
+          grep -q "ALL TESTS PASSED" ../test-log.txt
+      - name: Screenshots on a virtual desktop
+        if: always() && steps.compile.outcome == 'success'
+        run: |
+          sudo apt-get install -y -q xvfb libgl1-mesa-dri libglx-mesa0 mesa-vulkan-drivers >/dev/null 2>&1 || true
+          mkdir -p shots
+          # The phone's own renderer (Vulkan, drawn in software here), then the simpler one
+          timeout 900 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-method mobile --rendering-driver vulkan \
+            res://tests/screens.tscn -- --shots=mobile 2>&1 | tee ../shots-log.txt | tail -40 || true
+          timeout 600 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-method gl_compatibility --rendering-driver opengl3 \
+            res://tests/screens.tscn -- --shots=compat 2>&1 | tee -a ../shots-log.txt | tail -20 || true
+          ls -laR shots
+      - name: Export the signed APK
+        env:
+          GODOT_ANDROID_KEYSTORE_RELEASE_PATH: ${{ github.workspace }}/signing.keystore
+          GODOT_ANDROID_KEYSTORE_RELEASE_USER: apps
+          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: synthnotes2026
+        run: |
+          set -e
+          mkdir -p build
+          sed -i "s/^version\/code=.*/version\/code=${{ github.run_number }}/" export_presets.cfg
+          godot --headless --path . --export-release "Android" build/DeadHour.apk 2>&1 | tee ../export-log.txt | tail -40
+          godot --headless --path . --export-release "Android Test" build/DeadHour-Test.apk 2>&1 | tail -20
+          ls -la build
+          test -s build/DeadHour.apk
+      - name: Keep the logs and screenshots
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip -qr "../deadhour-check-${{ github.run_number }}.zip" shots ../import-log.txt ../compile-log.txt ../lsp-editor-log.txt ../test-log.txt ../shots-log.txt ../export-log.txt 2>/dev/null || true
+          gh release view deadhour-checks >/dev/null 2>&1 || gh release create deadhour-checks --prerelease --title "Dead Hour checks" \
+            --notes "Test logs and screenshots from Dead Hour's automatic builds. Not an app download."
+          gh release upload deadhour-checks "../deadhour-check-${{ github.run_number }}.zip" --clobber
+      - name: Publish the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          gh release create "deadhour-build-${{ github.run_number }}" build/DeadHour.apk build/DeadHour-Test.apk \
+            --title "Dead Hour build ${{ github.run_number }}" --notes "Dead Hour build ${{ github.run_number }} (${GITHUB_SHA::7})." --prerelease
+          gh release view deadhour-latest >/dev/null 2>&1 || gh release create deadhour-latest --title "Dead Hour (newest build)" \
+            --notes "The newest Dead Hour build. Install DeadHour.apk."
+          gh release upload deadhour-latest build/DeadHour.apk --clobber
+          gh release edit deadhour-latest --notes "The newest Dead Hour build: ${{ github.run_number }} (${GITHUB_SHA::7}). Install DeadHour.apk."

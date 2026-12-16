@@ -1,0 +1,744 @@
+class_name Run
+extends Node3D
+## One night in the city. Find six fuses before the clock runs out (two are carried by the big ones), power the
+## tower's lift, hold the roof until the helicopter comes, and get aboard. Kills give experience; every level offers
+## three perk cards. Also drives the menu's backdrop: the same city, with the dead wandering and no one to chase.
+
+signal finished(result: Dictionary)
+
+enum { ATTRACT, INTRO, CITY, POWER, RIDE, ROOF, EXTRACT, OUT, DEAD }
+
+const POWER_SECONDS := 7.0
+const PAD_RADIUS := 3.4
+
+var seed_value := 1
+var night_no := 1
+var nightmare := false
+var rng := RandomNumberGenerator.new()
+
+var city: City
+var horde: Horde
+var survivor: Survivor
+var fx: Fx
+var pickups: Pickups
+var lighting: Lighting
+var cam: Cam
+var heli: Heli
+var hud: Hud
+
+var phase := ATTRACT
+var spawning := false
+var time_left := Data.RUN_SECONDS
+var roof_left := Data.ROOF_SECONDS
+var elapsed := 0.0
+var phase_time := 0.0
+var fuses := 0
+var kills := 0
+var level := 1
+var xp := 0
+var streak := 0
+var best_streak := 0
+var streak_timer := 0.0
+var kills_by_weapon := {}
+var rerolls := 1
+var pending_levels := 0
+var power := 0.0
+var time_bonus_seconds := 0.0
+var extracted := false
+var night := 0.0
+var result: Dictionary = {}
+
+var _events: Array = []
+var _cull_cool := 2.0
+var _door_hint_cool := 0.0
+var _fuse_lights: Array[StandardMaterial3D] = []
+var _attract_clock := 0.0
+var _boarding := 0.0
+
+# ---- Building the night ----
+
+## Makes the city and everything in it. Call once the run is in the scene tree.
+func build(seed_in: int, night_in: int, nightmare_in: bool) -> void:
+	seed_value = seed_in
+	night_no = night_in
+	nightmare = nightmare_in
+	rng.seed = seed_in * 7919 + 13
+	city = City.new()
+	city.name = "City"
+	add_child(city)
+	city.build(seed_in)
+	lighting = Lighting.new()
+	lighting.name = "Lighting"
+	add_child(lighting)
+	lighting.setup(city)
+	fx = Fx.new()
+	fx.name = "Fx"
+	add_child(fx)
+	pickups = Pickups.new()
+	pickups.name = "Pickups"
+	add_child(pickups)
+	pickups.setup(self)
+	horde = Horde.new()
+	horde.name = "Horde"
+	add_child(horde)
+	horde.setup(self, seed_in)
+	horde.toughness = 1.0 + 0.08 * (night_no - 1) + (0.6 if nightmare else 0.0)
+	horde.damage_scale = 1.0 + 0.05 * (night_no - 1) + (0.5 if nightmare else 0.0)
+	cam = Cam.new()
+	cam.name = "Cam"
+	add_child(cam)
+	cam.current = true
+	heli = Heli.new()
+	heli.name = "Heli"
+	add_child(heli)
+	heli.pad = city.helipad
+	for i in mini(8, city.smoke_spots.size()):
+		fx.smoke_column(city.smoke_spots[i])
+	for p in city.street_barrels:
+		var q := city.nav.nearest_walkable(p)
+		pickups.add_barrel(Vector3(q.x, city.height_at(q.x, q.z), q.z))
+	for p in city.roof_barrels:
+		pickups.add_barrel(Vector3(p.x, city.roof_y + 0.02, p.z))
+	_helipad()
+	_fuse_panel()
+	_place_fuses()
+	_place_kits()
+	_attract_begin()
+
+func _place_fuses() -> void:
+	var spots := city.fuse_spots.duplicate()
+	for k in spots.size():
+		var r := rng.randi_range(k, spots.size() - 1)
+		var t: Vector3 = spots[k]
+		spots[k] = spots[r]
+		spots[r] = t
+	var chosen: Array[Vector3] = []
+	for relax: float in [1.0, 0.7, 0.45, 0.0]:
+		for p: Vector3 in spots:
+			if chosen.size() >= 5:
+				break
+			if p.distance_to(city.start_pos) < 34.0 * relax or p.distance_to(city.tower_door) < 22.0 * relax:
+				continue
+			var ok := true
+			for c in chosen:
+				if c.distance_to(p) < 40.0 * relax:
+					ok = false
+					break
+			if ok and not chosen.has(p):
+				chosen.append(p)
+	for p in chosen:
+		pickups.add_fuse(Vector3(p.x, city.height_at(p.x, p.z), p.z))
+	# Two of the big ones carry a fuse each (they come later)
+	_events.append({"at": 70.0, "do": "brute_fuse"})
+	_events.append({"at": 320.0, "do": "brute_fuse"})
+	_events.append({"at": 150.0, "do": "brute"})
+	_events.append({"at": 450.0, "do": "brute"})
+	_events.append({"at": 600.0, "do": "brute"})
+	_events.append({"at": Data.RUN_SECONDS * 0.33, "do": "pack"})
+	_events.append({"at": Data.RUN_SECONDS * 0.66, "do": "pack"})
+
+func _place_kits() -> void:
+	var placed := 0
+	var tries := 0
+	while placed < 5 and tries < 200:
+		tries += 1
+		var p := Vector3(rng.randf_range(10.0, City.SIZE - 10.0), 0, rng.randf_range(10.0, City.SIZE - 10.0))
+		if not city.nav.walkable_at(p) or p.distance_to(city.start_pos) < 30.0:
+			continue
+		p = city.nav.nearest_walkable(p)
+		pickups.add_kit(Vector3(p.x, city.height_at(p.x, p.z), p.z), false)
+		placed += 1
+
+## The landing pad painted on the roof.
+func _helipad() -> void:
+	var size := 128
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	for y in size:
+		for x in size:
+			var u := (x + 0.5) / size * 2.0 - 1.0
+			var v := (y + 0.5) / size * 2.0 - 1.0
+			var r := sqrt(u * u + v * v)
+			var col := Color(0, 0, 0, 0)
+			if r < 0.98:
+				col = Color(0.16, 0.17, 0.18, 0.92)
+			if r > 0.84 and r < 0.95:
+				col = Color(0.95, 0.78, 0.1, 1)
+			var in_h := (absf(u + 0.3) < 0.07 or absf(u - 0.3) < 0.07) and absf(v) < 0.45
+			in_h = in_h or (absf(v) < 0.07 and absf(u) < 0.3)
+			if in_h:
+				col = Color(0.95, 0.95, 0.92, 1)
+			img.set_pixel(x, y, col)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = ImageTexture.create_from_image(img)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.roughness = 0.8
+	var pad := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(PAD_RADIUS * 2.4, PAD_RADIUS * 2.4)
+	pad.mesh = pm
+	pad.material_override = mat
+	pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(pad)
+	pad.global_position = city.helipad + Vector3(0, 0.05, 0)
+
+## The fuse box by the tower's door: six lamps, lit as fuses are found.
+func _fuse_panel() -> void:
+	var at := Vector3(city.tower_door.x + 4.2, City.CURB, city.tower_min.y + City.TOWER + 0.05)
+	var box := MeshInstance3D.new()
+	var b := BoxMesh.new()
+	b.size = Vector3(1.4, 1.7, 0.25)
+	box.mesh = b
+	var grey := StandardMaterial3D.new()
+	grey.albedo_color = Color(0.32, 0.34, 0.33)
+	grey.metallic = 0.6
+	grey.roughness = 0.5
+	box.material_override = grey
+	add_child(box)
+	box.global_position = at + Vector3(0, 1.3, 0.12)
+	for i in Data.FUSES_NEEDED:
+		var lamp := MeshInstance3D.new()
+		var lb := BoxMesh.new()
+		lb.size = Vector3(0.24, 0.24, 0.06)
+		lamp.mesh = lb
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = Color(0.6, 0.05, 0.03)
+		lamp.material_override = m
+		add_child(lamp)
+		lamp.global_position = at + Vector3(-0.38 + (i % 3) * 0.38, 1.55 - (i / 3) * 0.42, 0.27)
+		_fuse_lights.append(m)
+
+func _update_panel() -> void:
+	for i in _fuse_lights.size():
+		var on := i < fuses
+		var c := Color(0.6, 0.05, 0.03)
+		if on:
+			c = Color(0.2, 1.0, 0.3) * 2.2
+		if phase == POWER and on:
+			c = Color(0.2, 1.0, 0.3) * (1.5 + 1.5 * absf(sin(phase_time * 6.0 + i)))
+		_fuse_lights[i].albedo_color = c
+
+# ---- The menu backdrop ----
+
+func _attract_begin() -> void:
+	phase = ATTRACT
+	spawning = false
+	horde.city_mode = true
+	city.nav.update(city.start_pos, true)
+	for k in 18:
+		var p := city.start_pos + Vector3(rng.randf_range(-30, 50), 0, rng.randf_range(-50, 10))
+		if city.nav.walkable_at(p):
+			p.y = city.height_at(p.x, p.z)
+			horde.spawn("walker" if rng.randf() < 0.8 else "crawler", p, city.nav, Zombie.WANDER)
+	lighting.set_night(0.55)
+	cam.snap(city.start_pos)
+
+# ---- Starting ----
+
+func start() -> void:
+	horde.clear_all()
+	survivor = Survivor.new()
+	survivor.name = "Survivor"
+	add_child(survivor)
+	survivor.setup(self)
+	survivor.global_position = city.start_pos
+	survivor.ground_y = city.height_at(city.start_pos.x, city.start_pos.z)
+	survivor.facing = Vector3(0, 0, -1)
+	survivor.died.connect(_on_died)
+	survivor.controllable = false
+	cam.target = survivor
+	cam.snap(survivor.global_position)
+	phase = INTRO
+	phase_time = 0.0
+	elapsed = 0.0
+	time_left = Data.RUN_SECONDS
+	city.nav.update(survivor.global_position, true)
+	# The dead already about in the city
+	for k in 16:
+		var p := horde.find_spot(city.start_pos, 30.0, 70.0)
+		if p != Vector3.INF:
+			horde.spawn(horde.pick_kind(), p, city.nav, Zombie.WANDER if rng.randf() < 0.6 else Zombie.IDLE)
+	Sfx.music("dusk")
+	if hud:
+		hud.banner("NIGHT %d" % night_no, "Find 6 fuses. Power the tower. Get out." if not nightmare else "NIGHTMARE", 3.0)
+
+# ---- Every frame ----
+
+func _process(delta: float) -> void:
+	phase_time += delta
+	if phase == ATTRACT:
+		_attract(delta)
+		return
+	if survivor == null:
+		return
+	_door_hint_cool = maxf(0.0, _door_hint_cool - delta)
+	var sp := survivor.global_position
+	match phase:
+		INTRO:
+			if phase_time > 2.2:
+				phase = CITY
+				phase_time = 0.0
+				survivor.controllable = true
+				spawning = true
+		CITY, POWER:
+			elapsed += delta
+			time_left = maxf(0.0, Data.RUN_SECONDS - elapsed)
+			_city_tuning()
+			_run_events()
+			survivor.ground_y = city.height_at(sp.x, sp.z)
+			city.nav.update(sp)
+			_tower_door(delta)
+			if time_left <= 0.0 and not survivor.dead:
+				_finish(false, "The city was overrun.")
+				return
+		RIDE:
+			pass
+		ROOF, EXTRACT:
+			if phase == ROOF:
+				roof_left = maxf(0.0, roof_left - delta)
+			city.roof_nav.update(sp)
+			survivor.ground_y = city.roof_y + 0.02
+			_roof_tuning()
+			_extraction(delta)
+	# Night falls as the clock runs
+	var target_night := clampf(elapsed / (Data.RUN_SECONDS * 0.6), 0.0, 1.0)
+	if phase >= RIDE:
+		target_night = 1.0
+	night = move_toward(night, target_night, delta * 0.08)
+	lighting.set_night(night)
+	survivor.set_night(night)
+	if phase == CITY or phase == POWER:
+		Sfx.music("night" if night > 0.55 else "dusk")
+	# Kill streaks
+	if streak > 0:
+		streak_timer -= delta
+		if streak_timer <= 0.0:
+			streak = 0
+	survivor.rush = minf(0.3, streak * 0.02) if survivor.stacks("adrenaline") > 0 else 0.0
+	# Camera, what the horde shows, where the lights go
+	cam.look_ahead = cam.look_ahead.lerp(survivor.facing * (3.5 if survivor.aiming else 1.5), minf(1.0, delta * 3.0))
+	horde.view = cam.ground_view(sp.y)
+	lighting.focus = cam.focus()
+	heli.focus = cam.focus()
+	Pad.player_screen = cam.unproject_position(sp + Vector3(0, 1.2, 0))
+	_cull_cool -= delta
+	if _cull_cool <= 0.0:
+		_cull_cool = 2.0
+		if phase == CITY or phase == POWER:
+			horde.cull_far(sp, 60.0)
+	_update_panel()
+	if pending_levels > 0 and hud and not hud.cards_open() and phase != DEAD and phase != OUT and not survivor.dead:
+		_offer_cards()
+
+func _attract(delta: float) -> void:
+	_attract_clock += delta
+	var c := city.start_pos + Vector3(18.0 + sin(_attract_clock * 0.05) * 16.0, 0, -22.0 + cos(_attract_clock * 0.04) * 12.0)
+	cam.snap(c)
+	horde.view = cam.ground_view(0.0)
+	lighting.focus = c
+
+func spawn_interval() -> float:
+	if phase == ROOF or phase == EXTRACT:
+		return lerpf(1.3, 0.42, 1.0 - roof_left / Data.ROOF_SECONDS)
+	if phase == POWER:
+		return 0.35
+	return lerpf(1.6, 0.55, clampf(elapsed / Data.RUN_SECONDS, 0.0, 1.0))
+
+func _crowd_scale() -> float:
+	var s := (1.0 + 0.06 * (night_no - 1)) * (1.3 if nightmare else 1.0)
+	if String(Game.settings.get("graphics", "medium")) == "low":
+		s *= 0.75
+	return s
+
+func _city_tuning() -> void:
+	var p := clampf(elapsed / Data.RUN_SECONDS, 0.0, 1.0)
+	horde.city_mode = true
+	horde.target = mini(46, int((14.0 + 30.0 * p) * _crowd_scale()) + (10 if phase == POWER else 0))
+	horde.weights = {"walker": 1.0, "runner": 0.05 + 0.4 * p, "crawler": 0.15}
+
+func _roof_tuning() -> void:
+	var p := 1.0 - roof_left / Data.ROOF_SECONDS
+	horde.city_mode = false
+	horde.target = mini(34, int((9.0 + 20.0 * p) * _crowd_scale()))
+	horde.weights = {"walker": 1.0, "runner": 0.3 + 0.4 * p, "crawler": 0.1}
+
+func _run_events() -> void:
+	var i := 0
+	while i < _events.size():
+		var e: Dictionary = _events[i]
+		if elapsed >= float(e["at"]):
+			_events.remove_at(i)
+			_event(String(e["do"]))
+			continue
+		i += 1
+
+func _event(what: String) -> void:
+	var sp := survivor.global_position
+	match what:
+		"brute_fuse", "brute":
+			var p := horde.find_spot(sp, 28.0, 40.0)
+			if p == Vector3.INF:
+				_events.append({"at": elapsed + 5.0, "do": what})
+				return
+			var z := horde.spawn("brute", p, city.nav, Zombie.CHASE)
+			if z and what == "brute_fuse":
+				z.has_fuse = true
+				var marker := Node3D.new()
+				var model := Pickups.fuse_model()
+				model.position.y = 0.0
+				marker.add_child(model)
+				z.add_child(marker)
+				marker.position = Vector3(0, 2.25, 0)
+				z.fuse_marker = marker
+				if hud:
+					hud.toast("A BIG ONE HAS A FUSE")
+		"pack":
+			if hud:
+				hud.banner("HORDE", "They're coming", 2.0)
+			Sfx.play_ui("vo_war_look_out", -2.0)
+			for k in int(9 * _crowd_scale()):
+				var p2 := horde.find_spot(sp, 26.0, 36.0)
+				if p2 != Vector3.INF:
+					horde.spawn("runner" if k % 2 == 0 else "walker", p2, city.nav, Zombie.CHASE)
+
+# ---- Shooting ----
+
+func fire(s: Survivor) -> void:
+	var w := s.weapon
+	var origin := s.muzzle_position()
+	var dir := s.facing
+	var reach := float(w["range"])
+	if bool(Game.settings.get("aim_assist", true)):
+		dir = horde.assist(origin, dir, reach, 9.0)
+	var dmg := s.damage()
+	var knock := float(w["knock"])
+	var space := get_world_3d().direct_space_state
+	var landed := 0
+	for k in int(w["pellets"]):
+		var spread := deg_to_rad(float(w["spread"])) * (rng.randf() - 0.5)
+		var d := dir.rotated(Vector3.UP, spread)
+		var q := PhysicsRayQueryParameters3D.create(origin, origin + d * reach, 1)
+		var wall := space.intersect_ray(q)
+		var limit := reach
+		if not wall.is_empty():
+			limit = origin.distance_to(wall["position"])
+		var barrel := pickups.barrel_along(origin, d, limit)
+		var stop := limit
+		if not barrel.is_empty():
+			stop = float(barrel[0])
+		var pierce := int(w["pierce"]) + s.stacks("piercing")
+		for h: Array in horde.along(origin, d, stop):
+			var z: Zombie = h[1]
+			var killed := z.hit(dmg, d, knock, s.weapon_id)
+			fx.blood(z.global_position + Vector3(0, 1.2 * z.size if z.kind != "crawler" else 0.35, 0), d, 1.0 if not killed else 1.8)
+			landed += 1
+			if killed:
+				horde.killed(z, d)
+			if pierce <= 0:
+				stop = float(h[0])
+				barrel = []
+				break
+			pierce -= 1
+		if not barrel.is_empty() and float(barrel[0]) <= stop + 0.01:
+			pickups.explode(barrel[1])
+		fx.tracer(origin, origin + d * stop)
+		if not wall.is_empty() and stop >= limit - 0.01:
+			fx.sparks(wall["position"], wall["normal"])
+	s.landed_hits(landed)
+	fx.muzzle(origin, dir, 1.0 if int(w["pellets"]) == 1 else 1.6)
+	Sfx.play_ui(String(w["sound"]), -3.0, randf_range(0.95, 1.05))
+	cam.shake(float(w["shake"]))
+	horde.alert(origin, 30.0)
+
+# ---- Kills, experience and cards ----
+
+func on_kill(z: Zombie, dir: Vector3) -> void:
+	if survivor == null:
+		return
+	kills += 1
+	streak += 1
+	streak_timer = 2.6
+	best_streak = maxi(best_streak, streak)
+	var by := z.killed_by if z.killed_by != "" else "other"
+	kills_by_weapon[by] = int(kills_by_weapon.get(by, 0)) + 1
+	var gain := int(z.info["xp"])
+	var bonus := 1.0 + 0.3 * survivor.stacks("blood_money")
+	add_xp(int(ceil(gain * bonus)))
+	var ground := z.global_position
+	ground.y = z.ground_y
+	fx.blood_pool(ground, z.size)
+	Sfx.play("thud", z.global_position, -8.0, randf_range(0.8, 1.0), 0.05)
+	if z.has_fuse:
+		z.has_fuse = false
+		if z.fuse_marker:
+			z.fuse_marker.queue_free()
+			z.fuse_marker = null
+		pickups.add_fuse(ground)
+	elif phase != DEAD and phase != OUT:
+		var r := rng.randf()
+		if r < 0.008:
+			pickups.add_kit(ground, false)
+		elif r < 0.05 and survivor.stacks("vampire") == 0:
+			pickups.add_kit(ground, true)
+	# Firebug: the kill can set the ones close by alight
+	var fire := survivor.stacks("firebug")
+	if fire > 0 and rng.randf() < 0.22 * fire:
+		for o in horde.active:
+			if o.alive and o.global_position.distance_to(z.global_position) < 3.2:
+				o.ignite(3.0)
+	if streak > 0 and streak % 10 == 0 and hud:
+		hud.toast("%d KILL STREAK" % streak)
+
+func add_xp(amount: int) -> void:
+	xp += amount
+	while xp >= Data.xp_for(level):
+		xp -= Data.xp_for(level)
+		level += 1
+		pending_levels += 1
+		rerolls += 1 + survivor.stacks("lucky")
+		Sfx.play_ui("vo_level_up", -2.0)
+
+func _offer_cards() -> void:
+	get_tree().paused = true
+	hud.show_cards(card_choices(), rerolls)
+
+## Three different cards the survivor can take now.
+func card_choices() -> Array[String]:
+	var pool: Array[String] = []
+	var weights: Array[float] = []
+	for id: String in Data.PERKS:
+		var info: Dictionary = Data.PERKS[id]
+		if not Game.is_unlocked(id):
+			continue
+		var w := 1.0
+		match String(info["kind"]):
+			"weapon":
+				if String(info["weapon"]) == survivor.weapon_id:
+					continue
+				w = 0.55
+			"now":
+				if id == "gear" and (fuses >= Data.FUSES_NEEDED or phase >= RIDE):
+					continue
+				w = 0.35
+			_:
+				if survivor.stacks(id) >= int(info["max"]):
+					continue
+		pool.append(id)
+		weights.append(w)
+	var out: Array[String] = []
+	while out.size() < 3 and not pool.is_empty():
+		var total := 0.0
+		for w2 in weights:
+			total += w2
+		var r := rng.randf() * total
+		var pick := 0
+		for i in weights.size():
+			r -= weights[i]
+			if r <= 0.0:
+				pick = i
+				break
+		out.append(pool[pick])
+		pool.remove_at(pick)
+		weights.remove_at(pick)
+	return out
+
+## The player picked a card.
+func take_card(id: String) -> void:
+	if Data.PERKS[id]["kind"] == "now" and id == "gear":
+		on_fuse(survivor.global_position, true)
+	else:
+		survivor.add_perk(id)
+	pending_levels = maxi(0, pending_levels - 1)
+	Sfx.play_ui("ui_confirmation_001", -3.0)
+	if pending_levels > 0:
+		hud.show_cards(card_choices(), rerolls)
+	else:
+		get_tree().paused = false
+
+func reroll() -> Array[String]:
+	if rerolls <= 0:
+		return []
+	rerolls -= 1
+	Sfx.play_ui("ui_switch_002", -4.0)
+	return card_choices()
+
+# ---- Fuses and the tower ----
+
+func on_fuse(where: Vector3, from_card := false) -> void:
+	fuses += 1
+	Sfx.play_ui("fx_coin01", -2.0)
+	Sfx.play_ui("jingle_steel06", -6.0)
+	if hud:
+		if fuses >= Data.FUSES_NEEDED:
+			hud.banner("ALL FUSES", "Get to the tower", 2.6)
+			Sfx.play_ui("vo_objective_achieved", -2.0)
+		else:
+			hud.toast("FUSE %d/%d" % [fuses, Data.FUSES_NEEDED])
+	if not from_card and phase == CITY:
+		horde.ambush(where, 3 + mini(3, night_no / 2))
+
+## Where the arrow on screen points: the nearest fuse (or big one carrying one), the tower, the pad.
+func objective() -> Dictionary:
+	if survivor == null:
+		return {}
+	var sp := survivor.global_position
+	match phase:
+		CITY, INTRO:
+			if fuses >= Data.FUSES_NEEDED:
+				return {"pos": city.tower_door, "label": "TOWER"}
+			var best := Vector3.INF
+			var best_d := INF
+			for it: Dictionary in pickups.fuses_left():
+				var p: Vector3 = (it["node"] as Node3D).global_position
+				var d := p.distance_to(sp)
+				if d < best_d:
+					best_d = d
+					best = p
+			for z in horde.active:
+				if z.has_fuse and z.alive:
+					var d2 := z.global_position.distance_to(sp)
+					if d2 < best_d:
+						best_d = d2
+						best = z.global_position
+			if best != Vector3.INF:
+				return {"pos": best, "label": "FUSE"}
+			return {"pos": city.tower_door, "label": "TOWER"}
+		POWER:
+			return {"pos": city.tower_door, "label": "LIFT"}
+		EXTRACT:
+			return {"pos": city.helipad, "label": "CHOPPER"}
+	return {}
+
+func _tower_door(delta: float) -> void:
+	var sp := survivor.global_position
+	var d := Vector2(sp.x - city.tower_door.x, sp.z - city.tower_door.z).length()
+	if phase == CITY:
+		if d < 4.0:
+			if fuses >= Data.FUSES_NEEDED:
+				phase = POWER
+				phase_time = 0.0
+				power = 0.0
+				time_bonus_seconds = time_left
+				Sfx.play_ui("vo_hurry_up", -2.0)
+				Sfx.play("metal", city.tower_door, 0.0, 0.7)
+				if hud:
+					hud.banner("RESTORING POWER", "Hold them off", 2.2)
+			elif _door_hint_cool <= 0.0 and hud:
+				_door_hint_cool = 6.0
+				hud.toast("THE LIFT NEEDS %d FUSES (%d/%d)" % [Data.FUSES_NEEDED, fuses, Data.FUSES_NEEDED])
+				Sfx.play_ui("ui_error_004", -6.0)
+	elif phase == POWER:
+		if d < 7.0:
+			power = minf(1.0, power + delta / POWER_SECONDS)
+		if power >= 1.0 and not survivor.dead:
+			_ride_up()
+
+func _ride_up() -> void:
+	phase = RIDE
+	phase_time = 0.0
+	spawning = false
+	survivor.controllable = false
+	survivor.sprinting = false
+	Sfx.play("elevator_ding", city.tower_door, 2.0)
+	if hud:
+		hud.fade(true, 0.7)
+	await get_tree().create_timer(0.9, false).timeout
+	if survivor.dead:
+		return
+	horde.clear_all()
+	horde.city_mode = false
+	survivor.global_position = city.roof_arrival
+	survivor.ground_y = city.roof_y + 0.02
+	survivor.velocity = Vector3.ZERO
+	survivor.facing = Vector3(0, 0, 1)
+	cam.roof = true
+	cam.snap(survivor.global_position)
+	city.roof_nav.update(survivor.global_position, true)
+	roof_left = Data.ROOF_SECONDS
+	Sfx.music("roof")
+	Sfx.play("elevator_ding", city.roof_arrival, 2.0)
+	if hud:
+		hud.fade(false, 0.7)
+		hud.banner("THE ROOF", "Hold out until the helicopter comes", 3.0)
+	await get_tree().create_timer(1.0, false).timeout
+	if survivor.dead:
+		return
+	phase = ROOF
+	phase_time = 0.0
+	survivor.controllable = true
+	spawning = true
+
+func _extraction(delta: float) -> void:
+	if phase == ROOF:
+		if roof_left <= 32.0 and heli.state == Heli.AWAY:
+			heli.call_in(city.helipad, roof_left)
+			if hud:
+				hud.banner("EXTRACTION INBOUND", "", 2.4)
+			Sfx.play_ui("vo_final_round", -2.0)
+		if roof_left <= 0.0:
+			phase = EXTRACT
+			phase_time = 0.0
+			if heli.state == Heli.AWAY:
+				heli.land_now()
+			if hud:
+				hud.banner("GET TO THE CHOPPER", "", 2.4)
+			Sfx.play_ui("vo_go", 0.0)
+	elif phase == EXTRACT:
+		var sp := survivor.global_position
+		var d := Vector2(sp.x - city.helipad.x, sp.z - city.helipad.z).length()
+		if _boarding > 0.0:
+			_boarding += delta
+			if _boarding > 1.0 and heli.state == Heli.WAITING:
+				heli.lift_off()
+			if _boarding > 4.5:
+				_finish(true, "")
+			return
+		if heli.landed() and d < PAD_RADIUS and not survivor.dead:
+			_boarding = 0.01
+			extracted = true
+			spawning = false
+			survivor.controllable = false
+			survivor.visible = false
+			survivor.collision_layer = 0
+			Sfx.play_ui("vo_mission_completed", 0.0)
+			# (the dead on the roof fall away as it lifts)
+			for z in horde.active:
+				if z.alive:
+					z.hit(9999.0, Vector3.ZERO, 0.0, "other")
+
+func _on_died() -> void:
+	if phase == OUT or phase == DEAD:
+		return
+	phase = DEAD
+	phase_time = 0.0
+	spawning = false
+	Sfx.play_ui("vo_mission_failed", 0.0)
+	await get_tree().create_timer(2.6, false).timeout
+	_finish(false, "You were killed.")
+
+func _finish(got_out: bool, reason: String) -> void:
+	if phase == OUT:
+		return
+	var was := phase
+	phase = OUT
+	spawning = false
+	if survivor:
+		survivor.controllable = false
+	var seconds_left := time_bonus_seconds if got_out else 0.0
+	var score := Data.score(kills, level, fuses, got_out, seconds_left, best_streak)
+	var total := int(score["total"])
+	if nightmare:
+		total = int(total * 1.5)
+	var best_weapon := "pistol"
+	var best_count := -1
+	for w: String in kills_by_weapon:
+		if Data.WEAPONS.has(w) and int(kills_by_weapon[w]) > best_count:
+			best_count = int(kills_by_weapon[w])
+			best_weapon = w
+	var night_was := night_no
+	var unlocks := Game.record_run(total, level, kills, got_out)
+	result = {"extracted": got_out, "reason": reason, "night": night_was, "level": level, "time": elapsed,
+		"fuses": fuses, "kills": kills, "streak": best_streak, "weapon": Data.WEAPONS[best_weapon]["name"],
+		"base": int(score["base"]), "extraction": int(score["extraction"]), "time_bonus": int(score["time"]),
+		"total": total, "nightmare": nightmare, "unlocks": unlocks, "phase": was}
+	finished.emit(result)
