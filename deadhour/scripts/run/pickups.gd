@@ -9,7 +9,6 @@ var run: Run
 var items: Array = []
 var barrels: Array = []
 var _clock := 0.0
-var _fuse_parts := {}
 var _beam_mat: ShaderMaterial
 var _ring_mat: StandardMaterial3D
 

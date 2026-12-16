@@ -244,7 +244,6 @@ func _slider(text: String, key: String, lo := 0.0, hi := 1.0) -> Control:
 	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	s.custom_minimum_size = Vector2(0, 40)
 	s.focus_mode = Control.FOCUS_NONE
-	var grab := Ui.box(Ui.AMBER, Ui.AMBER, 12)
 	s.add_theme_stylebox_override("slider", Ui.box(Color(0.2, 0.2, 0.2), Ui.EDGE, 4))
 	s.add_theme_stylebox_override("grabber_area", Ui.box(Ui.AMBER, Ui.AMBER, 4))
 	s.add_theme_stylebox_override("grabber_area_highlight", Ui.box(Ui.AMBER, Ui.AMBER, 4))

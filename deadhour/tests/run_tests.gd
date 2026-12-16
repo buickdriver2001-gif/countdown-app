@@ -171,10 +171,10 @@ func _city() -> void:
 	ok(city.fuse_spots.size() >= 6, "there are places for fuses (%d)" % city.fuse_spots.size())
 	ok(city.nav.walkable_at(city.start_pos), "the survivor starts on open ground")
 	var reach := city.nav.reachable_from(city.start_pos)
-	ok(reach.has(city.nav.cell_index(city.tower_door)), "the tower's door can be walked to from the start")
+	ok(city.nav.reaches(reach, city.tower_door), "the tower's door can be walked to from the start")
 	var all_fuses := true
 	for f in city.fuse_spots:
-		if not reach.has(city.nav.cell_index(f)) or not city.nav.walkable_at(f):
+		if not city.nav.reaches(reach, f) or not city.nav.walkable_at(f):
 			all_fuses = false
 	ok(all_fuses, "every fuse spot can be walked to")
 	var blocked := 0
@@ -221,7 +221,7 @@ func _city() -> void:
 
 # ---- A night, played by script ----
 
-func _make_run(seed: int) -> Run:
+func _make_run(seed_value: int) -> Run:
 	var run := Run.new()
 	run.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(run)
@@ -229,7 +229,7 @@ func _make_run(seed: int) -> Run:
 		hud = Hud.new()
 		add_child(hud)
 	run.hud = hud
-	run.build(seed, 1, false)
+	run.build(seed_value, 1, false)
 	return run
 
 func _night_play() -> void:

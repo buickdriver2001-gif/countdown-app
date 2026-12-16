@@ -452,7 +452,7 @@ func fire(s: Survivor) -> void:
 
 # ---- Kills, experience and cards ----
 
-func on_kill(z: Zombie, dir: Vector3) -> void:
+func on_kill(z: Zombie, _dir: Vector3) -> void:
 	if survivor == null:
 		return
 	kills += 1
@@ -481,8 +481,8 @@ func on_kill(z: Zombie, dir: Vector3) -> void:
 		elif r < 0.05 and survivor.stacks("vampire") == 0:
 			pickups.add_kit(ground, true)
 	# Firebug: the kill can set the ones close by alight
-	var fire := survivor.stacks("firebug")
-	if fire > 0 and rng.randf() < 0.22 * fire:
+	var firebug := survivor.stacks("firebug")
+	if firebug > 0 and rng.randf() < 0.22 * firebug:
 		for o in horde.active:
 			if o.alive and o.global_position.distance_to(z.global_position) < 3.2:
 				o.ignite(3.0)

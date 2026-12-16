@@ -56,8 +56,8 @@ func _new_city(show_menu: bool) -> void:
 	add_child(run)
 	move_child(run, 0)
 	run.hud = hud
-	var seed := Game.night * 7907 + Game.runs * 131 + int(Time.get_unix_time_from_system()) % 100000
-	run.build(seed, Game.night, Game.nightmare and Game.extractions > 0)
+	var seed_value := Game.night * 7907 + Game.runs * 131 + int(Time.get_unix_time_from_system()) % 100000
+	run.build(seed_value, Game.night, Game.nightmare and Game.extractions > 0)
 	run.finished.connect(_on_finished)
 	_building = false
 	if show_menu:

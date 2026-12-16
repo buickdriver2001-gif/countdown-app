@@ -50,10 +50,10 @@ func ground_view(y: float) -> Rect2:
 	var vp := get_viewport()
 	if vp == null:
 		return Rect2(_focus.x - 30, _focus.z - 25, 60, 50)
-	var size := vp.get_visible_rect().size
+	var vsize := vp.get_visible_rect().size
 	var r := Rect2()
 	var first := true
-	for c: Vector2 in [Vector2.ZERO, Vector2(size.x, 0), Vector2(0, size.y), size]:
+	for c: Vector2 in [Vector2.ZERO, Vector2(vsize.x, 0), Vector2(0, vsize.y), vsize]:
 		var o := project_ray_origin(c)
 		var d := project_ray_normal(c)
 		if absf(d.y) < 0.05:

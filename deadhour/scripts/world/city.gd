@@ -58,8 +58,8 @@ var _walls4 := {}
 var _barricade_candidates: Array = []
 var _sidewalk_mat: StandardMaterial3D
 
-func build(seed: int) -> void:
-	rng.seed = seed
+func build(seed_value: int) -> void:
+	rng.seed = seed_value
 	batch = Batcher.new()
 	batch.name = "Batch"
 	add_child(batch)
@@ -147,16 +147,16 @@ func _solid(center: Vector3, half: Vector3, yaw := 0.0, on_nav := true) -> void:
 		nav.block_box(center, Vector2(half.x, half.z), yaw)
 
 func _sort_wall_pieces() -> void:
-	for name: String in ["Brick_Plain_3", "Brick_Window_Square_Single", "Brick_RedWhite_DoubleWindow", "Brick_Inset_Window",
+	for piece: String in ["Brick_Plain_3", "Brick_Window_Square_Single", "Brick_RedWhite_DoubleWindow", "Brick_Inset_Window",
 			"Brick_Inset_Window_Curved", "Brick_Window_CurvedDouble", "Brick_BottomTrim", "Metal_Plain_3", "Metal_Window",
 			"Metal_FullWindow", "Metal_FirstFloor_Wall", "Metal_FirstFloor_Window", "Trim_FirstFloor_Window_001",
 			"Trim_FirstFloor_Wall", "Trim_Plain_3", "Trim_Window"]:
-		var path := C + name + ".gltf"
+		var path := C + piece + ".gltf"
 		var wdt := roundi(MeshKit.aabb(path).size.x)
 		if wdt == 2:
-			_walls2[name] = path
+			_walls2[piece] = path
 		elif wdt == 4:
-			_walls4[name] = path
+			_walls4[piece] = path
 
 # ---- Ground ----
 
@@ -276,16 +276,16 @@ func building(x0: float, z0: float, w: float, d: float, floors: int, metal: bool
 
 func _pick2(list: Array, k: int) -> String:
 	for t in list.size():
-		var name: String = list[(k + t) % list.size()]
-		if _walls2.has(name):
-			return _walls2[name]
+		var piece: String = list[(k + t) % list.size()]
+		if _walls2.has(piece):
+			return _walls2[piece]
 	return ""
 
 func _pick4(list: Array, k: int) -> String:
 	for t in list.size():
-		var name: String = list[(k + t) % list.size()]
-		if _walls4.has(name):
-			return _walls4[name]
+		var piece: String = list[(k + t) % list.size()]
+		if _walls4.has(piece):
+			return _walls4[piece]
 	return _pick2(["Brick_Plain_3"], 0)
 
 ## A wall piece on [side] of the building, [a] metres along it (its middle), at height [y], facing out. The kit's
@@ -428,7 +428,7 @@ func _long_axis_yaw(path: String) -> float:
 
 ## A car (or a wreck, turned at an angle), solid.
 func _car(p: Vector3, yaw: float, wreck := false) -> void:
-	var path := V + CARS[rng.randi_range(0, CARS.size() - 1)] + ".fbx"
+	var path: String = V + CARS[rng.randi_range(0, CARS.size() - 1)] + ".fbx"
 	_prop(path, p, yaw - _long_axis_yaw(path), 4.6)
 	_solid(p, Vector3(2.3, 0.8, 1.0), yaw)
 	if wreck and rng.randf() < 0.3:
@@ -570,7 +570,19 @@ func _street_segment(a: Vector3, b: Vector3, line: String, dash: String, ly: flo
 
 ## Some streets are blocked by pile-ups. Each is only kept if every fuse spot and the tower can still be reached.
 func _barricades() -> void:
-	var keep_clear: Array[Vector3] = [start_pos, tower_door]
+	# First, fuse spots that ended up inside something solid move to the nearest open ground, and any that can't
+	# be walked to at all (a yard closed in by buildings) are dropped
+	for i in fuse_spots.size():
+		var f := fuse_spots[i]
+		if not nav.walkable_at(f):
+			var q := nav.nearest_walkable(f)
+			fuse_spots[i] = Vector3(q.x, height_at(q.x, q.z), q.z)
+	var base := nav.reachable_from(start_pos)
+	var kept: Array[Vector3] = []
+	for f in fuse_spots:
+		if nav.reaches(base, f):
+			kept.append(f)
+	fuse_spots = kept
 	var order := range(_barricade_candidates.size())
 	for k in order.size():
 		var r := rng.randi_range(k, order.size() - 1)
@@ -589,9 +601,9 @@ func _barricades() -> void:
 		var before := nav.blocked.duplicate()
 		nav.block_box(p, Vector2(1.6, STREET * 0.5 + 0.5), yaw)
 		var reach := nav.reachable_from(start_pos)
-		var ok := reach.has(nav.cell_index(tower_door))
+		var ok := nav.reaches(reach, tower_door)
 		for f in fuse_spots:
-			if ok and not reach.has(nav.cell_index(f)):
+			if ok and not nav.reaches(reach, f):
 				ok = false
 		if not ok:
 			nav.blocked = before
@@ -601,20 +613,14 @@ func _barricades() -> void:
 		var across := yaw + PI * 0.5
 		var side := Vector3(cos(across), 0, -sin(across))
 		for s: float in [-3.6, 0.0, 3.6]:
-			var q := p + side * s + Vector3(rng.randf_range(-0.4, 0.4), 0, rng.randf_range(-0.4, 0.4))
-			var path := V + CARS[rng.randi_range(0, CARS.size() - 1)] + ".fbx"
-			_prop(path, q, across + rng.randf_range(-0.5, 0.5) - _long_axis_yaw(path), 4.6)
+			var q2 := p + side * s + Vector3(rng.randf_range(-0.4, 0.4), 0, rng.randf_range(-0.4, 0.4))
+			var path: String = V + CARS[rng.randi_range(0, CARS.size() - 1)] + ".fbx"
+			_prop(path, q2, across + rng.randf_range(-0.5, 0.5) - _long_axis_yaw(path), 4.6)
 		for s: float in [-5.4, 5.4]:
 			_prop(V + "TrafficCone.fbx", p + side * s + Vector3(0, 0, 1.6), 0.0, 0.75, "y", false)
 		_solid(p, Vector3(1.6, 1.0, STREET * 0.5 + 0.5), yaw, false)
 		smoke_spots.append(p + Vector3(0, 1.0, 0))
 		street_barrels.append(p + Basis(Vector3.UP, yaw) * Vector3(3.0, 0, 3.5))
-	# Fuse spots that ended up inside something solid move to the nearest open ground
-	for i in fuse_spots.size():
-		var f := fuse_spots[i]
-		if not nav.walkable_at(f):
-			var q := nav.nearest_walkable(f)
-			fuse_spots[i] = Vector3(q.x, height_at(q.x, q.z), q.z)
 
 # ---- The roof ----
 

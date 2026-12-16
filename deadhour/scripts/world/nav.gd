@@ -172,22 +172,33 @@ func nearest_walkable(p: Vector3) -> Vector3:
 
 ## True if [b] can be walked to from [a] (a full search: for checking the city when it is made).
 func connected(a: Vector3, b: Vector3) -> bool:
-	return reachable_from(a).has(cell_index(b))
+	var mask := reachable_from(a)
+	return reaches(mask, b)
 
 func cell_index(p: Vector3) -> int:
 	var c := cell_of(nearest_walkable(p))
 	return c.y * w + c.x
 
-## Every cell reachable from [a], as a set {index: true}.
-func reachable_from(a: Vector3) -> Dictionary:
-	var seen := {}
+## True if [p] is in a set made by [method reachable_from].
+func reaches(mask: PackedByteArray, p: Vector3) -> bool:
+	var i := cell_index(p)
+	return i >= 0 and i < mask.size() and mask[i] == 1
+
+## Every cell reachable from [a]: 1 where it can be walked to, 0 elsewhere.
+func reachable_from(a: Vector3) -> PackedByteArray:
+	var seen := PackedByteArray()
+	seen.resize(w * h)
+	seen.fill(0)
 	var start := cell_of(nearest_walkable(a))
 	if not walkable(start):
 		return seen
-	var queue: Array[int] = [start.y * w + start.x]
-	seen[queue[0]] = true
+	var queue := PackedInt32Array()
+	queue.resize(w * h)
 	var head := 0
-	while head < queue.size():
+	var tail := 1
+	queue[0] = start.y * w + start.x
+	seen[queue[0]] = 1
+	while head < tail:
 		var i := queue[head]
 		head += 1
 		var cx := i % w
@@ -198,8 +209,9 @@ func reachable_from(a: Vector3) -> Dictionary:
 			if nx < 0 or ny < 0 or nx >= w or ny >= h:
 				continue
 			var j := ny * w + nx
-			if blocked[j] != 0 or seen.has(j):
+			if blocked[j] != 0 or seen[j] != 0:
 				continue
-			seen[j] = true
-			queue.append(j)
+			seen[j] = 1
+			queue[tail] = j
+			tail += 1
 	return seen

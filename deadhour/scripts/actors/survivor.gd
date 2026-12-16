@@ -44,7 +44,6 @@ var push := Vector3.ZERO
 var _heal_left := 0.0
 var _hurt_cool := 0.0
 var _flash := 0.0
-var _regen_acc := 0.0
 var _step_acc := 0.0
 var _exhausted := false
 
@@ -307,11 +306,11 @@ func _place_gun() -> void:
 	if gun == null:
 		return
 	var hand := rig.bone_position("hand_r")
-	var basis := Basis(Vector3.UP, rotation.y)
+	var hold := Basis(Vector3.UP, rotation.y)
 	if sprinting or dead:
 		# (held low while sprinting)
-		basis = basis * Basis(Vector3.RIGHT, 0.9)
-	gun.global_transform = Transform3D(basis, hand + basis * Vector3(0, 0.02, 0.04))
+		hold = hold * Basis(Vector3.RIGHT, 0.9)
+	gun.global_transform = Transform3D(hold, hand + hold * Vector3(0, 0.02, 0.04))
 
 func muzzle_position() -> Vector3:
 	return gun.global_transform * gun_muzzle if gun else global_position + Vector3(0, 1.4, 0)

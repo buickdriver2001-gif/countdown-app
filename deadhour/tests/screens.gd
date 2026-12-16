@@ -26,10 +26,10 @@ func frames(n: int) -> void:
 	for i in n:
 		await get_tree().process_frame
 
-func shot(name: String) -> void:
+func shot(shot_name: String) -> void:
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
-	var path := dir.path_join(name + ".png")
+	var path := dir.path_join(shot_name + ".png")
 	img.save_png(path)
 	print("saved ", path)
 

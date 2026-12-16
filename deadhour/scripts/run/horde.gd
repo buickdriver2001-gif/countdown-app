@@ -23,9 +23,9 @@ var city_mode := true
 var weights := {"walker": 1.0}
 var _grid := {}
 
-func setup(r: Run, seed: int) -> void:
+func setup(r: Run, seed_value: int) -> void:
 	run = r
-	rng.seed = seed
+	rng.seed = seed_value
 	for i in POOL:
 		var z := Zombie.new()
 		z.name = "Z%d" % i
@@ -291,7 +291,7 @@ func killed(z: Zombie, dir: Vector3) -> void:
 
 ## Damage to everything within [radius] of [pos] (explosions): falls off with distance.
 func blast(pos: Vector3, radius: float, amount: float, source: String) -> void:
-	for z in active.duplicate():
+	for z: Zombie in active.duplicate():
 		if not z.alive:
 			continue
 		var d := z.global_position - pos
