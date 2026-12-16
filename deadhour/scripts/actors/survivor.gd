@@ -407,6 +407,9 @@ func die() -> void:
 		return
 	dead = true
 	sprinting = false
+	# (the gun drops out of sight rather than hanging in the air)
+	if gun:
+		gun.visible = false
 	if tree:
 		tree.active = false
 	rig.play_again("Death01" if randf() < 0.5 else "Death02", 0.1)

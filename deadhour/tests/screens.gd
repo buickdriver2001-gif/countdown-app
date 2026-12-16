@@ -55,6 +55,8 @@ func _all(_tag: String) -> void:
 	hud.set_playing(true)
 	await frames(10)
 	var s := run.survivor
+	# (kept alive through every shot, so the close-ups show the survivor standing with each gun)
+	s.hp = 1000000.0
 	run.phase = Run.CITY
 	run.phase_time = 10.0
 	s.controllable = true
