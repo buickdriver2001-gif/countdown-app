@@ -162,6 +162,7 @@ class MainActivity : Activity() {
             "exit" -> inp.exit = true
             "eva" -> inp.exit = true
             "board" -> inp.board = true
+            "place" -> inp.usePlace = true
             "swap" -> inp.swap = true
             "missile" -> inp.missile = true
             "lock" -> inp.lockBtn = true
@@ -1424,6 +1425,7 @@ class MainActivity : Activity() {
                 s.canSuper = g.canSuperPulse()
                 s.pulsing = g.pulsing
                 s.nearShip = g.nearShip()
+                s.placeAct = g.placeAction()
                 s.toolBuild = g.toolBuild
                 s.fuel = g.fuel
                 s.found = g.discovered.size
@@ -1517,6 +1519,31 @@ class MainActivity : Activity() {
                         n++
                     }
                 }
+                // Places on the world below: the ones a scan found (on foot, landed, or flying low), and always the one
+                // you've marked and the ones an outpost's map charted
+                if (wb != null && g.places.isNotEmpty() && g.mode != Game.Mode.DOCKED && g.mode != Game.Mode.WARP) {
+                    val tmp = FloatArray(5)
+                    val scanning = g.scanAge < Game.SCAN_SHOWS
+                    val tracked = g.trackedIndex()
+                    var scannedShown = 0
+                    for ((i, pl) in g.places.withIndex()) {
+                        if (n >= 16) break
+                        val used = g.placeUsed(pl)
+                        val wx = wb.pos.x + pl.local.x; val wy = wb.pos.y + pl.local.y; val wz = wb.pos.z + pl.local.z
+                        val found = scanning && !used && scannedShown < 6 && V3(wx, wy, wz).dist(g.scanCentre) < Places.SHOW
+                        if (i != tracked && !found && !(g.placeCharted(pl) && !used)) continue
+                        if (found) scannedShown++
+                        // (marked a little above it, so the marker sits on what stands there)
+                        val lift = 4.0 / pl.local.len()
+                        r.project(wx + pl.local.x * lift - g.scene.cam.x, wy + pl.local.y * lift - g.scene.cam.y, wz + pl.local.z * lift - g.scene.cam.z, tmp)
+                        s.code[n] = Game.NAV_PLACE + i
+                        s.names[n] = pl.name
+                        s.kind[n] = if (used) Places.DONE[pl.kind] else if (i == tracked) "Marked" else Places.HINT[pl.kind]
+                        s.mx[n] = tmp[0]; s.my[n] = tmp[1]; s.dist[n] = tmp[2]; s.ax[n] = tmp[3]; s.ay[n] = tmp[4]
+                        if (i == tracked && g.nav < 0) s.nav = Game.NAV_PLACE + i
+                        n++
+                    }
+                }
                 // The fuel cab, coming in
                 val cb2 = g.cab
                 if (g.mode == Game.Mode.FLY && n < 16 && cb2 != null && cb2.shown && cb2.phase == FuelCab.Phase.INBOUND) {
@@ -1591,12 +1618,13 @@ class MainActivity : Activity() {
             "On foot: the left side walks, the right side looks. Hold JETPACK to fly up for a moment (it refills on the ground) and RUN to go faster. Walk back to the ship and tap BOARD.",
             "Terrain tool: on foot, hold DIG to blast a hole where you're looking, or tap SWITCH TO BUILD and hold BUILD to heap ground up. It never runs out. It won't work right next to your ship.",
             "Collecting: on foot, digging with the terrain tool turns up the world's ground (carbon, silica, iron…) and the glowing crystal deposits are worth far more: hold DIG on one to mine it.",
+            "Places to find: every world with ground hides supply pods (a suit upgrade inside: hazard protection and life support last longer), abandoned outposts (their terminals pay out and mark the places round them), crashed ships (salvage: rare metals and credits) and ancient monoliths (a word of the old tongue, and a jetpack upgrade). SCAN on foot, landed or flying low marks the ones within about 3 km; tap a marker to keep it marked. Walk up to one and tap its button. Each one can be used once.",
             "Targets: tap SCAN and every world is marked for a few seconds, with its name. Tap a marker to track it: gold brackets stay on it, and an arrow at the edge of the screen if it's behind you. PULSE flies you there. Tap the marker again to stop. You can't track a world you haven't just scanned. The station works the same way.",
             "Pirates: out in space they may come for your cargo (sooner the more you carry). Hold FIRE to shoot your twin cannons; tap MISSILE for a homing missile (it reloads in a few seconds). The ship locks on to the pirate nearest your sight (or tap a pirate to lock it) and, while you leave the stick alone, chases it. A lead ring shows where to aim: when your small gun sight (it swings out as you turn and catches up) sits in the ring, it turns green and your shots go true. Your shield soaks up hits and refills when you stop being hit; the hull under it is mended at stations. Pirates jam the pulse drive and hyperdrive, and keep away from stations. If you're shot down, they take your cargo and you're towed to the station.",
             "Fuel: the pulse drive, the boost, cruising between the stars and hyperdrive jumps (3% of a tank each) burn your ship's fuel; run dry and the engines cut out. The map shows what a trip takes. Docking at a station fills the tank at its price; landed, REFUEL turns 5 of something you've mined into a quarter of a tank.",
             "Fuel cab: run dry out in space and you can call a fuel cab (450 cr). It drops out of hyperspace a few kilometres off, comes alongside in about ten seconds, runs a hose across and fills you up in half a minute: hold still while it does. If pirates are about, it waits until the fight's over.",
             "Creatures: worlds with air have animals of their own (grazers, runners, hoppers, flyers) that wander, graze and run from you. Walk up to a new kind, or SCAN and tap its marker, to discover it for credits.",
-            "Scanner: tap SCAN. Near a world it marks the animals and crystals. Out in space it marks the planets, moons and the station for a few seconds, and you tap one to track it.",
+            "Scanner: tap SCAN. Near a world it marks the animals, crystals and places to find. Out in space it marks the planets, moons and the station for a few seconds, and you tap one to track it.",
             "Survival: out on foot your suit's hazard protection wears down on hot, cold, toxic and radioactive worlds (much faster in storms), and life support slowly runs down everywhere. Both recharge aboard your ship. Run out and you'll black out, waking at your ship with half your cargo gone. Taking off uses launch fuel: it refuels itself from three of anything you've mined (or for free at a station).",
             "Wanted level: shooting down pirates makes the pirate clans want you (the stars at the top). The more stars, the more often pirates come. At three stars they send a battleship, four kilometres long: it hunts you, launches fighters and follows you to other systems and galaxies. Shoot out four of its turrets to drop its reactor's shield, then destroy the glowing reactor at its stern for a huge bounty. Being wanted wears off if you keep out of fights (faster while docked), or pay it off at a station.",
             "Out in the systems: some stars are dwarfs (small white ones, dim brown ones). Many systems have a gas giant far out (no ground to land on: tap its marker to fly there), some an asteroid field to weave through, and now and then a vast glowing dust cloud fills much of a system.",

@@ -119,6 +119,9 @@ class Scene {
     /** Which design the system's station is (ShipModel.STATION_FILES). */
     var stationKind = 0
     var deposits: List<Deposit> = emptyList()
+    /** Places on the world below (pods, outposts, wrecks, monoliths), and which of them have been used. */
+    var places: List<Place> = emptyList()
+    var placesUsed: Set<Long> = emptySet()
 
     /** Flying between the stars: how strongly (0..1), how far along, and which way the course's star is. */
     var cruise = 0f

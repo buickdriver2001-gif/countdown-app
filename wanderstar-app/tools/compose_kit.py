@@ -8,6 +8,7 @@ usage: compose_kit.py spacekit_2.0.zip modular_scifi.zip out_dir
        compose_kit.py --nature spacekit_2.0.zip out_dir       (only the crystal deposits, asteroids and the fuel cab)
        compose_kit.py --comet spacekit_2.0.zip out_dir        (only the Comet, the racer)
        compose_kit.py --battleship spacekit_2.0.zip out_dir   (only the battleship's turrets, reactor and the missile)
+       compose_kit.py --places spacekit_2.0.zip out_dir       (only the places to find on worlds)
 """
 import sys, struct, zipfile, math
 import numpy as np
@@ -433,6 +434,107 @@ def battleship_parts(kit, out_dir):
         h += height
     missile.write(out_dir + '/missile')
 
+
+def add_box(m, M, c, h, rgb, metal=0.0, rough=0.6, glow=0.0):
+    """A box centred at c with half sizes h (its own axes), put through 4x4 matrix M, into Mesh m."""
+    A = M[:3, :3]; t = M[:3, 3]; Ninv = np.linalg.inv(A).T
+    lin = tuple(x ** 2.2 for x in rgb) if glow <= 0 else tuple(rgb)
+    for ax in range(3):
+        for sg in (-1, 1):
+            n = [0.0, 0.0, 0.0]; n[ax] = sg
+            a1, a2 = [a for a in range(3) if a != ax]
+            corners = []
+            for (p1, p2) in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                q = [0.0, 0.0, 0.0]; q[ax] = sg; q[a1] = p1; q[a2] = p2
+                corners.append(A @ np.array([c[k] + q[k] * h[k] for k in range(3)]) + t)
+            nn = Ninv @ np.array(n); nn = nn / np.linalg.norm(nn)
+            if np.dot(np.cross(corners[1] - corners[0], corners[2] - corners[0]), nn) < 0: corners = corners[::-1]
+            for tri in ((0, 1, 2), (0, 2, 3)):
+                for k in tri: m.v.append((*corners[k], *nn, *lin, metal, rough, glow, 0.0, 0.0))
+
+def places(kit, out_dir):
+    """The places to find on worlds, each standing on +y with its front (where you use it) toward +z and the ground at
+    y = 0. Their feet reach well below the ground, so they never float where it dips:
+      pod      a supply pod (Kenney's rocket base, fuel tank and nose), white and teal, a lamp on top and a lit hatch
+      crater   the scorched ring a pod or a wreck sits in (Kenney's craterLarge, plain grey: tinted to each world's rock)
+      outpost  an abandoned outpost: Kenney's round hangar on a pad, a dish, a generator, barrels and a lit terminal
+      wreck    a crashed ship: Kenney's speeder nose down and burnt, a broken frame, a fin and barrels thrown clear
+      monolith an ancient monolith: a tall dark stone on a stepped plinth, its glyphs glowing, a ring of standing stones
+    Rock and stone take glow -1 (no panel lines in the game's shader)."""
+    P = lambda n: 'Models/OBJ format/%s.obj' % n
+    # The supply pod: 4 m across its legs, 4.9 m high, a little askew where it came down
+    pod_paint = {'metal': ((0.9, 0.91, 0.93), 0.35, 0.4, 0.0), 'metalDark': ((0.5, 0.53, 0.57), 0.5, 0.45, 0.0),
+                 'metalRed': ((0.1, 0.62, 0.6), 0.25, 0.45, 0.0), 'dark': ((0.08, 0.08, 0.09), 0.4, 0.5, 0.0),
+                 '_defaultMat': ((0.4, 0.95, 0.9), 0.0, 0.3, 0.8)}
+    pp = lambda mat, kd, ke: pod_paint.get(mat, (kd, 0.4, 0.5, 0.0))
+    k = 2.2
+    tilt = T(0, -0.5, 0) @ Rz(0.09) @ Rx(-0.07)
+    pod = Mesh()
+    pod.add(kit, P('rocket_baseA'), tilt @ S(k), pp)
+    pod.add(kit, P('rocket_fuelA'), tilt @ S(k) @ T(0, 0.95, 0), pp)
+    pod.add(kit, P('rocket_topA'), tilt @ S(k) @ T(0, 1.45, 0), pp)
+    add_box(pod, tilt, (0, 2.25 * k + 0.12, 0), (0.16, 0.14, 0.16), (0.55, 1.0, 0.95), 0.0, 0.3, 1.0)           # the lamp
+    add_box(pod, tilt, (0, 1.2 * k, 0.5 * k + 0.02), (0.34, 0.55, 0.03), (0.3, 0.9, 0.85), 0.0, 0.3, 0.75)      # the hatch
+    pod.write(out_dir + '/pod')
+    # The crater: 9 m across, its rim 0.45 m high, its foot 0.85 m down
+    rock = lambda mat, kd, ke: ((0.78, 0.78, 0.78) if mat == 'rock' else (0.55, 0.55, 0.55), 0.0, 0.95, -1.0)
+    cr = Mesh(); cr.add(kit, P('craterLarge'), T(0, -0.85, 0) @ S(10.0, 11.0, 10.0), rock); cr.write(out_dir + '/crater')
+    # The outpost: a round hangar on a pad, about 14 by 12 m, 6 m high
+    worn = {'metal': ((0.74, 0.74, 0.72), 0.35, 0.55, 0.0), 'metalDark': ((0.42, 0.43, 0.45), 0.5, 0.55, 0.0),
+            'metalRed': ((0.78, 0.42, 0.12), 0.25, 0.55, 0.0), 'dark': ((0.12, 0.12, 0.13), 0.4, 0.6, 0.0),
+            '_defaultMat': ((1.0, 0.75, 0.4), 0.0, 0.4, 0.7)}
+    wp = lambda mat, kd, ke: worn.get(mat, (kd, 0.4, 0.55, 0.0))
+    out = Mesh()
+    add_box(out, np.eye(4), (0, -1.6, -0.5), (7.2, 1.85, 6.2), (0.34, 0.35, 0.37), 0.4, 0.7, 0.0)               # the pad
+    out.add(kit, P('hangar_roundB'), T(0, 0.25, -1.6) @ S(3.2), wp)
+    out.add(kit, P('satelliteDish'), T(-5.4, 0.25, 2.6) @ Ry(0.6) @ S(5.0), wp)
+    out.add(kit, P('machine_generator'), T(5.3, 0.25, -3.4) @ Ry(-1.57) @ S(3.4), wp)
+    out.add(kit, P('barrels'), T(5.0, 0.25, 2.2) @ Ry(0.3) @ S(3.2), wp)
+    out.add(kit, P('machine_wireless'), T(0.0, 0.25, 4.1) @ S(2.6), wp)                                      # the terminal
+    add_box(out, np.eye(4), (0.0, 1.35, 4.55), (0.62, 0.36, 0.03), (0.35, 0.85, 1.0), 0.0, 0.3, 0.85)          # its screen
+    add_box(out, np.eye(4), (-6.3, 2.0, -5.6), (0.09, 1.8, 0.09), (0.3, 0.3, 0.32), 0.6, 0.5, 0.0)            # a lamp post
+    add_box(out, np.eye(4), (-6.3, 3.95, -5.6), (0.22, 0.16, 0.22), (1.0, 0.8, 0.5), 0.0, 0.4, 1.0)
+    out.write(out_dir + '/outpost')
+    # The wreck: a 10 m ship nose down in the ground, rolled over, scorched; pieces thrown clear
+    burnt = {'metal': ((0.36, 0.35, 0.34), 0.45, 0.7, 0.0), 'metalDark': ((0.2, 0.2, 0.2), 0.5, 0.75, 0.0),
+             'metalRed': ((0.42, 0.2, 0.09), 0.3, 0.75, 0.0), 'dark': ((0.05, 0.05, 0.05), 0.3, 0.8, 0.0),
+             '_defaultMat': ((1.0, 0.45, 0.12), 0.0, 0.5, 0.6)}
+    bp = lambda mat, kd, ke: burnt.get(mat, (kd, 0.4, 0.7, 0.0))
+    wr = Mesh()
+    wr.add(kit, P('craft_speederA'), T(0, -0.9, 0.4) @ Rz(0.32) @ Rx(0.36) @ S(5.0), bp)
+    wr.add(kit, P('structure_detailed'), T(-5.6, -0.7, -2.5) @ Rz(0.5) @ Ry(0.4) @ S(2.2), bp)
+    wr.add(kit, P('rocket_finsA'), T(5.8, -0.35, 3.6) @ Rx(1.2) @ Ry(0.8) @ S(1.8), bp)
+    wr.add(kit, P('barrels'), T(4.6, -0.2, -4.4) @ Rz(1.45) @ S(2.6), bp)
+    for (x, y, z, sx) in ((1.2, 1.5, 4.4, 0.35), (-1.4, 0.9, 3.1, 0.28), (0.4, 2.6, 1.0, 0.22)):              # embers
+        add_box(wr, np.eye(4), (x, y, z), (sx, sx * 0.6, sx), (1.0, 0.42, 0.12), 0.0, 0.5, 0.9)
+    wr.write(out_dir + '/wreck')
+    # The monolith: a dark stone 7.5 m high on a stepped plinth, glyphs glowing up both faces, a ring of standing stones
+    mono = Mesh(); I = np.eye(4)
+    grey = (0.42, 0.4, 0.37); basalt = (0.17, 0.16, 0.18); glyph = (0.22, 0.55, 1.0)
+    add_box(mono, I, (0, -1.0, 0), (2.7, 1.3, 2.7), grey, 0.0, 0.9, -1.0)
+    add_box(mono, I, (0, 0.55, 0), (1.95, 0.25, 1.95), grey, 0.0, 0.9, -1.0)
+    add_box(mono, I, (0, 1.0, 0), (1.35, 0.2, 1.35), grey, 0.0, 0.9, -1.0)
+    add_box(mono, I, (0, 4.6, 0), (0.78, 3.4, 0.36), basalt, 0.1, 0.55, -1.0)
+    add_box(mono, I, (0, 8.15, 0), (0.58, 0.15, 0.28), basalt, 0.1, 0.55, -1.0)
+    import random
+    rnd = random.Random(7)
+    for side in (1, -1):
+        y = 2.0
+        while y < 7.4:
+            # each glyph: two or three short bars, a different pattern each time
+            for b in range(rnd.choice((2, 3))):
+                w = rnd.choice((0.12, 0.2, 0.3)); hgt = rnd.choice((0.05, 0.12, 0.2))
+                x = rnd.uniform(-0.42, 0.42); dy = rnd.uniform(-0.15, 0.15)
+                add_box(mono, I, (x, y + dy, side * 0.375), (w, hgt, 0.02), glyph, 0.0, 0.3, 0.9)
+            y += 0.75
+    for i in range(6):
+        a = i * math.pi / 3 + 0.3
+        r = 4.6 + rnd.uniform(-0.3, 0.3)
+        h = rnd.uniform(0.9, 1.5)
+        M = T(r * math.cos(a), 0, r * math.sin(a)) @ Ry(-a) @ Rz(rnd.uniform(-0.18, 0.18)) @ Rx(rnd.uniform(-0.12, 0.12))
+        add_box(mono, M, (0, h - 0.8, 0), (0.32, h + 0.8, 0.26), grey, 0.0, 0.92, -1.0)
+    mono.write(out_dir + '/monolith')
+
 if __name__ == '__main__':
     if sys.argv[1] == '--comet':
         comet(zipfile.ZipFile(sys.argv[2]), sys.argv[3])
@@ -443,6 +545,9 @@ if __name__ == '__main__':
         sys.exit(0)
     if sys.argv[1] == '--stations':
         station_variants(zipfile.ZipFile(sys.argv[2]), sys.argv[3])
+        sys.exit(0)
+    if sys.argv[1] == '--places':
+        places(zipfile.ZipFile(sys.argv[2]), sys.argv[3])
         sys.exit(0)
     if sys.argv[1] == '--battleship':
         battleship_parts(zipfile.ZipFile(sys.argv[2]), sys.argv[3])

@@ -64,6 +64,9 @@ class ShipModel {
     private var toolMesh: Mesh? = null
     /** The fuel cab (Kenney Space Kit cargo craft, in cab yellow). */
     private var cabMesh: Mesh? = null
+    /** Places to find on worlds (Places.POD, OUTPOST, WRECK, MONOLITH: built from Kenney Space Kit pieces), and the crater a pod or wreck sits in. */
+    private val placeMesh = arrayOfNulls<Mesh>(4)
+    private var craterMesh: Mesh? = null
     /** Mineral deposits ([mineral][one of three]: Kenney's crystal rocks in its colour) and asteroids (Kenney rocks). */
     private val crystalMesh = Array(Trade.RES.size) { arrayOfNulls<Mesh>(3) }
     private val asteroidMesh = arrayOfNulls<Mesh>(7)
@@ -233,6 +236,8 @@ class ShipModel {
                 missileMesh = loadMesh(gl, "missile")
                 toolMesh = loadMesh(gl, "tool")
                 cabMesh = loadMesh(gl, "cab")
+                for ((k, n) in PLACE_FILES.withIndex()) placeMesh[k] = loadMesh(gl, n)
+                craterMesh = loadMesh(gl, "crater")
                 for (k in 0 until 7) asteroidMesh[k] = loadMesh(gl, "asteroid_" + "abcdefg"[k])
                 val t = Builder(); buildTurret(t)
                 val (tv, ti) = t.finish(); turretVao = upload(gl, tv, ti); turretCount = ti.size
@@ -1085,6 +1090,38 @@ class ShipModel {
         gl.bindVertexArray(0)
     }
 
+    /**
+     * The places on the world below: pods (in their craters), outposts, wrecks (in theirs) and monoliths, their lamps
+     * and glyphs lit steady (dimmer once used). A crater takes the colour of the world's rock, scorched dark.
+     */
+    fun drawPlaces(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, b: Body, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray,
+                   inAir: Float, env: Int, enc: Float) {
+        if (s.places.isEmpty()) return
+        begin(gl, p, vp, s, s.cam, sunDir, sunCol, amb, gnd, inAir, env, enc, 0f)
+        val rk = b.spec.rock
+        for (pl in s.places) {
+            val x = b.pos.x + pl.local.x - s.cam.x; val y = b.pos.y + pl.local.y - s.cam.y; val z = b.pos.z + pl.local.z - s.cam.z
+            if (x * x + y * y + z * z > PLACE_DRAW * PLACE_DRAW) continue
+            val mesh = placeMesh.getOrNull(pl.kind) ?: continue
+            thing.look(pl.fwd, pl.up)
+            M4.model(model, x.toFloat(), y.toFloat(), z.toFloat(), thing, 1f)
+            gl.uniformMatrix4fv(p.u("uModel"), model)
+            gl.uniform1f(p.u("uSteady"), if (pl.key in s.placesUsed) 0.55f else 1.6f)
+            drawMesh(gl, p, mesh)
+            val cm = craterMesh
+            if (cm != null && (pl.kind == Places.POD || pl.kind == Places.WRECK)) {
+                M4.model(model, x.toFloat(), y.toFloat(), z.toFloat(), thing, if (pl.kind == Places.WRECK) 1.6f else 1f)
+                gl.uniformMatrix4fv(p.u("uModel"), model)
+                // (scorched: the world's rock, darkened)
+                gl.uniform4f(p.u("uPaint"), rk[0] * 0.62f, rk[1] * 0.58f, rk[2] * 0.55f, 0.95f)
+                drawMesh(gl, p, cm)
+                gl.uniform4f(p.u("uPaint"), 0f, 0f, 0f, 0f)
+            }
+        }
+        gl.uniform1f(p.u("uSteady"), 0f)
+        gl.bindVertexArray(0)
+    }
+
     private fun begin(gl: Gl, p: Renderer.Prog, vp: FloatArray, s: Scene, at: V3, sunDir: V3, sunCol: FloatArray, amb: FloatArray, gnd: FloatArray,
                       inAir: Float, env: Int, enc: Float, glow: Float) {
         gl.enable(Gl.DEPTH_TEST); gl.depthFunc(Gl.LEQUAL); gl.depthMask(true)
@@ -1836,6 +1873,9 @@ class ShipModel {
         val PIRATE_FILES = arrayOf("raider", "marauder", "corsair", "reaver", "brute")
         /** The trade station designs: a ring, four arms out to modules, twin rings, and a wheel. */
         val STATION_FILES = arrayOf("station", "station_spoke", "station_twin", "station_wheel")
+        /** The places' models, by kind (Places.POD, OUTPOST, WRECK, MONOLITH), and how far off they're drawn (metres). */
+        val PLACE_FILES = arrayOf("pod", "outpost", "wreck", "monolith")
+        const val PLACE_DRAW = 3600.0
         /** Which design [sys]'s station is (the same every time). */
         fun stationKind(sys: StarSystem) = Rng(Rng.mix(sys.seed, 0x57A710L)).int(STATION_FILES.size)
         /** How bright each pirate model's texture is on average (linear), the battleship hull's, and its parts' (for repainting). */

@@ -7,6 +7,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -48,6 +49,8 @@ class Input {
     @Volatile var fire = false
     /** The terrain tool switches between digging and building. */
     @Volatile var swap = false
+    /** Use the place you're standing at (open the pod, use the terminal, salvage the wreck, touch the stone). */
+    @Volatile var usePlace = false
     /** A ship chosen in the hangar (-1: none). */
     @Volatile var ship = -1
     /** A target picked by tapping its marker (a planet's index, [Game.NAV_STATION]; -2 none), a pirate to lock (its index), a missile. */
@@ -237,6 +240,12 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private var round = 0
     /** Crystal deposits already mined, per planet ("system:planet"). */
     private val mined = LinkedHashMap<String, HashSet<Long>>()
+    /** Places used (pods opened, terminals read, wrecks salvaged, stones touched) and places an outpost's map charted, per planet. */
+    private val usedPlaces = LinkedHashMap<String, HashSet<Long>>()
+    private val chartedPlaces = LinkedHashMap<String, HashSet<Long>>()
+    /** Your suit's upgrades (from supply pods) and your jetpack's (from monoliths). */
+    var suitLevel = 0; private set
+    var jetLevel = 0; private set
 
     val credits get() = synchronized(lock) { creditsN }
     val capacity get() = Trade.CARGO[design]
@@ -427,6 +436,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             if (BuildConfig.TESTER) for (i in owned.indices) owned[i] = true
             missions.clear(); mined.clear()
         }
+        usedPlaces.clear(); chartedPlaces.clear(); trackedPlace = -1L; suitLevel = 0; jetLevel = 0
+        placesBody = null; scene.placesUsed = emptySet()
         design = 0
         enter(Galaxy.home)
         Highways.pin(system)
@@ -542,6 +553,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         faunaStep(b, p, dt)
         survival(b, dt)
         scanStep(dt)
+        placesStep(b, p)
         burnRate = 0.0
         when (mode) {
             Mode.FLY -> {
@@ -1171,7 +1183,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         } else stepT = 0.6
         // Jetpack and gravity
         val g = b.spec.gravity
-        if (input.jet && fuel > 0) { walkVv += 17.0 * dt; fuel = max(0.0, fuel - dt / 4.5) } else if (onGround) fuel = min(1.0, fuel + dt / 2.5)
+        if (input.jet && fuel > 0) { walkVv += 17.0 * dt; fuel = max(0.0, fuel - dt / (4.5 * jetLast())) } else if (onGround) fuel = min(1.0, fuel + dt / 2.5)
         walkVv -= g * dt
         walkVv = max(walkVv, -35.0)
         walkPos.add(up, walkVv * dt)
@@ -1509,6 +1521,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
     private fun pickNav(code: Int) {
         if (code == NAV_PILOT) return
         if (code >= NAV_FAUNA && code < NAV_FAUNA + 100) { analyse(code - NAV_FAUNA); return }
+        if (code >= NAV_PLACE && code < NAV_PLACE + 1000) { markPlace(code - NAV_PLACE); return }
         if (code < 0 || code == nav) { if (nav >= 0) say("Target cleared"); nav = -1; return }
         if (code == NAV_WORM) {
             if (Highways.mouth(system) == null) return
@@ -1802,8 +1815,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         if (mode == Mode.WALK) {
             val (name, rate) = hazardOf(b)
             hazardName = name
-            hazard = max(0.0, hazard - rate * dt)
-            life = max(0.0, life - dt / 900.0)
+            hazard = max(0.0, hazard - rate * dt / suitLast())
+            life = max(0.0, life - dt / (900.0 * suitLast()))
             if (hazard <= 0 || life <= 0) health = max(0.0, health - dt / 35.0)
             val low = minOf(hazard, life)
             if (low < 0.25 && warned < 1) { warned = 1; say(if (hazard < life) "Hazard protection low: get back to your ship" else "Life support low: get back to your ship") }
@@ -1967,6 +1980,167 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         }
         event("collect")
     }
+
+    // ---- Places to find on worlds: supply pods, abandoned outposts, crashed ships and ancient monoliths ----
+    /** The places near you on the world below (found off the game's thread as you go; read on the drawing thread). */
+    val places = ArrayList<Place>()
+    private var placesBody: Body? = null
+    private val placesAt = V3()
+    private var placesBusy = false
+    private class PlaceSearch(val body: Body, val at: V3, val list: List<Place>)
+    private val placesDone = java.util.concurrent.atomic.AtomicReference<PlaceSearch?>(null)
+    /** The place you've marked (its key; -1 for none), and on which world ("system:planet"). */
+    var trackedPlace = -1L; private set
+    private var trackedWorld = ""
+    /** The unused place close enough to use, on foot (null: none). */
+    var placeHere: Place? = null; private set
+
+    /** How much longer your suit's hazard protection and life support last, and your jetpack's burst. */
+    fun suitLast(): Double = 1.0 + SUIT_STEP * suitLevel
+    fun jetLast(): Double = 1.0 + JET_STEP * jetLevel
+
+    fun placeUsed(pl: Place): Boolean = near?.let { usedPlaces[editKey(it)]?.contains(pl.key) } ?: false
+    fun placeCharted(pl: Place): Boolean = near?.let { chartedPlaces[editKey(it)]?.contains(pl.key) } ?: false
+    /** The button for the place you're at ("" when there's none). */
+    fun placeAction(): String = placeHere?.let { Places.ACTION[it.kind] } ?: ""
+
+    /**
+     * Keeps [places] to the ones round you on world [b] (near its ground: on foot, landed, or flying low), searching
+     * again on a worker thread after you've moved a few hundred metres; finds the one you can use; uses it when asked.
+     */
+    private fun placesStep(b: Body, p: V3) {
+        val low = mode == Mode.WALK || mode == Mode.LANDED || mode == Mode.LANDING || mode == Mode.TAKEOFF ||
+            (mode == Mode.FLY && !inTube && b.aboveGround(p) < PLACES_ALT)
+        if (!low || eva) {
+            if (places.isNotEmpty()) { places.clear(); scene.places = emptyList() }
+            placesBody = null; placeHere = null
+            input.usePlace = false
+            return
+        }
+        // A finished search for this world: take it
+        placesDone.getAndSet(null)?.let { r ->
+            placesBusy = false
+            if (r.body === b) {
+                places.clear(); places.addAll(r.list)
+                scene.places = ArrayList(r.list)
+                placesBody = b; placesAt.set(r.at)
+                showUsed(b)
+            }
+        }
+        val lx = p.x - b.pos.x; val ly = p.y - b.pos.y; val lz = p.z - b.pos.z
+        if (!placesBusy && (placesBody !== b || placesAt.dist(V3(lx, ly, lz)) > PLACES_MOVE)) {
+            placesBusy = true
+            val at = V3(lx, ly, lz)
+            PLACE_POOL.execute {
+                val out = ArrayList<Place>()
+                try { Places.near(b, at, out) } catch (_: Exception) { out.clear() }
+                placesDone.set(PlaceSearch(b, at, out))
+            }
+        }
+        if (placesBody !== b) { placeHere = null; return }
+        val used = usedPlaces[editKey(b)]
+        // The one you're standing at
+        placeHere = if (mode == Mode.WALK) {
+            val wl = V3(walkPos.x - b.pos.x, walkPos.y - b.pos.y, walkPos.z - b.pos.z)
+            places.firstOrNull { pl -> (used == null || pl.key !in used) && wl.dist(pl.local) < Places.REACH[pl.kind] }
+        } else null
+        if (input.usePlace) {
+            input.usePlace = false
+            placeHere?.let { usePlace(b, it) }
+        }
+        if (placeHere != null) tip("useplace", "You're at a ${placeHere!!.name.lowercase()}: tap ${Places.ACTION[placeHere!!.kind].replace('\n', ' ')}")
+    }
+
+    /** Tells the drawing which places on [b] have been used (their lamps and glyphs dim). */
+    private fun showUsed(b: Body) { scene.placesUsed = usedPlaces[editKey(b)]?.let { HashSet(it) } ?: emptySet() }
+
+    /** Waits (up to [ms]) for the places round you to be found: for tests, which can't wait a frame at a time. */
+    fun placesNow(ms: Long = 3000): List<Place> {
+        val until = System.currentTimeMillis() + ms
+        while (System.currentTimeMillis() < until) {
+            val b = near ?: break
+            placesStep(b, if (mode == Mode.WALK) walkPos else pos)
+            if (placesBody === b && !placesBusy) break
+            Thread.sleep(5)
+        }
+        return places
+    }
+
+    /** Marks (or unmarks) the place at [i] in [places]: its marker stays up wherever you go on this world. */
+    private fun markPlace(i: Int) {
+        val b = near ?: return
+        val pl = places.getOrNull(i) ?: return
+        if (trackedPlace == pl.key) { trackedPlace = -1L; trackedWorld = ""; say("Marker cleared"); return }
+        trackedPlace = pl.key; trackedWorld = editKey(b)
+        val at = V3(b.pos.x + pl.local.x, b.pos.y + pl.local.y, b.pos.z + pl.local.z)
+        val from = if (mode == Mode.WALK) walkPos else pos
+        say("Marked: ${pl.name.lowercase()}, ${Units.dist(at.dist(from))} away. Its marker stays up")
+    }
+
+    /** The place you're marking, if it's on this world and still in reach of the search (null: none). */
+    fun trackedIndex(): Int {
+        val b = near ?: return -1
+        if (trackedPlace < 0 || trackedWorld != editKey(b)) return -1
+        return places.indexOfFirst { it.key == trackedPlace }
+    }
+
+    /** Opens the pod, reads the terminal, salvages the wreck or touches the stone: what it gives you, once. */
+    private fun usePlace(b: Body, pl: Place) {
+        val key = editKey(b)
+        val set = usedPlaces.remove(key) ?: HashSet()
+        if (pl.key in set) { usedPlaces[key] = set; return }
+        set.add(pl.key); usedPlaces[key] = set
+        while (usedPlaces.size > 64) usedPlaces.remove(usedPlaces.keys.first())
+        showUsed(b)
+        if (trackedPlace == pl.key) { trackedPlace = -1L; trackedWorld = "" }
+        val seed = b.spec.seed xor (pl.key * 0x2545F491L)
+        fun roll(k: Int) = Trade.hash01(seed + k * 7919L)
+        event("collect")
+        when (pl.kind) {
+            Places.POD -> {
+                hazard = 1.0; life = 1.0
+                if (suitLevel < SUIT_MAX) {
+                    suitLevel++
+                    say("Supply pod: a suit upgrade, fitted. Hazard protection and life support last ${pct(suitLast())} longer now (level $suitLevel of $SUIT_MAX)")
+                } else {
+                    synchronized(lock) { creditsN += 250 }
+                    say("Supply pod: your suit's fully upgraded, so you take its supplies: +250 cr. Suit recharged")
+                }
+            }
+            Places.OUTPOST -> {
+                val cr = 150 + (roll(1) * 250).toInt()
+                synchronized(lock) { creditsN += cr }
+                say("Outpost terminal: +$cr cr in unclaimed wages. The last log: ${Places.log(seed)}")
+                // Its map: the other places round here, marked for you
+                val chart = chartedPlaces.remove(key) ?: HashSet()
+                var n = 0
+                for (o in places) if (o.key != pl.key && o.key !in set && chart.add(o.key)) n++
+                chartedPlaces[key] = chart
+                while (chartedPlaces.size > 64) chartedPlaces.remove(chartedPlaces.keys.first())
+                say(if (n > 0) "Its map shows $n more ${if (n == 1) "place" else "places"} nearby: they're marked now" else "Its map shows nothing else nearby you haven't found")
+            }
+            Places.WRECK -> {
+                val res = intArrayOf(9, 10, 11)[(roll(2) * 3).toInt().coerceIn(0, 2)]
+                val cr = 120 + (roll(3) * 180).toInt()
+                val want = 4 + (roll(4) * 5).toInt()
+                val got = synchronized(lock) { val g = min(want, capacity - cargo.sum()).coerceAtLeast(0); cargo[res] += g; creditsN += cr + (want - g) * Trade.RES[res].value; g }
+                say(if (got > 0) "Salvaged from the wreck: +$got ${Trade.RES[res].name} and +$cr cr of parts  ·  cargo ${cargoUsed}/$capacity"
+                    else "Salvaged from the wreck: your hold's full, so you sold the ${Trade.RES[res].name} to a passing trader: +${cr + want * Trade.RES[res].value} cr")
+            }
+            Places.MONOLITH -> {
+                val (w, meaning) = Places.word(seed)
+                if (jetLevel < JET_MAX) {
+                    jetLevel++
+                    say("The glyphs flare. A word of the old tongue: \"$w\", $meaning. Your jetpack hums: it lasts ${pct(jetLast())} longer now (level $jetLevel of $JET_MAX)")
+                } else {
+                    synchronized(lock) { creditsN += 300 }
+                    say("The glyphs flare. A word of the old tongue: \"$w\", $meaning. A cache opens at the stone's foot: +300 cr")
+                }
+            }
+        }
+    }
+
+    private fun pct(k: Double) = "${((k - 1.0) * 100).roundToInt()}%"
 
     // ---- The scanner: a pulse that shows the crystals and animals round you for a while ----
     /** Seconds the "new world" card stays up. */
@@ -2863,6 +3037,7 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         // (the battleship hunting you, so it's the same one when it finds you again)
         if (combat.bsLook != 0L) sb.append("bslook ").append(combat.bsLook).append('\n')
         sb.append("suit ").append(hazard).append(' ').append(life).append(' ').append(health).append(' ').append(launchFuel).append('\n')
+        sb.append("gear ").append(suitLevel).append(' ').append(jetLevel).append('\n')
         sb.append("fuel ").append(shipFuel).append('\n')
         sb.append("cvfuel ").append(cvFuel).append('\n')
         sb.append(localText())
@@ -2885,6 +3060,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             for (m in missions) sb.append("mission ").append(m.write()).append('\n')
             for ((k, set) in mined) if (set.isNotEmpty()) sb.append("mined ").append(k.replace(':', ' ')).append(' ').append(set.joinToString(" ")).append('\n')
         }
+        for ((k, set) in usedPlaces) if (set.isNotEmpty()) sb.append("places ").append(k.replace(':', ' ')).append(' ').append(set.joinToString(" ")).append('\n')
+        for ((k, set) in chartedPlaces) if (set.isNotEmpty()) sb.append("charted ").append(k.replace(':', ' ')).append(' ').append(set.joinToString(" ")).append('\n')
         // The ground changed on each world (written again only when it's changed)
         var sig = terraform.size.toLong()
         for ((k, e) in terraform) sig = sig * 31 + e.version + k.hashCode()
@@ -2909,6 +3086,13 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         for (line in text.lines()) { val p = line.trim().split(' '); if (p.size >= 2) kv[p[0]] = p.drop(1) }
         discovered.clear(); visited.clear(); terraform.clear(); editsSig = -1
         foundFauna.clear(); foundFlora.clear()
+        usedPlaces.clear(); chartedPlaces.clear(); trackedPlace = -1L
+        placesBody = null; scene.placesUsed = emptySet()
+        for (line in text.lines()) {
+            val into = when { line.startsWith("places ") -> usedPlaces; line.startsWith("charted ") -> chartedPlaces; else -> null } ?: continue
+            val p = line.trim().split(' ')
+            if (p.size > 3 && p[1].toIntOrNull() != null && p[2].toIntOrNull() != null) into["${p[1]}:${p[2]}"] = p.drop(3).mapNotNull { it.toLongOrNull() }.toHashSet()
+        }
         kv["fauna"]?.getOrNull(0)?.split(',')?.forEach { if (it.count { ch -> ch == ':' } == 2) foundFauna.add(it) }
         kv["flora"]?.getOrNull(0)?.split(',')?.forEach { if (it.count { ch -> ch == ':' } == 2) foundFlora.add(it) }
         for (line in text.lines()) {
@@ -3023,6 +3207,8 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
             combat.huntT = if (combat.stars >= Combat.BS_STARS) 40.0 else -1.0
             kv["suit"]?.let { v -> hazard = (v.getOrNull(0)?.toDoubleOrNull() ?: 1.0).coerceIn(0.2, 1.0); life = (v.getOrNull(1)?.toDoubleOrNull() ?: 1.0).coerceIn(0.2, 1.0)
                 health = (v.getOrNull(2)?.toDoubleOrNull() ?: 1.0).coerceIn(0.3, 1.0); launchFuel = (v.getOrNull(3)?.toDoubleOrNull() ?: 1.0).coerceIn(0.0, 1.0) }
+            suitLevel = (kv["gear"]?.getOrNull(0)?.toIntOrNull() ?: 0).coerceIn(0, SUIT_MAX)
+            jetLevel = (kv["gear"]?.getOrNull(1)?.toIntOrNull() ?: 0).coerceIn(0, JET_MAX)
             shipFuel = (kv["fuel"]?.getOrNull(0)?.toDoubleOrNull() ?: 1.0).coerceIn(0.0, 1.0)
             cvFuel = (kv["cvfuel"]?.getOrNull(0)?.toDoubleOrNull() ?: 1.0).coerceIn(0.0, 1.0)
             cab = null; scene.cab = null
@@ -3756,6 +3942,17 @@ class Game(private val gpu: Terrain.Gpu, private val release: (Body) -> Unit, va
         const val NAV_LEVI = 7000
         /** Marker codes for scanned animals: this plus the species' number (tapping one analyses it). */
         const val NAV_FAUNA = 5000
+        /** A place on the world below (plus its place in [places]). */
+        const val NAV_PLACE = 8000
+        /** Places: found below this height when flying (metres), searched again after moving this far; the upgrades they give. */
+        const val PLACES_ALT = 4000.0
+        const val PLACES_MOVE = 350.0
+        const val SUIT_MAX = 4
+        const val SUIT_STEP = 0.35
+        const val JET_MAX = 3
+        const val JET_STEP = 0.4
+        /** Finds the places round you, off the game's thread (one at a time). */
+        private val PLACE_POOL = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "places").apply { isDaemon = true; priority = Thread.MIN_PRIORITY + 1 } }
         /** Hands off the stick, the ship creeps at one mile an hour. Boost climbs to the old cruise, then to full. */
         const val IDLE_MPS = 0.44704
         /** Fuel burnt a second: pulsing, cruising between the stars, boosting; a hyperdrive jump's share of a tank.

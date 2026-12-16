@@ -984,6 +984,111 @@ fun main() {
         check(g.galaxy == og && said.any { it.contains("another universe") }, "a meeting point in another universe is refused")
         Universe.load(0); Galaxy.reload(0)
     }
+    // Places to find on worlds: supply pods, abandoned outposts, crashed ships and ancient monoliths, used on foot
+    run {
+        val g = Game(FakeGpu(), { it.terrain.dispose() }); Universe.load(0); Galaxy.reload(0); g.start()
+        val said = ArrayList<String>()
+        fun run(sec: Double) { var t = 0.0; while (t < sec) { g.step(1.0 / 30); t += 1.0 / 30; said.addAll(g.takeMessages()) } }
+        run(1.0)
+        val b = g.near!!
+        val list = g.placesNow().toList()
+        val here = V3(g.pos.x - b.pos.x, g.pos.y - b.pos.y, g.pos.z - b.pos.z)
+        println("places round the start on ${b.spec.name}: ${list.size}: " + list.take(6).joinToString { "${it.name} ${it.local.dist(here).toInt()} m" })
+        check(list.size in 2..40, "there are places to find round where you start (${list.size})")
+        var grounded = true
+        for (pl in list) {
+            val u = V3(pl.local.x, pl.local.y, pl.local.z).norm()
+            val h = b.world.height(u.x, u.y, u.z, 1.2f)
+            val r = pl.local.len() - b.R
+            if (r > h + 0.01 || r < h - Places.STEEP[pl.kind] - 0.01 || (b.world.hasSea && h < b.world.sea)) grounded = false
+            if (pl.local.dist(here) > Places.SHOW + 1.0) grounded = false
+        }
+        check(grounded, "every place stands on dry ground near you, never floating")
+        val again = ArrayList<Place>(); Places.near(b, here, again)
+        check(again.map { it.key } == list.map { it.key }, "the same places every time")
+        // Marking one: its marker stays (tap it again to clear)
+        said.clear(); g.input.nav = Game.NAV_PLACE + 0; run(0.1)
+        check(g.trackedIndex() == 0 && said.any { it.startsWith("Marked") }, "tapping a place's marker marks it (${said.joinToString()})")
+        g.input.nav = Game.NAV_PLACE + 0; run(0.1)
+        check(g.trackedIndex() == -1, "tapping it again clears the mark")
+        // Out on foot: walk up to one of each kind and use it
+        g.input.exit = true; run(0.3)
+        check(g.mode == Game.Mode.WALK, "out on foot to explore")
+        val probe = ArrayList<Place>()
+        val cr0 = g.credits
+        for (kind in 0 until 4) {
+            // the nearest of this kind: round here, or farther over this world
+            var target: Place? = g.places.firstOrNull { it.kind == kind && !g.placeUsed(it) }
+            var k = 0
+            while (target == null && k < 60) {
+                val a = k * 0.37; val rr = 3000.0 * (1 + k / 6)
+                val t1 = V3().cross(V3(here.x, here.y, here.z).norm(), V3(0.0, 1.0, 0.0)).norm()
+                val t2 = V3().cross(V3(here.x, here.y, here.z).norm(), t1)
+                val p = V3(here.x, here.y, here.z).add(t1, kotlin.math.cos(a) * rr).add(t2, kotlin.math.sin(a) * rr).norm().scale(b.R)
+                Places.near(b, p, probe)
+                target = probe.firstOrNull { it.kind == kind }
+                k++
+            }
+            if (target == null) { check(false, "a ${Places.NAMES[kind]} somewhere on ${b.spec.name}"); continue }
+            // Stand beside it
+            val at = V3(b.pos.x + target.local.x, b.pos.y + target.local.y, b.pos.z + target.local.z).add(target.fwd, Places.REACH[kind] * 0.5).add(target.up, 2.0)
+            g.walkPos.set(at); run(0.4); g.placesNow(); run(0.1)
+            val act = g.placeAction()
+            check(act == Places.ACTION[kind], "beside a ${Places.NAMES[kind].lowercase()}, its button shows (\"${act.replace('\n', ' ')}\")")
+            val suit0 = g.suitLevel; val jet0 = g.jetLevel; val c0 = g.credits; val cargo0 = g.cargoUsed
+            said.clear(); g.input.usePlace = true; run(0.1)
+            println("  used ${Places.NAMES[kind]}: ${said.joinToString(" | ")}")
+            when (kind) {
+                Places.POD -> check(g.suitLevel == suit0 + 1 && g.suitLast() > 1.3, "a supply pod upgrades your suit (level ${g.suitLevel})")
+                Places.OUTPOST -> check(g.credits > c0 && said.any { it.contains("map") }, "an outpost's terminal pays and charts the places round it")
+                Places.WRECK -> check(g.cargoUsed > cargo0 || g.credits > c0 + 100, "a wreck gives salvage")
+                Places.MONOLITH -> check(g.jetLevel == jet0 + 1 && g.jetLast() > 1.3, "a monolith upgrades your jetpack (level ${g.jetLevel})")
+            }
+            check(g.placeAction() == "" && g.placeUsed(target), "once used, it's spent")
+            g.input.usePlace = true; run(0.1)
+            check(g.suitLevel <= suit0 + 1 && g.jetLevel <= jet0 + 1, "using it again gives nothing more")
+        }
+        check(g.credits > cr0, "places paid out (+${g.credits - cr0} cr)")
+        // The jetpack lasts longer with its upgrade
+        if (g.jetLevel > 0) {
+            run(3.0); val f0 = g.fuel; g.input.jet = true; run(1.0); g.input.jet = false
+            val used = f0 - g.fuel
+            check(kotlin.math.abs(used - 1.0 / (4.5 * g.jetLast())) < 0.04, "the jetpack burns slower once upgraded (${"%.3f".format(used)} a second)")
+        }
+        // Kept in the save
+        val text = g.save()
+        val g2 = Game(FakeGpu(), { it.terrain.dispose() })
+        check(g2.load(text), "the save with places loads")
+        repeat(3) { g2.step(1.0 / 30) }
+        g2.placesNow()
+        check(g2.suitLevel == g.suitLevel && g2.jetLevel == g.jetLevel, "suit and jetpack upgrades are kept (${g2.suitLevel}, ${g2.jetLevel})")
+        val usedNow = g.places.count { g.placeUsed(it) }
+        check(usedNow == 0 || g2.places.count { g2.placeUsed(it) } == usedNow, "used places stay used after loading")
+        // A new game starts without them
+        g2.start(); run(0.1)
+        check(g2.suitLevel == 0 && g2.jetLevel == 0, "a new game starts with no upgrades")
+        Universe.load(0); Galaxy.reload(0)
+    }
+    // Places across many worlds: all four kinds turn up, spread fairly
+    run {
+        Universe.load(0); Galaxy.reload(0)
+        val kinds = IntArray(4); var spots = 0; var none = 0
+        val out = ArrayList<Place>()
+        for (si in intArrayOf(5, 40, 300, 777, 1500)) {
+            for (spec in Galaxy.system(si).planets) {
+                val b = Body(spec, FakeGpu())
+                for (k in 0 until 4) {
+                    val d = V3(kotlin.math.cos(k * 1.7) , 0.4 * k - 0.6, kotlin.math.sin(k * 1.7)).norm()
+                    Places.near(b, V3(d.x, d.y, d.z).scale(b.world.groundRadius(d.x, d.y, d.z)), out)
+                    spots++; if (out.isEmpty()) none++
+                    for (p in out) kinds[p.kind]++
+                }
+            }
+        }
+        println("places over $spots spots: ${kinds.toList()} (pod, outpost, wreck, monolith), $none spots with none in reach")
+        check(kinds.all { it > 20 }, "all four kinds of place turn up")
+        check(none < spots / 4, "most spots have something to find in reach")
+    }
     // Every galaxy is a spiral (or, for a few real dwarfs, a round one), each shaped its own way, and its stars hug its arms.
     run {
         Universe.load(0)

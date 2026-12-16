@@ -514,6 +514,8 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             gl.depthMask(true)
             gl.clear(Gl.DEPTH_BUFFER_BIT)
             drawPlanet(s, b, rx, ry, rz, inAir === b, far)
+            // Pods, outposts, wrecks and monoliths on its ground
+            if (s.near === b && s.places.isNotEmpty()) drawShip(s, b, what = PLACES)
             if (shipHere || (s.onFoot && s.near === b)) {
                 if (s.shipShown) drawShip(s, b)
                 if (s.corvetteParked) drawParkedCorvette(s, aspect, false)
@@ -1518,7 +1520,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
     }
 
     private fun drawShip(s: Scene, b: Body?, what: Int = SHIP, pirate: Pirate? = null) {
-        val at = when (what) { GUN, DEPOSITS, ROCKS, CREATURES, MISSILES, BOLTS -> s.cam; STATION -> s.stationPos; PIRATE -> pirate!!.pos; BATTLESHIP -> s.combat!!.battleship!!.pos; CAB -> s.cab!!.pos; CORVETTE -> s.corvettePos; else -> s.shipPos }
+        val at = when (what) { GUN, DEPOSITS, ROCKS, CREATURES, MISSILES, BOLTS, PLACES -> s.cam; STATION -> s.stationPos; PIRATE -> pirate!!.pos; BATTLESHIP -> s.combat!!.battleship!!.pos; CAB -> s.cab!!.pos; CORVETTE -> s.corvettePos; else -> s.shipPos }
         val sunCol = sunAt(s, at, b?.takeIf { it.spec.hasAir && it.altitude(at) < it.spec.airHeight })
         // Light from the sky round the ship (or from nearly nothing, out in space)
         val amb = FloatArray(3); val gnd = FloatArray(3)
@@ -1547,6 +1549,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
             ROCKS -> ship.drawRocks(gl, pShip, vp, s, s.rocks.filter { sphereVisible(it.pos.x - s.cam.x, it.pos.y - s.cam.y, it.pos.z - s.cam.z, it.r * 1.2) }, sunDir, sunCol, amb, gnd, skyCube, enc)
             BATTLESHIP -> { ship.drawBattleship(gl, pShip, vp, s, s.combat!!.battleship!!, sunDir, sunCol, amb, gnd, skyCube, enc); drawReactorShield(s) }
             DEPOSITS -> if (b != null) ship.drawDeposits(gl, pShip, vp, s, b, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
+            PLACES -> if (b != null) ship.drawPlaces(gl, pShip, vp, s, b, sunDir, sunCol, amb, gnd, inAirAmt, skyCube, enc)
             CREATURES -> { val fa = b?.fauna; if (b != null && fa != null) ship.drawCreatures(gl, pShip, pSkin, vp, s, b, fa, sunDir, sunCol, amb, gnd, skyCube, enc) { x, y, z, r -> sphereVisible(x, y, z, r) } }
             CORVETTE -> ship.drawCorvette(gl, pShip, vp, s, s.corvettePos, s.corvetteFrame, sunDir, sunCol, amb, gnd, skyCube, enc)
             else -> if (s.corvetteFly) ship.drawCorvette(gl, pShip, vp, s, s.shipPos, s.shipFrame, sunDir, sunCol, amb, gnd, skyCube, enc)
@@ -2032,6 +2035,7 @@ class Renderer(private val gl: Gl, private val read: (String) -> String) : Terra
         private const val MISSILES = 9
         private const val CORVETTE = 10
         private const val BOLTS = 11
+        private const val PLACES = 12
     }
 
 /** 0 below [a], 1 above [b], smooth between. */

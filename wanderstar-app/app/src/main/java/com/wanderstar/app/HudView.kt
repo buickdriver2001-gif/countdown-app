@@ -49,6 +49,8 @@ class HudState {
     var canSuper = false
     var pulsing = false
     var nearShip = false
+    /** The button for the place you're standing at ("": none). */
+    var placeAct = ""
     var toolBuild = false
     /** The course to another star: on, its name, light years left, seconds left cruising, how strongly cruising, where on screen. */
     var courseOn = false
@@ -127,7 +129,7 @@ class HudState {
         speed = o.speed; altitude = o.altitude; inAir = o.inAir; canLand = o.canLand; canPulse = o.canPulse; canSuper = o.canSuper
         canDock = o.canDock; canBoard = o.canBoard; aboardCv = o.aboardCv; canCall = o.canCall; canExit = o.canExit; spacewalk = o.spacewalk; tetherM = o.tetherM; courseOn = o.courseOn; courseName = o.courseName; courseLy = o.courseLy; courseEta = o.courseEta; cruise = o.cruise; courseProgress = o.courseProgress
         System.arraycopy(o.cMark, 0, cMark, 0, 5); credits = o.credits; cargoUsed = o.cargoUsed; cargoCap = o.cargoCap; goal = o.goal
-        pulsing = o.pulsing; nearShip = o.nearShip; toolBuild = o.toolBuild; fuel = o.fuel; found = o.found; heat = o.heat; count = o.count
+        pulsing = o.pulsing; nearShip = o.nearShip; placeAct = o.placeAct; toolBuild = o.toolBuild; fuel = o.fuel; found = o.found; heat = o.heat; count = o.count
         system = o.system; warpBlocked = o.warpBlocked; visited = o.visited
         System.arraycopy(o.code, 0, code, 0, 16); nav = o.nav; missile = o.missile; chasing = o.chasing
         shield = o.shield; hull = o.hull; shieldHit = o.shieldHit; hurt = o.hurt; pirates = o.pirates; locked = o.locked; leadOn = o.leadOn; onTarget = o.onTarget
@@ -241,6 +243,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
                     want.add(Btn("jet", "JETPACK", true)); want.add(Btn("run", "RUN", true))
                     want.add(Btn("swap", if (s.toolBuild) "SWITCH\nTO DIG" else "SWITCH\nTO BUILD", false))
                     if (s.nearShip) want.add(Btn("board", "BOARD", false))
+                    if (s.placeAct.isNotEmpty()) want.add(Btn("place", s.placeAct, false))
                     if (s.canTrade) want.add(Btn("trade", "TRADE", false))
                     want.add(Btn("scan", "SCAN", false))
                 }
@@ -1079,7 +1082,7 @@ class HudView(context: Context, private val input: Input, private val actions: (
             "brake" to 3, "swap" to 3,
             "pulse" to 4, "land" to 4, "board" to 4,
             "scan" to 5, "superpulse" to 5,
-            "eva" to 6,
+            "eva" to 6, "place" to 6,
             "lock" to 8,
             "cvdock" to 7, "cvlaunch" to 7, "cvcall" to 7,
             "dock" to 9, "cab" to 9,

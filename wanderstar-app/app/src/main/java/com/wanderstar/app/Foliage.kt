@@ -140,6 +140,9 @@ class Foliage(private val body: Body) {
         val sg = if (m < 0) -1.0 else 1.0
         val treeLine = spec.maxHeight * spec.snowLine * 0.9
         val shipX = sx; val shipY = sy; val shipZ = sz
+        // Pods, outposts, wrecks and monoliths stand in clearings
+        val clearings = ArrayList<Place>()
+        try { Places.near(body, V3(cx, cy, cz), clearings, TREE_REACH + 30.0) } catch (_: Exception) { clearings.clear() }
 
         fun add(kind: Int, x: Double, y: Double, z: Double, upx: Double, upy: Double, upz: Double, scale: Float, turn: Float, tint: FloatArray, vary: Float) {
             var arr = data[kind]
@@ -180,6 +183,10 @@ class Foliage(private val body: Body) {
                     val qx = px - shipX; val qy = py - shipY; val qz = pz - shipZ
                     if (qx * qx + qy * qy + qz * qz < clear * clear) continue
                 }
+                if (clearings.isNotEmpty() && clearings.any { c ->
+                        val qx = px - c.local.x; val qy = py - c.local.y; val qz = pz - c.local.z
+                        val cr = Places.CLEAR[c.kind]
+                        qx * qx + qy * qy + qz * qz < cr * cr }) continue
                 if (slopeMax < 9.0) {
                     // How steep: the ground a few metres off to two sides
                     val step = 2.5 / R

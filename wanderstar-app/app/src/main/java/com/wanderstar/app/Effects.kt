@@ -80,6 +80,7 @@ class Effects {
         if (s.gun && s.beam > 0.01f) beam(s)
         s.combat?.let { combat(s, it, ship) }
         s.cab?.let { cabFx(s, it) }
+        if (s.places.isNotEmpty()) wreckSmoke(s)
         if (np > 0) drawPuffs(gl, pp, vp, s, enc)
         if (quads == 0) return
         buf.flip()
@@ -98,6 +99,31 @@ class Effects {
         gl.depthMask(true)
         gl.disable(Gl.BLEND)
         gl.enable(Gl.CULL_FACE)
+    }
+
+    /** Crashed ships on a world with air still smoulder: a thin column of dark smoke rising and drifting off. */
+    private fun wreckSmoke(s: Scene) {
+        val b = s.near ?: return
+        if (!b.spec.hasAir) return
+        for (pl in s.places) {
+            if (pl.kind != Places.WRECK) continue
+            val bx = b.pos.x + pl.local.x - s.cam.x; val by = b.pos.y + pl.local.y - s.cam.y; val bz = b.pos.z + pl.local.z - s.cam.z
+            if (bx * bx + by * by + bz * bz > 2500.0 * 2500.0) continue
+            val u = pl.up; val f = pl.fwd
+            // (once salvaged it's burnt out: only a wisp)
+            val k = if (pl.key in s.placesUsed) 0.35 else 1.0
+            for (i in 0 until 14) {
+                val t = ((s.time * 0.07 + i / 14.0 + (pl.key % 97) / 97.0) % 1.0)
+                val h = 2.5 + t * 46.0
+                val side = t * t * 14.0
+                val x = bx + u.x * h + f.x * side; val y = by + u.y * h + f.y * side; val z = bz + u.z * h + f.z * side
+                val cd = sqrt(x * x + y * y + z * z)
+                val rad = 2.4 + t * 11.0
+                if (cd < rad * 0.7) continue
+                val a = (0.62 * k * smooth(0.0, 0.06, t) * (1.0 - t) * sqrt(1.0 - t) * smooth(rad * 0.7, rad * 3.0, cd)).toFloat()
+                puff(x, y, z, rad, 0.24f, 0.23f, 0.22f, a, (i * 0.618f) % 1f, t.toFloat(), SMOKE)
+            }
+        }
     }
 
     /** A soft sprite at camera-relative (x, y, z), [rad] across (half), facing the camera: see puff.frag for the kinds. */
