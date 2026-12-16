@@ -31,10 +31,11 @@ func _settings() -> void:
 func buttons() -> Dictionary:
 	var s := size
 	var r := 44.0 * scale_k
+	# (all on the right, in an arc above and beside where the aim thumb rests)
 	return {
-		"sprint": [Vector2(250.0 * scale_k, s.y - 235.0 * scale_k), r, "SPRINT"],
-		"medkit": [Vector2(s.x - 290.0 * scale_k, s.y - 250.0 * scale_k), r, "MED"],
-		"reload": [Vector2(s.x - 160.0 * scale_k, s.y - 300.0 * scale_k), r, "RELOAD"],
+		"sprint": [Vector2(s.x - 360.0 * scale_k, s.y - 140.0 * scale_k), r, "SPRINT"],
+		"medkit": [Vector2(s.x - 320.0 * scale_k, s.y - 285.0 * scale_k), r, "MED"],
+		"reload": [Vector2(s.x - 175.0 * scale_k, s.y - 335.0 * scale_k), r, "RELOAD"],
 	}
 
 func _button_at(p: Vector2) -> String:
