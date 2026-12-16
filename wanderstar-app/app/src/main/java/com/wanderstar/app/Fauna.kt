@@ -24,6 +24,8 @@ class Species(val index: Int, val name: String, val plan: Int, val size: Float, 
     /** Its meshes on the graphics card (vertex array and index count per part; 0 until uploaded). */
     val vao = IntArray(Fauna.PARTS); val count = IntArray(Fauna.PARTS)
     var uploaded = false
+    /** Wolves and dragons are the natural hunters in the current CC0 creature roster. */
+    val predator get() = model == "wolf" || model == "dragon"
 }
 
 /** One animal: where it is (planet-relative), the way it's facing, how fast it's going, and what it's doing. */
@@ -32,6 +34,8 @@ class Creature(val species: Species, val pos: V3, val heading: V3) {
     var phase = 0.0
     var timer = 0.0
     var fleeing = 0.0
+    /** Time spent actively pursuing nearby prey. */
+    var hunting = 0.0
     /** Height above the ground (flyers). */
     var lift = 0.0
     var turn = 0.0
@@ -156,9 +160,39 @@ class Fauna(private val body: Body) {
         for (l in cells.values) near.addAll(l)
         near.addAll(gallery)
         val w = body.world
+        // Keep the ecosystem local: only animals already streamed around the player take part.
+        val hunters = near.filter { it.species.predator && !it.pinned }
         for (c in near) {
             val s = c.species
             val up = V3(c.pos.x, c.pos.y, c.pos.z).norm()
+            // Predators pursue nearby non-predators; nearby prey bolt in the opposite direction.
+            var closest: Creature? = null
+            var closestD2 = if (s.predator) 34.0 * 34.0 else 22.0 * 22.0
+            if (s.predator) {
+                for (other in near) {
+                    if (other === c || other.pinned || other.species.predator) continue
+                    val dx = other.pos.x - c.pos.x; val dy = other.pos.y - c.pos.y; val dz = other.pos.z - c.pos.z
+                    val d2 = dx * dx + dy * dy + dz * dz
+                    if (d2 < closestD2) { closestD2 = d2; closest = other }
+                }
+            } else {
+                for (hunter in hunters) {
+                    val dx = c.pos.x - hunter.pos.x; val dy = c.pos.y - hunter.pos.y; val dz = c.pos.z - hunter.pos.z
+                    val d2 = dx * dx + dy * dy + dz * dz
+                    if (d2 < closestD2) { closestD2 = d2; closest = hunter }
+                }
+            }
+            if (closest != null) {
+                val other = closest!!
+                if (s.predator) {
+                    c.hunting = 1.0
+                    c.heading.set(other.pos.x - c.pos.x, other.pos.y - c.pos.y, other.pos.z - c.pos.z)
+                    c.turn = 0.0
+                } else {
+                    c.fleeing = max(c.fleeing, 2.0)
+                    c.heading.set(c.pos.x - other.pos.x, c.pos.y - other.pos.y, c.pos.z - other.pos.z)
+                }
+            }
             // You coming close: run
             val dpx = c.pos.x - player.x; val dpy = c.pos.y - player.y; val dpz = c.pos.z - player.z
             val dp = sqrt(dpx * dpx + dpy * dpy + dpz * dpz)
@@ -167,9 +201,12 @@ class Fauna(private val body: Body) {
                 c.heading.set(dpx, dpy, dpz)
             }
             c.timer -= dt
+            c.hunting = max(0.0, c.hunting - dt)
             if (c.fleeing > 0) {
                 c.fleeing -= dt
                 c.speed += (s.speed * 1.8 - c.speed) * min(1.0, dt * 4)
+            } else if (c.hunting > 0) {
+                c.speed += (s.speed * 1.35 - c.speed) * min(1.0, dt * 3)
             } else if (s.flyer) {
                 c.turn += (Rng((c.timer * 10).toLong() + c.hashCode()).d() - 0.5) * dt * 0.3
                 c.speed = s.speed
