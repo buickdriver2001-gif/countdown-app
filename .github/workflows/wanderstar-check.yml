@@ -1,7 +1,5 @@
 name: Check Wanderstar on a virtual phone
-# After every Wanderstar build: install it on an Android emulator and play it like a person would (screenshots
-# along the way), looking for crashes. The results go on the "wanderstar-checks" pre-release (not an app download),
-# as check-wanderstar-build-N.zip.
+# Run only when manually requested. The emulator test is intentionally not automatic.
 on:
   workflow_dispatch:
     inputs:
@@ -20,11 +18,11 @@ jobs:
       - name: Get the Wanderstar build
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_NO: ${{ github.event.workflow_run.run_number || inputs.build }}
+          RUN_NO: ${{ inputs.build }}
         run: |
           if [ -n "$RUN_NO" ]; then TAG="wanderstar-build-$RUN_NO"; else TAG=$(gh release list -L 20 --json tagName -q '[.[] | select(.tagName | startswith("wanderstar-build-"))][0].tagName'); fi
           echo "Checking $TAG"
-          gh release download "$TAG" -p Wanderstar.apk -D .
+          gh release download "$TAG" -p Wanderstar-Test.apk -D .
           echo "TAG=$TAG" >> "$GITHUB_ENV"
       - name: Tools for reading the screen
         run: sudo apt-get install -y -q tesseract-ocr >/dev/null
@@ -48,7 +46,7 @@ jobs:
           emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none -no-metrics
           pre-emulator-launch-script: |
             printf 'hw.lcd.width=720\nhw.lcd.height=1600\nhw.lcd.density=320\nskin.name=720x1600\nhw.gpu.mode=guest\n' >> ~/.android/avd/test.avd/config.ini
-          script: python3 .github/scripts/wanderstar_check.py Wanderstar.apk check-out
+          script: python3 .github/scripts/wanderstar_check.py Wanderstar-Test.apk check-out
       - name: The report
         if: always()
         run: cat check-out/report.txt || true
