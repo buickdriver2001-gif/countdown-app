@@ -33,10 +33,18 @@ android {
             signingConfig = signingConfigs.getByName("shared")
             applicationIdSuffix = ".test"
             versionNameSuffix = "-test"
+            // (the test build also runs on the virtual phone, which is an x86_64 machine)
+            ndk {
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            }
         }
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName("shared")
+            // Phones: 64-bit ARM, and 32-bit ARM for older ones
+            ndk {
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            }
         }
     }
 
@@ -53,9 +61,11 @@ android {
         jvmTarget = "17"
     }
 
-    androidResources {
-        // (the speech model's files are already compressed)
-        noCompress += listOf("mdl", "fst", "conf", "int", "ie", "mat", "dubm", "txt")
+    packaging {
+        // (native code compressed in the download: it's unpacked when the app is installed)
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 
     testOptions {

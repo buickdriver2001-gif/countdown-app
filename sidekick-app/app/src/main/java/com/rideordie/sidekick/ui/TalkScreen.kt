@@ -24,8 +24,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -180,8 +180,20 @@ private fun CameraCard(vm: SidekickViewModel, act: TalkActions) {
                         color = if (vm.watching) Palette.Sun else Palette.TextHi, fontSize = 12.sp)
                 }
             }
-            IconButton(onClick = { act.camera(false) }, modifier = Modifier.align(Alignment.TopEnd)) {
-                Icon(Icons.Filled.Close, contentDescription = "Turn the camera off", tint = Palette.TextHi)
+            IconButton(
+                onClick = { act.camera(false) },
+                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(36.dp).clip(CircleShape)
+                    .background(Palette.Night.copy(alpha = 0.7f)),
+            ) {
+                Icon(Icons.Filled.Close, contentDescription = "Turn the camera off", tint = Palette.TextHi, modifier = Modifier.size(20.dp))
+            }
+            if (vm.cameraReady) {
+                Box(
+                    Modifier.align(Alignment.BottomEnd).padding(8.dp).clip(RoundedCornerShape(50))
+                        .background(Palette.Sun).clickable { act.look() }.padding(horizontal = 14.dp, vertical = 8.dp),
+                ) {
+                    Text("Look now", color = Palette.Night, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }
@@ -261,11 +273,14 @@ private fun Bubble(line: ChatLine) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Toggles(vm: SidekickViewModel, act: TalkActions) {
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
+    // (wraps onto a second line on narrow screens, so every button stays reachable)
+    FlowRow(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Toggle("Hands-free", vm.handsFree, AppIcons.Mic) { act.handsFree(!vm.handsFree) }
         Toggle("Camera", vm.cameraOn, AppIcons.Camera) { act.camera(!vm.cameraOn) }

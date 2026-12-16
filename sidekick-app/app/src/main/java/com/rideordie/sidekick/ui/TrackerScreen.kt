@@ -87,8 +87,9 @@ fun TrackerScreen(vm: SidekickViewModel, back: () -> Unit) {
             if (t.reminders.isEmpty()) Empty("No reminders.")
             val now = System.currentTimeMillis()
             t.reminders.forEachIndexed { i, r ->
-                val mins = ((r.dueAt - now) / 60_000L).coerceAtLeast(0)
-                ItemRow("${r.text}  (in $mins min)", "Remove reminder") { vm.removeReminder(i) }
+                val mins = (r.dueAt - now) / 60_000L
+                val due = if (mins < 1) "in under a minute" else if (mins == 1L) "in 1 minute" else "in $mins minutes"
+                ItemRow("${r.text}  ($due)", "Remove reminder") { vm.removeReminder(i) }
             }
             Spacer(Modifier.height(20.dp))
             OutlinedButton(onClick = { confirmNew = true }, modifier = Modifier.fillMaxWidth()) {

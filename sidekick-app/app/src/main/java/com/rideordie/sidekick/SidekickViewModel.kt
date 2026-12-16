@@ -1,6 +1,9 @@
 package com.rideordie.sidekick
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import android.media.AudioManager
 import android.media.ToneGenerator
 import androidx.compose.runtime.getValue
@@ -125,6 +128,10 @@ class SidekickViewModel(app: Application) : AndroidViewModel(app) {
         voice.pitch = prefs.pitch
         voice.voiceName = prefs.voiceName
         callsToday = budget.usedToday()
+        // (hands-free stays on between runs, if the microphone is still allowed)
+        handsFree = prefs.handsFree && ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (handsFree) mood = Mood.WAITING
         viewModelScope.launch { reminderLoop() }
     }
 
@@ -313,6 +320,7 @@ class SidekickViewModel(app: Application) : AndroidViewModel(app) {
         if (handsFree && foreground && !voice.isSpeaking) {
             wake.start(heard = { onWake() }, problem = { msg ->
                 handsFree = false
+                prefs.handsFree = false
                 if (mood == Mood.WAITING) mood = Mood.IDLE
                 info(msg)
             })
@@ -331,6 +339,7 @@ class SidekickViewModel(app: Application) : AndroidViewModel(app) {
 
     fun switchHandsFree(on: Boolean) {
         handsFree = on
+        prefs.handsFree = on
         if (on) {
             info("Hands-free is on. Say \"hey partner\", then your question.")
             rest()

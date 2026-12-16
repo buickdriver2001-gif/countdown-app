@@ -62,6 +62,10 @@ class Prefs(context: Context) : KeyValue {
         get() = sp.getInt("watchSeconds", 45)
         set(v) = sp.edit().putInt("watchSeconds", v.coerceIn(20, 180)).apply()
 
+    var handsFree: Boolean
+        get() = sp.getBoolean("handsFree", false)
+        set(v) = sp.edit().putBoolean("handsFree", v).apply()
+
     var wikiEnabled: Boolean
         get() = sp.getBoolean("wiki", true)
         set(v) = sp.edit().putBoolean("wiki", v).apply()
