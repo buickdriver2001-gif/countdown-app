@@ -14,6 +14,9 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 func _run() -> void:
+	load("res://tests/probe.gd").run(root)
+	for i in 3:
+		await process_frame
 	var main: Node = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	for i in 10:
