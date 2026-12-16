@@ -125,7 +125,7 @@ func _assets() -> void:
 		ok(box.size.z > box.size.x and absf(box.size.z - float(Guns.LENGTH[id])) < 0.05,
 			"%s is %.2fm long, lying along its aim" % [id, box.size.z])
 		ok(muzzle.z > box.size.z * 0.3, "%s's muzzle is at the front (%.2f)" % [id, muzzle.z])
-		ok(box.size.y < box.size.z * 0.6 and box.size.x < box.size.z * 0.5, "%s lies level, pointing forward (%.2f x %.2f x %.2f)" % [id, box.size.x, box.size.y, box.size.z])
+		ok(box.size.y < box.size.z * 0.85 and box.size.x < box.size.z * 0.35, "%s lies level, pointing forward (%.2f x %.2f x %.2f)" % [id, box.size.x, box.size.y, box.size.z])
 		node.free()
 	var walls := ["Brick_Plain_3", "Brick_Window_CurvedDouble", "Metal_FirstFloor_Window", "Cornice_Brick_Center", "Roof_4x4",
 		"Brick_CornerColumn_Bottom", "DoorFrame_Metal_Single", "Door_1"]

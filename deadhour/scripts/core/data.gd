@@ -12,7 +12,7 @@ const WEAPONS := {
 	"pistol": {"name": "Pistol", "dmg": 16.0, "delay": 0.22, "mag": 12, "reload": 1.1, "spread": 4.0, "pellets": 1,
 		"pierce": 0, "range": 24.0, "knock": 0.6, "model": "Pistol", "sound": "shot_pistol", "shake": 0.10},
 	"revolver": {"name": "Revolver", "dmg": 48.0, "delay": 0.48, "mag": 6, "reload": 1.6, "spread": 2.0, "pellets": 1,
-		"pierce": 2, "range": 28.0, "knock": 2.0, "model": "Revolver", "sound": "shot_revolver", "shake": 0.25},
+		"pierce": 2, "range": 28.0, "knock": 2.0, "model": "Pistol", "sound": "shot_revolver", "shake": 0.25},
 	"smg": {"name": "SMG", "dmg": 10.0, "delay": 0.075, "mag": 40, "reload": 1.5, "spread": 8.0, "pellets": 1,
 		"pierce": 0, "range": 22.0, "knock": 0.35, "model": "P90", "sound": "shot_smg", "shake": 0.06},
 	"shotgun": {"name": "Shotgun", "dmg": 12.0, "delay": 0.72, "mag": 6, "reload": 1.8, "spread": 26.0, "pellets": 8,
