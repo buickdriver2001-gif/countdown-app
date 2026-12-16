@@ -96,6 +96,8 @@ func _all(_tag: String) -> void:
 	hud._cards_ready = 0.0
 	hud._on_card(run.card_choices()[0])
 	await frames(5)
+	# (a card like Thick Skin resets health to the normal maximum: top it back up for the rest of the shots)
+	s.hp = 1000000.0
 	# The tower's door with the fuses in
 	run.horde.clear_all()
 	run.fuses = 4
@@ -133,6 +135,8 @@ func _all(_tag: String) -> void:
 	var cam := run.cam
 	cam.target = null
 	cam.set_process(false)
+	s.hp = 1000000.0
+	print("survivor alive for close-ups: ", not s.dead)
 	for id: String in ["pistol", "shotgun", "rifle"]:
 		s.set_weapon(id)
 		s.facing = Vector3(1, 0, 0)
