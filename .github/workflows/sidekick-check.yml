@@ -1,0 +1,75 @@
+name: Check Ride or Die on a virtual phone
+# After every Ride or Die build: install the test build on an Android emulator, set it up and use it like a person
+# would against a stand-in AI and wiki server (screenshots along the way). If everything passes, the build's
+# RideOrDie.apk becomes the download on sidekick-latest. Results go on the "sidekick-checks" pre-release.
+on:
+  workflow_run:
+    workflows: ["Build Ride or Die APK"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      build:
+        description: "Build number to check (blank: the newest)"
+        required: false
+permissions:
+  contents: write
+jobs:
+  check:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_NO: ${{ github.event.workflow_run.run_number || inputs.build }}
+        run: |
+          if [ -n "$RUN_NO" ]; then TAG="sidekick-build-$RUN_NO"; else TAG=$(gh release list -L 30 --json tagName -q '[.[] | select(.tagName | startswith("sidekick-build-"))][0].tagName'); fi
+          echo "Checking $TAG"
+          gh release download "$TAG" -p RideOrDie-Test.apk -p RideOrDie.apk -D .
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+      - name: Tools for reading the screen
+        run: sudo apt-get install -y -q tesseract-ocr >/dev/null
+      - name: Let the emulator use the processor's virtualisation
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Use Ride or Die on a virtual phone
+        id: phone
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          heap-size: 576M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -camera-front none -no-metrics
+          pre-emulator-launch-script: |
+            printf 'hw.lcd.width=720\nhw.lcd.height=1600\nhw.lcd.density=320\nskin.name=720x1600\n' >> ~/.android/avd/test.avd/config.ini
+          script: python3 .github/scripts/sidekick_check.py RideOrDie-Test.apk check-out
+      - name: The report
+        if: always()
+        run: cat check-out/report.txt || true
+      - name: Keep the screenshots with the checks
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd check-out && zip -qr "../check-$TAG.zip" .)
+          gh release view sidekick-checks >/dev/null 2>&1 || gh release create sidekick-checks --prerelease --title "Ride or Die checks" \
+            --notes "Build logs, screenshots and reports from Ride or Die's automatic checks. Not an app download."
+          gh release upload sidekick-checks "check-$TAG.zip" --clobber
+      - name: Make it the download
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view sidekick-latest >/dev/null 2>&1 || gh release create sidekick-latest --title "Ride or Die" \
+            --notes "Ride or Die, the GTA VI sidekick for your phone. Download RideOrDie.apk. Fan-made; not affiliated with Rockstar Games."
+          gh release upload sidekick-latest RideOrDie.apk --clobber
+          gh release edit sidekick-latest --notes "Ride or Die ($TAG), the GTA VI sidekick for your phone. Download RideOrDie.apk. Fan-made; not affiliated with Rockstar Games."

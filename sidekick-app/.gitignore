@@ -1,0 +1,7 @@
+.gradle/
+build/
+app/build/
+local.properties
+# (downloaded by the build)
+app/src/main/assets/model-en-us/
+*.apk
