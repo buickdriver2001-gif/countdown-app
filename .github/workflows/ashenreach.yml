@@ -7,6 +7,7 @@ on:
     paths:
       - 'ashenreach/**'
       - '.github/workflows/ashenreach.yml'
+      - '.github/scripts/gdscript_lsp_check.py'
   workflow_dispatch:
 permissions:
   contents: write
@@ -57,13 +58,18 @@ jobs:
       - name: Import the project
         run: |
           godot --headless --path . --import 2>&1 | tee ../import-log.txt | tail -40
+      - name: Check every script compiles
+        id: compile
+        run: |
+          set -o pipefail
+          timeout 300 python3 ../.github/scripts/gdscript_lsp_check.py . 2>&1 | tee ../compile-log.txt
       - name: Headless tests
         run: |
           set -o pipefail
           timeout 900 godot --headless --path . res://tests/tests.tscn 2>&1 | tee ../test-log.txt
           grep -q "ALL TESTS PASSED" ../test-log.txt
       - name: Screenshots on a virtual desktop
-        if: always()
+        if: always() && steps.compile.outcome == 'success'
         run: |
           sudo apt-get install -y -q xvfb libgl1-mesa-dri libglx-mesa0 mesa-vulkan-drivers >/dev/null 2>&1 || true
           mkdir -p shots
@@ -88,7 +94,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          zip -qr "../ashenreach-check-${{ github.run_number }}.zip" shots ../import-log.txt ../test-log.txt ../shots-log.txt ../export-log.txt 2>/dev/null || true
+          zip -qr "../ashenreach-check-${{ github.run_number }}.zip" shots ../import-log.txt ../compile-log.txt ../lsp-editor-log.txt ../test-log.txt ../shots-log.txt ../export-log.txt 2>/dev/null || true
           gh release view ashenreach-checks >/dev/null 2>&1 || gh release create ashenreach-checks --prerelease --title "Ashenreach checks" \
             --notes "Test logs and screenshots from Ashenreach's automatic builds. Not an app download."
           gh release upload ashenreach-checks "../ashenreach-check-${{ github.run_number }}.zip" --clobber

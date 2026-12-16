@@ -76,7 +76,7 @@ func _make_theme() -> Theme:
 func _open(kind: String, pause := false) -> VBoxContainer:
 	_close_menu()
 	touch.release_all()
-	touch.hidden = true
+	touch.suppressed = true
 	_menu_kind = kind
 	var shade := ColorRect.new()
 	shade.color = Color(0, 0, 0, 0.55)
@@ -110,7 +110,7 @@ func _close_menu() -> void:
 		_menu = null
 	_menu_kind = ""
 	get_tree().paused = false
-	touch.hidden = false
+	touch.suppressed = false
 
 func menu_open() -> bool:
 	return _menu != null

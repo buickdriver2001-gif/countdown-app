@@ -141,8 +141,8 @@ func _sense() -> void:
 	var d := dist_to_player()
 	var sight := float(cfg["sight"])
 	# (a knight walking softly can creep up behind one for a backstab)
-	var heard := (d < 4.5 and not (player.state == "move" and player.velocity.length() < 2.5 and not player.sprinting)) or d < 1.2
-	var seen := d < sight and Combat.in_front(self, player.global_position, deg_to_rad(65.0)) and world.has_line_of_sight(chest(), player.chest())
+	var heard: bool = (d < 4.5 and not (player.state == "move" and player.velocity.length() < 2.5 and not player.sprinting)) or d < 1.2
+	var seen: bool = d < sight and Combat.in_front(self, player.global_position, deg_to_rad(65.0)) and world.has_line_of_sight(chest(), player.chest())
 	if heard or seen:
 		alert()
 

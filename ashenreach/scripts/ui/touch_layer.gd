@@ -22,7 +22,7 @@ const FLASK_BTN := ["flask", "FLASK", 120.0, 340.0, 42.0, Color(0.95, 0.7, 0.3)]
 var world: World
 var player: Player
 var buttons: Array = []
-var hidden := false
+var suppressed := false
 var _font: Font
 var _touch_button := {}
 var _stick_finger := -1
@@ -85,7 +85,7 @@ func _button_at(p: Vector2) -> Dictionary:
 # ---- Touches ----
 
 func _input(event: InputEvent) -> void:
-	if hidden or not visible:
+	if suppressed or not visible:
 		return
 	if event is InputEventScreenTouch:
 		_touch(event.index, event.position, event.pressed)
@@ -247,7 +247,7 @@ func _bar(r: Rect2, frac: float, col: Color, ghost := -1.0) -> void:
 	draw_rect(Rect2(r.position, Vector2(r.size.x * clampf(frac, 0.0, 1.0), r.size.y * 0.35)), Color(1, 1, 1, 0.12))
 
 func _draw() -> void:
-	if hidden:
+	if suppressed:
 		return
 	var W := size.x
 	var H := size.y

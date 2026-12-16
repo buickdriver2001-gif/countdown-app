@@ -8,6 +8,7 @@ var failures := 0
 var world: World
 var hud: Hud
 var player: Player
+var stage := "start"
 
 func check(ok: bool, what: String) -> void:
 	if ok:
@@ -17,7 +18,15 @@ func check(ok: bool, what: String) -> void:
 		print("  FAIL ", what)
 
 func _ready() -> void:
+	# A script error inside a test stops it without ending the run, so a watchdog reports where it stopped.
+	get_tree().create_timer(780.0).timeout.connect(func() -> void:
+		print("TESTS STUCK in stage: ", stage)
+		get_tree().quit(2))
 	_run.call_deferred()
+
+func begin(what: String) -> void:
+	stage = what
+	print("== ", what, " (", Time.get_ticks_msec() / 1000, " s)")
 
 func secs(t: float) -> void:
 	await get_tree().create_timer(t).timeout
@@ -43,20 +52,35 @@ func _run() -> void:
 	player = world.player
 	print("world built in %d ms" % (Time.get_ticks_msec() - t0))
 	await secs(1.0)
+	begin("world")
 	await _test_world()
+	begin("movement")
 	await _test_movement()
+	begin("roll")
 	await _test_roll()
+	begin("attack")
 	await _test_attack()
+	begin("block_parry")
 	await _test_block_parry()
+	begin("backstab")
 	await _test_backstab()
+	begin("enemy_ai")
 	await _test_enemy_ai()
+	begin("archer")
 	await _test_archer()
+	begin("death")
 	await _test_death()
+	begin("rest_and_level")
 	await _test_rest_and_level()
+	begin("gear")
 	await _test_gear()
+	begin("boss")
 	await _test_boss()
+	begin("save")
 	_test_save()
+	begin("touch")
 	await _test_touch()
+	begin("graphics")
 	await _test_graphics()
 	print("total %.1f s" % ((Time.get_ticks_msec() - t0) / 1000.0))
 	print("ALL TESTS PASSED" if failures == 0 else "TESTS FAILED: %d" % failures)

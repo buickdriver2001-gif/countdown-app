@@ -269,7 +269,7 @@ func _village() -> void:
 		if i != 3:
 			_place("res://assets/village/Fence.obj", p.x, p.y, -a, 1.3, true, 0.05, 0.7)
 	# Lanterns, a few still lit
-	for a in [30.0, 140.0, -120.0, -10.0]:
+	for a: float in [30.0, 140.0, -120.0, -10.0]:
 		var p := World.village_at(a, 17.0)
 		var post := _place("res://assets/graveyard/post_lantern.gltf", p.x, p.y, 0.0, 1.5, true, 0.05, 0.8)
 		_lamp(post.global_position + Vector3.UP * 2.6, 1.3, 9.0)
@@ -318,7 +318,7 @@ func _graveyard() -> void:
 		var bone: String = ["skull", "ribcage", "bone_A"][i % 3]
 		_place("res://assets/graveyard/%s.gltf" % bone, x, z, _rng.randf() * TAU, 1.3, false, 0.02, 0.85)
 	_place("res://assets/graveyard/coffin.gltf", g.x + 14.0, g.y - 14.0, 0.6, 1.5, true, 0.05, 0.8)
-	for a in [200.0, -40.0, 60.0]:
+	for a: float in [200.0, -40.0, 60.0]:
 		var p := g + Vector2(cos(deg_to_rad(a)), sin(deg_to_rad(a))) * 20.0
 		var post := _place("res://assets/graveyard/lantern_standing.gltf", p.x, p.y, 0.0, 1.5, true, 0.05, 0.85)
 		_lamp(post.global_position + Vector3.UP * 1.6, 1.1, 8.0)
@@ -362,7 +362,7 @@ func _keep() -> void:
 	# The gate: an arch over the fog
 	var gp := c + Vector2(0.0, r)
 	_place("res://assets/graveyard/arch_gate.gltf", gp.x, gp.y + 0.4, 0.0, 3.2, false, 0.05, 0.75)
-	for side in [-1.0, 1.0]:
+	for side: float in [-1.0, 1.0]:
 		_place("res://assets/ruins/wall.gltf.glb", gp.x + side * 7.4, gp.y + 0.3, 0.0, 1.75, true, 0.1, 0.7)
 	# A tower on the far side, seen from across the forest
 	for k in 3:
@@ -400,7 +400,7 @@ func _grove() -> void:
 		var nxt: Vector2 = pts[mini(i + 1, pts.size() - 1)]
 		var along := (nxt - p).normalized() if nxt != p else Vector2(1, 0)
 		var side := Vector2(-along.y, along.x)
-		for s in [-1.0, 1.0]:
+		for s: float in [-1.0, 1.0]:
 			var q := p + side * s * _rng.randf_range(5.0, 6.5)
 			var mesh := _mesh("Rock_%d" % (1 + _rng.randi() % 7), 0.7, 0.6)
 			var k := _rng.randf_range(3.5, 5.5)

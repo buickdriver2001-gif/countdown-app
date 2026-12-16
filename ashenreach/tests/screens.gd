@@ -7,6 +7,9 @@ var hud: Hud
 var player: Player
 
 func _ready() -> void:
+	get_tree().create_timer(500.0).timeout.connect(func() -> void:
+		print("SCREENSHOTS STUCK")
+		get_tree().quit(2))
 	_run.call_deferred()
 
 func secs(t: float) -> void:
