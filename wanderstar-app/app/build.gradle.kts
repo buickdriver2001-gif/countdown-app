@@ -20,23 +20,37 @@ android {
         buildConfig = true
     }
 
+    // Release signing is supplied by local Gradle properties or CI secrets.
+    // Debug and Playtest use Android's standard debug key when no release key is configured.
+    val signingStoreFile = providers.gradleProperty("WANDERSTAR_STORE_FILE").orNull
+        ?: System.getenv("WANDERSTAR_STORE_FILE")
+    val signingStorePassword = providers.gradleProperty("WANDERSTAR_STORE_PASSWORD").orNull
+        ?: System.getenv("WANDERSTAR_STORE_PASSWORD")
+    val signingKeyAlias = providers.gradleProperty("WANDERSTAR_KEY_ALIAS").orNull
+        ?: System.getenv("WANDERSTAR_KEY_ALIAS")
+    val signingKeyPassword = providers.gradleProperty("WANDERSTAR_KEY_PASSWORD").orNull
+        ?: System.getenv("WANDERSTAR_KEY_PASSWORD")
+    val hasReleaseSigning = listOf(signingStoreFile, signingStorePassword, signingKeyAlias, signingKeyPassword)
+        .all { !it.isNullOrBlank() }
+
     signingConfigs {
-        create("shared") {
-            storeFile = file("../../signing.keystore")
-            storePassword = "synthnotes2026"
-            keyAlias = "apps"
-            keyPassword = "synthnotes2026"
+        if (hasReleaseSigning) {
+            create("shared") {
+                storeFile = file(signingStoreFile!!)
+                storePassword = signingStorePassword
+                keyAlias = signingKeyAlias
+                keyPassword = signingKeyPassword
+            }
         }
     }
 
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("shared")
             buildConfigField("boolean", "TESTER", "false")
         }
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("shared")
+            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("shared")
             buildConfigField("boolean", "TESTER", "false")
         }
         // A separate test app (installs beside the real one): the pause menu has Test tools
