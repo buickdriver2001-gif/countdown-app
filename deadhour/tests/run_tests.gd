@@ -446,6 +446,29 @@ func _ui() -> void:
 	await frames(2)
 	ok(m.is_open(), "the end of night card shows")
 	ok(Menus._num(1234567) == "1,234,567", "big numbers get commas")
+	# The sticks never leave the screen
+	if hud:
+		var t := hud.touch
+		hud.set_playing(true)
+		var press := InputEventScreenTouch.new()
+		press.index = 0
+		press.pressed = true
+		press.position = Vector2(4, t.size.y - 3)
+		t._input(press)
+		var r := Touch.STICK * t.scale_k
+		ok(t._move_id == 0 and t._move_origin.x >= r and t._move_origin.y <= t.size.y - r, "a thumb at the very edge still gets a whole stick on screen")
+		var drag := InputEventScreenDrag.new()
+		drag.index = 0
+		drag.position = Vector2(-300, t.size.y + 300)
+		t._input(drag)
+		ok(t._move_origin.x >= r and t._move_origin.y <= t.size.y - r, "dragging off the screen doesn't take the stick with it")
+		ok(Pad.move.length() > 0.9 and Pad.move.x < 0.0 and Pad.move.y < 0.0, "and still runs that way, full speed")
+		var lift := InputEventScreenTouch.new()
+		lift.index = 0
+		lift.pressed = false
+		t._input(lift)
+		ok(Pad.move == Vector2.ZERO and not Pad.touch_move, "lifting the thumb stops")
+		hud.set_playing(false)
 	m.queue_free()
 	# Unlocks by total score
 	var before := Game.unlocked.duplicate()

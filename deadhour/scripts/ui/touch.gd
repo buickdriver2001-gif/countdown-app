@@ -63,18 +63,21 @@ func _input(event: InputEvent) -> void:
 				queue_redraw()
 				get_viewport().set_input_as_handled()
 				return
+			# (touches on the top bar, where the gauges are, never start a stick)
+			if p.y < 120.0:
+				return
 			if p.x < size.x * 0.5 and _move_id == -1:
 				_move_id = t.index
-				_move_origin = p
-				_move_knob = Vector2.ZERO
+				_move_origin = _base_for(p, true)
+				_move_knob = (p - _move_origin).limit_length(STICK * scale_k)
 				Pad.touch_move = true
-				Pad.move = Vector2.ZERO
+				Pad.move = _value(_move_knob)
 			elif p.x >= size.x * 0.5 and _aim_id == -1:
 				_aim_id = t.index
-				_aim_origin = p
-				_aim_knob = Vector2.ZERO
+				_aim_origin = _base_for(p, false)
+				_aim_knob = (p - _aim_origin).limit_length(STICK * scale_k)
 				Pad.touch_aim = true
-				Pad.aim = Vector2.ZERO
+				Pad.aim = _value(_aim_knob)
 			queue_redraw()
 		else:
 			_held.erase(t.index)
@@ -91,24 +94,54 @@ func _input(event: InputEvent) -> void:
 		var d := event as InputEventScreenDrag
 		var radius := STICK * scale_k
 		if d.index == _move_id:
-			var off := d.position - _move_origin
-			# (the stick follows a thumb that slides too far, so it never feels stuck)
-			if off.length() > radius:
-				_move_origin = d.position - off.normalized() * radius
-				off = off.normalized() * radius
-			_move_knob = off
-			var v := off / radius
-			Pad.move = Vector2(v.x, -v.y) if v.length() > DEAD else Vector2.ZERO
+			_move_origin = _follow(_move_origin, d.position, radius, true)
+			_move_knob = (d.position - _move_origin).limit_length(radius)
+			Pad.move = _value(_move_knob)
 			queue_redraw()
 		elif d.index == _aim_id:
-			var off2 := d.position - _aim_origin
-			if off2.length() > radius:
-				_aim_origin = d.position - off2.normalized() * radius
-				off2 = off2.normalized() * radius
-			_aim_knob = off2
-			var v2 := off2 / radius
-			Pad.aim = Vector2(v2.x, -v2.y) if v2.length() > DEAD else Vector2.ZERO
+			_aim_origin = _follow(_aim_origin, d.position, radius, false)
+			_aim_knob = (d.position - _aim_origin).limit_length(radius)
+			Pad.aim = _value(_aim_knob)
 			queue_redraw()
+
+func fixed() -> bool:
+	return bool(Game.settings.get("fixed_sticks", false))
+
+## Where a stick's base goes for a thumb landing at [p]: right there (kept wholly on screen), or at its usual
+## place when the sticks are fixed.
+func _base_for(p: Vector2, left: bool) -> Vector2:
+	if fixed():
+		return _rest(left)
+	return _on_screen(p)
+
+## The base follows a thumb that slides past the edge of the stick (so it never feels stuck), but never off
+## the screen. Fixed sticks stay put.
+func _follow(origin: Vector2, thumb: Vector2, radius: float, left: bool) -> Vector2:
+	if fixed():
+		return _rest(left)
+	var off := thumb - origin
+	if off.length() > radius:
+		origin = thumb - off.normalized() * radius
+	return _on_screen(origin)
+
+func _on_screen(p: Vector2) -> Vector2:
+	var m := STICK * scale_k + 14.0
+	return Vector2(clampf(p.x, m, size.x - m), clampf(p.y, 120.0 + m * 0.5, size.y - m))
+
+func _rest(left: bool) -> Vector2:
+	var at := Vector2(190.0 * scale_k, size.y - 150.0 * scale_k) if left else Vector2(size.x - 190.0 * scale_k, size.y - 150.0 * scale_k)
+	return _on_screen(at)
+
+## The knob's offset as a stick value (y up), with a small dead zone and a smooth start.
+func _value(knob: Vector2) -> Vector2:
+	var radius := STICK * scale_k
+	var v := knob / radius
+	var l := v.length()
+	if l <= DEAD:
+		return Vector2.ZERO
+	var k := (l - DEAD) / (1.0 - DEAD)
+	v = v / l * minf(1.0, k)
+	return Vector2(v.x, -v.y)
 
 func release_all() -> void:
 	_move_id = -1
@@ -131,8 +164,8 @@ func _draw() -> void:
 	var radius := STICK * scale_k
 	var s := size
 	# Sticks: where the thumbs are, or a faint hint where they usually rest
-	var move_at := _move_origin if _move_id != -1 else Vector2(190.0 * scale_k, s.y - 150.0 * scale_k)
-	var aim_at := _aim_origin if _aim_id != -1 else Vector2(s.x - 190.0 * scale_k, s.y - 150.0 * scale_k)
+	var move_at := _move_origin if _move_id != -1 else _rest(true)
+	var aim_at := _aim_origin if _aim_id != -1 else _rest(false)
 	_stick(move_at, _move_knob if _move_id != -1 else Vector2.ZERO, radius, _move_id != -1, Ui.TEXT, false)
 	var firing := _aim_id != -1 and _aim_knob.length() / radius >= Pad.FIRE_THRESHOLD
 	_stick(aim_at, _aim_knob if _aim_id != -1 else Vector2.ZERO, radius, _aim_id != -1, Ui.RED if firing else Ui.AMBER, true)

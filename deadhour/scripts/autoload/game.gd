@@ -29,6 +29,7 @@ var settings := {
 	"button_scale": 1.0,
 	"show_fps": false,
 	"vibration": true,
+	"fixed_sticks": false,
 }
 
 func _ready() -> void:
