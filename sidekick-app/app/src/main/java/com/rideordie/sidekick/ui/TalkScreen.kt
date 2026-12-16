@@ -87,9 +87,10 @@ class TalkActions(
 fun TalkScreen(vm: SidekickViewModel, act: TalkActions) {
     BoxWithConstraints(Modifier.fillMaxSize().background(Palette.Night)) {
         val wide = maxWidth > maxHeight * 1.15f && maxWidth > 600.dp
+        val leftWidth = maxWidth * 0.42f
         if (wide) {
             Row(Modifier.fillMaxSize()) {
-                Column(Modifier.width(maxWidth * 0.42f).fillMaxHeight().padding(12.dp)) {
+                Column(Modifier.width(leftWidth).fillMaxHeight().padding(12.dp)) {
                     Header(vm, act)
                     OrbPanel(vm, Modifier.weight(1f).fillMaxWidth())
                     Toggles(vm, act)
