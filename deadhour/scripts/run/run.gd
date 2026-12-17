@@ -329,19 +329,22 @@ func _attract_begin() -> void:
 
 # ---- Starting ----
 
-func start() -> void:
+func _spawn_survivor(at: Vector3) -> void:
 	horde.clear_all()
 	survivor = Survivor.new()
 	survivor.name = "Survivor"
 	add_child(survivor)
 	survivor.setup(self)
-	survivor.global_position = city.start_pos
-	survivor.ground_y = city.height_at(city.start_pos.x, city.start_pos.z)
+	survivor.global_position = at
+	survivor.ground_y = at.y
 	survivor.facing = Vector3(0, 0, -1)
 	survivor.died.connect(_on_died)
 	survivor.controllable = false
 	cam.target = survivor
 	cam.snap(survivor.global_position)
+
+func start() -> void:
+	_spawn_survivor(Vector3(city.start_pos.x, city.height_at(city.start_pos.x, city.start_pos.z), city.start_pos.z))
 	phase = INTRO
 	phase_time = 0.0
 	elapsed = 0.0
@@ -355,6 +358,152 @@ func start() -> void:
 	Sfx.music("dusk")
 	if hud:
 		hud.banner("NIGHT %d" % night_no, "Find 6 fuses. Power the tower. Get out." if not nightmare else "NIGHTMARE", 3.0)
+
+# ---- Saving a night in progress ----
+
+func can_save() -> bool:
+	return survivor != null and not survivor.dead and not extracted and phase in [CITY, POWER, ROOF, EXTRACT]
+
+func save_now() -> void:
+	if can_save():
+		Game.save_run(snapshot())
+
+static func _v(p: Vector3) -> Array:
+	return [snappedf(p.x, 0.01), snappedf(p.y, 0.01), snappedf(p.z, 0.01)]
+
+static func _p(a: Variant) -> Vector3:
+	if a is Array and (a as Array).size() >= 3:
+		return Vector3(float(a[0]), float(a[1]), float(a[2]))
+	return Vector3.ZERO
+
+## Everything needed to carry on this night later (the city is rebuilt from its seed).
+func snapshot() -> Dictionary:
+	var s := survivor
+	var fuses_out: Array = []
+	for it: Dictionary in pickups.fuses_left():
+		fuses_out.append(_v((it["node"] as Node3D).global_position))
+	var kits: Array = []
+	for it2: Dictionary in pickups.items:
+		if it2["kind"] == "medkit":
+			kits.append(_v((it2["node"] as Node3D).global_position))
+	var barrels: Array = []
+	for b: Dictionary in pickups.barrels:
+		if b["alive"]:
+			barrels.append(_v(b["pos"]))
+	var carriers := 0
+	for z in horde.active:
+		if z.alive and z.has_fuse:
+			carriers += 1
+	return {"version": Game.RUN_VERSION, "seed": seed_value, "night": night_no, "nightmare": nightmare,
+		"roof": phase == ROOF or phase == EXTRACT, "extract": phase == EXTRACT, "elapsed": elapsed,
+		"roof_left": roof_left, "light": night, "level": level, "xp": xp, "rerolls": rerolls,
+		"pending": pending_levels, "kills": kills, "best_streak": best_streak, "by_weapon": kills_by_weapon,
+		"fuses": fuses, "time_bonus": time_bonus_seconds,
+		"survivor": {"pos": _v(s.global_position), "hp": s.hp, "stamina": s.stamina, "medkits": s.medkits,
+			"weapon": s.weapon_id, "ammo": s.ammo, "perks": s.perks, "facing": _v(s.facing)},
+		"fuses_left": fuses_out, "kits_left": kits, "barrels_left": barrels, "events": _events, "carriers": carriers}
+
+## Picks a saved night back up (call on a run built from the same seed, instead of [method start]).
+func restore(d: Dictionary) -> void:
+	var sd: Dictionary = d.get("survivor", {})
+	var on_roof := bool(d.get("roof", false))
+	var at := _p(sd.get("pos", []))
+	if on_roof:
+		at.y = city.roof_y + 0.02
+		if not city.roof_nav.walkable_at(at):
+			at = city.roof_arrival
+	else:
+		if not city.nav.walkable_at(at):
+			at = city.nav.nearest_walkable(at)
+		at.y = city.height_at(at.x, at.z)
+	_spawn_survivor(at)
+	var s := survivor
+	s.perks = {}
+	var saved_perks: Dictionary = sd.get("perks", {})
+	for id: String in saved_perks:
+		if Data.PERKS.has(id):
+			s.perks[id] = int(saved_perks[id])
+	var weapon_id := String(sd.get("weapon", "pistol"))
+	s.set_weapon(weapon_id if Data.WEAPONS.has(weapon_id) else "pistol")
+	s.ammo = clampi(int(sd.get("ammo", s.mag_size())), 0, s.mag_size())
+	s.hp = clampf(float(sd.get("hp", s.max_hp())), 1.0, s.max_hp())
+	s.stamina = clampf(float(sd.get("stamina", s.max_stamina())), 0.0, s.max_stamina())
+	s.medkits = clampi(int(sd.get("medkits", 1)), 0, s.medkit_cap())
+	var f := _p(sd.get("facing", []))
+	if f.length() > 0.1:
+		s.facing = f.normalized()
+	level = maxi(1, int(d.get("level", 1)))
+	xp = int(d.get("xp", 0))
+	rerolls = int(d.get("rerolls", 1))
+	pending_levels = int(d.get("pending", 0))
+	kills = int(d.get("kills", 0))
+	best_streak = int(d.get("best_streak", 0))
+	kills_by_weapon = d.get("by_weapon", {})
+	fuses = int(d.get("fuses", 0))
+	time_bonus_seconds = float(d.get("time_bonus", 0.0))
+	elapsed = float(d.get("elapsed", 0.0))
+	time_left = maxf(1.0, Data.RUN_SECONDS - elapsed)
+	night = float(d.get("light", 0.0))
+	lighting.set_night(night)
+	# What is still lying about
+	_keep_only(pickups.fuses_left(), d.get("fuses_left", []))
+	var kits: Array = []
+	for it: Dictionary in pickups.items:
+		if it["kind"] == "medkit":
+			kits.append(it)
+	_keep_only(kits, d.get("kits_left", []))
+	var keep_barrels: Array = d.get("barrels_left", [])
+	for b: Dictionary in pickups.barrels:
+		var found := false
+		for q: Variant in keep_barrels:
+			if _p(q).distance_to(b["pos"]) < 0.6:
+				found = true
+				break
+		if not found and b["alive"]:
+			b["alive"] = false
+			(b["node"] as Node).queue_free()
+	_events = []
+	for e: Variant in d.get("events", []):
+		if e is Dictionary:
+			_events.append({"at": float(e.get("at", 0.0)), "do": String(e.get("do", ""))})
+	if on_roof:
+		cam.roof = true
+		cam.snap(s.global_position)
+		horde.city_mode = false
+		city.roof_nav.update(s.global_position, true)
+		roof_left = clampf(float(d.get("roof_left", Data.ROOF_SECONDS)), 0.0, Data.ROOF_SECONDS)
+		phase = ROOF
+		if bool(d.get("extract", false)) or roof_left <= 0.0:
+			roof_left = 0.0
+			phase = EXTRACT
+			heli.land_now()
+		elif roof_left <= 32.0:
+			heli.call_in(city.helipad, roof_left)
+		Sfx.music("roof")
+	else:
+		phase = CITY
+		city.nav.update(s.global_position, true)
+		for k in int(d.get("carriers", 0)):
+			_event("brute_fuse")
+		Sfx.music("night" if night > 0.55 else "dusk")
+	phase_time = 0.0
+	s.controllable = true
+	spawning = true
+	if hud:
+		hud.banner("NIGHT %d" % night_no, "Picked up where you left off", 2.4)
+
+## Removes the pickups in [items] that aren't at one of the saved [spots].
+func _keep_only(items: Array, spots: Array) -> void:
+	for it: Dictionary in items:
+		var at := (it["node"] as Node3D).global_position
+		var found := false
+		for q: Variant in spots:
+			if _p(q).distance_to(at) < 1.0:
+				found = true
+				break
+		if not found:
+			(it["node"] as Node).queue_free()
+			pickups.items.erase(it)
 
 # ---- Every frame ----
 
@@ -375,6 +524,7 @@ func _process(delta: float) -> void:
 				survivor.controllable = true
 				spawning = true
 		CITY, POWER:
+			_autosave(delta)
 			elapsed += delta
 			time_left = maxf(0.0, Data.RUN_SECONDS - elapsed)
 			_city_tuning()
@@ -388,6 +538,7 @@ func _process(delta: float) -> void:
 		RIDE:
 			pass
 		ROOF, EXTRACT:
+			_autosave(delta)
 			if phase == ROOF:
 				roof_left = maxf(0.0, roof_left - delta)
 			city.roof_nav.update(sp)
@@ -431,6 +582,14 @@ func _attract(delta: float) -> void:
 	cam.snap(c)
 	horde.view = cam.ground_view(0.0)
 	lighting.focus = c
+
+var _save_cool := 20.0
+
+func _autosave(delta: float) -> void:
+	_save_cool -= delta
+	if _save_cool <= 0.0:
+		_save_cool = 20.0
+		save_now()
 
 func spawn_interval() -> float:
 	if phase == ROOF or phase == EXTRACT:
@@ -820,6 +979,7 @@ func _finish(got_out: bool, reason: String) -> void:
 	var was := phase
 	phase = OUT
 	spawning = false
+	Game.clear_run()
 	if survivor:
 		survivor.controllable = false
 	var seconds_left := time_bonus_seconds if got_out else 0.0

@@ -432,7 +432,7 @@ func _draw_gauges() -> void:
 	if hp_frac < 0.3:
 		hp_col = hp_col.lerp(Color(1.0, 0.45, 0.35), 0.5 + 0.5 * sin(t * 8.0))
 	_bar(c, Rect2(x0, 24, 284, 26), shown, Color(1, 1, 1, 0.55), hp_frac, hp_col)
-	_text(c, fb, Vector2(x0 + 9, 44), "%d" % int(ceil(s.hp)), 20, Ui.TEXT, 4)
+	_text(c, fb, Vector2(x0 + 9, 44), "%d" % int(ceil(minf(s.hp, s.max_hp()))), 20, Ui.TEXT, 4)
 	var mh := "/ %d" % int(s.max_hp())
 	var mhw := f.get_string_size(mh, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
 	_text(c, f, Vector2(x0 + 284 - mhw - 8, 43), mh, 15, Color(1, 1, 1, 0.75), 3)

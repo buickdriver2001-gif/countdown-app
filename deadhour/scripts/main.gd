@@ -20,6 +20,7 @@ func _ready() -> void:
 	menus.name = "Menus"
 	add_child(menus)
 	menus.play_pressed.connect(_on_play)
+	menus.resume_saved_pressed.connect(_on_resume_saved)
 	menus.resume_pressed.connect(_resume)
 	menus.quit_run_pressed.connect(_quit_run)
 	menus.next_night_pressed.connect(_next_night)
@@ -35,7 +36,7 @@ func _apply_settings() -> void:
 	vp.scaling_3d_scale = 0.75 if g == "low" else 1.0
 
 ## Builds the city for the coming night (behind a loading card) and shows the title screen, or starts at once.
-func _new_city(show_menu: bool) -> void:
+func _new_city(show_menu: bool, saved := {}) -> void:
 	if _building:
 		return
 	_building = true
@@ -57,16 +58,32 @@ func _new_city(show_menu: bool) -> void:
 	move_child(run, 0)
 	run.hud = hud
 	var seed_value := Game.night * 7907 + Game.runs * 131 + int(Time.get_unix_time_from_system()) % 100000
-	run.build(seed_value, Game.night, Game.nightmare and Game.extractions > 0)
+	if not saved.is_empty():
+		seed_value = int(saved.get("seed", seed_value))
+	run.build(seed_value, Game.night, bool(saved.get("nightmare", Game.nightmare and Game.extractions > 0)))
 	run.finished.connect(_on_finished)
 	_building = false
-	if show_menu:
+	if not saved.is_empty():
+		menus.clear()
+		run.restore(saved)
+		hud.attach(run)
+		hud.set_playing(true)
+	elif show_menu:
 		Sfx.music("dusk")
 		menus.main_menu()
 	else:
 		_start()
 
+## Carries on the saved night: the same city, rebuilt from its seed, and everything as it was.
+func _on_resume_saved() -> void:
+	var saved := Game.load_run()
+	if saved.is_empty():
+		_new_city(true)
+		return
+	_new_city(false, saved)
+
 func _on_play(new_game: bool) -> void:
+	Game.clear_run()
 	if new_game:
 		Game.night = 1
 		Game.save_profile()
@@ -88,6 +105,7 @@ func _start() -> void:
 func _pause() -> void:
 	if run == null or run.phase == Run.ATTRACT or run.phase == Run.OUT or hud.cards_open() or hud.map_open() or get_tree().paused:
 		return
+	run.save_now()
 	get_tree().paused = true
 	hud.touch.release_all()
 	menus.pause_menu()
@@ -98,6 +116,9 @@ func _resume() -> void:
 	get_tree().paused = false
 
 func _quit_run() -> void:
+	# (the night is kept: it can be picked up from the title screen)
+	if run:
+		run.save_now()
 	get_tree().paused = false
 	_new_city(true)
 
@@ -124,8 +145,10 @@ func _notification(what: int) -> void:
 				_pause()
 			elif get_tree().paused and menus.in_run and not hud.cards_open():
 				_resume()
-		NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED:
-			if run and run.phase != Run.ATTRACT and run.phase != Run.OUT:
+		NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_WM_CLOSE_REQUEST:
+			if run:
+				run.save_now()
+			if run and run.phase != Run.ATTRACT and run.phase != Run.OUT and what != NOTIFICATION_WM_CLOSE_REQUEST:
 				_pause()
 
 func _process(_delta: float) -> void:

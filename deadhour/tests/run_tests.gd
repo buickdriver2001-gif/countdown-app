@@ -24,6 +24,7 @@ func _ready() -> void:
 	await _rig()
 	await _city()
 	await _night_play()
+	await _save_states()
 	await _death()
 	await _ui()
 	print("")
@@ -402,6 +403,55 @@ func _night_play() -> void:
 	Pad.clear()
 	hud.set_playing(false)
 	run.queue_free()
+	await frames(3)
+
+func _save_states() -> void:
+	print("-- saving a night")
+	var run := _make_run(31337)
+	await frames(2)
+	run.start()
+	hud.attach(run)
+	await seconds(2.5)
+	var s := run.survivor
+	# Take two fuses, a perk, a new gun, move somewhere, let some time pass
+	var out := run.pickups.fuses_left()
+	for k in 2:
+		var it: Dictionary = out[k]
+		run.on_fuse((it["node"] as Node3D).global_position, true)
+		(it["node"] as Node).queue_free()
+		run.pickups.items.erase(it)
+	s.add_perk("leg_day")
+	s.add_perk("gun_smg")
+	s.hp = 61.0
+	s.medkits = 2
+	var spot := run.city.nav.nearest_walkable(run.city.start_pos + Vector3(20, 0, -30))
+	s.global_position = Vector3(spot.x, run.city.height_at(spot.x, spot.z), spot.z)
+	run.elapsed = 250.0
+	run.level = 4
+	run.kills = 37
+	run.save_now()
+	var saved := Game.load_run()
+	ok(not saved.is_empty() and int(saved["seed"]) == 31337, "the night is saved")
+	run.queue_free()
+	await frames(3)
+	var again := Run.new()
+	again.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(again)
+	again.hud = hud
+	again.build(int(saved["seed"]), int(saved["night"]), bool(saved["nightmare"]))
+	again.restore(saved)
+	hud.attach(again)
+	await frames(3)
+	var s2 := again.survivor
+	ok(again.phase == Run.CITY and s2.controllable, "it picks up in the city, ready to play")
+	ok(s2.global_position.distance_to(s.global_position if is_instance_valid(s) else spot) < 1.5 or s2.global_position.distance_to(spot) < 1.5, "the survivor is where they were")
+	ok(absf(s2.hp - 61.0) < 0.5 and s2.medkits == 2, "with the same health and med kits")
+	ok(s2.weapon_id == "smg" and s2.stacks("leg_day") == 1, "the same gun and perks")
+	ok(again.fuses == 2 and again.pickups.fuses_left().size() == 3, "the fuses already found stay found (%d left lying about)" % again.pickups.fuses_left().size())
+	ok(absf(again.elapsed - 250.0) < 1.0 and again.level == 4 and again.kills == 37, "the clock, level and kills carry on")
+	again._finish(false, "test")
+	ok(not Game.has_run(), "a finished night leaves no save behind")
+	again.queue_free()
 	await frames(3)
 
 func _death() -> void:

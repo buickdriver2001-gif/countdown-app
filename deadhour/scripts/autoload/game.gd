@@ -4,6 +4,9 @@ extends Node
 
 const SAVE_PATH := "user://deadhour_profile.json"
 const SETTINGS_PATH := "user://deadhour_settings.json"
+## A night in progress, saved so it can be picked up again.
+const RUN_PATH := "user://deadhour_night.json"
+const RUN_VERSION := 1
 
 signal settings_changed
 
@@ -49,6 +52,7 @@ func reset_profile() -> void:
 	unlocked.clear()
 	nightmare = false
 	leaderboard.clear()
+	clear_run()
 	save_profile()
 
 ## Records a finished run. Returns the cards it unlocked (ids).
@@ -106,6 +110,25 @@ func load_profile() -> void:
 	for e: Variant in data.get("leaderboard", []):
 		if e is Dictionary:
 			leaderboard.append(e)
+
+# ---- A night in progress ----
+
+func save_run(data: Dictionary) -> void:
+	_write(RUN_PATH, data)
+
+## The saved night, if there is one for tonight (else empty).
+func load_run() -> Dictionary:
+	var d := _read(RUN_PATH)
+	if int(d.get("version", 0)) != RUN_VERSION or int(d.get("night", -1)) != night:
+		return {}
+	return d
+
+func has_run() -> bool:
+	return not load_run().is_empty()
+
+func clear_run() -> void:
+	if FileAccess.file_exists(RUN_PATH):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(RUN_PATH))
 
 # ---- Settings ----
 

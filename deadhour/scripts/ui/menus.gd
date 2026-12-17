@@ -4,6 +4,7 @@ extends CanvasLayer
 ## of night card, and a confirm box. Panels only close with their own buttons, never by a stray tap outside.
 
 signal play_pressed(new_game: bool)
+signal resume_saved_pressed
 signal resume_pressed
 signal quit_run_pressed
 signal next_night_pressed
@@ -129,7 +130,17 @@ func main_menu() -> void:
 	var gap := Control.new()
 	gap.custom_minimum_size = Vector2(0, 14)
 	v.add_child(gap)
-	if Game.runs > 0:
+	var saved := Game.load_run()
+	if not saved.is_empty():
+		var left := "ON THE ROOF" if bool(saved.get("roof", false)) else "%s LEFT" % Ui.clock(Data.RUN_SECONDS - float(saved.get("elapsed", 0.0)))
+		var res := Ui.button("RESUME NIGHT %d  ·  %s" % [Game.night, left], 28, Ui.GREEN)
+		res.pressed.connect(func() -> void: resume_saved_pressed.emit())
+		v.add_child(res)
+		var fresh := Ui.button("RESTART NIGHT %d" % Game.night, 22)
+		fresh.pressed.connect(func() -> void:
+			confirm("RESTART THE NIGHT?", "Your saved night will be lost.", "RESTART", func() -> void: play_pressed.emit(false)))
+		v.add_child(fresh)
+	elif Game.runs > 0:
 		var cont := Ui.button("CONTINUE  -  NIGHT %d" % Game.night, 28)
 		cont.pressed.connect(func() -> void: play_pressed.emit(false))
 		v.add_child(cont)
@@ -209,7 +220,7 @@ func pause_menu() -> void:
 	v.add_child(c)
 	var q := Ui.button("QUIT TO MENU", 26, Ui.RED)
 	q.pressed.connect(func() -> void:
-		confirm("QUIT THIS NIGHT?", "This night won't count.", "QUIT", func() -> void: quit_run_pressed.emit()))
+		confirm("LEAVE THIS NIGHT?", "It's saved: pick it up again from the title screen.", "LEAVE", func() -> void: quit_run_pressed.emit()))
 	v.add_child(q)
 
 # ---- Settings ----
