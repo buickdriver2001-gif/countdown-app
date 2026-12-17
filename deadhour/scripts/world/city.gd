@@ -61,6 +61,9 @@ var _walls2 := {}
 var _walls4 := {}
 var _barricade_candidates: Array = []
 var _sidewalk_mat: StandardMaterial3D
+## The street and pavement surfaces (they turn wet and shiny when the rain comes).
+var asphalt_mat: StandardMaterial3D
+var sidewalk_mat: StandardMaterial3D
 
 func build(seed_value: int) -> void:
 	rng.seed = seed_value
@@ -175,6 +178,7 @@ func _ground() -> void:
 	var mi := MeshInstance3D.new()
 	mi.mesh = plane
 	mi.material_override = asphalt
+	asphalt_mat = asphalt
 	mi.position = Vector3(SIZE * 0.5, 0.0, SIZE * 0.5)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
@@ -184,6 +188,7 @@ func _ground() -> void:
 	_sidewalk_mat.roughness = 0.95
 	_sidewalk_mat.uv1_triplanar = true
 	_sidewalk_mat.uv1_scale = Vector3(0.33, 0.33, 0.33)
+	sidewalk_mat = _sidewalk_mat
 
 func _slab(b: Vector2i) -> void:
 	var o := block_origin(b)

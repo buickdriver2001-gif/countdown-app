@@ -40,6 +40,8 @@ var ground_y := 0.0
 var rush := 0.0
 var perks := {}
 var push := Vector3.ZERO
+## Where the last bite came from (for the red marks at the edge of the screen).
+var last_hit_from := Vector3.ZERO
 
 var _heal_left := 0.0
 var _hurt_cool := 0.0
@@ -80,6 +82,22 @@ func _init() -> void:
 	flashlight.shadow_enabled = false
 	flashlight.visible = false
 	add_child(flashlight)
+	# A soft ring at the feet, to find yourself in a crowd
+	var ring := MeshInstance3D.new()
+	ring.name = "Ring"
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(1.5, 1.5)
+	ring.mesh = pm
+	var rm := StandardMaterial3D.new()
+	rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	rm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rm.albedo_texture = Run.ring_texture()
+	rm.albedo_color = Color(0.35, 0.85, 1.0, 0.7)
+	ring.material_override = rm
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.position.y = 0.05
+	add_child(ring)
 
 func _ready() -> void:
 	_build_tree()
@@ -336,6 +354,7 @@ func _shooting(delta: float) -> void:
 	_oneshot("shoot")
 	if run:
 		run.fire(self)
+		run.fx.casing(muzzle_position() - facing * 0.15, Vector3(-facing.z, 0, facing.x))
 	if ammo <= 0:
 		_start_reload()
 
@@ -388,6 +407,7 @@ func take_hit(amount: float, from: Vector3) -> void:
 	_hurt_cool = 0.12
 	hp -= amount
 	_flash = 0.6
+	last_hit_from = from
 	hurt.emit(amount)
 	var away := global_position - from
 	away.y = 0
@@ -412,6 +432,8 @@ func die() -> void:
 		gun.visible = false
 	if tree:
 		tree.active = false
+	if has_node("Ring"):
+		(get_node("Ring") as Node3D).visible = false
 	rig.play_again("Death01" if randf() < 0.5 else "Death02", 0.1)
 	died.emit()
 

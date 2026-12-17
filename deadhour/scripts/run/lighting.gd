@@ -22,6 +22,9 @@ var _gate_mat: StandardMaterial3D
 var _gate_mat2: StandardMaterial3D
 var _assign_cool := 0.0
 var _clock := 0.0
+var _rain: CPUParticles3D
+## How hard it is raining (0..1): comes with the night.
+var rain := 0.0
 var _set_once := false
 
 func setup(c: City) -> void:
@@ -68,7 +71,41 @@ func setup(c: City) -> void:
 	_police.visible = false
 	add_child(_police)
 	_make_bulbs()
+	_make_rain()
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.08
+	env.adjustment_saturation = 1.1
 	set_night(0.0)
+
+func _make_rain() -> void:
+	var g := String(Game.settings.get("graphics", "medium"))
+	if g == "low":
+		return
+	_rain = CPUParticles3D.new()
+	_rain.name = "Rain"
+	_rain.amount = 520 if g == "high" else 300
+	_rain.lifetime = 0.9
+	_rain.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_rain.emission_box_extents = Vector3(26, 1, 20)
+	_rain.direction = Vector3(0.12, -1, 0.05)
+	_rain.spread = 4.0
+	_rain.gravity = Vector3(0, -10, 0)
+	_rain.initial_velocity_min = 20.0
+	_rain.initial_velocity_max = 25.0
+	_rain.local_coords = false
+	var q := QuadMesh.new()
+	q.size = Vector2(0.03, 0.75)
+	_rain.mesh = q
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+	m.albedo_color = Color(0.6, 0.7, 0.85, 0.3)
+	_rain.material_override = m
+	_rain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_rain.emitting = false
+	add_child(_rain)
 
 func _make_bulbs() -> void:
 	_bulb_mat = StandardMaterial3D.new()
@@ -168,9 +205,24 @@ func set_night(n: float) -> void:
 		m.emission_energy_multiplier = 1.6 * lit
 	for l in _pool:
 		l.light_energy = 2.2 * lit
+	# Rain with the dark, and the streets turning wet and shiny under the lights
+	rain = smoothstep(0.55, 0.9, night)
+	var wet := rain
+	if city.asphalt_mat:
+		city.asphalt_mat.roughness = lerpf(0.95, 0.32, wet)
+		city.asphalt_mat.metallic_specular = lerpf(0.5, 0.85, wet)
+		city.asphalt_mat.albedo_color = Color(0.62, 0.62, 0.64).lerp(Color(0.42, 0.43, 0.46), wet)
+	if city.sidewalk_mat:
+		city.sidewalk_mat.roughness = lerpf(0.95, 0.5, wet)
+		city.sidewalk_mat.albedo_color = Color(0.78, 0.77, 0.75).lerp(Color(0.58, 0.58, 0.58), wet)
+	if _rain:
+		_rain.emitting = rain > 0.05
+		(_rain.material_override as StandardMaterial3D).albedo_color = Color(0.6, 0.7, 0.85, 0.3 * rain)
 
 func _process(delta: float) -> void:
 	_clock += delta
+	if _rain:
+		_rain.global_position = focus + Vector3(0, 17.0, -3.0)
 	_assign_cool -= delta
 	if _assign_cool <= 0.0:
 		_assign_cool = 0.25

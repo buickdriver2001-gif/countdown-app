@@ -250,6 +250,31 @@ func along(origin: Vector3, dir: Vector3, reach: float) -> Array:
 	hits.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
 	return hits
 
+## The zombie the aim help would pick (or null).
+func assist_target(origin: Vector3, dir: Vector3, reach: float, cone_deg: float) -> Zombie:
+	var flat := Vector3(dir.x, 0, dir.z).normalized()
+	var best: Zombie = null
+	var best_score := INF
+	var cone := deg_to_rad(cone_deg)
+	for z in active:
+		if not z.alive or not z.shown:
+			continue
+		var v := z.global_position - origin
+		if absf(v.y + 1.2) > 3.0:
+			continue
+		v.y = 0
+		var d := v.length()
+		if d > reach or d < 0.3:
+			continue
+		var ang := flat.angle_to(v / d)
+		if ang > cone:
+			continue
+		var score := ang * 3.0 + d / reach
+		if score < best_score:
+			best_score = score
+			best = z
+	return best
+
 ## Bends a shot toward the zombie nearest its line (gentle aim help for thumbs).
 func assist(origin: Vector3, dir: Vector3, reach: float, cone_deg: float) -> Vector3:
 	var flat := Vector3(dir.x, 0, dir.z).normalized()

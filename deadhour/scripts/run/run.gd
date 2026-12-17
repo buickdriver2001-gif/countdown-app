@@ -47,6 +47,10 @@ var time_bonus_seconds := 0.0
 var extracted := false
 var night := 0.0
 var result: Dictionary = {}
+## The last shot that landed (for the hit marker): when, where, and whether it killed.
+var last_hit_time := -1.0
+var last_hit_pos := Vector3.ZERO
+var last_hit_killed := false
 
 var _events: Array = []
 var _cull_cool := 2.0
@@ -54,6 +58,10 @@ var _door_hint_cool := 0.0
 var _fuse_lights: Array[StandardMaterial3D] = []
 var _attract_clock := 0.0
 var _boarding := 0.0
+var _aim_line: MeshInstance3D
+var _target_ring: MeshInstance3D
+var _ray_cool := 0.0
+var _aim_len := 10.0
 
 # ---- Building the night ----
 
@@ -101,6 +109,7 @@ func build(seed_in: int, night_in: int, nightmare_in: bool) -> void:
 		pickups.add_barrel(Vector3(p.x, city.roof_y + 0.02, p.z))
 	_helipad()
 	_fuse_panel()
+	_aim_guides()
 	_place_fuses()
 	_place_kits()
 	_attract_begin()
@@ -218,6 +227,91 @@ func _update_panel() -> void:
 			c = Color(0.2, 1.0, 0.3) * (1.5 + 1.5 * absf(sin(phase_time * 6.0 + i)))
 		_fuse_lights[i].albedo_color = c
 
+# ---- Aim guides: a faint line where the gun points, a ring round the one it will hit ----
+
+func _aim_guides() -> void:
+	_aim_line = MeshInstance3D.new()
+	var b := BoxMesh.new()
+	b.size = Vector3(0.05, 0.01, 1.0)
+	_aim_line.mesh = b
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_color = Color(1.0, 0.35, 0.2, 0.5)
+	_aim_line.material_override = m
+	_aim_line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_aim_line.visible = false
+	add_child(_aim_line)
+	_target_ring = MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(1.6, 1.6)
+	_target_ring.mesh = pm
+	var rm := StandardMaterial3D.new()
+	rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	rm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rm.albedo_texture = ring_texture()
+	rm.albedo_color = Color(1.0, 0.3, 0.2, 0.9)
+	_target_ring.material_override = rm
+	_target_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_target_ring.visible = false
+	add_child(_target_ring)
+
+## A thin bright ring on a clear background (for markers on the ground).
+static func ring_texture() -> Texture2D:
+	var g := Gradient.new()
+	g.offsets = PackedFloat32Array([0.0, 0.62, 0.74, 0.86, 1.0])
+	g.colors = PackedColorArray([Color(1, 1, 1, 0), Color(1, 1, 1, 0), Color(1, 1, 1, 1), Color(1, 1, 1, 0), Color(1, 1, 1, 0)])
+	var t := GradientTexture2D.new()
+	t.gradient = g
+	t.fill = GradientTexture2D.FILL_RADIAL
+	t.fill_from = Vector2(0.5, 0.5)
+	t.fill_to = Vector2(1.0, 0.5)
+	t.width = 128
+	t.height = 128
+	return t
+
+func _update_aim(delta: float) -> void:
+	var s := survivor
+	var on := s != null and not s.dead and s.controllable and s.aiming and s.reload_left <= 0.0
+	_aim_line.visible = on
+	if not on:
+		_target_ring.visible = false
+		return
+	var origin := s.muzzle_position()
+	var dir := s.facing
+	var reach := float(s.weapon["range"])
+	var target: Zombie = null
+	if bool(Game.settings.get("aim_assist", true)):
+		target = horde.assist_target(origin, dir, reach, 9.0)
+		if target:
+			var to := target.global_position - origin
+			to.y = 0
+			dir = to.normalized()
+	# (how far until a wall: checked a few times a second)
+	_ray_cool -= delta
+	if _ray_cool <= 0.0:
+		_ray_cool = 0.1
+		var q := PhysicsRayQueryParameters3D.create(origin, origin + dir * reach, 1)
+		var hit := get_world_3d().direct_space_state.intersect_ray(q)
+		_aim_len = origin.distance_to(hit["position"]) if not hit.is_empty() else reach
+	var length := _aim_len
+	if target:
+		length = minf(length, Vector2(target.global_position.x - origin.x, target.global_position.z - origin.z).length())
+	length = maxf(0.5, length)
+	var from := origin - Vector3(0, 0.25, 0)
+	_aim_line.global_transform = Transform3D(Basis.looking_at(dir, Vector3.UP) * Basis.from_scale(Vector3(1, 1, length)),
+		from + dir * length * 0.5)
+	var firing := Pad.firing()
+	(_aim_line.material_override as StandardMaterial3D).albedo_color = Color(1.0, 0.35, 0.2, 0.55 if firing else 0.32)
+	_target_ring.visible = target != null
+	if target:
+		var g := target.global_position
+		g.y = target.ground_y + 0.06
+		_target_ring.global_position = g
+		_target_ring.scale = Vector3.ONE * target.size * (1.0 + 0.08 * sin(phase_time * 10.0))
+
 # ---- The menu backdrop ----
 
 func _attract_begin() -> void:
@@ -327,6 +421,7 @@ func _process(delta: float) -> void:
 		if phase == CITY or phase == POWER:
 			horde.cull_far(sp, 60.0)
 	_update_panel()
+	_update_aim(delta)
 	if pending_levels > 0 and hud and not hud.cards_open() and phase != DEAD and phase != OUT and not survivor.dead:
 		_offer_cards()
 
@@ -430,6 +525,9 @@ func fire(s: Survivor) -> void:
 		for h: Array in horde.along(origin, d, stop):
 			var z: Zombie = h[1]
 			var killed := z.hit(dmg, d, knock, s.weapon_id)
+			last_hit_time = Time.get_ticks_msec() / 1000.0
+			last_hit_pos = z.global_position + Vector3(0, 1.1 * z.size if z.kind != "crawler" else 0.35, 0)
+			last_hit_killed = killed
 			fx.blood(z.global_position + Vector3(0, 1.2 * z.size if z.kind != "crawler" else 0.35, 0), d, 1.0 if not killed else 1.8)
 			landed += 1
 			if killed:

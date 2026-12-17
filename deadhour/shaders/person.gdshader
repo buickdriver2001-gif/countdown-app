@@ -87,6 +87,8 @@ void fragment() {
 	}
 	ALBEDO = mix(c, vec3(1.0), flash * 0.75);
 	ROUGHNESS = rough;
+	RIM = 0.35;
+	RIM_TINT = 0.4;
 	EMISSION = vec3(1.0, 0.95, 0.9) * flash * 0.9 + vec3(1.0, 0.35, 0.05) * burn * (0.6 + 0.8 * n1);
 	if (fade > 0.0) {
 		// sink into the dark as the body disappears

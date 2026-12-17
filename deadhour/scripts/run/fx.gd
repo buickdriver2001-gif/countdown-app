@@ -26,6 +26,8 @@ var _next_spark := 0
 var _booms: Array = []
 var _next_boom := 0
 var _heal: CPUParticles3D
+var _casings: Array[CPUParticles3D] = []
+var _next_casing := 0
 var _smokes: Array[CPUParticles3D] = []
 
 func _ready() -> void:
@@ -85,6 +87,11 @@ func _ready() -> void:
 		var smoke := _particles(22, 2.4, Color(0.12, 0.11, 0.1, 0.8), 1.8, Vector3(0, 2.0, 0), 3.0, 180.0)
 		var debris := _particles(18, 1.2, Color(0.15, 0.12, 0.1), 0.18, Vector3(0, -14, 0), 11.0, 60.0)
 		_booms.append([fire, smoke, debris])
+	for i in 6:
+		var cp := _particles(1, 0.9, Color(0.95, 0.75, 0.3), 0.06, Vector3(0, -16, 0), 3.2, 25.0)
+		cp.explosiveness = 1.0
+		(cp.material_override as StandardMaterial3D).shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_casings.append(cp)
 	_heal = _particles(24, 1.1, Color(0.35, 1.0, 0.5), 0.14, Vector3(0, 3.5, 0), 1.4, 180.0, true)
 	_heal.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
 	_heal.emission_sphere_radius = 0.6
@@ -187,6 +194,14 @@ func explosion(pos: Vector3) -> void:
 	flash_light.visible = true
 	get_tree().create_timer(0.4).timeout.connect(func() -> void: flash_light.omni_range = 9.0)
 	scorch(Vector3(pos.x, pos.y, pos.z))
+
+## A spent brass case flicked out of the gun's side.
+func casing(pos: Vector3, side: Vector3) -> void:
+	var c := _casings[_next_casing]
+	_next_casing = (_next_casing + 1) % _casings.size()
+	c.global_position = pos
+	c.direction = (side + Vector3(0, 0.9, 0)).normalized()
+	c.restart()
 
 func heal_burst(pos: Vector3) -> void:
 	_heal.global_position = pos + Vector3(0, 1.0, 0)

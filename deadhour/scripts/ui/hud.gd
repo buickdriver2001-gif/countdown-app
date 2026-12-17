@@ -30,6 +30,9 @@ var full_map: FullMap
 var _pause_rect := Rect2()
 var _shown_hp := 100.0
 var _heartbeat := 0.0
+var _plate_box: StyleBoxFlat
+## Bites: [time, screen direction they came from].
+var _marks: Array = []
 
 func _ready() -> void:
 	layer = 5
@@ -60,7 +63,7 @@ func _ready() -> void:
 	root.add_child(draw_layer)
 	minimap = MiniMap.new()
 	minimap.name = "MiniMap"
-	minimap.position = Vector2(22, 134)
+	minimap.position = Vector2(14, 140)
 	root.add_child(minimap)
 	# Banner (centre)
 	_banner = VBoxContainer.new()
@@ -199,6 +202,11 @@ func black(on: bool) -> void:
 
 func _on_hurt(amount: float) -> void:
 	_hurt_level = minf(1.0, _hurt_level + 0.25 + amount * 0.02)
+	if run and run.survivor:
+		var from := run.survivor.last_hit_from - run.survivor.global_position
+		var d := Vector2(from.x, from.z)
+		if d.length() > 0.05:
+			_marks.append([Time.get_ticks_msec() / 1000.0, d.normalized()])
 
 # ---- Perk cards ----
 
@@ -380,6 +388,21 @@ func _input(event: InputEvent) -> void:
 
 # ---- The gauges (drawn) ----
 
+## A dark rounded backing so the numbers read over a bright street.
+func _plate(c: Control, r: Rect2) -> void:
+	if _plate_box == null:
+		_plate_box = StyleBoxFlat.new()
+		_plate_box.bg_color = Color(0.02, 0.02, 0.025, 0.55)
+		_plate_box.set_corner_radius_all(14)
+		_plate_box.border_color = Color(1, 1, 1, 0.07)
+		_plate_box.set_border_width_all(1)
+		_plate_box.anti_aliasing = true
+	c.draw_style_box(_plate_box, r)
+
+func _text(c: Control, font: Font, at: Vector2, text: String, fs: int, col: Color, outline := 5) -> void:
+	c.draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, outline, Color(0, 0, 0, 0.75))
+	c.draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+
 func _draw_gauges() -> void:
 	if run == null or run.survivor == null:
 		return
@@ -388,34 +411,43 @@ func _draw_gauges() -> void:
 	var w := c.size.x
 	var big := Ui.title_font()
 	var f := Ui.font(600)
-	# Portrait with level
-	var pc := Vector2(70, 66)
-	c.draw_circle(pc, 46, Color(0, 0, 0, 0.55))
+	var fb := Ui.font(700)
+	var t := Time.get_ticks_msec() / 1000.0
+	# Left: portrait, level, health, stamina, experience, med kits
+	_plate(c, Rect2(10, 10, 418, 118))
+	var pc := Vector2(68, 62)
+	c.draw_circle(pc, 46, Color(0, 0, 0, 0.6))
 	c.draw_circle(pc, 42, Color(0.16, 0.17, 0.15))
 	_portrait(c, pc)
-	c.draw_arc(pc, 44, 0, TAU, 48, Ui.AMBER, 2.5, true)
+	c.draw_arc(pc, 44, 0, TAU, 48, Ui.AMBER, 3.0, true)
 	var lv := "LV.%d" % run.level
-	var lw := big.get_string_size(lv, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x
-	c.draw_rect(Rect2(pc + Vector2(-lw * 0.5 - 8, 34), Vector2(lw + 16, 26)), Color(0.08, 0.08, 0.08, 0.95))
-	c.draw_string(big, pc + Vector2(-lw * 0.5, 56), lv, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Ui.AMBER)
-	# Bars
-	var x0 := 128.0
+	var lw := big.get_string_size(lv, HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x
+	c.draw_rect(Rect2(pc + Vector2(-lw * 0.5 - 9, 32), Vector2(lw + 18, 28)), Color(0.06, 0.06, 0.06, 0.97))
+	c.draw_rect(Rect2(pc + Vector2(-lw * 0.5 - 9, 32), Vector2(lw + 18, 28)), Ui.AMBER, false, 1.5)
+	c.draw_string(big, pc + Vector2(-lw * 0.5, 55), lv, HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Ui.AMBER)
+	var x0 := 126.0
 	var hp_frac := clampf(s.hp / s.max_hp(), 0.0, 1.0)
 	var shown := clampf(_shown_hp / s.max_hp(), 0.0, 1.0)
-	_bar(c, Rect2(x0, 30, 270, 20), shown, Color(1, 1, 1, 0.5), hp_frac, Color(0.85, 0.15, 0.12))
-	c.draw_string(f, Vector2(x0 + 8, 46), "%d" % int(ceil(s.hp)), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Ui.TEXT)
+	var hp_col := Color(0.85, 0.15, 0.12)
+	if hp_frac < 0.3:
+		hp_col = hp_col.lerp(Color(1.0, 0.45, 0.35), 0.5 + 0.5 * sin(t * 8.0))
+	_bar(c, Rect2(x0, 24, 284, 26), shown, Color(1, 1, 1, 0.55), hp_frac, hp_col)
+	_text(c, fb, Vector2(x0 + 9, 44), "%d" % int(ceil(s.hp)), 20, Ui.TEXT, 4)
+	var mh := "/ %d" % int(s.max_hp())
+	var mhw := f.get_string_size(mh, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+	_text(c, f, Vector2(x0 + 284 - mhw - 8, 43), mh, 15, Color(1, 1, 1, 0.75), 3)
 	var st := s.stamina / s.max_stamina()
-	_bar(c, Rect2(x0, 56, 230, 9), st, Color(0, 0, 0, 0), st, Color(0.95, 0.88, 0.45) if not s._exhausted else Color(0.6, 0.45, 0.3))
+	_bar(c, Rect2(x0, 58, 250, 11), st, Color(0, 0, 0, 0), st, Color(0.95, 0.88, 0.45) if not s._exhausted else Color(0.6, 0.45, 0.3))
 	var need := float(Data.xp_for(run.level))
-	_bar(c, Rect2(x0, 71, 270, 7), float(run.xp) / need, Color(0, 0, 0, 0), float(run.xp) / need, Ui.CYAN)
-	# Med kits
+	_bar(c, Rect2(x0, 76, 284, 9), float(run.xp) / need, Color(0, 0, 0, 0), float(run.xp) / need, Ui.CYAN)
 	for i in s.medkit_cap():
-		var r := Rect2(x0 + i * 30, 86, 24, 24)
-		c.draw_rect(r, Color(0, 0, 0, 0.5))
-		var col := Color(0.85, 0.15, 0.12) if i < s.medkits else Color(0.3, 0.3, 0.3, 0.6)
-		c.draw_rect(Rect2(r.position + Vector2(9, 4), Vector2(6, 16)), col)
-		c.draw_rect(Rect2(r.position + Vector2(4, 9), Vector2(16, 6)), col)
-	# The clock and what to do
+		var r := Rect2(x0 + i * 34, 92, 28, 28)
+		c.draw_rect(r, Color(0, 0, 0, 0.55))
+		c.draw_rect(r, Color(1, 1, 1, 0.12), false, 1.0)
+		var col := Color(0.9, 0.18, 0.14) if i < s.medkits else Color(0.3, 0.3, 0.3, 0.6)
+		c.draw_rect(Rect2(r.position + Vector2(11, 5), Vector2(6, 18)), col)
+		c.draw_rect(Rect2(r.position + Vector2(5, 11), Vector2(18, 6)), col)
+	# Centre: the clock and what to do
 	var clock_s := run.time_left
 	var line := ""
 	match run.phase:
@@ -430,45 +462,89 @@ func _draw_gauges() -> void:
 			clock_s = 0.0
 			line = "GET TO THE CHOPPER"
 	var ct := Ui.clock(clock_s)
-	var urgent := (run.phase == Run.CITY and clock_s < 60.0)
-	var cw := big.get_string_size(ct, HORIZONTAL_ALIGNMENT_LEFT, -1, 60).x
-	c.draw_string(big, Vector2(w * 0.5 - cw * 0.5 + 2, 66), ct, HORIZONTAL_ALIGNMENT_LEFT, -1, 60, Color(0, 0, 0, 0.6))
-	c.draw_string(big, Vector2(w * 0.5 - cw * 0.5, 64), ct, HORIZONTAL_ALIGNMENT_LEFT, -1, 60, Ui.RED if urgent else Ui.TEXT)
-	var lw2 := f.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x
-	c.draw_string(f, Vector2(w * 0.5 - lw2 * 0.5, 92), line, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Ui.AMBER)
+	var urgent := run.phase == Run.CITY and clock_s < 60.0
+	var cw := big.get_string_size(ct, HORIZONTAL_ALIGNMENT_LEFT, -1, 68).x
+	var lw2 := f.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x
+	var pw := maxf(cw, lw2) + 48.0
+	_plate(c, Rect2(w * 0.5 - pw * 0.5, 8, pw, 112 if run.phase == Run.POWER else 100))
+	var clock_col := Ui.TEXT
+	if urgent:
+		clock_col = Ui.RED.lerp(Color(1, 0.6, 0.55), 0.5 + 0.5 * sin(t * 6.0))
+	_text(c, big, Vector2(w * 0.5 - cw * 0.5, 66), ct, 68, clock_col, 6)
+	_text(c, fb, Vector2(w * 0.5 - lw2 * 0.5, 94), line, 22, Ui.AMBER, 4)
 	if run.phase == Run.POWER:
-		var pr := Rect2(w * 0.5 - 150, 102, 300, 10)
-		_bar(c, pr, run.power, Color(0, 0, 0, 0), run.power, Ui.GREEN)
-	# Pause button (top right)
-	_pause_rect = Rect2(w - 74, 16, 58, 58)
-	c.draw_circle(_pause_rect.get_center(), 26, Color(0, 0, 0, 0.45))
-	c.draw_arc(_pause_rect.get_center(), 26, 0, TAU, 32, Color(1, 1, 1, 0.3), 2.0, true)
-	c.draw_rect(Rect2(_pause_rect.get_center() + Vector2(-9, -10), Vector2(6, 20)), Ui.TEXT)
-	c.draw_rect(Rect2(_pause_rect.get_center() + Vector2(3, -10), Vector2(6, 20)), Ui.TEXT)
-	# Fuses
-	var fx0 := w - 230.0
-	_fuse_icon(c, Vector2(fx0, 46))
-	c.draw_string(big, Vector2(fx0 + 26, 62), "%d/%d" % [mini(run.fuses, Data.FUSES_NEEDED), Data.FUSES_NEEDED],
-		HORIZONTAL_ALIGNMENT_LEFT, -1, 44, Ui.GREEN if run.fuses >= Data.FUSES_NEEDED else Ui.TEXT)
-	# Gun and bullets
+		_bar(c, Rect2(w * 0.5 - 140, 102, 280, 10), run.power, Color(0, 0, 0, 0), run.power, Ui.GREEN)
+	# Right: fuses, the gun and its bullets, the streak; the pause button
+	_plate(c, Rect2(w - 330, 10, 236, 150))
+	_pause_rect = Rect2(w - 82, 14, 66, 66)
+	var pcen := _pause_rect.get_center()
+	c.draw_circle(pcen, 30, Color(0, 0, 0, 0.62))
+	c.draw_arc(pcen, 30, 0, TAU, 40, Color(1, 1, 1, 0.55), 2.5, true)
+	c.draw_rect(Rect2(pcen + Vector2(-10, -12), Vector2(7, 24)), Ui.TEXT)
+	c.draw_rect(Rect2(pcen + Vector2(3, -12), Vector2(7, 24)), Ui.TEXT)
+	var fx0 := w - 300.0
+	_fuse_icon(c, Vector2(fx0, 48))
+	var fuse_text := "%d/%d" % [mini(run.fuses, Data.FUSES_NEEDED), Data.FUSES_NEEDED]
+	_text(c, big, Vector2(fx0 + 26, 66), fuse_text, 50, Ui.GREEN if run.fuses >= Data.FUSES_NEEDED else Ui.TEXT, 5)
+	_text(c, f, Vector2(fx0 + 30 + big.get_string_size(fuse_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 50).x, 64), "FUSES", 15, Ui.DIM, 3)
 	var gun_name := String(s.weapon["name"]).to_upper()
 	var ammo := "%d / %d" % [s.ammo, s.mag_size()]
+	var ammo_col := Ui.TEXT
+	var low := s.ammo <= int(ceil(s.mag_size() * 0.25))
 	if s.reload_left > 0.0:
 		ammo = "RELOADING"
-	var gx := w - 30.0
-	var gw := f.get_string_size(gun_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x
-	c.draw_string(f, Vector2(gx - gw, 104), gun_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Ui.DIM)
-	var aw := big.get_string_size(ammo, HORIZONTAL_ALIGNMENT_LEFT, -1, 34).x
-	c.draw_string(big, Vector2(gx - aw, 136), ammo, HORIZONTAL_ALIGNMENT_LEFT, -1, 34,
-		Ui.RED if s.ammo == 0 or s.reload_left > 0.0 else Ui.TEXT)
+		ammo_col = Ui.AMBER
+	elif s.ammo == 0:
+		ammo_col = Ui.RED
+	elif low:
+		ammo_col = Ui.AMBER.lerp(Ui.RED, 0.5 + 0.5 * sin(t * 9.0))
+	var gx := w - 110.0
+	_text(c, fb, Vector2(fx0 - 8, 100), gun_name, 20, Ui.DIM, 3)
+	_text(c, big, Vector2(fx0 - 8, 140), ammo, 42, ammo_col, 5)
 	if s.reload_left > 0.0:
-		_bar(c, Rect2(gx - 150, 142, 150, 5), s.reload_progress(), Color(0, 0, 0, 0), s.reload_progress(), Ui.AMBER)
+		_bar(c, Rect2(fx0 - 8, 146, 200, 6), s.reload_progress(), Color(0, 0, 0, 0), s.reload_progress(), Ui.AMBER)
 	if run.streak >= 3:
 		var sk := "x%d STREAK" % run.streak
-		var sw := f.get_string_size(sk, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x
-		c.draw_string(f, Vector2(gx - sw, 172), sk, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Ui.AMBER)
-	# The objective arrow
+		var sw := fb.get_string_size(sk, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
+		_text(c, fb, Vector2(gx + 80 - sw, 190), sk, 24, Ui.AMBER, 4)
+	_hits(c)
+	_damage_marks(c)
 	_objective(c)
+
+## A cross where a shot lands (red when it kills), so every hit is felt.
+func _hits(c: Control) -> void:
+	if run.last_hit_time < 0.0:
+		return
+	var age := Time.get_ticks_msec() / 1000.0 - run.last_hit_time
+	if age > 0.16 or run.cam.is_position_behind(run.last_hit_pos):
+		return
+	var p := run.cam.unproject_position(run.last_hit_pos)
+	var kill := run.last_hit_killed
+	var col := Ui.RED if kill else Color(1, 1, 1, 0.95)
+	var k := 1.0 - age / 0.16
+	var r := (9.0 if kill else 7.0) + 4.0 * (1.0 - k)
+	col.a *= k
+	for d: Vector2 in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+		c.draw_line(p + d.normalized() * r * 0.45, p + d.normalized() * r * 1.25, Color(0, 0, 0, 0.6 * k), 5.0, true)
+		c.draw_line(p + d.normalized() * r * 0.45, p + d.normalized() * r * 1.25, col, 2.5, true)
+
+## Red wedges at the screen's edge on the side a bite came from.
+func _damage_marks(c: Control) -> void:
+	var now := Time.get_ticks_msec() / 1000.0
+	var centre := c.size * 0.5
+	for m: Array in _marks:
+		var age := now - float(m[0])
+		if age > 0.9:
+			continue
+		var dir: Vector2 = m[1]
+		var a := (1.0 - age / 0.9) * 0.85
+		var radius := minf(c.size.x, c.size.y) * 0.42
+		var mid := centre + dir * radius
+		var n := Vector2(-dir.y, dir.x)
+		var pts := PackedVector2Array([mid + dir * 30.0, mid + n * 46.0, mid - n * 46.0])
+		c.draw_colored_polygon(pts, Color(0.95, 0.1, 0.08, a))
+	while not _marks.is_empty() and now - float(_marks[0][0]) > 1.0:
+		_marks.pop_front()
 
 func _bar(c: Control, r: Rect2, ghost: float, ghost_col: Color, value: float, col: Color) -> void:
 	c.draw_rect(r.grow(2), Color(0, 0, 0, 0.6))
