@@ -83,6 +83,11 @@ static func medkit(c: CanvasItem, at: Vector2, size: float) -> void:
 	c.draw_rect(Rect2(at - Vector2(size * 0.25, size * 0.8), Vector2(size * 0.5, size * 1.6)), MED)
 	c.draw_rect(Rect2(at - Vector2(size * 0.8, size * 0.25), Vector2(size * 1.6, size * 0.5)), MED)
 
+static func crate(c: CanvasItem, at: Vector2, size: float) -> void:
+	c.draw_rect(Rect2(at - Vector2(size, size * 0.7), Vector2(size * 2.0, size * 1.4)), Color(0.3, 0.38, 0.2))
+	c.draw_rect(Rect2(at - Vector2(size, size * 0.7), Vector2(size * 2.0, size * 1.4)), Color(0.85, 1.0, 0.4), false, 1.5)
+	c.draw_rect(Rect2(at - Vector2(size, size * 0.12), Vector2(size * 2.0, size * 0.24)), Color(0.95, 0.8, 0.2))
+
 static func goal(c: CanvasItem, at: Vector2, size: float, ready: bool) -> void:
 	var col := GOAL if ready else Color(0.55, 0.7, 0.75)
 	c.draw_circle(at, size, Color(0, 0, 0, 0.7))

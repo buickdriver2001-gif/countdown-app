@@ -29,6 +29,8 @@ const ZOMBIES := {
 		"anim_speed": 1.05},
 	"crawler": {"hp": 22.0, "speed": 1.0, "dmg": 8.0, "attack": 1.4, "xp": 1, "scale": 1.0, "walk": "Crawl_Fwd",
 		"anim_speed": 1.2},
+	"bloater": {"hp": 70.0, "speed": 1.25, "dmg": 30.0, "attack": 0.9, "xp": 5, "scale": 1.22, "walk": "Zombie_Walk_Fwd",
+		"anim_speed": 0.7},
 	"brute": {"hp": 260.0, "speed": 1.7, "dmg": 24.0, "attack": 1.6, "xp": 14, "scale": 1.45, "walk": "Zombie_Walk_Fwd",
 		"anim_speed": 0.8},
 }

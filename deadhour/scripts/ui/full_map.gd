@@ -59,6 +59,8 @@ func _draw() -> void:
 			CityMap.fuse(self, p, 9.0, false)
 		elif it["kind"] == "medkit":
 			CityMap.medkit(self, p, 6.0)
+		elif it["kind"] == "crate":
+			CityMap.crate(self, p, 7.0)
 	for z in run.horde.active:
 		if z.alive and z.has_fuse:
 			CityMap.fuse(self, to.call(z.global_position), 9.0, true)
@@ -76,7 +78,7 @@ func _draw() -> void:
 		line += "  -  get to the tower"
 	draw_string(Ui.font(500), Vector2(lx, 124), line, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Ui.AMBER)
 	var y := 176.0
-	var rows := [["YOU", 0], ["FUSE", 1], ["BIG ONE WITH A FUSE", 2], ["MED KIT", 3], ["TOWER (THE WAY OUT)", 4], ["BLOCKED STREET", 5]]
+	var rows := [["YOU", 0], ["FUSE", 1], ["BIG ONE WITH A FUSE", 2], ["MED KIT", 3], ["GUN CRATE", 6], ["TOWER (THE WAY OUT)", 4], ["BLOCKED STREET", 5]]
 	for row: Array in rows:
 		var at := Vector2(lx + 12, y - 7)
 		match int(row[1]):
@@ -92,5 +94,7 @@ func _draw() -> void:
 				CityMap.goal(self, at, 10.0, true)
 			5:
 				draw_rect(Rect2(at - Vector2(10, 4), Vector2(20, 8)), CityMap.BLOCKED)
+			6:
+				CityMap.crate(self, at, 8.0)
 		draw_string(Ui.font(500), Vector2(lx + 36, y), row[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Ui.TEXT)
 		y += 40.0

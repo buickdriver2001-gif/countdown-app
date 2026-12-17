@@ -19,6 +19,9 @@ uniform float flash : hint_range(0.0, 1.0) = 0.0;
 uniform float burn : hint_range(0.0, 1.0) = 0.0;
 // fading away after death
 uniform float fade : hint_range(0.0, 1.0) = 0.0;
+// swollen with something green and glowing (the bloater); [swell] pulses before it bursts
+uniform float toxic : hint_range(0.0, 1.0) = 0.0;
+uniform float swell : hint_range(0.0, 1.0) = 0.0;
 uniform float seed = 0.0;
 
 varying flat int part;
@@ -43,6 +46,11 @@ float noise(vec3 x) {
 void vertex() {
 	part = int(COLOR.r + 0.5) + 2 * int(COLOR.g + 0.5) + 4 * int(COLOR.b + 0.5);
 	body = VERTEX + vec3(seed);
+	if (toxic > 0.0) {
+		// a swollen belly and chest
+		float belly = smoothstep(0.55, 0.0, length(VERTEX.xz * vec2(1.0, 1.3)) - 0.02) * smoothstep(0.7, 1.05, VERTEX.y) * smoothstep(1.5, 1.2, VERTEX.y);
+		VERTEX += NORMAL * belly * toxic * (0.09 + 0.05 * swell);
+	}
 }
 
 void fragment() {
@@ -82,6 +90,11 @@ void fragment() {
 		c = mix(c, mix(vec3(0.26, 0.03, 0.02), vec3(0.14, 0.03, 0.02), n1), clamp(b * blood, 0.0, 0.75));
 		rough = mix(rough, 0.35, b * blood * 0.6);
 	}
+	if (toxic > 0.0) {
+		float spots = smoothstep(0.6, 0.75, noise(body * 6.0 + 21.0));
+		c = mix(c, vec3(0.35, 0.55, 0.15), toxic * (is_skin ? 0.6 : 0.25));
+		c = mix(c, vec3(0.6, 1.0, 0.2), spots * toxic * 0.8);
+	}
 	if (burn > 0.0) {
 		c = mix(c, vec3(0.05, 0.03, 0.02), burn * 0.7);
 	}
@@ -89,7 +102,8 @@ void fragment() {
 	ROUGHNESS = rough;
 	RIM = 0.35;
 	RIM_TINT = 0.4;
-	EMISSION = vec3(1.0, 0.95, 0.9) * flash * 0.9 + vec3(1.0, 0.35, 0.05) * burn * (0.6 + 0.8 * n1);
+	EMISSION = vec3(1.0, 0.95, 0.9) * flash * 0.9 + vec3(1.0, 0.35, 0.05) * burn * (0.6 + 0.8 * n1)
+		+ vec3(0.45, 0.9, 0.1) * toxic * smoothstep(0.6, 0.75, noise(body * 6.0 + 21.0)) * (0.5 + 0.5 * sin(TIME * 4.0 + seed) + swell * 2.0);
 	if (fade > 0.0) {
 		// sink into the dark as the body disappears
 		ALBEDO *= 1.0 - fade;

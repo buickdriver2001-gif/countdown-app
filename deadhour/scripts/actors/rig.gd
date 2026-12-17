@@ -130,7 +130,7 @@ static func zombie_outfit(rng: RandomNumberGenerator, kind: String) -> Dictionar
 		Color(0.42, 0.42, 0.45), Color(0.62, 0.45, 0.15), Color(0.32, 0.2, 0.38), Color(0.75, 0.72, 0.66)]
 	var trousers := [Color(0.12, 0.15, 0.25), Color(0.2, 0.2, 0.22), Color(0.36, 0.3, 0.22), Color(0.1, 0.1, 0.1)]
 	var style := rng.randi_range(0, 9)
-	if kind == "brute":
+	if kind == "brute" or kind == "bloater":
 		style = 10
 	elif kind == "runner":
 		style = 11

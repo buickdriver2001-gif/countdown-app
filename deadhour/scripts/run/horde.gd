@@ -313,6 +313,30 @@ func bite(z: Zombie) -> void:
 func killed(z: Zombie, dir: Vector3) -> void:
 	if run:
 		run.on_kill(z, dir)
+	if z.kind == "bloater":
+		burst(z)
+
+## A bloater bursting: a cloud of green muck that hurts everything close, the dead included.
+func burst(z: Zombie) -> void:
+	var pos := z.global_position
+	z.rig.set_param("swell", 0.0)
+	if run == null:
+		return
+	run.fx.toxic_burst(pos)
+	Sfx.play("explosion", pos, -2.0, 1.5)
+	Sfx.play("snarl", pos, 0.0, 0.6)
+	run.cam.shake(0.45)
+	# (a moment later, so chains of bursts ripple out rather than all at once)
+	get_tree().create_timer(0.08, false).timeout.connect(func() -> void:
+		blast(pos, 4.2, 160.0, "bloater")
+		var s := run.survivor
+		if s and not s.dead:
+			var d := Vector2(s.global_position.x - pos.x, s.global_position.z - pos.z).length()
+			if d < 3.6 and absf(s.global_position.y - pos.y) < 3.0:
+				s.take_hit(32.0 * (1.0 - d / 3.6) + 6.0, pos)
+		for b: Dictionary in run.pickups.barrels:
+			if b["alive"] and (b["pos"] as Vector3).distance_to(pos) < 3.0:
+				run.pickups.explode(b))
 
 ## Damage to everything within [radius] of [pos] (explosions): falls off with distance.
 func blast(pos: Vector3, radius: float, amount: float, source: String) -> void:

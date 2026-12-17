@@ -63,6 +63,8 @@ func spawn(kind_id: String, pos: Vector3, field: Nav, first_state: int, rng: Ran
 	global_position = pos
 	scale = Vector3.ONE * size
 	rig.dress(Rig.zombie_outfit(rng, kind))
+	rig.set_param("toxic", 1.0 if kind == "bloater" else 0.0)
+	rig.set_param("swell", 0.0)
 	rig.set_param("fade", 0.0)
 	rig.set_param("burn", 0.0)
 	rig.set_param("flash", 0.0)
@@ -98,6 +100,11 @@ func set_state(s: int) -> void:
 			rig.play(String(info["walk"]), 0.25, float(info["anim_speed"]) * jitter)
 		ATTACK:
 			struck = false
+			if kind == "bloater":
+				# (it doesn't bite: it swells up and bursts)
+				rig.play_again("Zombie_Idle", 0.1, 2.0)
+				Sfx.play("groan", global_position, 2.0, 0.55)
+				return
 			var swing := "Zombie_Bite" if randf() < 0.35 else "Zombie_Scratch"
 			if kind == "crawler":
 				swing = "Zombie_Bite"
@@ -179,6 +186,13 @@ func tick(delta: float, target: Vector3, horde: Horde) -> void:
 			_face(to_target, delta * 8.0)
 			_walk(Vector3.ZERO, delta)
 			var hit_at := float(info["attack"]) * 0.45
+			if kind == "bloater":
+				rig.set_param("swell", clampf(timer / float(info["attack"]), 0.0, 1.0))
+				if timer >= float(info["attack"]):
+					# Bursts on its own: killed by itself
+					if hit(99999.0, Vector3.ZERO, 0.0, "bloater"):
+						horde.killed(self, Vector3.ZERO)
+				return
 			if not struck and timer >= hit_at:
 				struck = true
 				if dist <= REACH + radius + 0.45 and absf(target.y - global_position.y) < 1.5:

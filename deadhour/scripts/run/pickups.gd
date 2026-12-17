@@ -172,6 +172,51 @@ func add_kit(pos: Vector3, small: bool) -> Dictionary:
 	items.append(item)
 	return item
 
+# ---- Gun crates ----
+
+## A military crate with a gun on top: walk over it to swap to that gun.
+func add_crate(pos: Vector3, weapon_id: String) -> Dictionary:
+	var root := Node3D.new()
+	add_child(root)
+	root.global_position = pos
+	var box := MeshInstance3D.new()
+	var b := BoxMesh.new()
+	b.size = Vector3(1.0, 0.5, 0.62)
+	box.mesh = b
+	var olive := StandardMaterial3D.new()
+	olive.albedo_color = Color(0.28, 0.33, 0.2)
+	olive.roughness = 0.7
+	box.material_override = olive
+	box.position.y = 0.25
+	root.add_child(box)
+	var band := MeshInstance3D.new()
+	var bb := BoxMesh.new()
+	bb.size = Vector3(1.02, 0.08, 0.64)
+	band.mesh = bb
+	var yellow := StandardMaterial3D.new()
+	yellow.albedo_color = Color(0.95, 0.78, 0.15)
+	yellow.emission_enabled = true
+	yellow.emission = Color(0.95, 0.78, 0.15)
+	yellow.emission_energy_multiplier = 0.5
+	band.material_override = yellow
+	band.position.y = 0.32
+	root.add_child(band)
+	var gun_holder := Node3D.new()
+	gun_holder.name = "Model"
+	gun_holder.position.y = 0.95
+	var gun: Node3D = Guns.build(weapon_id)["node"]
+	gun.scale = Vector3.ONE * 1.5
+	gun.rotation = Vector3(0, PI * 0.5, 0)
+	gun_holder.add_child(gun)
+	root.add_child(gun_holder)
+	_add_beam(root, Color(0.6, 1.0, 0.3))
+	(root.get_node("Beam") as MeshInstance3D).scale = Vector3(0.7, 0.4, 0.7)
+	(root.get_node("Beam") as MeshInstance3D).position.y = 5.2
+	var item := {"kind": "crate", "weapon": weapon_id, "node": root, "model": gun_holder, "pos": pos, "phase": randf() * TAU,
+		"pulled": false}
+	items.append(item)
+	return item
+
 # ---- Barrels ----
 
 func add_barrel(pos: Vector3) -> void:
@@ -281,7 +326,7 @@ func _process(delta: float) -> void:
 				items.remove_at(i)
 				continue
 		model.rotation.y += delta * 1.6
-		var base_y := 1.0 if it["kind"] == "fuse" else 0.55
+		var base_y := 1.0 if it["kind"] == "fuse" else (0.95 if it["kind"] == "crate" else 0.55)
 		model.position.y = base_y + sin(_clock * 2.4 + float(it["phase"])) * 0.12
 		if s and not s.dead and _wants(it, s):
 			var to := s.global_position - node.global_position
@@ -303,6 +348,8 @@ func _wants(it: Dictionary, s: Survivor) -> bool:
 			return s.medkits < s.medkit_cap()
 		"bandage":
 			return s.hp < s.max_hp() - 1.0
+		"crate":
+			return String(it["weapon"]) != s.weapon_id
 	return true
 
 func _collect(it: Dictionary) -> void:
@@ -316,6 +363,11 @@ func _collect(it: Dictionary) -> void:
 		"bandage":
 			run.survivor.heal(18.0)
 			Sfx.play_ui("ui_select_002", -6.0)
+		"crate":
+			run.survivor.set_weapon(String(it["weapon"]))
+			Sfx.play("clang", run.survivor.global_position, -2.0, 0.9)
+			Sfx.play_ui("vo_war_reloading", -6.0)
+			run.hud.toast("%s!" % String(Data.WEAPONS[String(it["weapon"])]["name"]).to_upper())
 
 func fuses_left() -> Array:
 	var out: Array = []

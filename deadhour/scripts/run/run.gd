@@ -112,6 +112,7 @@ func build(seed_in: int, night_in: int, nightmare_in: bool) -> void:
 	_aim_guides()
 	_place_fuses()
 	_place_kits()
+	_place_crates()
 	_attract_begin()
 
 func _place_fuses() -> void:
@@ -156,6 +157,33 @@ func _place_kits() -> void:
 			continue
 		p = city.nav.nearest_walkable(p)
 		pickups.add_kit(Vector3(p.x, city.height_at(p.x, p.z), p.z), false)
+		placed += 1
+
+## Three gun crates around the city, away from the start.
+func _place_crates() -> void:
+	var guns: Array[String] = ["smg", "shotgun"]
+	if Game.is_unlocked("gun_rifle"):
+		guns.append("rifle")
+	if Game.is_unlocked("gun_revolver"):
+		guns.append("revolver")
+	var placed := 0
+	var tries := 0
+	var spots: Array[Vector3] = []
+	while placed < 3 and tries < 300:
+		tries += 1
+		var p := Vector3(rng.randf_range(10.0, City.SIZE - 10.0), 0, rng.randf_range(10.0, City.SIZE - 10.0))
+		if not city.nav.walkable_at(p) or p.distance_to(city.start_pos) < 45.0 or p.distance_to(city.tower_door) < 25.0:
+			continue
+		var clash := false
+		for q in spots:
+			if q.distance_to(p) < 60.0:
+				clash = true
+		if clash:
+			continue
+		p = city.nav.nearest_walkable(p)
+		p.y = city.height_at(p.x, p.z)
+		spots.append(p)
+		pickups.add_crate(p, guns[placed % guns.size()])
 		placed += 1
 
 ## The landing pad painted on the roof.
@@ -390,6 +418,10 @@ func snapshot() -> Dictionary:
 	for b: Dictionary in pickups.barrels:
 		if b["alive"]:
 			barrels.append(_v(b["pos"]))
+	var crates: Array = []
+	for it3: Dictionary in pickups.items:
+		if it3["kind"] == "crate":
+			crates.append(_v((it3["node"] as Node3D).global_position))
 	var carriers := 0
 	for z in horde.active:
 		if z.alive and z.has_fuse:
@@ -401,7 +433,8 @@ func snapshot() -> Dictionary:
 		"fuses": fuses, "time_bonus": time_bonus_seconds,
 		"survivor": {"pos": _v(s.global_position), "hp": s.hp, "stamina": s.stamina, "medkits": s.medkits,
 			"weapon": s.weapon_id, "ammo": s.ammo, "perks": s.perks, "facing": _v(s.facing)},
-		"fuses_left": fuses_out, "kits_left": kits, "barrels_left": barrels, "events": _events, "carriers": carriers}
+		"fuses_left": fuses_out, "kits_left": kits, "barrels_left": barrels, "events": _events, "carriers": carriers,
+		"crates_left": crates}
 
 ## Picks a saved night back up (call on a run built from the same seed, instead of [method start]).
 func restore(d: Dictionary) -> void:
@@ -452,6 +485,12 @@ func restore(d: Dictionary) -> void:
 		if it["kind"] == "medkit":
 			kits.append(it)
 	_keep_only(kits, d.get("kits_left", []))
+	if d.has("crates_left"):
+		var crates: Array = []
+		for it2: Dictionary in pickups.items:
+			if it2["kind"] == "crate":
+				crates.append(it2)
+		_keep_only(crates, d.get("crates_left", []))
 	var keep_barrels: Array = d.get("barrels_left", [])
 	for b: Dictionary in pickups.barrels:
 		var found := false
@@ -608,13 +647,13 @@ func _city_tuning() -> void:
 	var p := clampf(elapsed / Data.RUN_SECONDS, 0.0, 1.0)
 	horde.city_mode = true
 	horde.target = mini(46, int((14.0 + 30.0 * p) * _crowd_scale()) + (10 if phase == POWER else 0))
-	horde.weights = {"walker": 1.0, "runner": 0.05 + 0.4 * p, "crawler": 0.15}
+	horde.weights = {"walker": 1.0, "runner": 0.05 + 0.4 * p, "crawler": 0.15, "bloater": 0.0 if p < 0.15 else 0.08 + 0.06 * p}
 
 func _roof_tuning() -> void:
 	var p := 1.0 - roof_left / Data.ROOF_SECONDS
 	horde.city_mode = false
 	horde.target = mini(34, int((9.0 + 20.0 * p) * _crowd_scale()))
-	horde.weights = {"walker": 1.0, "runner": 0.3 + 0.4 * p, "crawler": 0.1}
+	horde.weights = {"walker": 1.0, "runner": 0.3 + 0.4 * p, "crawler": 0.1, "bloater": 0.12}
 
 func _run_events() -> void:
 	var i := 0

@@ -355,6 +355,23 @@ func _night_play() -> void:
 	var near := run.horde.spawn("walker", bpos + Vector3(1.5, 0, 0), run.city.nav, Zombie.IDLE)
 	run.pickups.explode(run.pickups.barrels.back())
 	ok(not near.alive, "an exploding barrel kills the dead next to it")
+	# A gun crate swaps the gun
+	var crate_gun := "smg" if s.weapon_id != "smg" else "shotgun"
+	run.pickups.add_crate(s.global_position + Vector3(1.2, 0, 0), crate_gun)
+	await seconds(0.8)
+	ok(s.weapon_id == crate_gun, "walking over a gun crate picks up its gun")
+	ok(run.pickups.items.filter(func(it: Dictionary) -> bool: return it["kind"] == "crate").size() >= 3, "three more crates wait round the city")
+	# A bloater swells up and bursts, hurting the dead round it and the survivor
+	run.horde.clear_all()
+	var hp_b := s.hp
+	var bloater := run.horde.spawn("bloater", s.global_position + Vector3(1.0, 0, 0), run.city.nav, Zombie.CHASE)
+	var bystander := run.horde.spawn("walker", s.global_position + Vector3(2.4, 0, 1.0), run.city.nav, Zombie.IDLE)
+	bystander.speed = 0.0
+	await seconds(2.2)
+	ok(not bloater.alive, "a bloater bursts when it reaches you")
+	ok(s.hp < hp_b, "the burst hurts (%.0f -> %.0f)" % [hp_b, s.hp])
+	ok(not bystander.alive, "and takes the dead next to it too")
+	s.hp = s.max_hp()
 	# Fuses, the lift, the roof
 	var f0 := run.fuses
 	for k in Data.FUSES_NEEDED:

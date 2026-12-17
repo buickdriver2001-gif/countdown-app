@@ -73,10 +73,13 @@ func _draw() -> void:
 			if not is_instance_valid(node):
 				continue
 			var p := Vector2(node.global_position.x, node.global_position.z)
-			if it["kind"] == "medkit":
+			if it["kind"] == "medkit" or it["kind"] == "crate":
 				var mp := centre + (p - me) * k
 				if box.grow(-4).has_point(mp):
-					CityMap.medkit(self, mp, 4.0)
+					if it["kind"] == "crate":
+						CityMap.crate(self, mp, 5.0)
+					else:
+						CityMap.medkit(self, mp, 4.0)
 			elif it["kind"] == "fuse":
 				_edge_marker(p, me, k, centre, func(at: Vector2) -> void: CityMap.fuse(self, at, 6.0, false), CityMap.FUSE)
 		for z in run.horde.active:

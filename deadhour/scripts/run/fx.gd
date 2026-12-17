@@ -27,6 +27,8 @@ var _booms: Array = []
 var _next_boom := 0
 var _heal: CPUParticles3D
 var _casings: Array[CPUParticles3D] = []
+var _toxic: Array[CPUParticles3D] = []
+var _next_toxic := 0
 var _next_casing := 0
 var _smokes: Array[CPUParticles3D] = []
 
@@ -87,6 +89,9 @@ func _ready() -> void:
 		var smoke := _particles(22, 2.4, Color(0.12, 0.11, 0.1, 0.8), 1.8, Vector3(0, 2.0, 0), 3.0, 180.0)
 		var debris := _particles(18, 1.2, Color(0.15, 0.12, 0.1), 0.18, Vector3(0, -14, 0), 11.0, 60.0)
 		_booms.append([fire, smoke, debris])
+	for i in 3:
+		var tp := _particles(40, 1.4, Color(0.45, 0.85, 0.15, 0.9), 0.9, Vector3(0, -2.0, 0), 6.0, 180.0)
+		_toxic.append(tp)
 	for i in 6:
 		var cp := _particles(1, 0.9, Color(0.95, 0.75, 0.3), 0.06, Vector3(0, -16, 0), 3.2, 25.0)
 		cp.explosiveness = 1.0
@@ -194,6 +199,22 @@ func explosion(pos: Vector3) -> void:
 	flash_light.visible = true
 	get_tree().create_timer(0.4).timeout.connect(func() -> void: flash_light.omni_range = 9.0)
 	scorch(Vector3(pos.x, pos.y, pos.z))
+
+## A bloater bursting: green muck and a green stain.
+func toxic_burst(pos: Vector3) -> void:
+	var t := _toxic[_next_toxic]
+	_next_toxic = (_next_toxic + 1) % _toxic.size()
+	t.global_position = pos + Vector3(0, 1.0, 0)
+	t.restart()
+	blood_pool(Vector3(pos.x, pos.y, pos.z), 2.6)
+	var m := _pools[(_next_pool - 1 + POOLS) % POOLS]
+	(m.material_override as StandardMaterial3D).albedo_color = Color(0.25, 0.45, 0.08, 0.85)
+	_flash = 0.2
+	_flash_strength = 1.6
+	flash_light.light_color = Color(0.5, 1.0, 0.25)
+	flash_light.global_position = pos + Vector3(0, 1.2, 0)
+	flash_light.visible = true
+	get_tree().create_timer(0.25).timeout.connect(func() -> void: flash_light.light_color = Color(1.0, 0.75, 0.4))
 
 ## A spent brass case flicked out of the gun's side.
 func casing(pos: Vector3, side: Vector3) -> void:
