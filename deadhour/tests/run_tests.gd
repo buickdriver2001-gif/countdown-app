@@ -235,7 +235,7 @@ func _make_run(seed_value: int) -> Run:
 		hud = Hud.new()
 		add_child(hud)
 	run.hud = hud
-	run.build(seed_value, 1, false)
+	run.build(seed_value, Game.night, false)
 	return run
 
 func _night_play() -> void:
@@ -448,8 +448,10 @@ func _save_states() -> void:
 	run.kills = 37
 	run.save_now()
 	var saved := Game.load_run()
-	ok(not saved.is_empty() and int(saved["seed"]) == 31337, "the night is saved")
+	ok(not saved.is_empty() and int(saved.get("seed", 0)) == 31337, "the night is saved")
 	run.queue_free()
+	if saved.is_empty():
+		return
 	await frames(3)
 	var again := Run.new()
 	again.process_mode = Node.PROCESS_MODE_PAUSABLE
