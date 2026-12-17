@@ -244,28 +244,31 @@ func smoke_column(pos: Vector3) -> void:
 
 ## Flames licking up from a burning wreck or a burnt-out floor.
 func add_fire(pos: Vector3, size := 1.0) -> void:
-	var flames := _particles(int(26 * size), 0.75, Color(1.0, 0.55, 0.12, 0.95), 0.85 * size, Vector3(0, 3.0, 0), 1.4, 25.0, true)
+	var at := pos + Vector3(0, 0.9, 0)
+	var flames := _particles(int(36 * size), 0.95, Color(1.0, 0.55, 0.12, 0.95), 1.25 * size, Vector3(0, 3.6, 0), 1.7, 22.0, true)
 	flames.one_shot = false
 	flames.explosiveness = 0.0
 	flames.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
-	flames.emission_box_extents = Vector3(0.9, 0.2, 0.6) * size
+	flames.emission_box_extents = Vector3(0.85, 0.15, 0.55) * size
 	var shrink := Curve.new()
-	shrink.add_point(Vector2(0, 0.6))
+	shrink.add_point(Vector2(0, 0.55))
 	shrink.add_point(Vector2(0.3, 1.0))
-	shrink.add_point(Vector2(1, 0.15))
+	shrink.add_point(Vector2(1, 0.12))
 	flames.scale_amount_curve = shrink
 	var ramp := Gradient.new()
-	ramp.offsets = PackedFloat32Array([0.0, 0.35, 1.0])
-	ramp.colors = PackedColorArray([Color(1.0, 0.85, 0.4, 1.0), Color(1.0, 0.45, 0.08, 0.9), Color(0.6, 0.12, 0.02, 0.0)])
+	ramp.offsets = PackedFloat32Array([0.0, 0.3, 0.7, 1.0])
+	# (brighter than white at the core, so the glow makes the fire bloom)
+	ramp.colors = PackedColorArray([Color(1.9, 1.3, 0.55, 0.9), Color(1.7, 0.62, 0.12, 0.85), Color(0.9, 0.22, 0.04, 0.55),
+		Color(0.4, 0.08, 0.02, 0.0)])
 	flames.color_ramp = ramp
-	flames.global_position = pos
-	var embers := _particles(8, 2.2, Color(1.0, 0.6, 0.2), 0.06, Vector3(0.4, 1.2, 0.2), 2.4, 30.0, true)
+	flames.global_position = at
+	var embers := _particles(10, 2.4, Color(2.0, 1.0, 0.3), 0.08, Vector3(0.4, 1.4, 0.2), 2.6, 30.0, true)
 	embers.one_shot = false
 	embers.explosiveness = 0.0
-	embers.global_position = pos + Vector3(0, 0.6, 0)
+	embers.global_position = at + Vector3(0, 0.5, 0)
 	flames.emitting = false
 	embers.emitting = false
-	_fires.append([pos, flames, embers])
+	_fires.append([at, flames, embers])
 
 ## Lights the fires near [focus], puts out the far ones (they come back when the camera does).
 func update_fires(focus: Vector3) -> void:

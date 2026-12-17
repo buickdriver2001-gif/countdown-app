@@ -779,6 +779,18 @@ func _barricades() -> void:
 		if rng.randf() < 0.5:
 			fire_spots.append(p + Vector3(0, 0.5, 0))
 		street_barrels.append(p + Basis(Vector3.UP, yaw) * Vector3(3.0, 0, 3.5))
+	# A pile-up may have landed on a fuse spot: move such spots to the nearest open ground, and drop any that
+	# can no longer be reached
+	var reach_now := nav.reachable_from(start_pos)
+	var final_spots: Array[Vector3] = []
+	for f in fuse_spots:
+		var q := f
+		if not nav.walkable_at(q):
+			q = nav.nearest_walkable(q)
+			q.y = height_at(q.x, q.z)
+		if nav.walkable_at(q) and nav.reaches(reach_now, q):
+			final_spots.append(q)
+	fuse_spots = final_spots
 
 # ---- The roof ----
 
