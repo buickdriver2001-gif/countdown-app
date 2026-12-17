@@ -12,7 +12,9 @@ An original top-down zombie survival game, made with the Godot Engine (MIT licen
 | Zombie voices | artisticdude (OpenGameArt) | CC0 |
 | Impacts, interface sounds, voice-over, jingles | Kenney | CC0 |
 | Sound index used to find them: Open Game SFX Index | Mcamento8 | — |
-| Gunshots, explosion, helicopter, lift bell, heartbeat, empty click | made for this game | — |
+| Footsteps, glass, metal latches and clicks, cloth, creaks (RPG Audio, Impact Sounds, Interface Sounds) | Kenney | CC0 |
+| Gunshots, explosion, helicopter, lift bell, heartbeat, empty click, fire, rain, wind, sirens, car alarm, falling debris, distant gunfire | made for this game | — |
+| Reload sounds (magazine, slide, shells, pump) and distant creaks, glass and howls | put together for this game from the Kenney and artisticdude sounds above | CC0 |
 | Music: "Dungeon Ambience" | yd (OpenGameArt) | CC0 |
 | Music: "Dark Rainy Night" | kindland (OpenGameArt) | CC0 |
 | Music: "Epic Boss Battle" | Juhani Junkala (OpenGameArt) | CC0 |

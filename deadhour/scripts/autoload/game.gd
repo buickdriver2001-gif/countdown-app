@@ -6,7 +6,8 @@ const SAVE_PATH := "user://deadhour_profile.json"
 const SETTINGS_PATH := "user://deadhour_settings.json"
 ## A night in progress, saved so it can be picked up again.
 const RUN_PATH := "user://deadhour_night.json"
-const RUN_VERSION := 1
+## (2: cities gained ruins and fires, so nights saved before then no longer rebuild the same)
+const RUN_VERSION := 2
 
 signal settings_changed
 

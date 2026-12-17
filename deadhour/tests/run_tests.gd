@@ -79,6 +79,13 @@ func _data() -> void:
 	var s2 := Data.score(10, 2, 1, false, 300.0, 3)
 	ok(int(s2["extraction"]) == 0 and int(s2["time"]) == 0, "no escape, no escape or time bonus")
 	ok(Pad.FIRE_THRESHOLD > 0.2 and Pad.FIRE_THRESHOLD < 0.6, "the aim stick fires past a third of its throw")
+	var missing_sounds: Array[String] = []
+	for snd: String in ["fire_loop", "rain_loop", "wind_loop", "siren_far", "car_alarm_far", "debris_fall", "mag_out",
+			"mag_in", "rack", "shell_in", "pump", "dry_fire", "step_1", "cloth_1", "creak_far_1", "glass_far_1", "howl_far_1",
+			"gunfire_far_1"]:
+		if Sfx.stream(snd) == null:
+			missing_sounds.append(snd)
+	ok(missing_sounds.is_empty(), "every reload, footstep and city sound is there %s" % str(missing_sounds))
 	for z: String in Data.ZOMBIES:
 		ok(ResourceLoader.exists("res://assets/people/people.glb"), "zombie kind %s is defined" % z)
 
@@ -189,6 +196,8 @@ func _city() -> void:
 	var frac := float(blocked) / city.nav.blocked.size()
 	ok(frac > 0.2 and frac < 0.65, "buildings fill a sensible share of the map (%.0f%%)" % (frac * 100.0))
 	ok(city.roof_y > 20.0, "the tower is tall (%.1fm)" % city.roof_y)
+	ok(city.ruins.size() >= 4, "some buildings are burnt out (%d)" % city.ruins.size())
+	ok(city.fire_spots.size() >= 3, "wrecks and ruins are burning (%d fires)" % city.fire_spots.size())
 	ok(city.roof_nav.walkable_at(city.helipad) and city.roof_nav.walkable_at(city.roof_arrival), "the pad and the lift are on open roof")
 	ok(city.roof_edges.size() >= 30, "the dead can climb up all round (%d places)" % city.roof_edges.size())
 	ok(city.height_at(city.start_pos.x, city.start_pos.z) == 0.0, "the start is on the street")
@@ -312,6 +321,15 @@ func _night_play() -> void:
 	await seconds(0.5)
 	ok(s.ammo == ammo0, "a light touch on the aim stick turns without firing")
 	Pad.aim = Vector2.ZERO
+	# Reloading sounds out the magazine, in, and the slide
+	Pad.press("reload")
+	await seconds(0.1)
+	if s.reload_left <= 0.0:
+		s.ammo = 1
+		Pad.press("reload")
+	await seconds(s.reload_time() + 0.3)
+	ok(s._reload_marks == 3 and s.ammo == s.mag_size(), "a reload plays magazine out, in, and the slide (%d)" % s._reload_marks)
+	ok(run.ambience != null and Sfx._beds.has("wind_loop"), "the city has its wind and its sounds")
 	# Being bitten
 	var hp0 := s.hp
 	var biter := run.horde.spawn("walker", s.global_position + Vector3(0.9, 0, 0), run.city.nav, Zombie.CHASE)

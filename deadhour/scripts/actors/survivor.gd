@@ -48,6 +48,10 @@ var _hurt_cool := 0.0
 var _flash := 0.0
 var _step_acc := 0.0
 var _exhausted := false
+## Reload sounds already played this reload: magazine out, in, slide (or shells, one by one).
+var _reload_marks := 0
+var _pump_in := -1.0
+var _step_side := false
 
 func _init() -> void:
 	collision_layer = 2
@@ -335,11 +339,15 @@ func muzzle_position() -> Vector3:
 
 func _shooting(delta: float) -> void:
 	cooldown = maxf(0.0, cooldown - delta)
+	if _pump_in > 0.0:
+		_pump_in -= delta
+		if _pump_in <= 0.0:
+			Sfx.play_ui("pump", -7.0, randf_range(0.97, 1.03))
 	if reload_left > 0.0:
 		reload_left -= delta
+		_reload_sounds()
 		if reload_left <= 0.0:
 			ammo = mag_size()
-			Sfx.play("clang", global_position, -10.0, 1.3)
 		return
 	if controllable and Pad.consume("reload") and ammo < mag_size():
 		_start_reload()
@@ -352,6 +360,8 @@ func _shooting(delta: float) -> void:
 	ammo -= 1
 	cooldown = shot_delay()
 	_oneshot("shoot")
+	if weapon_id == "shotgun" and ammo > 0:
+		_pump_in = minf(0.32, shot_delay() * 0.45)
 	if run:
 		run.fire(self)
 		run.fx.casing(muzzle_position() - facing * 0.15, Vector3(-facing.z, 0, facing.x))
@@ -362,8 +372,36 @@ func _start_reload() -> void:
 	if reload_left > 0.0:
 		return
 	reload_left = reload_time()
+	_reload_marks = 0
 	_oneshot("reload")
-	Sfx.play("metal", global_position, -12.0, 1.4)
+	if ammo == 0:
+		Sfx.play_ui("dry_fire", -8.0)
+
+## The sounds of reloading, in step with the reload: for magazines, out, in, then the slide; for the shotgun, a
+## shell at a time and a pump; the revolver, its rounds and the cylinder clicking shut.
+func _reload_sounds() -> void:
+	var t := 1.0 - reload_left / maxf(0.01, reload_time())
+	match weapon_id:
+		"shotgun", "revolver":
+			var shells := 4 if weapon_id == "shotgun" else 3
+			for k in shells:
+				var at := 0.12 + 0.68 * float(k) / float(shells)
+				if t >= at and _reload_marks == k:
+					_reload_marks += 1
+					Sfx.play_ui("shell_in", -6.0, randf_range(0.95, 1.08))
+			if t >= 0.9 and _reload_marks == shells:
+				_reload_marks += 1
+				Sfx.play_ui("pump" if weapon_id == "shotgun" else "rack", -6.0, 1.0 if weapon_id == "shotgun" else 1.3)
+		_:
+			if t >= 0.05 and _reload_marks == 0:
+				_reload_marks = 1
+				Sfx.play_ui("mag_out", -5.0, randf_range(0.95, 1.05))
+			if t >= 0.55 and _reload_marks == 1:
+				_reload_marks = 2
+				Sfx.play_ui("mag_in", -4.0, randf_range(0.95, 1.05))
+			if t >= 0.86 and _reload_marks == 2:
+				_reload_marks = 3
+				Sfx.play_ui("rack", -5.0, 0.9 if weapon_id == "rifle" else 1.05)
 
 func reload_progress() -> float:
 	return 1.0 - reload_left / maxf(0.01, reload_time()) if reload_left > 0.0 else 1.0
@@ -441,10 +479,14 @@ func _steps(delta: float, moving: float) -> void:
 	if moving < 0.5:
 		_step_acc = 0.0
 		return
-	_step_acc += delta * moving * 0.62
+	_step_acc += delta * moving * (0.62 if not sprinting else 0.5)
 	if _step_acc >= 1.0:
 		_step_acc = 0.0
-		Sfx.play("step", global_position, -20.0 if not sprinting else -16.0, randf_range(0.9, 1.1))
+		_step_side = not _step_side
+		# (the player's own feet, close and clear; left and right a touch different)
+		Sfx.play_ui("step", -12.0 if not sprinting else -8.0, randf_range(0.92, 1.0) if _step_side else randf_range(1.0, 1.08))
+		if sprinting and randf() < 0.35:
+			Sfx.play_ui("cloth", -16.0, randf_range(0.9, 1.1))
 
 ## Night (0 day .. 1 full night): the flashlight comes on as it gets dark.
 func set_night(n: float) -> void:

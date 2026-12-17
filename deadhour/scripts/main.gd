@@ -43,7 +43,7 @@ func _new_city(show_menu: bool, saved := {}) -> void:
 	get_tree().paused = false
 	hud.set_playing(false)
 	hud.black(false)
-	menus.loading("NIGHT %d" % Game.night)
+	menus.loading()
 	await get_tree().process_frame
 	await get_tree().process_frame
 	if run:
@@ -87,7 +87,11 @@ func _on_play(new_game: bool) -> void:
 	if new_game:
 		Game.night = 1
 		Game.save_profile()
-		_new_city(false)
+		# (the title screen's city will do for night 1 if it was built for it: no second loading screen)
+		if run and run.night_no == 1:
+			_start()
+		else:
+			_new_city(false)
 		return
 	# (the title screen's city is already tonight's)
 	if run and run.night_no == Game.night:

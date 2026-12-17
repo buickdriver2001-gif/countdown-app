@@ -4,7 +4,7 @@ extends Node3D
 ## the police lights flashing at the tower's cordon. Only a handful of real lights follow the camera (phones can
 ## afford few): every other street light is a glowing bulb with a pool of light painted on the ground.
 
-const POOL := 6
+const POOL := 5
 
 var env: Environment
 var sun: DirectionalLight3D
@@ -14,6 +14,8 @@ var focus := Vector3.ZERO
 
 var _pool: Array[OmniLight3D] = []
 var _police: OmniLight3D
+var _firelight: OmniLight3D
+var fx: Fx
 var _bulbs: MultiMeshInstance3D
 var _pools_mm: MultiMeshInstance3D
 var _bulb_mat: StandardMaterial3D
@@ -64,6 +66,12 @@ func setup(c: City) -> void:
 		l.visible = false
 		add_child(l)
 		_pool.append(l)
+	_firelight = OmniLight3D.new()
+	_firelight.omni_range = 10.0
+	_firelight.light_color = Color(1.0, 0.5, 0.15)
+	_firelight.shadow_enabled = false
+	_firelight.visible = false
+	add_child(_firelight)
 	_police = OmniLight3D.new()
 	_police.omni_range = 14.0
 	_police.light_energy = 0.0
@@ -205,6 +213,8 @@ func set_night(n: float) -> void:
 		m.emission_energy_multiplier = 1.6 * lit
 	for l in _pool:
 		l.light_energy = 2.2 * lit
+	if city.glow_mat:
+		city.glow_mat.set_shader_parameter("strength", lerpf(0.35, 1.6, smoothstep(0.2, 0.7, night)))
 	# Rain with the dark, and the streets turning wet and shiny under the lights
 	rain = smoothstep(0.55, 0.9, night)
 	var wet := rain
@@ -223,6 +233,13 @@ func _process(delta: float) -> void:
 	_clock += delta
 	if _rain:
 		_rain.global_position = focus + Vector3(0, 17.0, -3.0)
+	# The nearest fire lights up its surroundings, flickering
+	if fx:
+		var f := fx.nearest_fire(focus, 32.0)
+		_firelight.visible = f != Vector3.INF
+		if _firelight.visible:
+			_firelight.global_position = f + Vector3(0, 1.4, 0)
+			_firelight.light_energy = (1.6 + 0.9 * night) * (0.75 + 0.15 * sin(_clock * 13.0) + 0.1 * sin(_clock * 31.0))
 	_assign_cool -= delta
 	if _assign_cool <= 0.0:
 		_assign_cool = 0.25

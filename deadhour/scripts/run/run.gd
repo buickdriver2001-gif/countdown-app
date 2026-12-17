@@ -24,6 +24,7 @@ var pickups: Pickups
 var lighting: Lighting
 var cam: Cam
 var heli: Heli
+var ambience: Ambience
 var hud: Hud
 
 var phase := ATTRACT
@@ -100,8 +101,15 @@ func build(seed_in: int, night_in: int, nightmare_in: bool) -> void:
 	heli.name = "Heli"
 	add_child(heli)
 	heli.pad = city.helipad
-	for i in mini(8, city.smoke_spots.size()):
+	for i in mini(16, city.smoke_spots.size()):
 		fx.smoke_column(city.smoke_spots[i])
+	for p in city.fire_spots:
+		fx.add_fire(p, 1.0)
+	lighting.fx = fx
+	ambience = Ambience.new()
+	ambience.name = "Ambience"
+	add_child(ambience)
+	ambience.setup(self)
 	for p in city.street_barrels:
 		var q := city.nav.nearest_walkable(p)
 		pickups.add_barrel(Vector3(q.x, city.height_at(q.x, q.z), q.z))
@@ -603,6 +611,10 @@ func _process(delta: float) -> void:
 	cam.look_ahead = cam.look_ahead.lerp(survivor.facing * (3.5 if survivor.aiming else 1.5), minf(1.0, delta * 3.0))
 	horde.view = cam.ground_view(sp.y)
 	lighting.focus = cam.focus()
+	_fire_cool -= delta
+	if _fire_cool <= 0.0:
+		_fire_cool = 0.5
+		fx.update_fires(cam.focus())
 	heli.focus = cam.focus()
 	Pad.player_screen = cam.unproject_position(sp + Vector3(0, 1.2, 0))
 	_cull_cool -= delta
@@ -621,8 +633,13 @@ func _attract(delta: float) -> void:
 	cam.snap(c)
 	horde.view = cam.ground_view(0.0)
 	lighting.focus = c
+	_fire_cool -= delta
+	if _fire_cool <= 0.0:
+		_fire_cool = 0.5
+		fx.update_fires(c)
 
 var _save_cool := 20.0
+var _fire_cool := 0.0
 
 func _autosave(delta: float) -> void:
 	_save_cool -= delta

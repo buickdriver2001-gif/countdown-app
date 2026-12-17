@@ -31,6 +31,8 @@ var _toxic: Array[CPUParticles3D] = []
 var _next_toxic := 0
 var _next_casing := 0
 var _smokes: Array[CPUParticles3D] = []
+## Burning wrecks and ruins: [position, flames, embers] (only the ones near the camera burn, to save the phone).
+var _fires: Array = []
 
 func _ready() -> void:
 	dot = _soft_dot()
@@ -230,7 +232,7 @@ func heal_burst(pos: Vector3) -> void:
 
 ## A column of smoke rising from a wreck (a few, the nearest ones matter little: they are cheap).
 func smoke_column(pos: Vector3) -> void:
-	if _smokes.size() >= 8:
+	if _smokes.size() >= 16:
 		return
 	var s := _particles(10, 5.0, Color(0.1, 0.1, 0.1, 0.5), 2.2, Vector3(0.6, 1.4, 0), 1.0, 20.0)
 	s.one_shot = false
@@ -239,6 +241,55 @@ func smoke_column(pos: Vector3) -> void:
 	s.emitting = true
 	s.scale_amount_curve = _grow_curve()
 	_smokes.append(s)
+
+## Flames licking up from a burning wreck or a burnt-out floor.
+func add_fire(pos: Vector3, size := 1.0) -> void:
+	var flames := _particles(int(26 * size), 0.75, Color(1.0, 0.55, 0.12, 0.95), 0.85 * size, Vector3(0, 3.0, 0), 1.4, 25.0, true)
+	flames.one_shot = false
+	flames.explosiveness = 0.0
+	flames.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	flames.emission_box_extents = Vector3(0.9, 0.2, 0.6) * size
+	var shrink := Curve.new()
+	shrink.add_point(Vector2(0, 0.6))
+	shrink.add_point(Vector2(0.3, 1.0))
+	shrink.add_point(Vector2(1, 0.15))
+	flames.scale_amount_curve = shrink
+	var ramp := Gradient.new()
+	ramp.offsets = PackedFloat32Array([0.0, 0.35, 1.0])
+	ramp.colors = PackedColorArray([Color(1.0, 0.85, 0.4, 1.0), Color(1.0, 0.45, 0.08, 0.9), Color(0.6, 0.12, 0.02, 0.0)])
+	flames.color_ramp = ramp
+	flames.global_position = pos
+	var embers := _particles(8, 2.2, Color(1.0, 0.6, 0.2), 0.06, Vector3(0.4, 1.2, 0.2), 2.4, 30.0, true)
+	embers.one_shot = false
+	embers.explosiveness = 0.0
+	embers.global_position = pos + Vector3(0, 0.6, 0)
+	flames.emitting = false
+	embers.emitting = false
+	_fires.append([pos, flames, embers])
+
+## Lights the fires near [focus], puts out the far ones (they come back when the camera does).
+func update_fires(focus: Vector3) -> void:
+	for f: Array in _fires:
+		var near := (f[0] as Vector3).distance_to(focus) < 48.0
+		(f[1] as CPUParticles3D).emitting = near
+		(f[2] as CPUParticles3D).emitting = near
+
+## The fire nearest [focus] (for the flickering firelight), or INF.
+func nearest_fire(focus: Vector3, within: float) -> Vector3:
+	var best := Vector3.INF
+	var best_d := within
+	for f: Array in _fires:
+		var d := (f[0] as Vector3).distance_to(focus)
+		if d < best_d:
+			best_d = d
+			best = f[0]
+	return best
+
+func fire_positions() -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	for f: Array in _fires:
+		out.append(f[0])
+	return out
 
 # ---- Making the pieces ----
 

@@ -380,7 +380,7 @@ PEOPLE AND ANIMATIONS: Universal Animation Library 1 and 2 by Quaternius (CC0).
 CITY: Downtown City MegaKit by Quaternius (CC0). City Builder Bits by Kay Lousberg / KayKit (CC0).
 CARS, BUS, PLANE AND GUNS: Quaternius — Realistic Car Pack, Public Transport, Airplane, Animated FPS Guns (CC0).
 HELICOPTER: Low Poly Helicopter by AURAS1K (MIT licence).
-SOUNDS: zombie voices by artisticdude (OpenGameArt, CC0); impacts, interface sounds, voice-over and jingles by Kenney (CC0); gathered through the Open Game SFX Index. Gunshots, explosion, helicopter, lift bell and heartbeat made for this game.
+SOUNDS: zombie voices by artisticdude (OpenGameArt, CC0); impacts, footsteps, glass, metal latches and clicks, cloth, creaks, interface sounds, voice-over and jingles by Kenney (CC0); gathered through the Open Game SFX Index. Gunshots, explosion, helicopter, lift bell, heartbeat, fire, rain, wind, sirens, car alarms, falling debris and distant gunfire made for this game; reloads put together from Kenney's latches and clicks.
 MUSIC: "Dungeon Ambience" by yd, "Dark Rainy Night" by kindland, "Epic Boss Battle" by Juhani Junkala (all CC0, OpenGameArt).
 FONTS: Bebas Neue by Dharma Type, Oswald by the Oswald Project Authors (SIL Open Font Licence).
 
@@ -473,19 +473,46 @@ func confirm(title: String, text: String, yes: String, then: Callable) -> void:
 	v.add_child(h)
 
 ## The loading card shown while a city is being built.
-func loading(text: String) -> void:
+const TIPS := [
+	"Bloaters burst when they reach you. Shoot them in a crowd.",
+	"Red barrels explode. So do bloaters next to them.",
+	"Tap the minimap for the whole city.",
+	"A big one with a yellow ring on the map is carrying a fuse.",
+	"Gun crates glow green. Walk over one to take its gun.",
+	"Your night saves when you pause or leave the game.",
+	"Sprint uses stamina. Aiming ends a sprint.",
+	"Push the aim stick past its inner ring to fire.",
+]
+
+## The card shown while a city is being built. (The night's number comes on the night's own title, once.)
+func loading(text := "") -> void:
 	clear()
 	var c := _full()
 	var bg := ColorRect.new()
 	bg.color = Color(0.02, 0.02, 0.03)
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	c.add_child(bg)
-	var l := Ui.label(text, 40, Ui.DIM, true)
-	l.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	l.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	l.grow_vertical = Control.GROW_DIRECTION_BOTH
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	c.add_child(l)
+	var v := VBoxContainer.new()
+	v.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	v.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	v.grow_vertical = Control.GROW_DIRECTION_BOTH
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_theme_constant_override("separation", 8)
+	c.add_child(v)
+	var title := HBoxContainer.new()
+	title.alignment = BoxContainer.ALIGNMENT_CENTER
+	title.add_theme_constant_override("separation", 12)
+	title.add_child(Ui.label("DEAD", 72, Ui.TEXT, true))
+	title.add_child(Ui.label("HOUR", 72, Ui.RED, true))
+	v.add_child(title)
+	var sub := Ui.label(text if text != "" else "Loading the city...", 22, Ui.DIM, false, 500)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(sub)
+	var tip := Ui.label("TIP: " + String(TIPS[randi() % TIPS.size()]), 19, Ui.AMBER, false, 400)
+	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tip.custom_minimum_size = Vector2(0, 60)
+	tip.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	v.add_child(tip)
 	_push(c)
 
 static func _num(n: int) -> String:

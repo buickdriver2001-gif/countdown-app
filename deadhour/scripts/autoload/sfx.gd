@@ -15,6 +15,11 @@ const TAKES := {
 	"clang": ["clang_1", "clang_2", "clang_3", "clang_4", "clang_5"],
 	"glass": ["glass_1", "glass_2", "glass_3", "glass_4", "glass_5"],
 	"step": ["step_1", "step_2", "step_3", "step_4", "step_5"],
+	"cloth": ["cloth_1", "cloth_2", "cloth_3", "cloth_4"],
+	"creak_far": ["creak_far_1", "creak_far_2", "creak_far_3"],
+	"glass_far": ["glass_far_1", "glass_far_2", "glass_far_3"],
+	"howl_far": ["howl_far_1", "howl_far_2", "howl_far_3"],
+	"gunfire_far": ["gunfire_far_1", "gunfire_far_2", "gunfire_far_3"],
 	"groan": ["zombie_1", "zombie_2", "zombie_4", "zombie_8", "zombie_9", "zombie_12", "zombie_15", "zombie_16",
 		"zombie_17", "zombie_18", "zombie_19", "zombie_20", "zombie_21", "zombie_23"],
 	"snarl": ["zombie_3", "zombie_5", "zombie_6", "zombie_7", "zombie_10", "zombie_11", "zombie_13", "zombie_14",
@@ -38,6 +43,8 @@ var _music_name := ""
 var _fade := 1.0
 var _loop_target := -80.0
 var _holder: Node3D
+## Background loops (wind, rain): name -> [player, target volume].
+var _beds := {}
 ## Throttles: the last time each sound played (so a horde doesn't stack forty groans at once).
 var _last := {}
 
@@ -130,6 +137,27 @@ func music(track: String) -> void:
 		_music_a.play()
 	_fade = 0.0
 
+## A background loop ([sound]) faded toward [db]: -80 to fade it out.
+func bed(sound: String, db: float) -> void:
+	if not _beds.has(sound):
+		if db <= -79.0:
+			return
+		var p := AudioStreamPlayer.new()
+		var s := stream(sound)
+		if s is AudioStreamOggVorbis:
+			(s as AudioStreamOggVorbis).loop = true
+		p.stream = s
+		p.volume_db = -60.0
+		add_child(p)
+		p.play()
+		_beds[sound] = [p, db]
+	else:
+		_beds[sound][1] = db
+
+func stop_beds() -> void:
+	for k: String in _beds:
+		_beds[k][1] = -80.0
+
 ## A looping sound (the helicopter) that fades in and out: [db] -80 to stop.
 func loop(sound: String, db: float) -> void:
 	if sound != "" and (_loop.stream == null or not _loop.playing):
@@ -142,6 +170,14 @@ func loop(sound: String, db: float) -> void:
 	_loop_target = db
 
 func _process(delta: float) -> void:
+	for k: String in _beds.keys():
+		var b: Array = _beds[k]
+		var p: AudioStreamPlayer = b[0]
+		var want: float = b[1] + _sfx_db() if float(b[1]) > -79.0 else -80.0
+		p.volume_db = move_toward(p.volume_db, want, delta * 12.0)
+		if want <= -79.0 and p.volume_db <= -79.0:
+			p.queue_free()
+			_beds.erase(k)
 	_fade = minf(1.0, _fade + delta / 2.5)
 	var target := _music_db()
 	if _music_a.playing:

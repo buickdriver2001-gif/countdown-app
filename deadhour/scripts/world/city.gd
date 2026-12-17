@@ -55,6 +55,13 @@ var smoke_spots: Array[Vector3] = []
 var buildings: Array[Rect2] = []
 var barricade_rects: Array[Rect2] = []
 var roof_rects: Array[Rect2] = []
+## Burnt-out tops of buildings (where smoke rises and fire glows), burning wrecks.
+var ruins: Array[Vector3] = []
+var fire_spots: Array[Vector3] = []
+## The glowing fire inside ruined buildings (brighter at night).
+var glow_mat: ShaderMaterial
+var _rubble_brick: Array[Transform3D] = []
+var _rubble_stone: Array[Transform3D] = []
 var gate_lights: Array[Vector3] = []
 
 var _walls2 := {}
@@ -99,6 +106,7 @@ func build(seed_value: int) -> void:
 	_barricades()
 	_roof()
 	batch.build()
+	_build_rubble()
 
 # ---- Layout helpers ----
 
@@ -215,8 +223,21 @@ func _bounds() -> void:
 ## columns, a cornice and a flat roof with air-conditioning units. [door_side] puts a door on that side (0 south,
 ## 1 north, 2 east, 3 west; -1 none). Returns the roof height.
 func building(x0: float, z0: float, w: float, d: float, floors: int, metal: bool, door_side := -1, roof_props := true,
-		base := CURB, solid := true) -> float:
+		base := CURB, solid := true, ruin_ok := false) -> float:
 	var top := base + floors * FLOOR_H
+	# Some buildings are burnt out: part of the top floor and roof fallen in, rubble spilled on the pavement
+	var ruin_side := -1
+	var ruin_from := 0.0
+	var ruin_len := 0.0
+	if ruin_ok and floors >= 2 and w >= 8.0 and d >= 8.0 and rng.randf() < 0.26:
+		var street_sides: Array[int] = []
+		for sd in 4:
+			if _faces_street(x0, z0, w, d, sd):
+				street_sides.append(sd)
+		ruin_side = street_sides[rng.randi_range(0, street_sides.size() - 1)] if not street_sides.is_empty() else rng.randi_range(0, 3)
+		var side_len := w if ruin_side < 2 else d
+		ruin_len = 4.0 if side_len < 12.0 or rng.randf() < 0.5 else 8.0
+		ruin_from = floorf(rng.randf_range(0.0, side_len - ruin_len) / 4.0) * 4.0
 	var upper2: Array = (["Metal_Plain_3", "Metal_FullWindow"] if metal else ["Brick_Plain_3", "Brick_Window_Square_Single", "Brick_Window_Square_Single"])
 	var upper4: Array = (["Metal_Window"] if metal else ["Brick_RedWhite_DoubleWindow", "Brick_Inset_Window", "Brick_Inset_Window_Curved", "Brick_Window_CurvedDouble"])
 	var ground2: Array = (["Metal_FirstFloor_Window", "Metal_FirstFloor_Wall", "Metal_FirstFloor_Window"] if metal else ["Trim_FirstFloor_Window_001", "Trim_FirstFloor_Window_001", "Trim_FirstFloor_Wall"])
@@ -243,6 +264,11 @@ func building(x0: float, z0: float, w: float, d: float, floors: int, metal: bool
 					path = _pick2(upper2, look + n + f)
 				if path == "":
 					break
+				if side == ruin_side and f == floors - 1 and a < ruin_from + ruin_len - 0.01 and a + pw > ruin_from + 0.01:
+					# (blown out)
+					a += pw
+					n += 1
+					continue
 				_wall(path, x0, z0, w, d, side, a + pw * 0.5, y)
 				if path.ends_with("DoorFrame_Metal_Single.gltf"):
 					# (the door's hinge is its origin: shift it into the middle of the frame, just behind the face)
@@ -252,7 +278,8 @@ func building(x0: float, z0: float, w: float, d: float, floors: int, metal: bool
 		# cornice along the top
 		var a2 := 0.0
 		while a2 < length - 0.01:
-			_wall(C + ("Cornice_Metal_Center.gltf" if metal else "Cornice_Brick_Center.gltf"), x0, z0, w, d, side, a2 + 1.0, top)
+			if not (side == ruin_side and a2 < ruin_from + ruin_len - 0.01 and a2 + 2.0 > ruin_from + 0.01):
+				_wall(C + ("Cornice_Metal_Center.gltf" if metal else "Cornice_Brick_Center.gltf"), x0, z0, w, d, side, a2 + 1.0, top)
 			a2 += 2.0
 	# corner columns
 	var corners := [[x0 + w, z0 + d, 0.0], [x0 + w, z0, PI * 0.5], [x0, z0, PI], [x0, z0 + d, -PI * 0.5]]
@@ -268,10 +295,16 @@ func building(x0: float, z0: float, w: float, d: float, floors: int, metal: bool
 	var rb := MeshKit.aabb(C + "Roof_4x4.gltf")
 	var tiles_x := int(w / 4.0)
 	var tiles_z := int(d / 4.0)
+	var hole := Rect2()
+	if ruin_side >= 0:
+		hole = _side_rect(x0, z0, w, d, ruin_side, ruin_from, ruin_len, minf(8.0, (d if ruin_side < 2 else w) - 4.0))
+		_ruin(x0, z0, w, d, ruin_side, ruin_from, ruin_len, hole, base, floors)
 	for tz in tiles_z:
 		for tx in tiles_x:
+			if hole.has_area() and hole.has_point(Vector2(x0 + tx * 4.0 + 2.0, z0 + tz * 4.0 + 2.0)):
+				continue
 			_put(C + "Roof_4x4.gltf", Vector3(x0 + tx * 4.0 + 2.0 - rb.get_center().x, top + 0.02 - rb.position.y, z0 + tz * 4.0 + 2.0 - rb.get_center().z), 0.0, false)
-	if roof_props:
+	if roof_props and ruin_side < 0:
 		var units := rng.randi_range(1, 3)
 		for u in units:
 			var p := Vector3(x0 + rng.randf_range(2.0, w - 2.0), top, z0 + rng.randf_range(2.0, d - 2.0))
@@ -284,6 +317,109 @@ func building(x0: float, z0: float, w: float, d: float, floors: int, metal: bool
 		# (exactly as tall as the roof, so the tower's roof can be walked on)
 		_solid(Vector3(x0 + w * 0.5, 0.0, z0 + d * 0.5), Vector3(w * 0.5 + 0.2, top * 0.5, d * 0.5 + 0.2))
 	return top
+
+## True if [side] of this building looks onto a street (its face near the edge of its block).
+func _faces_street(x0: float, z0: float, w: float, d: float, side: int) -> bool:
+	var cx := x0 + w * 0.5
+	var cz := z0 + d * 0.5
+	var b := Vector2i(floori((cx - STREET) / PITCH), floori((cz - STREET) / PITCH))
+	var o := block_origin(b)
+	match side:
+		0: return z0 + d > o.y + BLOCK - WALK - 1.6
+		1: return z0 < o.y + WALK + 1.6
+		2: return x0 + w > o.x + BLOCK - WALK - 1.6
+		_: return x0 < o.x + WALK + 1.6
+
+## The strip of a building [depth] deep behind [side], from [a_from] for [a_len] metres along it.
+func _side_rect(x0: float, z0: float, w: float, d: float, side: int, a_from: float, a_len: float, depth: float) -> Rect2:
+	match side:
+		0: return Rect2(x0 + a_from, z0 + d - depth, a_len, depth)
+		1: return Rect2(x0 + w - a_from - a_len, z0, a_len, depth)
+		2: return Rect2(x0 + w - depth, z0 + d - a_from - a_len, depth, a_len)
+		_: return Rect2(x0, z0 + a_from, depth, a_len)
+
+## The inside of a burnt-out top floor: a charred floor heaped with rubble, fire glowing, and rubble spilled on
+## the pavement below the gap.
+func _ruin(x0: float, z0: float, w: float, d: float, side: int, a_from: float, a_len: float, hole: Rect2, base: float,
+		floors: int) -> void:
+	var floor_y := base + (floors - 1) * FLOOR_H + 0.05
+	var charred := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = hole.size
+	charred.mesh = pm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.09, 0.08, 0.075)
+	m.roughness = 0.95
+	charred.material_override = m
+	charred.position = Vector3(hole.get_center().x, floor_y, hole.get_center().y)
+	charred.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(charred)
+	if glow_mat == null:
+		glow_mat = ShaderMaterial.new()
+		glow_mat.shader = preload("res://shaders/glow.gdshader")
+	var glow := MeshInstance3D.new()
+	var gm := PlaneMesh.new()
+	gm.size = hole.size * 0.9
+	glow.mesh = gm
+	glow.material_override = glow_mat
+	glow.position = charred.position + Vector3(0, 0.12, 0)
+	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(glow)
+	_heap(Vector3(hole.get_center().x, floor_y, hole.get_center().y), hole.size * 0.42, 26, 1.2)
+	var top_centre := Vector3(hole.get_center().x, floor_y + 0.5, hole.get_center().y)
+	ruins.append(top_centre)
+	smoke_spots.append(top_centre + Vector3(0, 2.5, 0))
+	if rng.randf() < 0.45:
+		fire_spots.append(top_centre)
+	# Rubble on the pavement under the gap (only where it falls on a street side, never closing an alley)
+	if _faces_street(x0, z0, w, d, side):
+		var out := Vector3.ZERO
+		var along := Vector3.ZERO
+		var face := _side_rect(x0, z0, w, d, side, a_from, a_len, 0.0).get_center()
+		match side:
+			0: out = Vector3(0, 0, 1); along = Vector3(1, 0, 0)
+			1: out = Vector3(0, 0, -1); along = Vector3(1, 0, 0)
+			2: out = Vector3(1, 0, 0); along = Vector3(0, 0, 1)
+			_: out = Vector3(-1, 0, 0); along = Vector3(0, 0, 1)
+		var c := Vector3(face.x, CURB, face.y) + out * 1.1
+		_heap(c, Vector2(a_len * 0.5, 1.1) if along.x != 0.0 else Vector2(1.1, a_len * 0.5), 34, 0.9)
+		_solid(c, Vector3(absf(along.x) * a_len * 0.45 + absf(out.x) * 0.9, 0.45, absf(along.z) * a_len * 0.45 + absf(out.z) * 0.9))
+
+## A heap of broken brick and concrete round [c], spread over [half] (x, z).
+func _heap(c: Vector3, half: Vector2, count: int, scale_k: float) -> void:
+	for k in count:
+		var u := Vector2(rng.randf_range(-1, 1), rng.randf_range(-1, 1))
+		var fall := 1.0 - u.length() * 0.6
+		var p := c + Vector3(u.x * half.x, 0, u.y * half.y)
+		var s := Vector3(rng.randf_range(0.25, 0.75), rng.randf_range(0.15, 0.4), rng.randf_range(0.2, 0.6)) * scale_k * (0.6 + 0.6 * fall)
+		var basis := Basis.from_euler(Vector3(rng.randf_range(-0.5, 0.5), rng.randf() * TAU, rng.randf_range(-0.5, 0.5))) * Basis.from_scale(s)
+		var xf := Transform3D(basis, p + Vector3(0, s.y * 0.35 + rng.randf() * 0.25 * fall, 0))
+		if rng.randf() < 0.55:
+			_rubble_brick.append(xf)
+		else:
+			_rubble_stone.append(xf)
+
+func _build_rubble() -> void:
+	for set_i in 2:
+		var list := _rubble_brick if set_i == 0 else _rubble_stone
+		if list.is_empty():
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = BoxMesh.new()
+		mm.instance_count = list.size()
+		for i in list.size():
+			mm.set_instance_transform(i, list[i])
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = load(C + ("T_RedBrick_BaseColor.png" if set_i == 0 else "T_Concrete_BaseColor.png"))
+		mat.uv1_triplanar = true
+		mat.uv1_scale = Vector3(0.7, 0.7, 0.7)
+		mat.albedo_color = Color(0.7, 0.62, 0.58) if set_i == 0 else Color(0.62, 0.62, 0.6)
+		mat.roughness = 0.95
+		mi.material_override = mat
+		add_child(mi)
 
 func _pick2(list: Array, k: int) -> String:
 	for t in list.size():
@@ -341,7 +477,7 @@ func _building_block(b: Vector2i) -> void:
 		var metal := rng.randf() < metal_bias * 0.6
 		# (a door on the side facing the nearest street)
 		var door := 0 if r.end.y > o.y + 20.0 else (1 if r.position.y < o.y + 6.0 else -1)
-		building(r.position.x, r.position.y, r.size.x, r.size.y, floors, metal, door)
+		building(r.position.x, r.position.y, r.size.x, r.size.y, floors, metal, door, true, CURB, true, true)
 	_alley_props(b, rects)
 
 ## Dumpsters, bins and crates in the alleys; sometimes a pile that hides a fuse.
@@ -389,7 +525,7 @@ func _debris_pile(p: Vector3) -> void:
 
 func _outer_block(b: Vector2i) -> void:
 	var o := block_origin(b) + Vector2(WALK, WALK)
-	building(o.x + 1.0, o.y + 1.0, 24.0, 24.0, rng.randi_range(3, 5), rng.randf() < 0.4, -1, rng.randf() < 0.6)
+	building(o.x + 1.0, o.y + 1.0, 24.0, 24.0, rng.randi_range(3, 5), rng.randf() < 0.4, -1, rng.randf() < 0.6, CURB, true, true)
 
 func _crash_block(b: Vector2i) -> void:
 	var o := block_origin(b)
@@ -442,8 +578,13 @@ func _car(p: Vector3, yaw: float, wreck := false) -> void:
 	var path: String = V + CARS[rng.randi_range(0, CARS.size() - 1)] + ".fbx"
 	_prop(path, p, yaw - _long_axis_yaw(path), 4.6)
 	_solid(p, Vector3(2.3, 0.8, 1.0), yaw)
-	if wreck and rng.randf() < 0.3:
-		smoke_spots.append(p + Vector3(0, 1.0, 0))
+	if wreck:
+		var r := rng.randf()
+		if r < 0.38:
+			fire_spots.append(p + Vector3(0, 0.4, 0))
+			smoke_spots.append(p + Vector3(0, 1.6, 0))
+		elif r < 0.6:
+			smoke_spots.append(p + Vector3(0, 1.0, 0))
 
 func _alley_lamp(p: Vector3) -> void:
 	var a := rng.randf() * TAU
@@ -635,6 +776,8 @@ func _barricades() -> void:
 		else:
 			barricade_rects.append(Rect2(p.x - STREET * 0.5, p.z - 1.6, STREET, 3.2))
 		smoke_spots.append(p + Vector3(0, 1.0, 0))
+		if rng.randf() < 0.5:
+			fire_spots.append(p + Vector3(0, 0.5, 0))
 		street_barrels.append(p + Basis(Vector3.UP, yaw) * Vector3(3.0, 0, 3.5))
 
 # ---- The roof ----
