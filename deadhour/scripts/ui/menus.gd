@@ -307,6 +307,7 @@ func controls() -> void:
 		["SPRINT", "Sprint on and off. Uses stamina; aiming stops it."],
 		["MED", "Patch yourself up with a med kit."],
 		["RELOAD", "Reload early (it reloads by itself when empty)."],
+		["MAP", "Tap the small map (top left) for the whole city. The night waits while it's open."],
 		["THE NIGHT", "Find 6 fuses (follow the arrow and the beams of light), power the tower's lift, hold the roof until the helicopter lands, then get aboard."],
 		["GAME PAD", "Sticks to move and aim, L3 or LB sprint, Y or R3 med kit, X reload, Start pause."],
 	]

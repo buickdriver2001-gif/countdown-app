@@ -25,6 +25,8 @@ var _cards_title: Label
 var _reroll: Button
 var _cards_ready := 0.0
 var _fps: Label
+var minimap: MiniMap
+var full_map: FullMap
 var _pause_rect := Rect2()
 var _shown_hp := 100.0
 var _heartbeat := 0.0
@@ -56,6 +58,10 @@ func _ready() -> void:
 	draw_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	draw_layer.draw.connect(_draw_gauges)
 	root.add_child(draw_layer)
+	minimap = MiniMap.new()
+	minimap.name = "MiniMap"
+	minimap.position = Vector2(22, 134)
+	root.add_child(minimap)
 	# Banner (centre)
 	_banner = VBoxContainer.new()
 	_banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
@@ -86,6 +92,11 @@ func _ready() -> void:
 	_fps.position.y -= 30
 	root.add_child(_fps)
 	_build_cards()
+	full_map = FullMap.new()
+	full_map.name = "FullMap"
+	full_map.visible = false
+	full_map.closed.connect(close_map)
+	root.add_child(full_map)
 	_fade = ColorRect.new()
 	_fade.color = Color(0, 0, 0, 0)
 	_fade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -97,10 +108,16 @@ func attach(r: Run) -> void:
 	_shown_hp = r.survivor.hp if r and r.survivor else 100.0
 	if r and r.survivor:
 		r.survivor.hurt.connect(_on_hurt)
+	if r:
+		minimap.setup(r)
+		full_map.setup(r, minimap.city_tex)
 
 func set_playing(on: bool) -> void:
 	touch.visible = on
 	draw_layer.visible = on
+	minimap.visible = on
+	if not on and full_map.visible:
+		close_map()
 	if not on:
 		touch.release_all()
 
@@ -115,7 +132,35 @@ func cards_open() -> bool:
 
 ## True where a touch belongs to the screen's own buttons (pause, cards), not to the sticks.
 func blocks_touch(p: Vector2) -> bool:
-	return _cards.visible or get_tree().paused or _pause_rect.grow(14.0).has_point(p)
+	return _cards.visible or full_map.visible or get_tree().paused or _pause_rect.grow(14.0).has_point(p) \
+		or _minimap_rect().has_point(p)
+
+func _minimap_rect() -> Rect2:
+	return Rect2(minimap.position, minimap.size).grow(12.0) if minimap.visible else Rect2()
+
+# ---- The map ----
+
+func map_open() -> bool:
+	return full_map.visible
+
+## Opens the full map; the night waits until it is closed.
+func open_map() -> void:
+	if run == null or run.survivor == null or full_map.visible or _cards.visible or get_tree().paused:
+		return
+	if run.phase == Run.ATTRACT or run.phase == Run.OUT or run.survivor.dead:
+		return
+	touch.release_all()
+	full_map.visible = true
+	get_tree().paused = true
+	Sfx.play_ui("ui_open_001", -6.0)
+
+func close_map() -> void:
+	if not full_map.visible:
+		return
+	full_map.visible = false
+	get_tree().paused = false
+	Pad.clear()
+	Sfx.play_ui("ui_close_001", -6.0)
 
 # ---- Banners, notes, fades ----
 
@@ -293,6 +338,11 @@ func _process(delta: float) -> void:
 		_banner.modulate.a = minf(1.0, _banner.modulate.a + delta * 5.0) if _banner_left > 0.4 else a
 	else:
 		_banner.modulate.a = 0.0
+	if Pad.consume("map"):
+		if full_map.visible:
+			close_map()
+		else:
+			open_map()
 	if get_tree().paused:
 		return
 	_hurt_level = maxf(0.0, _hurt_level - delta * 1.2)
@@ -319,9 +369,13 @@ func _input(event: InputEvent) -> void:
 	if not draw_layer.visible or get_tree().paused:
 		return
 	if event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed:
-		if _pause_rect.grow(14.0).has_point((event as InputEventScreenTouch).position):
+		var at := (event as InputEventScreenTouch).position
+		if _pause_rect.grow(14.0).has_point(at):
 			Sfx.play_ui("ui_open_001", -6.0)
 			pause_pressed.emit()
+			get_viewport().set_input_as_handled()
+		elif _minimap_rect().has_point(at):
+			open_map()
 			get_viewport().set_input_as_handled()
 
 # ---- The gauges (drawn) ----

@@ -86,7 +86,7 @@ func _start() -> void:
 	hud.set_playing(true)
 
 func _pause() -> void:
-	if run == null or run.phase == Run.ATTRACT or run.phase == Run.OUT or hud.cards_open() or get_tree().paused:
+	if run == null or run.phase == Run.ATTRACT or run.phase == Run.OUT or hud.cards_open() or hud.map_open() or get_tree().paused:
 		return
 	get_tree().paused = true
 	hud.touch.release_all()
@@ -114,7 +114,10 @@ func _to_menu() -> void:
 func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_WM_GO_BACK_REQUEST:
-			# The phone's back button: close a panel, pause a night, or leave from the title screen
+			# The phone's back button: close the map or a panel, pause a night, or leave from the title screen
+			if hud.map_open():
+				hud.close_map()
+				return
 			if menus.back():
 				return
 			if run and run.phase != Run.ATTRACT and run.phase != Run.OUT and not get_tree().paused:

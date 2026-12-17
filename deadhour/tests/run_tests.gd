@@ -169,6 +169,10 @@ func _city() -> void:
 	print("    city built in %d ms" % ms)
 	ok(ms < 20000, "the city builds in reasonable time")
 	ok(city.lamps.size() > 60, "street lights line the streets (%d)" % city.lamps.size())
+	ok(city.buildings.size() > 40, "the map knows every building (%d)" % city.buildings.size())
+	var tex := CityMap.city_texture(city)
+	ok(tex.get_width() == int(ceil((City.SIZE + CityMap.PAD * 2.0) * CityMap.PX)), "the city map is drawn")
+	ok(CityMap.roof_texture(city).get_width() == int(City.TOWER * CityMap.ROOF_PX), "and the roof map")
 	ok(city.fuse_spots.size() >= 6, "there are places for fuses (%d)" % city.fuse_spots.size())
 	ok(city.nav.walkable_at(city.start_pos), "the survivor starts on open ground")
 	var reach := city.nav.reachable_from(city.start_pos)
@@ -247,6 +251,13 @@ func _night_play() -> void:
 	ok(s != null and s.hp == s.max_hp(), "the survivor starts unhurt")
 	await seconds(2.6)
 	ok(run.phase == Run.CITY and s.controllable, "the night begins after its title")
+	# The map
+	hud.open_map()
+	await frames(3)
+	ok(hud.map_open() and get_tree().paused, "the map opens and the night waits")
+	hud.close_map()
+	await frames(2)
+	ok(not hud.map_open() and not get_tree().paused, "closing it carries on")
 	# Moving
 	Pad.touch_move = true
 	Pad.touch_aim = true

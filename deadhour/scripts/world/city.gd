@@ -51,6 +51,10 @@ var roof_barrels: Array[Vector3] = []
 var street_barrels: Array[Vector3] = []
 ## Smoke from the wrecks (the effects layer adds the smoke).
 var smoke_spots: Array[Vector3] = []
+## For the map: every building's footprint on the street (x, z), the pile-ups blocking streets, things on the roof.
+var buildings: Array[Rect2] = []
+var barricade_rects: Array[Rect2] = []
+var roof_rects: Array[Rect2] = []
 var gate_lights: Array[Vector3] = []
 
 var _walls2 := {}
@@ -269,6 +273,8 @@ func building(x0: float, z0: float, w: float, d: float, floors: int, metal: bool
 			_prop(C + "Prop_ACUnit.gltf", p, rng.randf() * TAU, 2.0, "long", false)
 		if w * d >= 144.0 and rng.randf() < 0.45:
 			_prop(PR + "watertower.gltf", Vector3(x0 + w * 0.7, top, z0 + d * 0.3), 0.0, 3.2, "long", true)
+	if solid and base == CURB:
+		buildings.append(Rect2(x0, z0, w, d))
 	if solid:
 		# (exactly as tall as the roof, so the tower's roof can be walked on)
 		_solid(Vector3(x0 + w * 0.5, 0.0, z0 + d * 0.5), Vector3(w * 0.5 + 0.2, top * 0.5, d * 0.5 + 0.2))
@@ -619,6 +625,10 @@ func _barricades() -> void:
 		for s: float in [-5.4, 5.4]:
 			_prop(V + "TrafficCone.fbx", p + side * s + Vector3(0, 0, 1.6), 0.0, 0.75, "y", false)
 		_solid(p, Vector3(1.6, 1.0, STREET * 0.5 + 0.5), yaw, false)
+		if absf(yaw) < 0.1:
+			barricade_rects.append(Rect2(p.x - 1.6, p.z - STREET * 0.5, 3.2, STREET))
+		else:
+			barricade_rects.append(Rect2(p.x - STREET * 0.5, p.z - 1.6, STREET, 3.2))
 		smoke_spots.append(p + Vector3(0, 1.0, 0))
 		street_barrels.append(p + Basis(Vector3.UP, yaw) * Vector3(3.0, 0, 3.5))
 
@@ -665,6 +675,7 @@ func _roof() -> void:
 			roof_edges.append([Vector3(x0 + a, roof_y, z0 + 1.2), Vector3(0, 0, -1)])
 
 func _roof_solid(center: Vector3, half: Vector3) -> void:
+	roof_rects.append(Rect2(center.x - half.x, center.z - half.z, half.x * 2.0, half.z * 2.0))
 	var shape := BoxShape3D.new()
 	shape.size = half * 2.0
 	var col := CollisionShape3D.new()

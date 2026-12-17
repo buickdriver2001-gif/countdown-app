@@ -60,7 +60,7 @@ func clear() -> void:
 
 const KEY_ACTIONS := {
 	KEY_SHIFT: "sprint", KEY_Q: "medkit", KEY_R: "reload", KEY_ESCAPE: "pause", KEY_P: "pause",
-	KEY_E: "interact", KEY_SPACE: "sprint",
+	KEY_E: "interact", KEY_SPACE: "sprint", KEY_M: "map", KEY_TAB: "map",
 }
 
 func _input(event: InputEvent) -> void:
@@ -87,6 +87,8 @@ func _input(event: InputEvent) -> void:
 				press("interact")
 			JOY_BUTTON_START:
 				press("pause")
+			JOY_BUTTON_BACK:
+				press("map")
 
 func _keyboard_and_pad() -> void:
 	# Movement

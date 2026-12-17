@@ -79,6 +79,10 @@ func _all(_tag: String) -> void:
 	await frames(50)
 	await shot("03_fight")
 	Pad.aim = Vector2.ZERO
+	hud.open_map()
+	await frames(6)
+	await shot("03b_full_map")
+	hud.close_map()
 	# Night
 	run.horde.clear_all()
 	for k in 6:
