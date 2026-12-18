@@ -1051,6 +1051,13 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val right = w - 22f * d
         val top = 94f * d
         val bottom = h - 82f * d - navInset
+        listTop = top
+        listBottom = bottom
+        val rowH = 43f * d
+        maxScroll = max(0f, games.size * rowH - (bottom - top))
+        scroll = scroll.coerceIn(0f, maxScroll)
+        rows.clear()
+        repeat(games.size) { rows.add(RectF()) }
         fill.color = Color.BLACK
         c.drawRect(0f, 0f, w, h, fill)
         line.strokeWidth = 1f * d
@@ -1075,16 +1082,14 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.textSize = 9f * d
         text.color = Color.argb((120 * a).toInt(), 70, 150, 85)
         c.drawText("----------------------------------------------", left, 78f * d, text)
-        val rowH = 43f * d
-        val visible = max(1, ((bottom - top) / rowH).toInt())
-        val maxOffset = max(0, games.size - visible)
-        val offset = scroll.toInt().coerceIn(0, maxOffset)
+        val visible = max(1, ((bottom - top) / rowH).toInt() + 1)
+        val offset = (scroll / rowH).toInt().coerceIn(0, max(0, games.size - 1))
         val end = min(games.size, offset + visible)
         rows.clear()
         for (idx in offset until end) {
             val y = top + (idx - offset) * rowH
             val r = RectF(left - 7f * d, y - 22f * d, right + 5f * d, y + 13f * d)
-            rows.add(r)
+            rows[idx] = r
             val chosen = idx == selected
             if (chosen) {
                 fill.color = Color.argb((42 * a).toInt(), 60, 255, 110)
