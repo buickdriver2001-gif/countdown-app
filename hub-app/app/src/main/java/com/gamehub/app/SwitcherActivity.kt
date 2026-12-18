@@ -275,6 +275,7 @@ class SwitcherView(private val a: SwitcherHost, private val sfx: Sfx) : View(a.c
     /** The home style's background (see [StyleBackdrop]), so Recent Apps matches the home screen. */
     private var bgKind = ""
     private val styleKind: String get() = StyleBackdrop.kind(a.ctx)
+    private val terminalStyle: Boolean get() = styleKind == "terminal"
 
     private fun backdrop(): Bitmap {
         val cur = bg
@@ -357,12 +358,12 @@ class SwitcherView(private val a: SwitcherHost, private val sfx: Sfx) : View(a.c
         // Title, with a soft blue glow
         text.textAlign = Paint.Align.CENTER
         text.textSize = 20 * d; text.letterSpacing = 0.4f
-        text.color = Color.argb((255 * enter).toInt(), 235, 242, 255)
-        titleGlow.draw(c, TITLE, w / 2 - text.measureText(TITLE) / 2, 64 * d, 20 * d, 10 * d, Color.argb((150 * enter * vis).toInt(), 70, 140, 255))
+        text.color = if (terminalStyle) Color.argb((255 * enter).toInt(), 112, 255, 142) else Color.argb((255 * enter).toInt(), 235, 242, 255)
+        if (!terminalStyle) titleGlow.draw(c, TITLE, w / 2 - text.measureText(TITLE) / 2, 64 * d, 20 * d, 10 * d, Color.argb((150 * enter * vis).toInt(), 70, 140, 255))
         c.drawText(TITLE, w / 2, 64 * d, text)
         if (ruleW != width) {
             ruleW = width
-            ruleShader = LinearGradient(w * 0.3f, 0f, w * 0.7f, 0f, intArrayOf(Color.TRANSPARENT, Color.argb(180, 130, 180, 255), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
+            ruleShader = LinearGradient(w * 0.3f, 0f, w * 0.7f, 0f, intArrayOf(Color.TRANSPARENT, Color.argb(180, if (terminalStyle) 70 else 130, if (terminalStyle) 220 else 180, if (terminalStyle) 100 else 255), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
         }
         fill.shader = ruleShader
         c.drawRect(w * 0.3f, 76 * d, w * 0.7f, 77.2f * d, fill); fill.shader = null
@@ -393,9 +394,9 @@ class SwitcherView(private val a: SwitcherHost, private val sfx: Sfx) : View(a.c
                 if (cards.isEmpty()) HubView.noteNothingOpen()
                 post { if (!a.gone()) a.goNexus() }
             }
-            text.textSize = 16 * d; text.letterSpacing = 0.05f; text.color = Color.argb(220, 200, 220, 250)
+            text.textSize = 16 * d; text.letterSpacing = 0.05f; text.color = if (terminalStyle) Color.argb(220, 112, 255, 142) else Color.argb(220, 200, 220, 250)
             c.drawText(if (on) "No recent apps yet" else "The NEXUS helper is off", w / 2, h * 0.36f, text)
-            text.textSize = 12.5f * d; text.color = Color.argb(170, 170, 195, 235)
+            text.textSize = 12.5f * d; text.color = if (terminalStyle) Color.argb(170, 70, 180, 95) else Color.argb(170, 170, 195, 235)
             val lines = if (on) listOf("Open a few apps for a few seconds each,", "then come back here.")
                 else listOf("NEXUS needs its helper switched on to see", "which apps you've used.", "",
                     "1. Tap TURN ON HELPER below.", "2. Choose NEXUS Recent Apps and switch it on.",
@@ -404,7 +405,7 @@ class SwitcherView(private val a: SwitcherHost, private val sfx: Sfx) : View(a.c
             if (!on) {
                 helperRect.set(w / 2 - 130 * d, h * 0.62f, w / 2 + 130 * d, h * 0.62f + 48 * d)
                 restrictRect.set(w / 2 - 130 * d, h * 0.62f + 60 * d, w / 2 + 130 * d, h * 0.62f + 104 * d)
-                fill.shader = LinearGradient(0f, helperRect.top, 0f, helperRect.bottom, intArrayOf(Color.rgb(70, 130, 245), Color.rgb(40, 85, 200)), null, Shader.TileMode.CLAMP)
+                fill.shader = LinearGradient(0f, helperRect.top, 0f, helperRect.bottom, if (terminalStyle) intArrayOf(Color.rgb(20, 105, 45), Color.rgb(4, 45, 18)) else intArrayOf(Color.rgb(70, 130, 245), Color.rgb(40, 85, 200)), null, Shader.TileMode.CLAMP)
                 c.drawRoundRect(helperRect, 24 * d, 24 * d, fill); fill.shader = null
                 text.textSize = 14 * d; text.letterSpacing = 0.22f; text.color = Color.WHITE
                 c.drawText("TURN ON HELPER", helperRect.centerX(), helperRect.centerY() + 5 * d, text)
@@ -523,10 +524,10 @@ class SwitcherView(private val a: SwitcherHost, private val sfx: Sfx) : View(a.c
     }
 
     private fun pill(c: Canvas, rr: RectF, label: String, on: Boolean) {
-        fill.color = Color.argb(if (on) 70 else 25, 40, 80, 200); c.drawRoundRect(rr, 20 * d, 20 * d, fill)
-        line.strokeWidth = 1f * d; line.color = Color.argb(if (on) 140 else 50, 140, 190, 255); c.drawRoundRect(rr, 20 * d, 20 * d, line)
+        fill.color = if (terminalStyle) Color.argb(if (on) 55 else 20, 40, 255, 90) else Color.argb(if (on) 70 else 25, 40, 80, 200); c.drawRoundRect(rr, 20 * d, 20 * d, fill)
+        line.strokeWidth = 1f * d; line.color = if (terminalStyle) Color.argb(if (on) 190 else 65, 80, 235, 120) else Color.argb(if (on) 140 else 50, 140, 190, 255); c.drawRoundRect(rr, 20 * d, 20 * d, line)
         text.textAlign = Paint.Align.CENTER; text.textSize = 12.5f * d; text.letterSpacing = 0.25f
-        text.color = Color.argb(if (on) 230 else 90, 220, 235, 255)
+        text.color = if (terminalStyle) Color.argb(if (on) 245 else 100, 112, 255, 142) else Color.argb(if (on) 230 else 90, 220, 235, 255)
         c.drawText(label, rr.centerX(), rr.centerY() + 4.5f * d, text)
     }
 
@@ -573,7 +574,7 @@ class SwitcherView(private val a: SwitcherHost, private val sfx: Sfx) : View(a.c
         }
         c.restore()
         line.strokeWidth = (if (centre) 1.8f else 1f) * d
-        line.color = Color.argb(((if (centre) 210 else 90) * fade).toInt(), 150, 195, 255)
+        line.color = if (terminalStyle) Color.argb(((if (centre) 225 else 100) * fade).toInt(), 75, 230, 115) else Color.argb(((if (centre) 210 else 90) * fade).toInt(), 150, 195, 255)
         c.drawRoundRect(rr, rad, rad, line)
     }
 
