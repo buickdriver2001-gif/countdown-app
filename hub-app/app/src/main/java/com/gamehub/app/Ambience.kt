@@ -55,7 +55,8 @@ class Ambience(private val c: Context) {
             note("waiting: other sound playing")
             h.postDelayed(retry, retryDelay()); return
         }
-        val want = style(c)
+        val terminal = c.getSharedPreferences("hub", Context.MODE_PRIVATE).getString("homeStyle", "ps2") == "terminal"
+        val want = if (terminal) "terminal" else style(c)
         val data = pcm?.takeIf { pcmStyle == want }
         if (data == null) {
             if (!building) {
