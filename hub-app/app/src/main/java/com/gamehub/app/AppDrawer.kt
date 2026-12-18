@@ -66,6 +66,7 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
         (addBar.layoutParams as? LayoutParams)?.let { it.bottomMargin = (28 * d).toInt() + px; addBar.layoutParams = it }
     }
     private val title = TextView(a)
+    private val modeButton = TextView(a)
     private val search = EditText(a)
     var isOpen = false
         private set
@@ -95,6 +96,20 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
         val head = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding((22 * d).toInt(), 0, (12 * d).toInt(), 0) }
         title.apply { setTextColor(primaryText); textSize = 20f; letterSpacing = 0.3f; typeface = NexusUi.light }
         head.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        modeButton.apply {
+            text = "ADD APP"; setTextColor(accent); textSize = 11f; letterSpacing = 0.08f
+            gravity = Gravity.CENTER; setPadding((10 * d).toInt(), (8 * d).toInt(), (10 * d).toInt(), (8 * d).toInt())
+            background = NexusUi.glass(d, 6f, terminal = terminal)
+            setOnClickListener {
+                sfx.tick()
+                addMode = !addMode
+                picked.clear()
+                updateBar()
+                refreshAll()
+                fill()
+            }
+        }
+        head.addView(modeButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (40 * d).toInt()).apply { rightMargin = (4 * d).toInt() })
         head.addView(TextView(a).apply {
             text = "✕"; setTextColor(mutedText); textSize = 20f; gravity = Gravity.CENTER
             setOnClickListener { sfx.tick(); close() }
@@ -221,6 +236,8 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
             setStroke((1 * d).toInt().coerceAtLeast(1), if (terminal) accent else Color.argb(200, 190, 220, 255))
         }
         title.setTextColor(primaryText)
+        modeButton.setTextColor(accent)
+        modeButton.background = NexusUi.glass(d, 6f, terminal = terminal)
         search.setTextColor(primaryText)
         search.setHintTextColor(mutedText)
         search.background = NexusUi.glass(d, 6f, terminal = terminal)
@@ -310,7 +327,10 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
         val n = picked.size
         addBar.text = if (n == 1) "ADD 1 APP" else "ADD $n APPS"
         addBar.visibility = if (addMode && n > 0) VISIBLE else GONE
-        if (addMode) title.text = if (n > 0) "ADD TO NEXUS · $n SELECTED" else "ADD TO NEXUS"
+        title.text = if (addMode) (if (n > 0) "ADD TO NEXUS · $n SELECTED" else "ADD TO NEXUS") else "ALL APPS"
+        modeButton.text = if (addMode) "CANCEL" else "ADD APP"
+        modeButton.setTextColor(accent)
+        modeButton.background = NexusUi.glass(d, 6f, terminal = terminal)
     }
 
     // The list is built a few rows at a time: what's on screen first, the rest over the next frames,
