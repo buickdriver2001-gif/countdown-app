@@ -35,6 +35,10 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
                 private val inNexus: (String) -> Boolean) : FrameLayout(a) {
 
     private val d = resources.displayMetrics.density
+    private val terminal = NexusUi.terminal(a)
+    private val accent = if (terminal) Color.rgb(92, 235, 125) else NexusUi.BLUE
+    private val primaryText = if (terminal) Color.rgb(180, 255, 194) else NexusUi.TEXT
+    private val mutedText = if (terminal) Color.rgb(66, 160, 86) else NexusUi.MUTED
     private var apps: List<AppItem> = emptyList()
     private var addMode = false
     /** Apps ticked for adding (by package). */
@@ -74,7 +78,7 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
         isClickable = true
         isFocusable = true
         // Solid deep blue backdrop (nothing behind shows through), with a faint grid on top
-        background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+        background = if (terminal) Color.BLACK.let { android.graphics.drawable.ColorDrawable(it) } else android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(Color.rgb(4, 8, 24), Color.rgb(8, 16, 42), Color.rgb(2, 4, 12)))
         elevation = 30 * d
         // (No shadow: it covers the whole screen, so there's nothing for one to fall on, and it costs every frame)
@@ -82,24 +86,24 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
         addView(object : View(a) {
             val p = Paint()
             override fun onDraw(c: Canvas) {
-                p.color = Color.argb(14, 140, 190, 255); p.strokeWidth = 1f
+                p.color = if (terminal) Color.argb(22, 50, 205, 90) else Color.argb(14, 140, 190, 255); p.strokeWidth = 1f
                 var x = 0f; while (x < width) { c.drawLine(x, 0f, x, height.toFloat(), p); x += 40 * d }
                 var y = 0f; while (y < height) { c.drawLine(0f, y, width.toFloat(), y, p); y += 40 * d }
             }
         })
         // Header: title and close
         val head = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding((22 * d).toInt(), 0, (12 * d).toInt(), 0) }
-        title.apply { setTextColor(NexusUi.TEXT); textSize = 20f; letterSpacing = 0.3f; typeface = NexusUi.light }
+        title.apply { setTextColor(primaryText); textSize = 20f; letterSpacing = 0.3f; typeface = NexusUi.light }
         head.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         head.addView(TextView(a).apply {
-            text = "✕"; setTextColor(NexusUi.MUTED); textSize = 20f; gravity = Gravity.CENTER
+            text = "✕"; setTextColor(mutedText); textSize = 20f; gravity = Gravity.CENTER
             setOnClickListener { sfx.tick(); close() }
         }, LinearLayout.LayoutParams((48 * d).toInt(), (48 * d).toInt()))
         col.addView(head)
         // Search
         search.apply {
-            hint = "Search apps"; setSingleLine(); setTextColor(NexusUi.TEXT); setHintTextColor(Color.argb(140, 160, 185, 230))
-            textSize = 15f; typeface = NexusUi.light; background = NexusUi.glass(d, 6f)
+            hint = "Search apps"; setSingleLine(); setTextColor(primaryText); setHintTextColor(mutedText)
+            textSize = 15f; typeface = NexusUi.light; background = NexusUi.glass(d, 6f, terminal = terminal)
             setPadding((14 * d).toInt(), (10 * d).toInt(), (14 * d).toInt(), (10 * d).toInt())
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_GO
             setOnEditorActionListener { _, _, _ ->
@@ -126,12 +130,12 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
         addView(col)
         // Floating "Add N apps" bar for multi-select
         addBar.apply {
-            setTextColor(Color.WHITE); textSize = 15f; letterSpacing = 0.2f; typeface = NexusUi.light
+            setTextColor(if (terminal) primaryText else Color.WHITE); textSize = 15f; letterSpacing = 0.2f; typeface = NexusUi.light
             gravity = Gravity.CENTER
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = 26 * d
-                colors = intArrayOf(Color.rgb(70, 130, 245), Color.rgb(40, 85, 200))
-                setStroke((1 * d).toInt().coerceAtLeast(1), Color.argb(200, 190, 220, 255))
+                colors = if (terminal) intArrayOf(Color.rgb(0, 50, 18), Color.rgb(0, 20, 6)) else intArrayOf(Color.rgb(70, 130, 245), Color.rgb(40, 85, 200))
+                setStroke((1 * d).toInt().coerceAtLeast(1), if (terminal) accent else Color.argb(200, 190, 220, 255))
             }
             elevation = 8 * d
             visibility = GONE
@@ -258,7 +262,7 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
             }
             cv.tick.visibility = if (addMode) View.VISIBLE else View.GONE
             cv.tick.text = if (sel || added) "✓" else ""
-            (cv.tick.background as? android.graphics.drawable.GradientDrawable)?.setColor(when { added -> Color.rgb(70, 80, 100); sel -> Color.rgb(60, 120, 230); else -> Color.argb(120, 0, 0, 0) })
+            (cv.tick.background as? android.graphics.drawable.GradientDrawable)?.setColor(when { added -> Color.rgb(0, 50, 18); sel -> if (terminal) Color.rgb(0, 125, 38) else Color.rgb(60, 120, 230); else -> Color.argb(120, 0, 0, 0) })
             cv.icon.alpha = if (addMode && added) 0.45f else 1f
         }
     }
@@ -325,7 +329,7 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
         if (apps.isEmpty()) { grid.addView(section("LOADING…")); return }
         if (shown.isEmpty()) { grid.addView(section("NO MATCHES")); return }
         grid.addView(TextView(a).apply {
-            text = "Tap apps to select them, then tap Add."; setTextColor(NexusUi.MUTED); textSize = 12f; typeface = NexusUi.light
+            text = "Tap apps to select them, then tap Add."; setTextColor(mutedText); textSize = 12f; typeface = NexusUi.light
             setPadding((6 * d).toInt(), (6 * d).toInt(), 0, 0)
             visibility = if (addMode) View.VISIBLE else View.GONE
         }.also { hintView = it })
@@ -341,7 +345,7 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
     }
 
     private fun section(t: String) = TextView(a).apply {
-        text = t; setTextColor(NexusUi.BLUE); textSize = 11f; letterSpacing = 0.3f; typeface = NexusUi.light
+        text = t; setTextColor(accent); textSize = 11f; letterSpacing = 0.3f; typeface = NexusUi.light
         setPadding((6 * d).toInt(), (16 * d).toInt(), 0, (6 * d).toInt())
     }
 
@@ -384,14 +388,14 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
             text = if (sel || added) "✓" else ""; setTextColor(Color.WHITE); textSize = 12f; gravity = Gravity.CENTER
             background = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.OVAL
-                setColor(when { added -> Color.rgb(70, 80, 100); sel -> Color.rgb(60, 120, 230); else -> Color.argb(120, 0, 0, 0) })
+                setColor(when { added -> Color.rgb(0, 50, 18); sel -> if (terminal) Color.rgb(0, 125, 38) else Color.rgb(60, 120, 230); else -> Color.argb(120, 0, 0, 0) })
                 setStroke((1.5f * d).toInt(), Color.argb(220, 200, 225, 255))
             }
         }, FrameLayout.LayoutParams((22 * d).toInt(), (22 * d).toInt(), Gravity.END or Gravity.TOP))
         box.addView(iconFrame, LinearLayout.LayoutParams((52 * d).toInt(), (52 * d).toInt()))
         cells.getOrPut(item.pkg) { ArrayList() }.add(Cell(box, tickView, iconView).also { it.shown = "$addMode|$sel|$added" })
         box.addView(TextView(a).apply {
-            text = item.label; setTextColor(NexusUi.TEXT); textSize = 11.5f; typeface = NexusUi.light
+            text = item.label; setTextColor(primaryText); textSize = 11.5f; typeface = NexusUi.light
             gravity = Gravity.CENTER; maxLines = 2; setPadding(0, (6 * d).toInt(), 0, 0)
         })
         box.setOnClickListener {
