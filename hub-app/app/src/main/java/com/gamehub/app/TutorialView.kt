@@ -30,10 +30,10 @@ class TutorialView(private val a: Activity, private val sfx: Sfx, private val ac
     private class Page(val step: String, val title: String, val body: String, val buttons: List<Pair<String, () -> Unit>> = emptyList())
 
     private val d = resources.displayMetrics.density
-    private val terminal = NexusUi.terminal(a)
-    private val accent = if (terminal) Color.rgb(92, 235, 125) else NexusUi.BLUE
-    private val primaryText = if (terminal) Color.rgb(180, 255, 194) else NexusUi.TEXT
-    private val mutedText = if (terminal) Color.rgb(66, 160, 86) else NexusUi.MUTED
+    private val terminal: Boolean get() = NexusUi.terminal(a)
+    private val accent: Int get() = if (terminal) Color.rgb(92, 235, 125) else NexusUi.BLUE
+    private val primaryText: Int get() = if (terminal) Color.rgb(180, 255, 194) else NexusUi.TEXT
+    private val mutedText: Int get() = if (terminal) Color.rgb(66, 160, 86) else NexusUi.MUTED
     private val pages = listOf(
         Page("01", "Welcome to NEXUS",
             "NEXUS is a new home screen for your phone: your favourite apps and games in one place, with a look of its own.\n\nThis quick guide takes about a minute."),
@@ -64,6 +64,8 @@ class TutorialView(private val a: Activity, private val sfx: Sfx, private val ac
     private val titleView = TextView(a)
     private val bodyView = TextView(a)
     private val buttonBox = LinearLayout(a)
+    private lateinit var panelView: LinearLayout
+    private lateinit var dividerView: View
     private val dots = LinearLayout(a)
     private val back = TextView(a)
     private val next = TextView(a)
@@ -77,12 +79,14 @@ class TutorialView(private val a: Activity, private val sfx: Sfx, private val ac
             background = NexusUi.glass(d, 12f, strong = true, terminal = terminal)
             setPadding((24 * d).toInt(), (24 * d).toInt(), (24 * d).toInt(), (18 * d).toInt())
         }
+        panelView = panel
         stepView.apply { setTextColor(accent); textSize = 12f; letterSpacing = 0.4f; typeface = NexusUi.light }
         titleView.apply { setTextColor(primaryText); textSize = 22f; letterSpacing = 0.12f; typeface = NexusUi.light; setPadding(0, (6 * d).toInt(), 0, (12 * d).toInt()) }
         bodyView.apply { setTextColor(mutedText); textSize = 15f; typeface = NexusUi.light; setLineSpacing(0f, 1.25f) }
         panel.addView(stepView)
         panel.addView(titleView)
-        panel.addView(View(a).apply { setBackgroundColor(if (terminal) Color.argb(190, 48, 180, 78) else Color.argb(150, 140, 190, 255)) },
+        dividerView = View(a).apply { setBackgroundColor(if (terminal) Color.argb(190, 48, 180, 78) else Color.argb(150, 140, 190, 255)) }
+        panel.addView(dividerView,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (1 * d).toInt().coerceAtLeast(1)).apply { bottomMargin = (14 * d).toInt() })
         panel.addView(ScrollView(a).apply { addView(bodyView) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         buttonBox.orientation = LinearLayout.VERTICAL
@@ -107,6 +111,12 @@ class TutorialView(private val a: Activity, private val sfx: Sfx, private val ac
     }
 
     private fun show() {
+        panelView.background = NexusUi.glass(d, 12f, strong = true, terminal = terminal)
+        setBackgroundColor(if (terminal) Color.argb(245, 0, 8, 2) else Color.argb(235, 2, 4, 14))
+        stepView.setTextColor(accent); titleView.setTextColor(primaryText); bodyView.setTextColor(mutedText); back.setTextColor(mutedText)
+        dividerView.setBackgroundColor(if (terminal) Color.argb(190, 48, 180, 78) else Color.argb(150, 140, 190, 255))
+        next.setTextColor(Color.WHITE)
+        next.background = GradientDrawable().apply { cornerRadius = 22 * d; colors = if (terminal) intArrayOf(Color.rgb(0, 75, 25), Color.rgb(0, 28, 8)) else intArrayOf(Color.rgb(70, 130, 245), Color.rgb(40, 85, 200)); setStroke((1 * d).toInt().coerceAtLeast(1), if (terminal) accent else Color.argb(180, 190, 220, 255)) }
         val p = pages[page]
         stepView.text = "STEP ${p.step} / 0${pages.size}"
         titleView.text = p.title.uppercase()
