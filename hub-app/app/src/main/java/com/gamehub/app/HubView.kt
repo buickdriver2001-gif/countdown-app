@@ -1137,7 +1137,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val left = 22f * d
         val right = w - 22f * d
         // Keep the first app row clear of the status/header block, even on compact screens.
-        val top = 145f * d
+        val top = 158f * d
         val bottom = h - 154f * d - navInset
         listTop = top
         listBottom = bottom
@@ -1219,7 +1219,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.textAlign = Paint.Align.LEFT
         // (Rows slide in and out of view under the header and above the bottom line, rather than popping)
         c.save()
-        c.clipRect(0f, top - 4f * d, w, bottom + 4f * d)
+        c.clipRect(0f, top - 24f * d, w, bottom + 4f * d)
         val first = max(0, (scroll / rowH).toInt() - 1)
         val end = min(games.size, ((scroll + (bottom - top)) / rowH).toInt() + 2)
         text.textSize = 13f * d
