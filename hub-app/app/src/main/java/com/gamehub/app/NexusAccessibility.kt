@@ -1726,6 +1726,9 @@ class NexusAccessibility : AccessibilityService() {
     private fun homeButton() {
         // (Recent Apps up: it handles it, fading into the home screen)
         if (recents.showing) { recents.goNexus(); return }
+        // The app overlay and NEXUS's own home bar are separate views. Hide the app overlay
+        // before Android brings the launcher forward, so the two sets never overlap or swap visibly.
+        hideButtons("Home pressed")
         goHome()
     }
 
