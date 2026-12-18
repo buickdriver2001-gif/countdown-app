@@ -1125,19 +1125,10 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.textAlign = Paint.Align.LEFT; text.textSize = 9f * d
         text.color = Color.argb((180 * a).toInt(), 76, 190, 98)
         c.drawText("${games.size} ENTRIES  /  SCROLL TO BROWSE", left, bottom + 23f * d, text)
-        val gapB = 12f * d
-        val pw = min(160f * d, (w - 48f * d - gapB) / 2f)
-        val bx = w / 2f - (pw * 2f + gapB) / 2f
         val barTop = h - 108f * d - navInset; val barBottom = h - 64f * d - navInset
-        addRect.set(bx, barTop, bx + pw, barBottom)
-        allAppsRect.set(bx + pw + gapB, barTop, bx + pw * 2f + gapB, barBottom)
-        fill.color = Color.argb((28 * a).toInt(), 60, 255, 100)
-        c.drawRect(addRect, fill); c.drawRect(allAppsRect, fill)
-        line.color = Color.argb((170 * a).toInt(), 70, 225, 110)
-        c.drawRect(addRect, line); c.drawRect(allAppsRect, line)
-        text.textAlign = Paint.Align.CENTER; text.textSize = 10f * d; text.color = Color.argb((235 * a).toInt(), 120, 255, 145)
-        c.drawText("+ ADD APP", addRect.centerX(), addRect.centerY() + 3f * d, text)
-        c.drawText("[ ALL APPS ]", allAppsRect.centerX(), allAppsRect.centerY() + 3f * d, text)
+        addRect.setEmpty()
+        allAppsRect.set(w * 0.2f, barTop, w * 0.8f, barBottom)
+        bottomPill(c, allAppsRect, "ALL APPS", 2, a)
         text.textAlign = Paint.Align.LEFT
         // Subtle scan lines: static and inexpensive, not a full-screen animation layer.
         fill.color = Color.argb((9 * a).toInt(), 70, 255, 120)
@@ -1470,19 +1461,20 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
 
     private val allAppsRect = RectF()
     private val systemRect = RectF()
+    private var bottomPulse = 0f
 
     /** A glass pill with a small glyph and a label (glyph 0 = stacked cards, 1 = gauge, 2 = grid, 3 = plus). */
     private fun bottomPill(c: Canvas, r: RectF, label: String, glyph: Int, a: Float) {
-        if (ps2Menu || dataGrid) {
-            // PS2 style: soft glowing words, no box (each glow only as wide as its button, so they don't run together)
-            val sx = min(2.4f, r.width() / (r.height() * 0.9f) * 0.55f)
-            c.save(); c.scale(sx, 0.6f, r.centerX(), r.centerY())
-            glow(c, r.centerX(), r.centerY(), r.height() * 0.9f, (55 * a).toInt())
-            c.restore()
+        val pulse = bottomPulse.coerceIn(0f, 1f)
+        if (terminal) {
+            fill.color = Color.argb(((26 + 70 * pulse) * a).toInt(), 0, 155, 48)
+            c.drawRoundRect(r, 12 * d, 12 * d, fill)
+            line.strokeWidth = (1.2f + pulse) * d; line.color = Color.argb(((150 + 105 * pulse) * a).toInt(), 82, 245, 125)
+            c.drawRoundRect(r, 12 * d, 12 * d, line)
         } else {
-            fill.color = Color.argb((60 * a).toInt(), 40, 80, 200)
+            fill.color = Color.argb(((45 + 85 * pulse) * a).toInt(), 40, 95, 210)
             c.drawRoundRect(r, 18 * d, 18 * d, fill)
-            line.strokeWidth = 1f * d; line.color = Color.argb((120 * a).toInt(), 140, 190, 255)
+            line.strokeWidth = (1f + pulse) * d; line.color = Color.argb(((120 + 100 * pulse) * a).toInt(), 140, 190, 255)
             c.drawRoundRect(r, 18 * d, 18 * d, line)
         }
         text.textAlign = Paint.Align.LEFT; text.textSize = 11 * d; text.letterSpacing = 0.18f
@@ -2052,17 +2044,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         hexPath.close()
         line.strokeWidth = 2f * d; line.color = Color.argb((235 * a).toInt(), 140, 200, 255); c.drawPath(hexPath, line)
         fill.color = Color.argb((235 * a).toInt(), 140, 200, 255); c.drawCircle(hx, hy, 3 * d, fill)
-        // Add app
-        text.textSize = 12.5f * d; text.letterSpacing = 0.04f
-        val label = "Add app"
-        val lw = text.measureText(label)
-        addRect.set(allAppsRect.right + 8 * d, allAppsRect.top, allAppsRect.right + 8 * d + 30 * d + lw, allAppsRect.bottom)
-        fill.color = Color.argb((22 * a).toInt(), 200, 225, 255); c.drawRoundRect(addRect, 8 * d, 8 * d, fill)
-        line.strokeWidth = 1.6f * d; line.color = Color.argb((230 * a).toInt(), 220, 235, 255)
-        val px0 = addRect.left + 14 * d; val pcy = addRect.centerY()
-        c.drawLine(px0 - 5 * d, pcy, px0 + 5 * d, pcy, line); c.drawLine(px0, pcy - 5 * d, px0, pcy + 5 * d, line)
-        text.textAlign = Paint.Align.LEFT; text.color = Color.argb((235 * a).toInt(), 230, 238, 255)
-        c.drawText(label, px0 + 11 * d, pcy + 4.5f * d, text)
+
         // The time and the date, on the right
         updateClock()
         text.textAlign = Paint.Align.RIGHT
@@ -2962,6 +2944,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                 val nowMs = android.os.SystemClock.uptimeMillis()
                 if (drewAt != 0L && nowMs - drewAt > 800L) wake(nowMs - drewAt)
                 downX = e.x; downY = e.y; lastY = e.y; lastX = e.x
+                if (allAppsRect.contains(e.x, e.y)) { bottomPulse = 1f; invalidate() }
                 dragging = false; longFired = false
                 maxTravel = 0f
                 caught = kotlin.math.abs(scrollVel) > 40 * d || scroll < -2 * d || scroll > maxScroll + 2 * d
@@ -3112,10 +3095,8 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                     sfx.tick(); onSystem()
                 } else if (!longFired && launchFlash <= 0f && t > readyT && recentRect.contains(e.x, e.y)) {
                     sfx.tick(); onRecent()
-                } else if (!longFired && launchFlash <= 0f && t > readyT && addRect.contains(e.x, e.y)) {
-                    sfx.tick(); onAdd()
                 } else if (!longFired && launchFlash <= 0f && t > readyT && allAppsRect.contains(e.x, e.y)) {
-                    sfx.tick(); onDrawer()
+                    bottomPulse = 1f; invalidate(); sfx.confirm(); onDrawer()
                 } else if (!longFired && launchFlash <= 0f && t > readyT && gearRect.contains(e.x, e.y)) {
                     sfx.tick(); onSettings()
                 } else if (!longFired && launchFlash <= 0f && t > readyT && e.y < 44 * d && downY < 44 * d) {
