@@ -3064,8 +3064,9 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                 caught = kotlin.math.abs(scrollVel) > 40 * d || scroll < -2 * d || scroll > maxScroll + 2 * d
                 homing = false
                 snapTo = Float.NaN
-                // Already at the top: a swipe down from here pulls down the notifications
-                pullArmed = !caught && scroll <= 1f * d
+                // Notification shade is reserved for a deliberate pull from the top status-bar area.
+                // Never open the phone's notification panel from a swipe that starts in the middle of the home screen.
+                pullArmed = false
                 // On the status bar: a tap or a swipe down there brings down the notifications (never moves the list)
                 fromBar = e.y < 48 * d && !gearRect.contains(e.x, e.y)
                 barPulled = false
