@@ -1408,6 +1408,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val gapB = 12 * d
         val pw = min(142 * d, (w - 48 * d - gapB) / 2f)
         val bx0 = w / 2 - (pw * 2 + gapB) / 2
+        bottomPulse = max(0f, bottomPulse - dt * 5f)
         val barTop = h - 54 * d - navInset; val barBottom = h - 18 * d - navInset
         recentRect.setEmpty()
         systemRect.setEmpty()
@@ -1482,7 +1483,8 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val gw = 14 * d
         val x0 = r.centerX() - (gw + 8 * d + tw) / 2
         val cy = r.centerY()
-        line.color = Color.argb((220 * a).toInt(), 200, 225, 255); fill.color = Color.argb((220 * a).toInt(), 200, 225, 255)
+        val ink = if (terminal) Color.rgb(112, 255, 142) else Color.rgb(200, 225, 255)
+        line.color = Color.argb((220 * a).toInt(), Color.red(ink), Color.green(ink), Color.blue(ink)); fill.color = line.color
         when (glyph) {
             0 -> { // stacked cards
                 glyphR.set(x0, cy - 6 * d, x0 + 10 * d, cy + 7 * d); c.drawRoundRect(glyphR, 2 * d, 2 * d, line)
