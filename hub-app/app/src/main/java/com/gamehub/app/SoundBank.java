@@ -28,8 +28,8 @@ public final class SoundBank {
     public static final String[] OPEN_NAMES = {"Rising glass", "Bright chord", "Warm swell", "Whoosh", "Deep bell", "Arcade", "Harp", "Sparkle", "Portal", "Bright swoosh", "Soft ding", "Off"};
 
     /** The home screen's background music. */
-    public static final String[] BG_IDS = {"drone", "pad", "night", "ocean", "stars", "rain", "pulse", "musicbox", "dash", "desk"};
-    public static final String[] BG_NAMES = {"Deep drone", "Warm pad", "Night wind", "Ocean", "Starlight", "Soft rain", "Slow pulse", "Music box", "Dashboard", "Desktop"};
+    public static final String[] BG_IDS = {"drone", "pad", "night", "ocean", "stars", "rain", "pulse", "musicbox", "dash", "desk", "terminal"};
+    public static final String[] BG_NAMES = {"Deep drone", "Warm pad", "Night wind", "Ocean", "Starlight", "Soft rain", "Slow pulse", "Music box", "Dashboard", "Desktop", "System console"};
 
     public static String name(String[] ids, String[] names, String id) {
         for (int i = 0; i < ids.length; i++) if (ids[i].equals(id)) return names[i];
@@ -509,6 +509,7 @@ public final class SoundBank {
             case "musicbox": musicBox(out, n); break;
             case "dash": dashboard(out, n); break;
             case "desk": desktop(out, n); break;
+            case "terminal": terminalConsole(out, n); break;
             default: drone(out, n); break;
         }
         // The lows a phone's speaker can't play are taken away (pushed hard at full volume, they only make it buzz
