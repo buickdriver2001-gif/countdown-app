@@ -1251,7 +1251,7 @@ class MainActivity : Activity(), NexusUi.NavHost {
     private fun styleSounds(s: String): Array<String>? = when (s) {
         "dash" -> arrayOf("airy", "airy", "swoosh", "dash")
         "desk" -> arrayOf("soft", "mouse", "ding", "desk")
-        "terminal" -> arrayOf("airy", "airy", "swoosh", "dash")
+        "terminal" -> arrayOf("terminal_tick", "terminal_tap", "terminal_boot", "terminal")
         else -> null
     }
 
