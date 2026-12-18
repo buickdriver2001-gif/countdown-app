@@ -35,10 +35,10 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
                 private val inNexus: (String) -> Boolean) : FrameLayout(a) {
 
     private val d = resources.displayMetrics.density
-    private val terminal = NexusUi.terminal(a)
-    private val accent = if (terminal) Color.rgb(92, 235, 125) else NexusUi.BLUE
-    private val primaryText = if (terminal) Color.rgb(180, 255, 194) else NexusUi.TEXT
-    private val mutedText = if (terminal) Color.rgb(66, 160, 86) else NexusUi.MUTED
+    private val terminal: Boolean get() = NexusUi.terminal(a)
+    private val accent: Int get() = if (terminal) Color.rgb(92, 235, 125) else NexusUi.BLUE
+    private val primaryText: Int get() = if (terminal) Color.rgb(180, 255, 194) else NexusUi.TEXT
+    private val mutedText: Int get() = if (terminal) Color.rgb(66, 160, 86) else NexusUi.MUTED
     private var apps: List<AppItem> = emptyList()
     private var addMode = false
     /** Apps ticked for adding (by package). */
@@ -257,7 +257,7 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
         for (cv in cells[pkg] ?: return) {
             if (cv.shown == state) continue
             cv.shown = state
-            cv.box.background = if (sel) NexusUi.glass(d, 8f, strong = true) else android.graphics.drawable.StateListDrawable().apply {
+            cv.box.background = if (sel) NexusUi.glass(d, 8f, strong = true, terminal = terminal) else android.graphics.drawable.StateListDrawable().apply {
                 addState(intArrayOf(android.R.attr.state_pressed), NexusUi.glass(d, 8f, strong = true))
             }
             cv.tick.visibility = if (addMode) View.VISIBLE else View.GONE
@@ -389,7 +389,7 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
             background = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.OVAL
                 setColor(when { added -> Color.rgb(0, 50, 18); sel -> if (terminal) Color.rgb(0, 125, 38) else Color.rgb(60, 120, 230); else -> Color.argb(120, 0, 0, 0) })
-                setStroke((1.5f * d).toInt(), Color.argb(220, 200, 225, 255))
+                setStroke((1.5f * d).toInt(), if (terminal) Color.argb(230, 75, 235, 115) else Color.argb(220, 200, 225, 255))
             }
         }, FrameLayout.LayoutParams((22 * d).toInt(), (22 * d).toInt(), Gravity.END or Gravity.TOP))
         box.addView(iconFrame, LinearLayout.LayoutParams((52 * d).toInt(), (52 * d).toInt()))
