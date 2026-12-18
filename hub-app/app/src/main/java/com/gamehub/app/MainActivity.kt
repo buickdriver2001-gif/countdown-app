@@ -1311,6 +1311,8 @@ class MainActivity : Activity(), NexusUi.NavHost {
         prefs.edit().putString("homeStyle", s).apply()
         styleFlags(s)
         hub.styleChanged()
+        if (::navBar.isInitialized) navBar.invalidate()
+        NexusAccessibility.instance?.refreshAppButtons()
         // Its own sounds come with it (they can still be changed in Sounds & music)
         styleSounds(s)?.let { set ->
             Sfx.setChoice(this, Sfx.SCROLL, set[0]); Sfx.setChoice(this, Sfx.TAP, set[1]); Sfx.setChoice(this, Sfx.OPEN, set[2])
