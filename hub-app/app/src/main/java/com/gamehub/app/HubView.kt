@@ -1405,7 +1405,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.textAlign = Paint.Align.CENTER
         text.textSize = 10.5f * d; text.letterSpacing = 0.12f
         text.color = Color.argb((110 * a).toInt(), 160, 185, 230)
-        // Bottom bar: ADD APP · ALL APPS (Recent Apps is the square button)
+        // Bottom bar: one All Apps button; add mode lives inside the drawer.
         val gapB = 12 * d
         val pw = min(142 * d, (w - 48 * d - gapB) / 2f)
         val bx0 = w / 2 - (pw * 2 + gapB) / 2
@@ -1502,7 +1502,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             }
             else -> for (gx in 0..2) for (gy in 0..2) c.drawRect(x0 + gx * 5 * d, cy - 7 * d + gy * 5 * d, x0 + 3 * d + gx * 5 * d, cy - 4 * d + gy * 5 * d, fill)
         }
-        text.color = Color.argb((230 * a).toInt(), 220, 235, 255)
+        text.color = Color.argb((230 * a).toInt(), Color.red(ink), Color.green(ink), Color.blue(ink))
         c.drawText(label, x0 + gw + 8 * d, cy + 4 * d, text)
         text.textAlign = Paint.Align.CENTER
     }
