@@ -1300,6 +1300,7 @@ class MainActivity : Activity(), NexusUi.NavHost {
             "dash" -> { box(0.1f, 0.2f, 0.9f, 0.48f, Color.argb(200, 150, 220, 130), 4f); box(0.1f, 0.54f, 0.9f, 0.8f, Color.argb(110, 210, 240, 220), 4f) }
             "desk" -> { for (y in 0 until 3) for (x in 0 until 3) box(0.14f + x * 0.26f, 0.14f + y * 0.2f, 0.3f + x * 0.26f, 0.26f + y * 0.2f, Color.argb(200, 220, 235, 255), 2.5f)
                 box(0f, 0.9f, 1f, 1f, Color.argb(200, 10, 20, 40), 0f) }
+            "terminal" -> { box(0.08f, 0.12f, 0.92f, 0.88f, Color.BLACK, 1f); for (i in 0 until 4) box(0.18f, 0.28f + i * 0.13f, if (i == 1) 0.78f else 0.66f, 0.31f + i * 0.13f, Color.rgb(80, 235, 115), 0f) }
             else -> { box(0.1f, 0.2f, 0.9f, 0.4f, glass, 3f); box(0.1f, 0.44f, 0.48f, 0.66f, lit, 3f); box(0.52f, 0.44f, 0.9f, 0.66f, glass, 3f); box(0.1f, 0.7f, 0.9f, 0.85f, glass, 3f) }
         }
         b
