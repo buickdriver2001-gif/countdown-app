@@ -1048,6 +1048,7 @@ class MainActivity : Activity(), NexusUi.NavHost {
             NexusUi.Option.header("Home screen"),
             NexusUi.Option("Home style", value = styleName(), more = true) { chooseHomeStyle(back = back) },
             NexusUi.Option("Spinning objects", value = ObjectDesign.summary(), more = true) { objectSettings() },
+            NexusUi.Option("Performance", value = if (prefs.getBoolean("reducedMotion", true)) "Balanced" else "Full effects", more = true) { performanceSettings() },
             NexusUi.Option("Layout & wallpaper", more = true) { homeScreenSettings() },
             NexusUi.Option("App order", value = if (alphabetical()) "A–Z" else "Your own") { toggleAlphabetical(back = back) },
             NexusUi.Option("Notifications", value = notifSummary(), more = true) { notificationSettings(back = back) },
@@ -1065,6 +1066,24 @@ class MainActivity : Activity(), NexusUi.NavHost {
         ), cancel = "Done")
     }
 
+    /** Settings → Performance: tune the home screen for smooth everyday use. */
+    private fun performanceSettings() {
+        val reduced = prefs.getBoolean("reducedMotion", true)
+        NexusUi.panel(this, "Performance",
+            "Balanced mode limits decorative background animation while keeping app launches, scrolling and touch feedback responsive.",
+            listOf(
+                NexusUi.Option("Balanced (recommended)", value = if (reduced) "✓" else "") {
+                    prefs.edit().putBoolean("reducedMotion", true).apply()
+                    hub.reducedMotion = true
+                    performanceSettings()
+                },
+                NexusUi.Option("Full effects", value = if (!reduced) "✓" else "") {
+                    prefs.edit().putBoolean("reducedMotion", false).apply()
+                    hub.reducedMotion = false
+                    performanceSettings()
+                }
+            ), cancel = "Back", back = { homeSettings() })
+    }
     /** Settings → Layout & wallpaper (the style itself is Settings → Home style). */
     private fun homeScreenSettings() {
         val isHome = HomeMode.isDefault(this)
@@ -1230,10 +1249,10 @@ class MainActivity : Activity(), NexusUi.NavHost {
     }
 
     /** The home screen's style: "ps2" (the List style), "grid" (the data grid), "archive", "dash" (Dashboard), "desk" (Desktop) or "tiles". */
-    private fun homeStyle(): String = prefs.getString("homeStyle", "ps2").let { if (it != null && it in listOf("grid", "tiles", "archive", "dash", "desk")) it else "ps2" }
+    private fun homeStyle(): String = prefs.getString("homeStyle", "ps2").let { if (it != null && it in listOf("grid", "tiles", "archive", "dash", "desk", "terminal")) it else "ps2" }
 
     private fun styleName(s: String = homeStyle()) = when (s) {
-        "grid" -> "Data grid"; "tiles" -> "Tiles"; "archive" -> "Archive"; "dash" -> "Dashboard"; "desk" -> "Desktop"; else -> "List"
+        "grid" -> "Data grid"; "tiles" -> "Tiles"; "archive" -> "Archive"; "dash" -> "Dashboard"; "desk" -> "Desktop"; "terminal" -> "Terminal"; else -> "List"
     }
 
     /** How the home screen draws each style (the dashboard scrolls like the list; the archive and desktop tap like the data grid). */
@@ -1241,7 +1260,7 @@ class MainActivity : Activity(), NexusUi.NavHost {
         hub.objectsOnHome = prefs.getBoolean("objHome", true)
         hub.ps2Menu = s == "ps2" || s == "dash"
         hub.dataGrid = s == "grid" || s == "archive" || s == "desk"
-        hub.archive = s == "archive"; hub.dashboard = s == "dash"; hub.desktop = s == "desk"
+        hub.archive = s == "archive"; hub.dashboard = s == "dash"; hub.desktop = s == "desk"; hub.terminal = s == "terminal"
     }
 
     /**
@@ -1260,14 +1279,15 @@ class MainActivity : Activity(), NexusUi.NavHost {
      * view above it, so each style shows the moment it's tapped.
      */
     private fun chooseHomeStyle(back: () -> Unit = { homeScreenSettings() }) {
-        val keys = listOf("ps2", "grid", "archive", "dash", "desk", "tiles")
+        val keys = listOf("ps2", "grid", "archive", "dash", "desk", "tiles", "terminal")
         val about = mapOf(
             "ps2" to "One app per line",
             "grid" to "Glass blocks",
             "archive" to "3D blocks, gray room",
             "dash" to "Big sliding panels",
             "desk" to "Icons and a taskbar",
-            "tiles" to "Tiles in sizes you pick")
+            "tiles" to "Tiles in sizes you pick",
+            "terminal" to "Green phosphor command console")
         NexusUi.sheet(this, "Home style", listOf(NexusUi.Tab("Styles", {
             keys.map { k -> NexusUi.Card(styleName(k), about[k], picture = { iv -> iv.setImageBitmap(stylePicture(k)) }, chosen = { homeStyle() == k }) {
                 if (homeStyle() != k) applyHomeStyle(k)
@@ -1299,6 +1319,10 @@ class MainActivity : Activity(), NexusUi.NavHost {
             "dash" -> { box(0.1f, 0.2f, 0.9f, 0.48f, Color.argb(200, 150, 220, 130), 4f); box(0.1f, 0.54f, 0.9f, 0.8f, Color.argb(110, 210, 240, 220), 4f) }
             "desk" -> { for (y in 0 until 3) for (x in 0 until 3) box(0.14f + x * 0.26f, 0.14f + y * 0.2f, 0.3f + x * 0.26f, 0.26f + y * 0.2f, Color.argb(200, 220, 235, 255), 2.5f)
                 box(0f, 0.9f, 1f, 1f, Color.argb(200, 10, 20, 40), 0f) }
+            "terminal" -> {
+                box(0.08f, 0.12f, 0.92f, 0.88f, Color.rgb(1, 8, 4), 1f)
+                for (i in 0 until 5) box(0.14f, 0.22f + i * 0.11f, 0.86f, 0.27f + i * 0.11f, if (i == 1) Color.rgb(25, 170, 85) else Color.rgb(8, 72, 38), 0f)
+            }
             else -> { box(0.1f, 0.2f, 0.9f, 0.4f, glass, 3f); box(0.1f, 0.44f, 0.48f, 0.66f, lit, 3f); box(0.52f, 0.44f, 0.9f, 0.66f, glass, 3f); box(0.1f, 0.7f, 0.9f, 0.85f, glass, 3f) }
         }
         b
