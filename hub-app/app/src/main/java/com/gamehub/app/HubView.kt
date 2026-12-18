@@ -1051,7 +1051,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val left = 22f * d
         val right = w - 22f * d
         // Keep the first app row clear of the status/header block, even on compact screens.
-        val top = 148f * d
+        val top = 172f * d
         val bottom = h - 154f * d - navInset
         listTop = top
         listBottom = bottom
@@ -1096,11 +1096,10 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val panelTop = 86f * d
         val panelBottom = 137f * d
         val gap = 7f * d
-        val panelW = (right - left - gap * 2f) / 3f
-        val readyCount = games.count { it.installed }
-        val panelLabels = arrayOf("LOCAL TIME", "DATE / BUILD", "APP INDEX")
-        val panelValues = arrayOf(clockText, dateFmt.format(Date()), "%02d / %02d".format(readyCount, games.size))
-        for (i in 0..2) {
+        val panelW = (right - left - gap) / 2f
+        val panelLabels = arrayOf("LOCAL TIME", "DATE")
+        val panelValues = arrayOf(clockText, dateFmt.format(Date()))
+        for (i in 0..1) {
             val px = left + i * (panelW + gap)
             panelR.set(px, panelTop, px + panelW, panelBottom)
             fill.color = Color.argb((22 * a).toInt(), 0, 145, 42)
