@@ -1051,7 +1051,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val left = 22f * d
         val right = w - 22f * d
         // Keep the first app row clear of the status/header block, even on compact screens.
-        val top = 172f * d
+        val top = 126f * d
         val bottom = h - 154f * d - navInset
         listTop = top
         listBottom = bottom
@@ -1092,31 +1092,6 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.color = Color.argb((120 * a).toInt(), 70, 150, 85)
         c.drawText("----------------------------------------------------------------", left, 78f * d, text)
 
-        // Instrument-panel readout: a terminal should feel like a live system console, not a game menu.
-        val panelTop = 86f * d
-        val panelBottom = 137f * d
-        val gap = 7f * d
-        val panelW = (right - left - gap) / 2f
-        val panelLabels = arrayOf("LOCAL TIME", "DATE")
-        val panelValues = arrayOf(clockText, dateFmt.format(Date()))
-        for (i in 0..1) {
-            val px = left + i * (panelW + gap)
-            panelR.set(px, panelTop, px + panelW, panelBottom)
-            fill.color = Color.argb((22 * a).toInt(), 0, 145, 42)
-            c.drawRect(panelR, fill)
-            line.color = Color.argb((125 * a).toInt(), 48, 180, 82)
-            line.strokeWidth = 1f * d
-            c.drawRect(panelR, line)
-            text.textAlign = Paint.Align.LEFT
-            text.typeface = Typeface.create("monospace", Typeface.NORMAL)
-            text.textSize = 7f * d
-            text.color = Color.argb((150 * a).toInt(), 68, 174, 92)
-            c.drawText(panelLabels[i], px + 6f * d, panelTop + 13f * d, text)
-            text.typeface = Typeface.create("monospace", Typeface.BOLD)
-            text.textSize = if (i == 0) 17f * d else 12f * d
-            text.color = Color.argb((245 * a).toInt(), 112, 255, 142)
-            c.drawText(panelValues[i], px + 6f * d, panelTop + 37f * d, text)
-        }
         text.typeface = Typeface.create("monospace", Typeface.NORMAL)
         text.textAlign = Paint.Align.LEFT
         val visible = max(1, ((bottom - top) / rowH).toInt() + 1)
