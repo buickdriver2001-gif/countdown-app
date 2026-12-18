@@ -1089,7 +1089,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val grid = dataGrid && !list
         // (Data grid: a little more room at the top, for the chosen app's name)
         listTop = if (terminal) max(h * 0.17f, 118 * d) else if (grid && !desktop) max(h * 0.13f, 104 * d) else max(h * 0.12f, 88 * d); listBottom = h - 76 * d - navInset
-        val gap = if (list) (if (dashboard) 12 * d else 4 * d) else if (grid) (if (desktop) 6 * d else 14 * d) else 10 * d
+        val gap = if (list) (if (dashboard) 12 * d else if (terminal) 8 * d else 4 * d) else if (grid) (if (desktop) 6 * d else 14 * d) else 10 * d
         val left = 18 * d; val right = w - 18 * d
         val cols = if (list) 1 else if (grid) (if (desktop) 4 else 3) else gridCols.coerceIn(2, 6)
         layoutCols = cols
@@ -1210,7 +1210,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                 lastCentred = centred
             }
         }
-        if (list) {
+        if (list && !terminal) {
             val top = listTop - 40 * d; val bot = listBottom + 30 * d
             c.save(); c.translate(0f, top); c.scale(1f, bot - top)
             fill.color = Color.WHITE; fill.alpha = (255 * a).toInt().coerceIn(0, 255); fill.shader = menuScrim
