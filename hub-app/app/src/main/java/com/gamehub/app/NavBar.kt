@@ -81,7 +81,7 @@ class NavBar(c: Context, private val onBack: () -> Unit, private val onHome: () 
     }
 
     private val d = resources.displayMetrics.density
-    private val terminal = context.getSharedPreferences("hub", Context.MODE_PRIVATE).getString("homeStyle", "ps2") == "terminal"
+    private val terminal: Boolean get() = context.getSharedPreferences("hub", Context.MODE_PRIVATE).getString("homeStyle", "ps2") == "terminal"
     private val strip = Paint(Paint.ANTI_ALIAS_FLAG)
     private var current = ""
     /** Over other apps: a solid bar, so the phone's own buttons underneath don't show through. */
