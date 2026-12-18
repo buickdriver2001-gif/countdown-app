@@ -1092,7 +1092,6 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val visible = max(1, ((bottom - top) / rowH).toInt() + 1)
         val offset = (scroll / rowH).toInt().coerceIn(0, max(0, games.size - 1))
         val end = min(games.size, offset + visible)
-        rows.clear()
         for (idx in offset until end) {
             val y = top + idx * rowH - scroll
             val r = RectF(left - 7f * d, y - 22f * d, right + 5f * d, y + 13f * d)
