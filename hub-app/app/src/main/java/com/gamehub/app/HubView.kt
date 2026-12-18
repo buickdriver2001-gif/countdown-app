@@ -248,6 +248,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             archive -> drawDust(c, intro)
             dashboard -> drawRibbons(c, intro)
             desktop -> {}
+            terminal -> {}
             else -> {
                 if (!terminal) {
                 val tw = System.nanoTime()
