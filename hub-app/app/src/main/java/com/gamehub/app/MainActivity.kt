@@ -1258,7 +1258,7 @@ class MainActivity : Activity(), NexusUi.NavHost {
     /** How the home screen draws each style (the dashboard scrolls like the list; the archive and desktop tap like the data grid). */
     private fun styleFlags(s: String) {
         hub.objectsOnHome = prefs.getBoolean("objHome", true)
-        hub.ps2Menu = s == "ps2" || s == "dash"
+        hub.ps2Menu = s == "ps2" || s == "dash" || s == "terminal"
         hub.dataGrid = s == "grid" || s == "archive" || s == "desk"
         hub.archive = s == "archive"; hub.dashboard = s == "dash"; hub.desktop = s == "desk"; hub.terminal = s == "terminal"
     }
