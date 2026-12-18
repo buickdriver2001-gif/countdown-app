@@ -118,9 +118,9 @@ class Sfx {
             val p = prefs(c)
             on = p.getBoolean("menuSounds", true)
             val terminal = p.getString("homeStyle", "ps2") == "terminal"
-            scrollId = if (terminal) "pulse" else (p.getString("sfxScroll", "glass") ?: "glass")
-            tapId = if (terminal) "retro" else (p.getString("sfxTap", "glass") ?: "glass")
-            openId = if (terminal) "portal" else (p.getString("sfxOpen", "rise") ?: "rise")
+            scrollId = if (terminal) "terminal_tick" else (p.getString("sfxScroll", "glass") ?: "glass")
+            tapId = if (terminal) "terminal_tap" else (p.getString("sfxTap", "glass") ?: "glass")
+            openId = if (terminal) "terminal_boot" else (p.getString("sfxOpen", "rise") ?: "rise")
             volume = p.getFloat("sfxVol", 1f).coerceIn(0.1f, 1f)
             version++
         }
