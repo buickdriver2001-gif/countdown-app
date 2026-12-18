@@ -1096,7 +1096,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             text.textSize = 13f * d
             text.color = Color.argb(((if (chosen) 255 else 185) * a).toInt(), if (chosen) 150 else 82, 255, if (chosen) 172 else 118)
             val prefix = if (chosen) ">" else "[ ]"
-            val name = android.text.TextUtils.ellipsize(games[idx].name, text, right - left - 56f * d, android.text.TextUtils.TruncateAt.END).toString()
+            val name = android.text.TextUtils.ellipsize(games[idx].name, android.text.TextPaint(text), right - left - 56f * d, android.text.TextUtils.TruncateAt.END).toString()
             c.drawText("$prefix  ${name.uppercase(Locale.getDefault())}", left, y, text)
             text.textAlign = Paint.Align.RIGHT
             text.textSize = 8f * d
