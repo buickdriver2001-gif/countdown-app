@@ -48,12 +48,12 @@ class NavBar(c: Context, private val onBack: () -> Unit, private val onHome: () 
          * Draws the buttons (as a picture) along the bottom of [c], exactly where the real ones sit: used on the
          * cover while Recent Apps opens, so the buttons stay put instead of disappearing for a moment.
          */
-        fun drawPicture(c: Canvas, w: Float, h: Float, order: String, d: Float, bh: Float = HEIGHT_DP * d) {
+        fun drawPicture(c: Canvas, w: Float, h: Float, order: String, d: Float, bh: Float = HEIGHT_DP * d, terminal: Boolean = false) {
             if (order == "off") return
             val top = h - bh
-            sPaint.color = Color.argb(120, 4, 8, 22); c.drawRect(0f, top, w, h, sPaint)
-            sPaint.color = Color.argb(60, 140, 190, 255); c.drawRect(0f, top, w, top + 1f * d, sPaint)
-            sLine.strokeWidth = 1.8f * d; sLine.color = Color.argb(200, 200, 222, 255)
+            sPaint.color = if (terminal) Color.argb(235, 0, 12, 4) else Color.argb(120, 4, 8, 22); c.drawRect(0f, top, w, h, sPaint)
+            sPaint.color = if (terminal) Color.argb(150, 45, 210, 85) else Color.argb(60, 140, 190, 255); c.drawRect(0f, top, w, top + 1f * d, sPaint)
+            sLine.strokeWidth = 1.8f * d; sLine.color = if (terminal) Color.argb(230, 112, 255, 142) else Color.argb(200, 200, 222, 255)
             val keys = if (order == "rhb") "rhb" else "bhr"
             for ((i, k) in keys.withIndex()) {
                 val cx = w * (i * 2 + 1) / 6f; val cy = top + bh / 2
@@ -81,6 +81,7 @@ class NavBar(c: Context, private val onBack: () -> Unit, private val onHome: () 
     }
 
     private val d = resources.displayMetrics.density
+    private val terminal = context.getSharedPreferences("hub", Context.MODE_PRIVATE).getString("homeStyle", "ps2") == "terminal"
     private val strip = Paint(Paint.ANTI_ALIAS_FLAG)
     private var current = ""
     /** Over other apps: a solid bar, so the phone's own buttons underneath don't show through. */
@@ -110,9 +111,9 @@ class NavBar(c: Context, private val onBack: () -> Unit, private val onHome: () 
 
     override fun onDraw(c: Canvas) {
         // A faint glass strip with a fine glowing line on top, in the NEXUS style
-        strip.color = if (solid) Color.rgb(5, 9, 24) else Color.argb(120, 4, 8, 22)
+        strip.color = if (terminal) Color.rgb(0, 10, 3) else if (solid) Color.rgb(5, 9, 24) else Color.argb(120, 4, 8, 22)
         c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), strip)
-        strip.color = Color.argb(60, 140, 190, 255)
+        strip.color = if (terminal) Color.argb(150, 45, 210, 85) else Color.argb(60, 140, 190, 255)
         c.drawRect(0f, 0f, width.toFloat(), 1f * d, strip)
     }
 
@@ -136,8 +137,8 @@ class NavBar(c: Context, private val onBack: () -> Unit, private val onHome: () 
 
         override fun onDraw(c: Canvas) {
             val cx = width / 2f; val cy = height / 2f
-            if (isPressed) { glow.color = Color.argb(70, 90, 150, 255); c.drawCircle(cx, cy, 20 * d, glow) }
-            line.color = Color.argb(if (isPressed) 255 else 200, 200, 222, 255)
+            if (isPressed) { glow.color = if (terminal) Color.argb(80, 60, 255, 110) else Color.argb(70, 90, 150, 255); c.drawCircle(cx, cy, 20 * d, glow) }
+            line.color = if (terminal) Color.argb(if (isPressed) 255 else 225, 112, 255, 142) else Color.argb(if (isPressed) 255 else 200, 200, 222, 255)
             glyph(c, if (key == 'b' && ime) 'v' else key, cx, cy, d, line, tri)
         }
     }
