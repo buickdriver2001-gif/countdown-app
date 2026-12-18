@@ -1375,7 +1375,7 @@ class MainActivity : Activity(), NexusUi.NavHost {
         val b = hub.still() ?: return null
         if (navBar.visibility == android.view.View.VISIBLE && navBar.height > 0)
             NavBar.drawPicture(android.graphics.Canvas(b), b.width.toFloat(), b.height.toFloat(), NavBar.order(this),
-                resources.displayMetrics.density, navBar.height.toFloat())
+                resources.displayMetrics.density, navBar.height.toFloat(), homeStyle() == "terminal")
         return b
     }
 
