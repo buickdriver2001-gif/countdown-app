@@ -38,7 +38,7 @@ object StyleBackdrop {
     fun draw(c: Canvas, w: Float, h: Float, d: Float, kind: String) {
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         when (kind) {
-            "terminal" -> { p.color = Color.BLACK; c.drawRect(0f, 0f, w, h, p) }
+            "terminal" -> matrixRain(c, w, h, d, p)
             "archive" -> grayRoom(c, w, h, d, p)
             "dash" -> slateRoom(c, w, h, p)
             "desk" -> deskWallpaper(c, w, h, p)
