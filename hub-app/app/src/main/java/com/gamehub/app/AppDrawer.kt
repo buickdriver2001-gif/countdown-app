@@ -210,7 +210,26 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
             .sortedWith(byName())
     }
 
+    private fun applyTheme() {
+        background = if (terminal) android.graphics.drawable.ColorDrawable(Color.BLACK) else
+            android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.rgb(4, 8, 24), Color.rgb(8, 16, 42), Color.rgb(2, 4, 12)))
+        addBar.setTextColor(if (terminal) primaryText else Color.WHITE)
+        addBar.background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = 26 * d
+            colors = if (terminal) intArrayOf(Color.rgb(0, 50, 18), Color.rgb(0, 20, 6)) else intArrayOf(Color.rgb(70, 130, 245), Color.rgb(40, 85, 200))
+            setStroke((1 * d).toInt().coerceAtLeast(1), if (terminal) accent else Color.argb(200, 190, 220, 255))
+        }
+        title.setTextColor(primaryText)
+        search.setTextColor(primaryText)
+        search.setHintTextColor(mutedText)
+        search.background = NexusUi.glass(d, 6f, terminal = terminal)
+        refreshAll()
+        invalidate()
+    }
+
     fun open(add: Boolean, preselect: String? = null) {
+        applyTheme()
         addMode = add
         picked.clear(); preselect?.let { picked.add(it) }
         title.text = if (add) "ADD TO NEXUS" else "ALL APPS"
