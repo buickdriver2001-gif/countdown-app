@@ -294,7 +294,7 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
             if (cv.shown == state) continue
             cv.shown = state
             cv.box.background = if (sel) NexusUi.glass(d, 8f, strong = true, terminal = terminal) else android.graphics.drawable.StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_pressed), NexusUi.glass(d, 8f, strong = true))
+                addState(intArrayOf(android.R.attr.state_pressed), NexusUi.glass(d, 8f, strong = true, terminal = terminal))
             }
             cv.tick.visibility = if (addMode) View.VISIBLE else View.GONE
             cv.tick.text = if (sel || added) "✓" else ""
