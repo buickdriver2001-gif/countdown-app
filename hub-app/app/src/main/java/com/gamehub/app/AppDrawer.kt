@@ -68,6 +68,7 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
     }
     private val title = TextView(a)
     private val modeButton = TextView(a)
+    private val statusLine = TextView(a)
     private val search = EditText(a)
     var isOpen = false
         private set
@@ -116,6 +117,13 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
             setOnClickListener { sfx.tick(); close() }
         }, LinearLayout.LayoutParams((48 * d).toInt(), (48 * d).toInt()))
         col.addView(head)
+        statusLine.apply {
+            text = "SYS://APP_INDEX  •  READY"
+            setTextColor(mutedText); textSize = 9f; letterSpacing = 0.08f
+            typeface = if (terminal) terminalMono else NexusUi.light
+            setPadding((22 * d).toInt(), (2 * d).toInt(), (18 * d).toInt(), (5 * d).toInt())
+        }
+        col.addView(statusLine)
         // Search
         search.apply {
             hint = if (terminal) "grep  app-name..." else "Search apps"; setSingleLine(); setTextColor(primaryText); setHintTextColor(mutedText)
@@ -236,6 +244,8 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
             colors = if (terminal) intArrayOf(Color.rgb(0, 50, 18), Color.rgb(0, 20, 6)) else intArrayOf(Color.rgb(70, 130, 245), Color.rgb(40, 85, 200))
             setStroke((1 * d).toInt().coerceAtLeast(1), if (terminal) accent else Color.argb(200, 190, 220, 255))
         }
+        statusLine.setTextColor(mutedText)
+        statusLine.typeface = if (terminal) terminalMono else NexusUi.light
         title.setTextColor(primaryText)
         title.typeface = if (terminal) terminalMono else NexusUi.light
         title.letterSpacing = if (terminal) 0.12f else 0.3f
@@ -335,6 +345,7 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
         addBar.visibility = if (addMode && n > 0) VISIBLE else GONE
         title.text = if (addMode) (if (n > 0) "ADD TO NEXUS · $n SELECTED" else "ADD TO NEXUS") else "ALL APPS"
         modeButton.text = if (addMode) "CANCEL" else "ADD APP"
+        statusLine.text = if (terminal) "SYS://APP_INDEX  •  ${apps.size.toString().padStart(3, '0')} DETECTED  •  ${picked.size.toString().padStart(2, '0')} SELECTED" else ""
         modeButton.setTextColor(accent)
         modeButton.background = NexusUi.glass(d, 6f, terminal = terminal)
     }
