@@ -146,9 +146,12 @@ class MainActivity : Activity(), NexusUi.NavHost {
         val list = buildList().toMutableList()
         val order = prefs.getString("order", "")!!.split(",").filter { it.isNotBlank() }
         if (order.isNotEmpty()) {
-            // Saved order first; anything new goes at the end in its usual place
+            // Build the saved positions once. Calling indexOf inside sortBy made large app lists
+            // do repeated linear scans every time NEXUS returned to the home screen.
+            val savedPositions = HashMap<String, Int>(order.size)
+            order.forEachIndexed { index, pkg -> if (!savedPositions.containsKey(pkg)) savedPositions[pkg] = index }
             val natural = list.withIndex().associate { it.value.pkg to it.index }
-            list.sortBy { g -> order.indexOf(g.pkg).let { if (it < 0) 10_000 + (natural[g.pkg] ?: 0) else it } }
+            list.sortBy { g -> savedPositions[g.pkg] ?: (10_000 + (natural[g.pkg] ?: 0)) }
         }
         // A–Z order (Settings → Home screen): by name, as your language sorts it (capitals and accents don't matter).
         // Your own order stays saved underneath, for when you switch back.
