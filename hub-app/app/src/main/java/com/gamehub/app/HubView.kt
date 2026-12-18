@@ -1405,19 +1405,16 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.textAlign = Paint.Align.CENTER
         text.textSize = 10.5f * d; text.letterSpacing = 0.12f
         text.color = Color.argb((110 * a).toInt(), 160, 185, 230)
-        // Bottom bar: one All Apps button; add mode lives inside the drawer.
-        val gapB = 12 * d
-        val pw = min(142 * d, (w - 48 * d - gapB) / 2f)
-        val bx0 = w / 2 - (pw * 2 + gapB) / 2
+        // One bottom action on every home style. App selection lives inside All Apps.
         bottomPulse = max(0f, bottomPulse - dt * 5f)
         val barTop = h - 54 * d - navInset; val barBottom = h - 18 * d - navInset
         recentRect.setEmpty()
         systemRect.setEmpty()
+        addRect.setEmpty()
         if (desktop) drawTaskbar(c, w, h, a)
         else {
-            addRect.set(bx0, barTop, bx0 + pw, barBottom)
-            allAppsRect.set(bx0 + pw + gapB, barTop, bx0 + pw * 2 + gapB, barBottom)
-            bottomPill(c, addRect, "ADD APP", 3, a)
+            val buttonW = min(190f * d, w * 0.62f)
+            allAppsRect.set((w - buttonW) / 2f, barTop, (w + buttonW) / 2f, barBottom)
             bottomPill(c, allAppsRect, "ALL APPS", 2, a)
         }
         // Recent Apps asked for with no apps open stays here: say so briefly, just above the bottom bar
