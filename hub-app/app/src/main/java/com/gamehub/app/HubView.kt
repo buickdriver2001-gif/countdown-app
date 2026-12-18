@@ -3090,7 +3090,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                     // Sideways: that box (to clear it). Up or down: scrolling (the notifications first, then the list)
                     if (!boxSwiping && !boxVertical && maxTravel > slop) {
                         if (b != null && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.2f) boxSwiping = true
-                        else { boxVertical = true; if (ps2Menu) selected = -1 }
+                        else { boxVertical = true; if (ps2Menu || terminal) selected = -1 }
                     }
                     if (boxSwiping && b != null) {
                         offKey = b.item.key; offItem = b.item; offMode = OFF_HELD
@@ -3132,7 +3132,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                 if (!dragging && maxTravel > slop) {
                     dragging = true
                     removeCallbacks(longPress)
-                    if (ps2Menu) selected = -1
+                    if (ps2Menu || terminal) selected = -1
                 }
                 if (dragging && !swipedUp) {
                     var dy = lastY - e.y
