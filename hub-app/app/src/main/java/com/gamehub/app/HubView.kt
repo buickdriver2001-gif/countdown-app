@@ -1090,7 +1090,36 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         c.drawText("SETTINGS", gearRect.centerX(), gearRect.centerY() + 3f * d, text)
         text.textSize = 9f * d
         text.color = Color.argb((120 * a).toInt(), 70, 150, 85)
-        c.drawText("----------------------------------------------", left, 78f * d, text)
+        c.drawText("----------------------------------------------------------------", left, 78f * d, text)
+
+        // Instrument-panel readout: a terminal should feel like a live system console, not a game menu.
+        val panelTop = 86f * d
+        val panelBottom = 137f * d
+        val gap = 7f * d
+        val panelW = (right - left - gap * 2f) / 3f
+        val readyCount = games.count { it.installed }
+        val panelLabels = arrayOf("LOCAL TIME", "DATE / BUILD", "APP INDEX")
+        val panelValues = arrayOf(clockText, dateFmt.format(Date()), "%02d / %02d".format(readyCount, games.size))
+        for (i in 0..2) {
+            val px = left + i * (panelW + gap)
+            panelR.set(px, panelTop, px + panelW, panelBottom)
+            fill.color = Color.argb((22 * a).toInt(), 0, 145, 42)
+            c.drawRect(panelR, fill)
+            line.color = Color.argb((125 * a).toInt(), 48, 180, 82)
+            line.strokeWidth = 1f * d
+            c.drawRect(panelR, line)
+            text.textAlign = Paint.Align.LEFT
+            text.typeface = Typeface.create("monospace", Typeface.NORMAL)
+            text.textSize = 7f * d
+            text.color = Color.argb((150 * a).toInt(), 68, 174, 92)
+            c.drawText(panelLabels[i], px + 6f * d, panelTop + 13f * d, text)
+            text.typeface = Typeface.create("monospace", Typeface.BOLD)
+            text.textSize = if (i == 0) 17f * d else 12f * d
+            text.color = Color.argb((245 * a).toInt(), 112, 255, 142)
+            c.drawText(panelValues[i], px + 6f * d, panelTop + 37f * d, text)
+        }
+        text.typeface = Typeface.create("monospace", Typeface.NORMAL)
+        text.textAlign = Paint.Align.LEFT
         val visible = max(1, ((bottom - top) / rowH).toInt() + 1)
         val offset = (scroll / rowH).toInt().coerceIn(0, max(0, games.size - 1))
         val end = min(games.size, offset + visible)
@@ -1447,6 +1476,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
     private val addRect = RectF()
 
     private val gearRect = RectF()
+    private val panelR = RectF()
 
     private fun drawGear(c: Canvas, cx: Float, cy: Float, r: Float, color: Int) {
         line.color = color; line.strokeWidth = 1.6f * d
