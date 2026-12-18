@@ -217,6 +217,8 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
 
     private fun drawFrame(c: Canvas) {
         drewAt = android.os.SystemClock.uptimeMillis()
+        // (A frame came before the Terminal rest ended: the rest is over; it starts again if all is still quiet)
+        if (resting) { resting = false; removeCallbacks(nextFrame); framePosted = false }
         val now = System.nanoTime()
         val dt = if (lastNs == 0L) 0f else min(0.05f, (now - lastNs) / 1e9f)
         lastNs = now
@@ -235,19 +237,23 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val w = width.toFloat(); val h = height.toFloat()
         val intro = min(1f, t / introLen)
 
-        // Deep blue-black void with a soft horizon glow (or the archive's gray room; drawn once, then reused)
-        c.drawBitmap(backdrop(), 0f, 0f, null)
-
-        when {
-            archive -> drawDust(c, intro)
-            dashboard -> drawRibbons(c, intro)
-            desktop -> {}
-            else -> {
-                val tw = System.nanoTime()
-                drawHaze(c, dt, intro)
-                world.quality = shownQuality()
-                world.draw(c, width, height, dt, intro, 0.6f, if (ps2Menu) 0.62f else if (dataGrid) 0.7f else 0.8f)
-                perfWorld += System.nanoTime() - tw
+        // Deep blue-black void with a soft horizon glow (or the archive's gray room; drawn once, then reused).
+        // Terminal: its console is solid black over the whole screen, so nothing is drawn behind it (the world
+        // and the spinning objects would only be hidden again, at a real cost every frame)
+        if (terminal) c.drawColor(Color.BLACK)
+        else {
+            c.drawBitmap(backdrop(), 0f, 0f, null)
+            when {
+                archive -> drawDust(c, intro)
+                dashboard -> drawRibbons(c, intro)
+                desktop -> {}
+                else -> {
+                    val tw = System.nanoTime()
+                    drawHaze(c, dt, intro)
+                    world.quality = shownQuality()
+                    world.draw(c, width, height, dt, intro, 0.6f, if (ps2Menu) 0.62f else if (dataGrid) 0.7f else 0.8f)
+                    perfWorld += System.nanoTime() - tw
+                }
             }
         }
         // (A panel open: the menu steps back; the panel's own layer shows the crystals)
@@ -264,7 +270,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             // (On a phone that's struggling, with less detail: see [adaptQuality])
             crystals.quality = shownQuality()
             val to = System.nanoTime()
-            if (ckb > 0.01f) try { crystals.draw(c, width, height, dt, ckb); perfObjects += System.nanoTime() - to } catch (e: Throwable) {
+            if (ckb > 0.01f && !terminal) try { crystals.draw(c, width, height, dt, ckb); perfObjects += System.nanoTime() - to } catch (e: Throwable) {
                 objectsFailed = true; try { LockTrace.log(context, "spinning objects left out: ${e.javaClass.simpleName}") } catch (_: Throwable) {}
             }
         }
@@ -313,10 +319,28 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             else if (idle(intro)) {
                 // (One frame waiting at a time, so an extra redraw from elsewhere can't start a second chain)
                 val now = android.os.SystemClock.uptimeMillis()
-                if (!framePosted || now - framePostedAt > 250L) { framePosted = true; framePostedAt = now; pacedFrame = true; FramePace.idle(this, nextFrame) }
+                if (terminal) rest()
+                else if (!framePosted || now - framePostedAt > 250L) { framePosted = true; framePostedAt = now; pacedFrame = true; FramePace.idle(this, nextFrame) }
             }
             else postInvalidateOnAnimation()
         }
+    }
+
+    /**
+     * Terminal style with nothing moving: nothing on it changes but the clock, so no frames at all until the clock's
+     * minute turns over (or the phone's own bars are due to step back). A touch, or anything else that changes it,
+     * brings frames back at once.
+     */
+    private var resting = false
+    private fun rest() {
+        removeCallbacks(nextFrame)
+        var wait = 60_000L - System.currentTimeMillis() % 60_000L + 40L
+        val bars = phoneBarsUntil
+        if (bars != 0L && bars != Long.MAX_VALUE) wait = min(wait, bars - android.os.SystemClock.uptimeMillis() + 20L)
+        wait = wait.coerceIn(16L, 60_040L)
+        framePosted = true; framePostedAt = android.os.SystemClock.uptimeMillis(); pacedFrame = true
+        resting = true
+        postDelayed(nextFrame, wait)
     }
 
     private var framePosted = false
@@ -1044,6 +1068,82 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
     /** The style was switched: back to the top, laid out afresh. */
     fun styleChanged() { scroll = 0f; scrollVel = 0f; selected = -1; packSig = -1; homing = false; invalidate() }
 
+    // ---- Terminal style: worked out once rather than every frame
+    private val termMono: Typeface = Typeface.create("monospace", Typeface.NORMAL)
+    private val termLight: Typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+    private val termMeasure = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG)
+    /** Each app's line, fitted to the width ("[ ]  NAME" and ">  NAME"), by name; made again if the width changes. */
+    private val termLabels = HashMap<String, Array<String>>()
+    private var termLabelsW = -1f
+    private fun termLabel(name: String, width: Float, chosen: Boolean): String {
+        val pair = termLabels.getOrPut(name) {
+            termMeasure.set(text)
+            val fitted = android.text.TextUtils.ellipsize(name, termMeasure, width, android.text.TextUtils.TruncateAt.END)
+                .toString().uppercase(Locale.getDefault())
+            arrayOf("[ ]  $fitted", ">  $fitted")
+        }
+        return pair[if (chosen) 1 else 0]
+    }
+    private val termScanPaint = Paint()
+    private var termScan: Shader? = null
+    private var termScanD = 0f
+    /** The scan lines' pattern: a faint green line every 4 dp, 1 dp thick, repeated down the screen. */
+    private fun termScanShader(): Shader {
+        val cur = termScan
+        if (cur != null && termScanD == d) return cur
+        val period = max(2, kotlin.math.round(4f * d).toInt())
+        val thick = kotlin.math.round(d).toInt().coerceIn(1, period - 1)
+        val b = android.graphics.Bitmap.createBitmap(8, period, android.graphics.Bitmap.Config.ARGB_8888)
+        val lineCol = Color.argb(9, 70, 255, 120)
+        for (yy in 0 until thick) for (xx in 0 until 8) b.setPixel(xx, yy, lineCol)
+        val sh = android.graphics.BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+        termScan = sh; termScanD = d
+        return sh
+    }
+
+    /**
+     * Terminal style's scrolling (the other styles do theirs as they draw): a flick glides on and slows down, the
+     * list springs back if pulled past an end, "back to the top" glides there, and an app chosen with a tap slides
+     * fully into view if it was partly out of it (it doesn't move otherwise).
+     */
+    private fun terminalScroll(dt: Float, rowH: Float, viewH: Float) {
+        if (dragging || moveIndex >= 0) return
+        if (!snapTo.isNaN()) {
+            scrollVel = 0f; homing = false
+            val sel = selected
+            val target = if (sel in games.indices) {
+                val lo = sel * rowH + 9f * d - viewH; val hi = sel * rowH
+                (if (lo > hi) hi else scroll.coerceIn(lo, hi)).coerceIn(0f, maxScroll)
+            } else snapTo.coerceIn(0f, maxScroll)
+            scroll += (target - scroll) * min(1f, dt * 13f)
+            if (kotlin.math.abs(target - scroll) < 0.5f) { scroll = target; snapTo = Float.NaN }
+            return
+        }
+        if (homing) {
+            scrollVel = 0f
+            scroll += (0f - scroll) * min(1f, dt * 9f)
+            if (kotlin.math.abs(scroll) < 0.5f) { scroll = 0f; homing = false }
+            return
+        }
+        val bound = scroll.coerceIn(0f, maxScroll)
+        if (bound != scroll) {
+            if (scrollVel * (scroll - bound) > 0f) {
+                // Gliding past an end: it eases a little way past, then springs back (no hard stop)
+                scrollVel *= kotlin.math.exp(-dt * 26f)
+                if (kotlin.math.abs(scrollVel) < 60f * d) scrollVel = 0f
+                scroll += scrollVel * dt
+            } else {
+                scrollVel = 0f
+                scroll += (bound - scroll) * min(1f, dt * 11f)
+                if (kotlin.math.abs(bound - scroll) < 0.5f) scroll = bound
+            }
+        } else if (scrollVel != 0f) {
+            scroll += scrollVel * dt
+            scrollVel *= kotlin.math.exp(-dt * 2.3f)
+            if (kotlin.math.abs(scrollVel) < 5f) scrollVel = 0f
+        }
+    }
+
     private fun drawTerminalMenu(c: Canvas, w: Float, h: Float, a: Float, dt: Float) {
         bottomPulse = max(0f, bottomPulse - dt * 5f)
         val green = Color.rgb(112, 255, 142)
@@ -1056,17 +1156,26 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         listTop = top
         listBottom = bottom
         val rowH = 43f * d
+        listStep = rowH
         maxScroll = max(0f, games.size * rowH - (bottom - top))
-        scroll = scroll.coerceIn(0f, maxScroll)
+        terminalScroll(dt, rowH, bottom - top)
+        // (The phone's own bars over NEXUS's for a moment after a swipe down: NEXUS's come back when they go)
+        if (phoneBarsUntil != 0L && android.os.SystemClock.uptimeMillis() >= phoneBarsUntil) { phoneBarsUntil = 0L; onPhoneBars(false) }
+        // (Things the other styles settle as they draw, settled here too, so the screen can go quiet)
+        if (settle > 0f) settle = max(0f, settle - dt / 0.42f)
+        if (settling) { settleT -= dt; if (settleT <= 0f) settling = false }
+        boxesA = max(0f, boxesA - dt * 6f); boxShown = 0; innerVel = 0f
+        if (offMode != OFF_NONE) { offMode = OFF_NONE; offKey = null; offItem = null; offDx = 0f }
         rows.clear()
-        repeat(games.size) { rows.add(RectF()) }
+        while (hitPool.size < games.size) hitPool.add(RectF())
+        for (hi in games.indices) { hitPool[hi].setEmpty(); rows.add(hitPool[hi]) }
         fill.color = Color.BLACK
         c.drawRect(0f, 0f, w, h, fill)
         line.strokeWidth = 1f * d
         line.color = Color.argb((150 * a).toInt(), 52, 190, 88)
         c.drawRect(10f * d, 10f * d, w - 10f * d, h - 10f * d - navInset, line)
         updateClock()
-        text.typeface = Typeface.create("monospace", Typeface.NORMAL)
+        text.typeface = termMono
         text.letterSpacing = 0.02f
         text.textAlign = Paint.Align.LEFT
         text.textSize = 10f * d
@@ -1092,15 +1201,20 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.color = Color.argb((120 * a).toInt(), 70, 150, 85)
         c.drawText("----------------------------------------------------------------", left, 78f * d, text)
 
-        text.typeface = Typeface.create("monospace", Typeface.NORMAL)
+        text.typeface = termMono
         text.textAlign = Paint.Align.LEFT
-        val visible = max(1, ((bottom - top) / rowH).toInt() + 1)
-        val offset = (scroll / rowH).toInt().coerceIn(0, max(0, games.size - 1))
-        val end = min(games.size, offset + visible)
-        for (idx in offset until end) {
+        // (Rows slide in and out of view under the header and above the bottom line, rather than popping)
+        c.save()
+        c.clipRect(0f, top - 24f * d, w, bottom + 4f * d)
+        val first = max(0, (scroll / rowH).toInt() - 1)
+        val end = min(games.size, ((scroll + (bottom - top)) / rowH).toInt() + 2)
+        text.textSize = 13f * d
+        val nameW = right - left - 56f * d
+        if (termLabelsW != nameW || termLabels.size > games.size * 2 + 64) { termLabels.clear(); termLabelsW = nameW }
+        for (idx in first until end) {
             val y = top + idx * rowH - scroll
-            val r = RectF(left - 7f * d, y - 22f * d, right + 5f * d, y + 13f * d)
-            rows[idx] = r
+            val r = rows[idx]
+            r.set(left - 7f * d, y - 22f * d, right + 5f * d, y + 13f * d)
             val chosen = idx == selected
             if (chosen) {
                 fill.color = Color.argb((42 * a).toInt(), 60, 255, 110)
@@ -1111,14 +1225,13 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             text.textAlign = Paint.Align.LEFT
             text.textSize = 13f * d
             text.color = Color.argb(((if (chosen) 255 else 185) * a).toInt(), if (chosen) 150 else 82, 255, if (chosen) 172 else 118)
-            val prefix = if (chosen) ">" else "[ ]"
-            val name = android.text.TextUtils.ellipsize(games[idx].name, android.text.TextPaint(text), right - left - 56f * d, android.text.TextUtils.TruncateAt.END).toString()
-            c.drawText("$prefix  ${name.uppercase(Locale.getDefault())}", left, y, text)
+            c.drawText(termLabel(games[idx].name, nameW, chosen), left, y, text)
             text.textAlign = Paint.Align.RIGHT
             text.textSize = 8f * d
             text.color = Color.argb((130 * a).toInt(), 66, 175, 88)
             c.drawText(if (games[idx].installed) "READY" else "MISSING", right - 3f * d, y, text)
         }
+        c.restore()
         if (games.isEmpty()) {
             text.textAlign = Paint.Align.LEFT; text.textSize = 12f * d; text.color = Color.argb((210 * a).toInt(), 112, 255, 142)
             c.drawText("NO APPLICATIONS INDEXED", left, top + 18f * d, text)
@@ -1134,11 +1247,11 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         allAppsRect.set(w * 0.2f, barTop, w * 0.8f, barBottom)
         bottomPill(c, allAppsRect, "ALL APPS", 2, a)
         text.textAlign = Paint.Align.LEFT
-        // Subtle scan lines: static and inexpensive, not a full-screen animation layer.
-        fill.color = Color.argb((9 * a).toInt(), 70, 255, 120)
-        var y = 0f
-        while (y < h) { c.drawRect(0f, y, w, y + 1f * d, fill); y += 4f * d }
-        text.typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+        // Subtle scan lines: static and inexpensive, not a full-screen animation layer (one rectangle, patterned)
+        termScanPaint.shader = termScanShader()
+        termScanPaint.alpha = (255 * a).toInt().coerceIn(0, 255)
+        c.drawRect(0f, 0f, w, h, termScanPaint)
+        text.typeface = termLight
         text.letterSpacing = 0.01f; text.textAlign = Paint.Align.CENTER
     }
     private val dateFmt = SimpleDateFormat("EEE d MMM", Locale.getDefault())
@@ -2929,6 +3042,10 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         touchedAt = android.os.SystemClock.uptimeMillis()
+        // (Terminal resting with nothing moving: a touch brings the frames back at once. Its frames stopped on
+        // purpose, so this isn't the stopped-frames problem [wake] looks out for)
+        val wasResting = resting
+        if (resting) { resting = false; removeCallbacks(nextFrame); framePosted = false; lastNs = 0L; invalidate() }
         if (tracker == null) tracker = android.view.VelocityTracker.obtain()
         tracker?.addMovement(e)
         when (e.actionMasked) {
@@ -2936,7 +3053,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                 if (booting) return true // the intro always plays in full
                 // (Not moving any more though nothing covers it: carry on at once, so this touch works)
                 val nowMs = android.os.SystemClock.uptimeMillis()
-                if (drewAt != 0L && nowMs - drewAt > 800L) wake(nowMs - drewAt)
+                if (!wasResting && drewAt != 0L && nowMs - drewAt > 800L) wake(nowMs - drewAt)
                 downX = e.x; downY = e.y; lastY = e.y; lastX = e.x
                 if (allAppsRect.contains(e.x, e.y)) { bottomPulse = 1f; invalidate() }
                 dragging = false; longFired = false
@@ -3141,10 +3258,10 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
 
     override fun performClick(): Boolean { super.performClick(); return true }
 
-    fun clearSelection() { selected = -1 }
+    fun clearSelection() { selected = -1; invalidate() }
 
     /** Home pressed while already on NEXUS: glide back to the top of the list. */
-    fun toTop() { selected = -1; if (scroll > 0.5f) homing = true }
+    fun toTop() { selected = -1; if (scroll > 0.5f) homing = true; invalidate() }
 
     /** Called when the screen comes back (e.g. after closing a game). */
     /** A still picture of the home screen as it stands (no launch glow or fade), for the cover while apps close. */
@@ -3166,6 +3283,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
     fun resumed(fromApp: Boolean) {
         lastNs = 0L; launchFlash = 0f; pending = null; launchIdx = -1; snapTo = Float.NaN
         if (fromApp) { enterFade = ENTER_LEN; settle = 1f }
+        invalidate()
     }
 
     /** Coming back from an app: the tiles start a touch larger and settle into place (1 → 0). */

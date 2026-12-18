@@ -353,6 +353,9 @@ def main():
         sh(f"input swipe {W // 2} {int(H * 0.62)} {W // 2} {int(H * 0.38)} 250"); time.sleep(0.5)
         sh(f"input swipe {W // 2} {int(H * 0.38)} {W // 2} {int(H * 0.62)} 250"); time.sleep(0.5)
     gfx("home screen, scrolling")
+    # (A swipe down at the top of the list pulls down the phone's notifications, as it should: put them away
+    # again, or they cover every step after this one)
+    sh("cmd statusbar collapse"); time.sleep(1.0)
     aa = find("ALL APPS") or find("ALL")
     if aa:
         for _ in range(4):
@@ -378,6 +381,41 @@ def main():
                 shot(f"style-{s.lower().replace(' ', '-')}")
                 open_settings()
         alive(f"style {s}")
+    close_panels()
+
+    step("Terminal style: how smooth it is (frames drawn while still, scrolling, a flick gliding on)")
+    sh("cmd statusbar collapse"); time.sleep(0.5)
+    open_settings()
+    card = None
+    if tap("Home style", 1.5):
+        # (The style cards are a strip along the bottom: Terminal is the last, so it may need a swipe along it)
+        near = find("Tiles") or find("Desktop") or find("List")
+        card = tap("Terminal", 2.5, row=near["y"] if near else int(H * 0.82))
+    if card:
+        close_panels()
+        time.sleep(4)
+        shot("style-terminal")
+        sh(f"dumpsys gfxinfo {PKG} reset"); time.sleep(10); gfx("terminal home, still for 10 s")
+        for _ in range(6):
+            sh(f"input swipe {W // 2} {int(H * 0.62)} {W // 2} {int(H * 0.38)} 250"); time.sleep(0.5)
+            sh(f"input swipe {W // 2} {int(H * 0.38)} {W // 2} {int(H * 0.62)} 250"); time.sleep(0.5)
+        gfx("terminal home, scrolling")
+        sh("cmd statusbar collapse"); time.sleep(1.0)
+        sh(f"input swipe {W // 2} {int(H * 0.66)} {W // 2} {int(H * 0.36)} 70"); time.sleep(0.25)
+        shot("terminal-flick-gliding")
+        time.sleep(3); shot("terminal-flick-settled")
+        sh("monkey -p com.android.settings -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1"); time.sleep(2.5)
+        key("HOME", 3)
+        sh(f"dumpsys gfxinfo {PKG} reset"); time.sleep(10); gfx("terminal home after opening an app, still for 10 s")
+        shot("terminal-back-from-app")
+        alive("terminal style")
+        open_settings()
+        if tap("Home style", 1.5):
+            near = find("Terminal") or find("Tiles")
+            if tap("List", 2, row=near["y"] if near else None):
+                close_panels()
+    else:
+        log("  (Terminal style not found)")
     close_panels()
 
     step("Spinning objects (Settings)")

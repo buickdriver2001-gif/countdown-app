@@ -170,6 +170,7 @@ class MainActivity : Activity(), NexusUi.NavHost {
         hub.notifBoxes = NexusNotifications.boxesOn(this)
         hub.games = list
         hub.loadLiveShots()
+        hub.invalidate()
     }
 
     /** Adds one or more apps from the drawer to the NEXUS list. */
