@@ -1079,6 +1079,13 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.textSize = 9f * d
         text.color = Color.argb((170 * a).toInt(), 70, 185, 100)
         c.drawText("SYSTEM READY  /  LOCAL APPLICATION INDEX", left, 62f * d, text)
+        gearRect.set(right - 76f * d, 47f * d, right, 73f * d)
+        line.color = Color.argb((145 * a).toInt(), 70, 220, 110)
+        c.drawRect(gearRect, line)
+        text.textAlign = Paint.Align.CENTER
+        text.textSize = 8f * d
+        text.color = Color.argb((220 * a).toInt(), 105, 245, 135)
+        c.drawText("SETTINGS", gearRect.centerX(), gearRect.centerY() + 3f * d, text)
         text.textSize = 9f * d
         text.color = Color.argb((120 * a).toInt(), 70, 150, 85)
         c.drawText("----------------------------------------------", left, 78f * d, text)
@@ -1087,7 +1094,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val end = min(games.size, offset + visible)
         rows.clear()
         for (idx in offset until end) {
-            val y = top + (idx - offset) * rowH
+            val y = top + idx * rowH - scroll
             val r = RectF(left - 7f * d, y - 22f * d, right + 5f * d, y + 13f * d)
             rows[idx] = r
             val chosen = idx == selected
