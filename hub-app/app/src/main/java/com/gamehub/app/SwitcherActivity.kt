@@ -392,7 +392,6 @@ class SwitcherView(private val a: SwitcherHost, private val sfx: Sfx) : View(a.c
             if (on && !emptyHandled && opening == null && !leavingOut && !a.gone()) {
                 emptyHandled = true
                 if (cards.isEmpty()) HubView.noteNothingOpen()
-                post { if (!a.gone()) a.goNexus() }
             }
             text.textSize = 16 * d; text.letterSpacing = 0.05f; text.color = if (terminalStyle) Color.argb(220, 112, 255, 142) else Color.argb(220, 200, 220, 250)
             c.drawText(if (on) "No recent apps yet" else "The NEXUS helper is off", w / 2, h * 0.36f, text)
