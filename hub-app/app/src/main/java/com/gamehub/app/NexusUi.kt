@@ -251,8 +251,8 @@ object NexusUi {
         fun chip(v: TextView, on: Boolean) {
             v.background = GradientDrawable().apply {
                 cornerRadius = 16 * d
-                setColor(if (on) Color.argb(110, 70, 140, 255) else Color.argb(24, 255, 255, 255))
-                setStroke((1 * d).toInt().coerceAtLeast(1), if (on) Color.argb(230, 150, 200, 255) else Color.argb(50, 140, 190, 255))
+                setColor(if (terminal) { if (on) Color.argb(95, 0, 145, 45) else Color.argb(24, 0, 100, 25) } else { if (on) Color.argb(110, 70, 140, 255) else Color.argb(24, 255, 255, 255) })
+                setStroke((1 * d).toInt().coerceAtLeast(1), if (terminal) { if (on) Color.argb(230, 80, 240, 120) else Color.argb(65, 55, 170, 85) } else { if (on) Color.argb(230, 150, 200, 255) else Color.argb(50, 140, 190, 255) })
             }
             v.setTextColor(if (on) Color.WHITE else primaryText)
         }
@@ -285,8 +285,8 @@ object NexusUi {
                     val on = card.chosen()
                     c.background = GradientDrawable().apply {
                         cornerRadius = 14 * d
-                        setColor(if (on) Color.argb(80, 70, 140, 255) else Color.argb(20, 255, 255, 255))
-                        setStroke(((if (on) 2 else 1) * d).toInt().coerceAtLeast(1), if (on) Color.argb(240, 160, 210, 255) else Color.argb(45, 140, 190, 255))
+                        setColor(if (terminal) { if (on) Color.argb(85, 0, 150, 45) else Color.argb(20, 0, 100, 25) } else { if (on) Color.argb(80, 70, 140, 255) else Color.argb(20, 255, 255, 255) })
+                        setStroke(((if (on) 2 else 1) * d).toInt().coerceAtLeast(1), if (terminal) { if (on) Color.argb(240, 90, 250, 130) else Color.argb(55, 50, 170, 80) } else { if (on) Color.argb(240, 160, 210, 255) else Color.argb(45, 140, 190, 255) })
                     }
                     c.contentDescription = card.label + (if (card.sub.isNullOrEmpty()) "" else ". ${card.sub}") + if (on) ", chosen" else ""
                 }
