@@ -30,6 +30,10 @@ class TutorialView(private val a: Activity, private val sfx: Sfx, private val ac
     private class Page(val step: String, val title: String, val body: String, val buttons: List<Pair<String, () -> Unit>> = emptyList())
 
     private val d = resources.displayMetrics.density
+    private val terminal = NexusUi.terminal(a)
+    private val accent = if (terminal) Color.rgb(92, 235, 125) else NexusUi.BLUE
+    private val primaryText = if (terminal) Color.rgb(180, 255, 194) else NexusUi.TEXT
+    private val mutedText = if (terminal) Color.rgb(66, 160, 86) else NexusUi.MUTED
     private val pages = listOf(
         Page("01", "Welcome to NEXUS",
             "NEXUS is a new home screen for your phone: your favourite apps and games in one place, with a look of its own.\n\nThis quick guide takes about a minute."),
@@ -67,18 +71,18 @@ class TutorialView(private val a: Activity, private val sfx: Sfx, private val ac
     init {
         isClickable = true
         elevation = 40 * d
-        setBackgroundColor(Color.argb(235, 2, 4, 14))
+        setBackgroundColor(if (terminal) Color.argb(245, 0, 8, 2) else Color.argb(235, 2, 4, 14))
         val panel = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
-            background = NexusUi.glass(d, 12f, strong = true)
+            background = NexusUi.glass(d, 12f, strong = true, terminal = terminal)
             setPadding((24 * d).toInt(), (24 * d).toInt(), (24 * d).toInt(), (18 * d).toInt())
         }
-        stepView.apply { setTextColor(NexusUi.BLUE); textSize = 12f; letterSpacing = 0.4f; typeface = NexusUi.light }
-        titleView.apply { setTextColor(NexusUi.TEXT); textSize = 22f; letterSpacing = 0.12f; typeface = NexusUi.light; setPadding(0, (6 * d).toInt(), 0, (12 * d).toInt()) }
-        bodyView.apply { setTextColor(NexusUi.MUTED); textSize = 15f; typeface = NexusUi.light; setLineSpacing(0f, 1.25f) }
+        stepView.apply { setTextColor(accent); textSize = 12f; letterSpacing = 0.4f; typeface = NexusUi.light }
+        titleView.apply { setTextColor(primaryText); textSize = 22f; letterSpacing = 0.12f; typeface = NexusUi.light; setPadding(0, (6 * d).toInt(), 0, (12 * d).toInt()) }
+        bodyView.apply { setTextColor(mutedText); textSize = 15f; typeface = NexusUi.light; setLineSpacing(0f, 1.25f) }
         panel.addView(stepView)
         panel.addView(titleView)
-        panel.addView(View(a).apply { setBackgroundColor(Color.argb(150, 140, 190, 255)) },
+        panel.addView(View(a).apply { setBackgroundColor(if (terminal) Color.argb(190, 48, 180, 78) else Color.argb(150, 140, 190, 255)) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (1 * d).toInt().coerceAtLeast(1)).apply { bottomMargin = (14 * d).toInt() })
         panel.addView(ScrollView(a).apply { addView(bodyView) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         buttonBox.orientation = LinearLayout.VERTICAL
@@ -89,7 +93,8 @@ class TutorialView(private val a: Activity, private val sfx: Sfx, private val ac
         back.apply { setTextColor(NexusUi.MUTED); textSize = 14f; letterSpacing = 0.2f; typeface = NexusUi.light; setPadding((8 * d).toInt(), (12 * d).toInt(), (8 * d).toInt(), (12 * d).toInt())
             setOnClickListener { if (page > 0) { sfx.tick(); page--; show() } else { sfx.tick(); actions.done() } } }
         next.apply { setTextColor(Color.WHITE); textSize = 14f; letterSpacing = 0.25f; typeface = NexusUi.light; gravity = Gravity.CENTER
-            background = GradientDrawable().apply { cornerRadius = 22 * d; colors = intArrayOf(Color.rgb(70, 130, 245), Color.rgb(40, 85, 200)) }
+            background = GradientDrawable().apply { cornerRadius = 22 * d; colors = if (terminal) intArrayOf(Color.rgb(0, 75, 25), Color.rgb(0, 28, 8)) else intArrayOf(Color.rgb(70, 130, 245), Color.rgb(40, 85, 200))
+                setStroke((1 * d).toInt().coerceAtLeast(1), if (terminal) accent else Color.argb(180, 190, 220, 255)) }
             setPadding((22 * d).toInt(), (12 * d).toInt(), (22 * d).toInt(), (12 * d).toInt())
             setOnClickListener { sfx.confirm(); if (page < pages.size - 1) { page++; show() } else actions.done() } }
         nav.addView(back)
@@ -109,13 +114,13 @@ class TutorialView(private val a: Activity, private val sfx: Sfx, private val ac
         buttonBox.removeAllViews()
         for ((label, act) in p.buttons) buttonBox.addView(TextView(a).apply {
             text = label; setTextColor(NexusUi.TEXT); textSize = 15f; typeface = NexusUi.light; letterSpacing = 0.06f
-            gravity = Gravity.CENTER; minHeight = (48 * d).toInt(); background = NexusUi.glass(d, 8f, strong = true)
+            gravity = Gravity.CENTER; minHeight = (48 * d).toInt(); background = NexusUi.glass(d, 8f, strong = true, terminal = terminal)
             setOnClickListener { sfx.confirm(); act() }
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = (10 * d).toInt() }
         })
         dots.removeAllViews()
         for (i in pages.indices) dots.addView(View(a).apply {
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (i == page) Color.rgb(170, 210, 255) else Color.argb(80, 140, 190, 255)) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (i == page) { if (terminal) Color.rgb(90, 245, 125) else Color.rgb(170, 210, 255) } else { if (terminal) Color.argb(70, 45, 155, 70) else Color.argb(80, 140, 190, 255) }) }
         }, LinearLayout.LayoutParams((if (i == page) 9 else 6) * d.toInt(), (if (i == page) 9 else 6) * d.toInt()).apply { leftMargin = (4 * d).toInt(); rightMargin = (4 * d).toInt() })
         back.text = if (page == 0) "SKIP" else "BACK"
         next.text = if (page == pages.size - 1) "START" else "NEXT"
