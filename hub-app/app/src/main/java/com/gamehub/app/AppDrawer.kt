@@ -39,6 +39,7 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
     private val accent: Int get() = if (terminal) Color.rgb(92, 235, 125) else NexusUi.BLUE
     private val primaryText: Int get() = if (terminal) Color.rgb(180, 255, 194) else NexusUi.TEXT
     private val mutedText: Int get() = if (terminal) Color.rgb(66, 160, 86) else NexusUi.MUTED
+    private val terminalMono get() = android.graphics.Typeface.create("monospace", android.graphics.Typeface.NORMAL)
     private var apps: List<AppItem> = emptyList()
     private var addMode = false
     /** Apps ticked for adding (by package). */
@@ -94,10 +95,10 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
         })
         // Header: title and close
         val head = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding((22 * d).toInt(), 0, (12 * d).toInt(), 0) }
-        title.apply { setTextColor(primaryText); textSize = 20f; letterSpacing = 0.3f; typeface = NexusUi.light }
+        title.apply { setTextColor(primaryText); textSize = 20f; letterSpacing = if (terminal) 0.12f else 0.3f; typeface = if (terminal) terminalMono else NexusUi.light }
         head.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         modeButton.apply {
-            text = "ADD APP"; setTextColor(accent); textSize = 11f; letterSpacing = 0.08f
+            text = "ADD APP"; setTextColor(accent); textSize = 11f; letterSpacing = 0.08f; typeface = if (terminal) terminalMono else NexusUi.light
             gravity = Gravity.CENTER; setPadding((10 * d).toInt(), (8 * d).toInt(), (10 * d).toInt(), (8 * d).toInt())
             background = NexusUi.glass(d, 6f, terminal = terminal)
             setOnClickListener {
@@ -117,8 +118,8 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
         col.addView(head)
         // Search
         search.apply {
-            hint = "Search apps"; setSingleLine(); setTextColor(primaryText); setHintTextColor(mutedText)
-            textSize = 15f; typeface = NexusUi.light; background = NexusUi.glass(d, 6f, terminal = terminal)
+            hint = if (terminal) "grep  app-name..." else "Search apps"; setSingleLine(); setTextColor(primaryText); setHintTextColor(mutedText)
+            textSize = 15f; typeface = if (terminal) terminalMono else NexusUi.light; background = NexusUi.glass(d, 6f, terminal = terminal)
             setPadding((14 * d).toInt(), (10 * d).toInt(), (14 * d).toInt(), (10 * d).toInt())
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_GO
             setOnEditorActionListener { _, _, _ ->
@@ -236,10 +237,15 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
             setStroke((1 * d).toInt().coerceAtLeast(1), if (terminal) accent else Color.argb(200, 190, 220, 255))
         }
         title.setTextColor(primaryText)
+        title.typeface = if (terminal) terminalMono else NexusUi.light
+        title.letterSpacing = if (terminal) 0.12f else 0.3f
         modeButton.setTextColor(accent)
+        modeButton.typeface = if (terminal) terminalMono else NexusUi.light
         modeButton.background = NexusUi.glass(d, 6f, terminal = terminal)
         search.setTextColor(primaryText)
         search.setHintTextColor(mutedText)
+        search.typeface = if (terminal) terminalMono else NexusUi.light
+        search.hint = if (terminal) "grep  app-name..." else "Search apps"
         search.background = NexusUi.glass(d, 6f, terminal = terminal)
         refreshAll()
         invalidate()
@@ -249,7 +255,7 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
         applyTheme()
         addMode = add
         picked.clear(); preselect?.let { picked.add(it) }
-        title.text = if (add) "ADD TO NEXUS" else "ALL APPS"
+        title.text = if (terminal) (if (add) "ADD TO NEXUS // SELECT" else "APP INDEX // ALL APPS") else if (add) "ADD TO NEXUS" else "ALL APPS"
         updateBar()
         quiet = true; if (search.text.isNotEmpty()) search.setText(""); quiet = false
         // Only rebuild the list if the apps themselves changed (rare: it's kept up to date in the background);
@@ -368,7 +374,7 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
         if (apps.isEmpty()) { grid.addView(section("LOADING…")); return }
         if (shown.isEmpty()) { grid.addView(section("NO MATCHES")); return }
         grid.addView(TextView(a).apply {
-            text = "Tap apps to select them, then tap Add."; setTextColor(mutedText); textSize = 12f; typeface = NexusUi.light
+            text = if (terminal) "SELECT TARGETS  /  CONFIRM BELOW" else "Tap apps to select them, then tap Add."; setTextColor(mutedText); textSize = 12f; typeface = if (terminal) terminalMono else NexusUi.light
             setPadding((6 * d).toInt(), (6 * d).toInt(), 0, 0)
             visibility = if (addMode) View.VISIBLE else View.GONE
         }.also { hintView = it })
@@ -384,7 +390,7 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
     }
 
     private fun section(t: String) = TextView(a).apply {
-        text = t; setTextColor(accent); textSize = 11f; letterSpacing = 0.3f; typeface = NexusUi.light
+        text = if (terminal) ">> $t <<" else t; setTextColor(accent); textSize = 11f; letterSpacing = 0.3f; typeface = if (terminal) terminalMono else NexusUi.light
         setPadding((6 * d).toInt(), (16 * d).toInt(), 0, (6 * d).toInt())
     }
 
@@ -434,7 +440,7 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
         box.addView(iconFrame, LinearLayout.LayoutParams((52 * d).toInt(), (52 * d).toInt()))
         cells.getOrPut(item.pkg) { ArrayList() }.add(Cell(box, tickView, iconView).also { it.shown = "$addMode|$sel|$added" })
         box.addView(TextView(a).apply {
-            text = item.label; setTextColor(primaryText); textSize = 11.5f; typeface = NexusUi.light
+            text = if (terminal) item.label.uppercase() else item.label; setTextColor(primaryText); textSize = 11.5f; typeface = if (terminal) terminalMono else NexusUi.light
             gravity = Gravity.CENTER; maxLines = 2; setPadding(0, (6 * d).toInt(), 0, 0)
         })
         box.setOnClickListener {
