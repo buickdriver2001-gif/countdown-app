@@ -1633,6 +1633,7 @@ class NexusAccessibility : AccessibilityService() {
             return
         }
         v0.arrange(NavBar.order(this)); v0.ime = ime
+        v0.invalidate()
         val moved = lp0.x != r.left || lp0.y != r.top || lp0.width != r.width() || lp0.height != r.height()
         if (appBarShown && !moved) return
         lp0.x = r.left; lp0.y = r.top; lp0.width = r.width(); lp0.height = r.height()
