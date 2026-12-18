@@ -1118,7 +1118,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         if (games.isEmpty()) {
             text.textAlign = Paint.Align.LEFT; text.textSize = 12f * d; text.color = Color.argb((210 * a).toInt(), 112, 255, 142)
             c.drawText("NO APPLICATIONS INDEXED", left, top + 18f * d, text)
-            text.textSize = 10f * d; c.drawText("Choose ADD APP or ALL APPS below to browse installed apps.", left, top + 40f * d, text)
+            text.textSize = 10f * d; c.drawText("Choose ALL APPS below to browse or add installed apps.", left, top + 40f * d, text)
         }
         line.color = Color.argb((110 * a).toInt(), 60, 190, 90)
         c.drawLine(left, bottom + 5f * d, right, bottom + 5f * d, line)
@@ -2030,20 +2030,10 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         fill.color = Color.argb((205 * a).toInt(), 12, 18, 30); c.drawRect(taskR, fill)
         line.strokeWidth = 1f * d; line.color = Color.argb((55 * a).toInt(), 255, 255, 255)
         c.drawLine(0f, top, w, top, line)
-        // Start: a hexagon with a dot in it (NEXUS's own mark), opening All apps
-        val bs = 42 * d
-        allAppsRect.set(10 * d, top + (barH - bs) / 2, 10 * d + bs, top + (barH + bs) / 2)
-        fill.color = Color.argb((34 * a).toInt(), 200, 225, 255); c.drawRoundRect(allAppsRect, 8 * d, 8 * d, fill)
-        val hx = allAppsRect.centerX(); val hy = allAppsRect.centerY(); val hr = 11 * d
-        hexPath.reset()
-        for (i in 0..5) {
-            val ang = Math.PI / 3 * i - Math.PI / 2
-            val px = hx + hr * cos(ang).toFloat(); val py = hy + hr * sin(ang).toFloat()
-            if (i == 0) hexPath.moveTo(px, py) else hexPath.lineTo(px, py)
-        }
-        hexPath.close()
-        line.strokeWidth = 2f * d; line.color = Color.argb((235 * a).toInt(), 140, 200, 255); c.drawPath(hexPath, line)
-        fill.color = Color.argb((235 * a).toInt(), 140, 200, 255); c.drawCircle(hx, hy, 3 * d, fill)
+        // One labeled All Apps button, consistent with every other home style.
+        val buttonW = min(190f * d, w * 0.62f)
+        allAppsRect.set((w - buttonW) / 2f, top + 7f * d, (w + buttonW) / 2f, top + barH - 7f * d)
+        bottomPill(c, allAppsRect, "ALL APPS", 2, a)
 
         // The time and the date, on the right
         updateClock()
@@ -2743,7 +2733,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         // The notification boxes first (they're at the top), then the apps, then the buttons
         if (boxesA > 0.6f) { for (i in 0 until boxShown) if (!boxRects[i].isEmpty) out.add(A11Y_BOX + i) }
         for (i in games.indices) if (i < rows.size) out.add(i)
-        out.add(A11Y_ADD); out.add(A11Y_ALL); out.add(A11Y_GEAR)
+        out.add(A11Y_ALL); out.add(A11Y_GEAR)
         return out
     }
 
