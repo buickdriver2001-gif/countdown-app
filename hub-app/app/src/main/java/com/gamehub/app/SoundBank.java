@@ -20,12 +20,12 @@ public final class SoundBank {
     // ------------------------------------------------------------------ the choices (ids are saved; names are shown)
 
     /** Scrolling and tapping sounds (the same set for both, so each can be its own). */
-    public static final String[] CLICK_IDS = {"glass", "soft", "wood", "bubble", "crystal", "pulse", "retro", "drop", "thock", "airy", "mouse", "off"};
-    public static final String[] CLICK_NAMES = {"Glass", "Soft click", "Wood", "Bubble", "Crystal", "Pulse", "Retro", "Water drop", "Key thock", "Airy blip", "Mouse click", "Off"};
+    public static final String[] CLICK_IDS = {"glass", "soft", "wood", "bubble", "crystal", "pulse", "retro", "drop", "thock", "airy", "mouse", "terminal_tick", "terminal_tap", "off"};
+    public static final String[] CLICK_NAMES = {"Glass", "Soft click", "Wood", "Bubble", "Crystal", "Pulse", "Retro", "Water drop", "Key thock", "Airy blip", "Mouse click", "Terminal scan", "Terminal key", "Off"};
 
     /** Opening an app. */
-    public static final String[] OPEN_IDS = {"rise", "chord", "swell", "whoosh", "bell", "arcade", "harp", "sparkle", "portal", "swoosh", "ding", "off"};
-    public static final String[] OPEN_NAMES = {"Rising glass", "Bright chord", "Warm swell", "Whoosh", "Deep bell", "Arcade", "Harp", "Sparkle", "Portal", "Bright swoosh", "Soft ding", "Off"};
+    public static final String[] OPEN_IDS = {"rise", "chord", "swell", "whoosh", "bell", "arcade", "harp", "sparkle", "portal", "swoosh", "ding", "terminal_boot", "off"};
+    public static final String[] OPEN_NAMES = {"Rising glass", "Bright chord", "Warm swell", "Whoosh", "Deep bell", "Arcade", "Harp", "Sparkle", "Portal", "Bright swoosh", "Soft ding", "Terminal launch", "Off"};
 
     /** The home screen's background music. */
     public static final String[] BG_IDS = {"drone", "pad", "night", "ocean", "stars", "rain", "pulse", "musicbox", "dash", "desk", "terminal"};
@@ -52,6 +52,8 @@ public final class SoundBank {
             case "thock": return thock();
             case "airy": return airyBlip();
             case "mouse": return mouseClick();
+            case "terminal_tick": return terminalTick(false);
+            case "terminal_tap": return terminalTick(true);
             default: return null;
         }
     }
@@ -245,6 +247,18 @@ public final class SoundBank {
         return finish(y, len, 0.02f, 0.11f);
     }
 
+    /** Original terminal scan chirp and tactile key acknowledgement. */
+    private static short[] terminalTick(boolean key) {
+        float len = key ? 0.19f : 0.27f; int n = (int)(RATE * len);
+        float[] y = new float[n]; double phase = 0; float lp = 0;
+        for (int i = 0; i < n; i++) {
+            float t = (float)i / RATE; double f = key ? (t < 0.055f ? 620 : 930) : 1180 + 520 * Math.sin(Math.PI * Math.min(1f, t / len));
+            phase += f / RATE; float env = (float)Math.exp(-t * (key ? 23f : 15f)) * Math.min(1f, t / 0.002f);
+            float sq = (phase % 1.0) < 0.5 ? 1f : -1f; lp += 0.22f * (sq - lp);
+            y[i] = ((float)Math.sin(TAU * phase) * 0.62f + lp * 0.18f) * env;
+        }
+        return finish(y, len, 0.025f, 0.12f);
+    }
     // ------------------------------------------------------------------ opening an app
 
     /** The sound for opening an app, or null for "off" (or an unknown id). */
@@ -261,6 +275,7 @@ public final class SoundBank {
             case "portal": return portal();
             case "swoosh": return brightSwoosh();
             case "ding": return softDing();
+            case "terminal_boot": return terminalBoot();
             default: return null;
         }
     }
@@ -488,6 +503,19 @@ public final class SoundBank {
         return finish(space(y, 0.6f, 0.45f, 0.22f), len, 0.25f, 0.15f);
     }
 
+    /** Console launch handshake: low pulse, rising carrier and a crisp lock-in tone. */
+    private static short[] terminalBoot() {
+        float len = 1.25f; int n = (int)(RATE * len); float[] y = new float[n]; double phase = 0;
+        for (int i = 0; i < n; i++) {
+            float t = (float)i / RATE; double f = 180 + 980 * Math.min(1.0, t / 0.72); phase += f / RATE;
+            float rise = (float)Math.pow(Math.min(1f, t / 0.16f), 1.3);
+            float body = (float)Math.sin(TAU * phase) * (float)Math.exp(-t * 1.65f);
+            float overtone = (float)Math.sin(TAU * phase * 2.01) * (float)Math.exp(-t * 4.5f) * 0.22f;
+            float lock = t > 0.72f ? (float)Math.sin(TAU * 1760 * (t - 0.72f)) * (float)Math.exp(-(t - 0.72f) * 9f) * 0.16f : 0f;
+            y[i] = (body * 0.65f + overtone + lock) * rise;
+        }
+        return finish(space(y, 0.35f, 0.5f, 0.22f), len, 0.10f, 0.13f);
+    }
     // ------------------------------------------------------------------ background music
 
     /**
