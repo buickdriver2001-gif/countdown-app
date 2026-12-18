@@ -23,12 +23,14 @@ object NexusUi {
     val MUTED = Color.rgb(160, 185, 230)
     val light: Typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
 
-    fun glass(d: Float, radius: Float = 8f, strong: Boolean = false) = GradientDrawable().apply {
+    fun terminal(a: Activity) = a.getSharedPreferences("hub", android.content.Context.MODE_PRIVATE).getString("homeStyle", "ps2") == "terminal"
+
+    fun glass(d: Float, radius: Float = 8f, strong: Boolean = false, terminal: Boolean = false) = GradientDrawable().apply {
         cornerRadius = radius * d
         // (A little see-through, so the crystals behind a panel show faintly through it)
-        colors = intArrayOf(Color.argb(if (strong) 212 else 205, 10, 18, 44), Color.argb(if (strong) 212 else 205, 4, 8, 22))
+        colors = if (terminal) intArrayOf(Color.argb(if (strong) 238 else 225, 0, 18, 6), Color.argb(if (strong) 238 else 225, 0, 5, 2)) else intArrayOf(Color.argb(if (strong) 212 else 205, 10, 18, 44), Color.argb(if (strong) 212 else 205, 4, 8, 22))
         orientation = GradientDrawable.Orientation.TOP_BOTTOM
-        setStroke((1 * d).toInt().coerceAtLeast(1), Color.argb(if (strong) 200 else 110, 140, 190, 255))
+        setStroke((1 * d).toInt().coerceAtLeast(1), if (terminal) Color.argb(if (strong) 220 else 165, 54, 210, 94) else Color.argb(if (strong) 200 else 110, 140, 190, 255))
     }
 
     /**
@@ -77,29 +79,33 @@ object NexusUi {
     fun panel(a: Activity, title: String, message: String? = null, options: List<Option>, cancel: String? = "Cancel",
               input: String? = null, onSelect: Boolean = true, back: (() -> Unit)? = null): EditText? {
         val d = a.resources.displayMetrics.density
+        val terminal = terminal(a)
+        val accent = if (terminal) Color.rgb(92, 235, 125) else BLUE
+        val primaryText = if (terminal) Color.rgb(180, 255, 194) else TEXT
+        val mutedText = if (terminal) Color.rgb(66, 160, 86) else MUTED
         // A full-screen layer: a dimmed backdrop with the crystals turning on it, and the panel in the middle
         val dialog = Dialog(a, android.R.style.Theme_Translucent_NoTitleBar)
         dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         val col = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
-            background = glass(d, 10f, strong = true)
+            background = glass(d, 10f, strong = true, terminal = terminal)
             setPadding((22 * d).toInt(), (20 * d).toInt(), (22 * d).toInt(), (14 * d).toInt())
         }
         col.addView(TextView(a).apply {
-            text = title.uppercase(); setTextColor(TEXT); textSize = 16f; letterSpacing = 0.18f; typeface = light
+            text = title.uppercase(); setTextColor(primaryText); textSize = 16f; letterSpacing = 0.18f; typeface = light
         })
-        col.addView(View(a).apply { setBackgroundColor(Color.argb(150, 140, 190, 255)) },
+        col.addView(View(a).apply { setBackgroundColor(if (terminal) Color.argb(190, 48, 180, 78) else Color.argb(150, 140, 190, 255)) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (1 * d).toInt().coerceAtLeast(1)).apply { topMargin = (10 * d).toInt(); bottomMargin = (12 * d).toInt() })
         // Everything under the title scrolls together, so a long page never pushes its choices out of reach
         val body = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
         if (message != null) body.addView(TextView(a).apply {
-            text = message; setTextColor(MUTED); textSize = 14f; typeface = light; setLineSpacing(0f, 1.2f)
+            text = message; setTextColor(mutedText); textSize = 14f; typeface = light; setLineSpacing(0f, 1.2f)
             setPadding(0, 0, 0, (12 * d).toInt())
         })
         val field = if (input != null) EditText(a).apply {
             setText(input); setSelection(text.length); setSingleLine(); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            setTextColor(TEXT); setHintTextColor(MUTED); textSize = 16f; typeface = light
-            background = glass(d, 6f)
+            setTextColor(primaryText); setHintTextColor(mutedText); textSize = 16f; typeface = light
+            background = glass(d, 6f, terminal = terminal)
             setPadding((12 * d).toInt(), (10 * d).toInt(), (12 * d).toInt(), (10 * d).toInt())
         } else null
         if (field != null) body.addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = (12 * d).toInt() })
@@ -453,6 +459,10 @@ object NexusUi {
     /** A row: its name on the left, and what it's set to (or a › for another page) on the right. */
     private fun row(a: Activity, o: Option, quiet: Boolean = false, click: () -> Unit): View {
         val d = a.resources.displayMetrics.density
+        val terminal = terminal(a)
+        val primaryText = if (terminal) Color.rgb(180, 255, 194) else TEXT
+        val mutedText = if (terminal) Color.rgb(66, 160, 86) else MUTED
+        val accent = if (terminal) Color.rgb(92, 235, 125) else BLUE
         // "Name:  value" written in one label: shown as name and value
         val split = o.value == null && o.label.contains(":  ")
         val name = if (split) o.label.substringBefore(":  ") else o.label
@@ -462,7 +472,7 @@ object NexusUi {
             gravity = Gravity.CENTER_VERTICAL
             setPadding((14 * d).toInt(), 0, (12 * d).toInt(), 0)
             minimumHeight = (48 * d).toInt()
-            background = if (o.primary) glass(d, 6f, strong = true) else if (quiet) null else glass(d, 6f)
+            background = if (o.primary) glass(d, 6f, strong = true, terminal = terminal) else if (quiet) null else glass(d, 6f, terminal = terminal)
             isClickable = true
             setOnClickListener { click() }
             contentDescription = (if (value.isNullOrEmpty()) name else "$name, $value") + (if (o.sub.isNullOrEmpty()) "" else ". ${o.sub}")
@@ -476,20 +486,20 @@ object NexusUi {
         left.addView(TextView(a).apply {
             text = name
             textSize = 15f; typeface = light; letterSpacing = 0.06f
-            setTextColor(when { o.danger -> Color.rgb(255, 150, 130); quiet -> MUTED; else -> TEXT })
+            setTextColor(when { o.danger -> Color.rgb(255, 150, 130); quiet -> mutedText; else -> primaryText })
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
         if (!o.sub.isNullOrEmpty()) left.addView(TextView(a).apply {
             text = o.sub
             textSize = 12.5f; typeface = light; letterSpacing = 0.02f; setLineSpacing(0f, 1.1f)
-            setTextColor(MUTED); setPadding(0, (3 * d).toInt(), 0, 0)
+            setTextColor(mutedText); setPadding(0, (3 * d).toInt(), 0, 0)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
         box.addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val v = TextView(a).apply {
             text = value ?: ""
             textSize = 14f; typeface = light; letterSpacing = 0.04f
-            setTextColor(BLUE); gravity = Gravity.END
+            setTextColor(accent); gravity = Gravity.END
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
             // (Never so wide that the name beside it has to break in the middle of a word)
             maxWidth = (a.resources.displayMetrics.widthPixels * 0.38f).toInt()
