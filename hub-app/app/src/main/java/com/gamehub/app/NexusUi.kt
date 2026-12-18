@@ -205,6 +205,10 @@ object NexusUi {
      */
     fun sheet(a: Activity, title: String, tabs: List<Tab>, start: Int = 0, done: () -> Unit = {}): Dialog {
         val d = a.resources.displayMetrics.density
+        val terminal = terminal(a)
+        val primaryText = if (terminal) Color.rgb(180, 255, 194) else TEXT
+        val mutedText = if (terminal) Color.rgb(66, 160, 86) else MUTED
+        val accent = if (terminal) Color.rgb(92, 235, 125) else BLUE
         val dialog = Dialog(a, android.R.style.Theme_Translucent_NoTitleBar)
         dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         dialog.setCanceledOnTouchOutside(false)
@@ -215,8 +219,8 @@ object NexusUi {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
                 cornerRadii = floatArrayOf(22 * d, 22 * d, 22 * d, 22 * d, 0f, 0f, 0f, 0f)
-                colors = intArrayOf(Color.argb(238, 10, 18, 44), Color.argb(250, 4, 8, 22))
-                setStroke((1 * d).toInt().coerceAtLeast(1), Color.argb(110, 140, 190, 255))
+                colors = if (terminal) intArrayOf(Color.rgb(0, 18, 6), Color.rgb(0, 5, 2)) else intArrayOf(Color.argb(238, 10, 18, 44), Color.argb(250, 4, 8, 22))
+                setStroke((1 * d).toInt().coerceAtLeast(1), if (terminal) Color.argb(210, 54, 210, 94) else Color.argb(110, 140, 190, 255))
             }
             setPadding(0, (12 * d).toInt(), 0, (10 * d).toInt())
             isClickable = true
@@ -229,10 +233,10 @@ object NexusUi {
         val close = { host?.navTick(); dialog.dismiss(); done() }
         // Header: the title, and Done
         val head = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding((18 * d).toInt(), 0, (8 * d).toInt(), 0) }
-        head.addView(TextView(a).apply { text = title.uppercase(); setTextColor(TEXT); textSize = 14f; letterSpacing = 0.18f; typeface = light },
+        head.addView(TextView(a).apply { text = title.uppercase(); setTextColor(primaryText); textSize = 14f; letterSpacing = 0.18f; typeface = light },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         head.addView(TextView(a).apply {
-            text = "Done"; setTextColor(BLUE); textSize = 15f; typeface = light
+            text = "Done"; setTextColor(accent); textSize = 15f; typeface = light
             setPadding((16 * d).toInt(), (8 * d).toInt(), (12 * d).toInt(), (8 * d).toInt())
             setOnClickListener { close() }
         })
@@ -250,7 +254,7 @@ object NexusUi {
                 setColor(if (on) Color.argb(110, 70, 140, 255) else Color.argb(24, 255, 255, 255))
                 setStroke((1 * d).toInt().coerceAtLeast(1), if (on) Color.argb(230, 150, 200, 255) else Color.argb(50, 140, 190, 255))
             }
-            v.setTextColor(if (on) Color.WHITE else TEXT)
+            v.setTextColor(if (on) Color.WHITE else primaryText)
         }
         fun refresh() { refreshers.forEach { it() } }
         fun fill(keepX: Int = -1) {
@@ -269,11 +273,11 @@ object NexusUi {
                     card.picture.invoke(this)
                 }, LinearLayout.LayoutParams((56 * d).toInt(), (56 * d).toInt()))
                 c.addView(TextView(a).apply {
-                    text = card.label; setTextColor(TEXT); textSize = 13f; typeface = light; gravity = Gravity.CENTER; maxLines = 2
+                    text = card.label; setTextColor(primaryText); textSize = 13f; typeface = light; gravity = Gravity.CENTER; maxLines = 2
                     setPadding(0, ((if (card.picture != null) 4 else 6) * d).toInt(), 0, 0); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 })
                 if (!card.sub.isNullOrEmpty()) c.addView(TextView(a).apply {
-                    text = card.sub; setTextColor(MUTED); textSize = 11f; typeface = light; gravity = Gravity.CENTER; maxLines = 2
+                    text = card.sub; setTextColor(mutedText); textSize = 11f; typeface = light; gravity = Gravity.CENTER; maxLines = 2
                     setPadding(0, (2 * d).toInt(), 0, 0); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 })
                 cardsRow.addView(c, LinearLayout.LayoutParams((108 * d).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = (8 * d).toInt() })
