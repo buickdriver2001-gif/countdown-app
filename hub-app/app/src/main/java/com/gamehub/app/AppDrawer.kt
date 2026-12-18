@@ -413,7 +413,7 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
             setPadding((4 * d).toInt(), (10 * d).toInt(), (4 * d).toInt(), (10 * d).toInt())
             isClickable = true
-            background = if (sel) NexusUi.glass(d, 8f, strong = true) else android.graphics.drawable.StateListDrawable().apply {
+            background = if (sel) NexusUi.glass(d, 8f, strong = true, terminal = terminal) else android.graphics.drawable.StateListDrawable().apply {
                 addState(intArrayOf(android.R.attr.state_pressed), NexusUi.glass(d, 8f, strong = true))
             }
         }
