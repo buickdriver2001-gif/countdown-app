@@ -319,7 +319,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             else if (idle(intro)) {
                 // (One frame waiting at a time, so an extra redraw from elsewhere can't start a second chain)
                 val now = android.os.SystemClock.uptimeMillis()
-                if (terminal) rest()
+                if (terminal && !scrollingNow()) rest()
                 else if (!framePosted || now - framePostedAt > 250L) { framePosted = true; framePostedAt = now; pacedFrame = true; FramePace.idle(this, nextFrame) }
             }
             else postInvalidateOnAnimation()
@@ -350,6 +350,9 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
     private val nextFrame = Runnable { framePosted = false; postInvalidateOnAnimation() }
     /** When the screen was last touched. */
     private var touchedAt = 0L
+
+    /** Terminal's still screen may sleep between touches, but never while a finger is moving. */
+    private fun scrollingNow(): Boolean = dragging || scrollVel != 0f || homing || !snapTo.isNaN() || settling
 
     /** Only the slow background is moving (no touch for a moment, no scrolling or animations of the menu itself). */
     private fun idle(intro: Float): Boolean {
@@ -3252,6 +3255,13 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                 boxDown = BOX_NONE; boxSwiping = false; boxVertical = false; boxInner = false
                 tracker?.recycle(); tracker = null
             }
+        }
+        if (scrollingNow() && terminal) {
+            // Terminal's idle renderer normally sleeps until the clock changes. Keep it at display
+            // refresh while the list is being dragged or gliding, then let it sleep again.
+            framePosted = false
+            removeCallbacks(nextFrame)
+            postInvalidateOnAnimation()
         }
         return true
     }
