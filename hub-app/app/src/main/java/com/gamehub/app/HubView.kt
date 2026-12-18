@@ -236,18 +236,26 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val intro = min(1f, t / introLen)
 
         // Deep blue-black void with a soft horizon glow (or the archive's gray room; drawn once, then reused)
-        c.drawBitmap(backdrop(), 0f, 0f, null)
+        if (terminal) {
+            c.drawColor(Color.rgb(0, 7, 3))
+            line.strokeWidth = 1f
+            line.color = Color.argb(18, 65, 255, 125)
+            var scanY = 0f
+            while (scanY < h) { c.drawLine(0f, scanY, w, scanY, line); scanY += 4f * d }
+        } else c.drawBitmap(backdrop(), 0f, 0f, null)
 
         when {
             archive -> drawDust(c, intro)
             dashboard -> drawRibbons(c, intro)
             desktop -> {}
             else -> {
+                if (!terminal) {
                 val tw = System.nanoTime()
                 drawHaze(c, dt, intro)
                 world.quality = shownQuality()
                 world.draw(c, width, height, dt, intro, 0.6f, if (ps2Menu) 0.62f else if (dataGrid) 0.7f else 0.8f)
                 perfWorld += System.nanoTime() - tw
+                }
             }
         }
         // (A panel open: the menu steps back; the panel's own layer shows the crystals)
@@ -255,7 +263,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         // The spinning objects (Settings → Spinning objects), across the whole screen behind the apps, in every
         // style, exactly as Object Studio's scene shows them and as they go on behind Settings (the same clock and
         // the same places, so they carry on without a jump when a panel opens: the panel's layer takes over)
-        if (objectsOnHome && !objectsFailed) {
+        if (objectsOnHome && !objectsFailed && !terminal && !reducedMotion) {
             homeCrystalK = if (panelOpen) max(0f, homeCrystalK - dt * 3f) else min(1f, homeCrystalK + dt * 1.2f)
             val ck = homeCrystalK * intro * 0.85f
             // (Notification boxes at the top: the objects step back behind them while they're there)
@@ -1027,6 +1035,10 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
      * (All apps), Add app, and the time and date.
      */
     var desktop = false
+    /** The green-on-black NEXUS command-console home. */
+    var terminal = false
+    /** Balanced performance mode pauses decorative home animations. */
+    var reducedMotion = true
     /** PS2 menu: room above the first line and below the last, so each can sit in the middle. */
     private var listPad = 0f
     /** PS2 menu: the distance from one line to the next. */
@@ -1073,7 +1085,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val list = ps2Menu
         val grid = dataGrid && !list
         // (Data grid: a little more room at the top, for the chosen app's name)
-        listTop = if (grid && !desktop) max(h * 0.13f, 104 * d) else max(h * 0.12f, 88 * d); listBottom = h - 76 * d - navInset
+        listTop = if (terminal) max(h * 0.17f, 118 * d) else if (grid && !desktop) max(h * 0.13f, 104 * d) else max(h * 0.12f, 88 * d); listBottom = h - 76 * d - navInset
         val gap = if (list) (if (dashboard) 12 * d else 4 * d) else if (grid) (if (desktop) 6 * d else 14 * d) else 10 * d
         val left = 18 * d; val right = w - 18 * d
         val cols = if (list) 1 else if (grid) (if (desktop) 4 else 3) else gridCols.coerceIn(2, 6)
@@ -1303,6 +1315,15 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         else {
             boxShown = 0; vpRect.setEmpty()
             if (boxes.isEmpty()) { offMode = OFF_NONE; offKey = null; innerScroll = 0f; innerVel = 0f }
+        }
+        if (terminal) {
+            text.textAlign = Paint.Align.LEFT
+            text.typeface = Typeface.create("monospace", Typeface.NORMAL)
+            text.textSize = 10 * d; text.letterSpacing = 0.01f
+            text.color = Color.argb((190 * a).toInt(), 65, 220, 110)
+            c.drawText("NEXUS // COMMAND INTERFACE", 20 * d, listTop - 24 * d, text)
+            c.drawText("> SELECT PROGRAM", 20 * d, h - 66 * d - navInset, text)
+            text.typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
         }
         text.textAlign = Paint.Align.CENTER
         text.textSize = 10.5f * d; text.letterSpacing = 0.12f
@@ -2437,6 +2458,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
      * (or the one being pressed) shines: brighter, a little bigger, a glow behind it and thin rules of light.
      */
     private fun drawListItem(c: Canvas, g: GameEntry, r: RectF, pressed: Boolean, a0: Float, launching: Float, chosen: Boolean) {
+        if (terminal) { drawTerminalItem(c, g, r, a0); return }
         val k = if (launching >= 0f || chosen) 1f else listFocus(r)
         val a = a0 * listFade(r)
         // Selected (tapped once - tap again to open): a frame of light that breathes around the line
@@ -2521,6 +2543,35 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         c.restore()
     }
 
+    /** Flat phosphor-green app rows, with a compact system-state label. */
+    private fun drawTerminalItem(c: Canvas, g: GameEntry, r: RectF, a: Float) {
+        fill.color = Color.argb((18 * a).toInt(), 30, 255, 110)
+        tmpRect.set(r.left + 3 * d, r.top + 2 * d, r.right - 3 * d, r.bottom - 2 * d)
+        c.drawRect(tmpRect, fill)
+        line.strokeWidth = 0.9f * d
+        line.color = Color.argb((90 * a).toInt(), 50, 230, 105)
+        c.drawRect(tmpRect, line)
+        val iconS = 25 * d
+        val iconX = r.left + 15 * d
+        tmpRect.set(iconX, r.centerY() - iconS / 2, iconX + iconS, r.centerY() + iconS / 2)
+        drawIcon(c, g, tmpRect, a * 0.8f)
+        text.textAlign = Paint.Align.LEFT
+        text.typeface = Typeface.create("monospace", Typeface.NORMAL)
+        text.letterSpacing = 0.01f
+        text.textSize = 11 * d
+        text.color = Color.argb((170 * a).toInt(), 65, 205, 105)
+        c.drawText(if (g.installed) ">" else "!", iconX + iconS + 10 * d, r.centerY() - 2 * d, text)
+        text.textSize = 16 * d
+        text.color = Color.argb((225 * a).toInt(), 115, 255, 155)
+        val label = fitTitle(g.name, r.width() - 112 * d, text.textSize)
+        c.drawText(label, iconX + iconS + 23 * d, r.centerY() + 5 * d, text)
+        text.textAlign = Paint.Align.RIGHT
+        text.textSize = 9 * d
+        text.color = Color.argb((150 * a).toInt(), 55, 180, 95)
+        c.drawText(if (g.installed) "READY" else "MISSING", r.right - 13 * d, r.centerY() + 4 * d, text)
+        text.typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+        text.textAlign = Paint.Align.CENTER
+    }
     private val tmpRect = RectF()
     private val shotDst = RectF()
     private val shotPaint = Paint(Paint.FILTER_BITMAP_FLAG)
