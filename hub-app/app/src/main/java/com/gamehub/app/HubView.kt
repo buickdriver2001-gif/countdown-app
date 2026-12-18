@@ -1045,6 +1045,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
     fun styleChanged() { scroll = 0f; scrollVel = 0f; selected = -1; packSig = -1; homing = false; invalidate() }
 
     private fun drawTerminalMenu(c: Canvas, w: Float, h: Float, a: Float, dt: Float) {
+        bottomPulse = max(0f, bottomPulse - dt * 5f)
         val green = Color.rgb(112, 255, 142)
         val dim = Color.rgb(52, 142, 76)
         val left = 22f * d
