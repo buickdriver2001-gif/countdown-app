@@ -1068,15 +1068,18 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.letterSpacing = 0.12f; text.textSize = 11.5f * d
         text.color = Color.argb((170 * sa).toInt(), 190, 210, 245)
         updateClock()
-        text.textAlign = Paint.Align.LEFT; c.drawText(dateText, 20 * d, 32 * d, text)
+        text.textAlign = Paint.Align.LEFT
+        if (terminal) { text.typeface = Typeface.create("monospace", Typeface.NORMAL); text.color = Color.argb((210 * sa).toInt(), 65, 230, 110) }
+        c.drawText(dateText, 20 * d, 32 * d, text)
         val dateEnd = 20 * d + text.measureText(dateText)
         text.textAlign = Paint.Align.RIGHT; c.drawText(clockText, w - 20 * d, 32 * d, text)
+        if (terminal) { text.textAlign = Paint.Align.LEFT; text.textSize = 10 * d; text.color = Color.argb((180 * sa).toInt(), 55, 190, 90); c.drawText("SYS://NEXUS", 20 * d, 54 * d, text) }
         // NEXUS's own status bar: signal and battery beside the clock, notification icons beside the date
         val clockStart = w - 20 * d - text.measureText(clockText)
         if (sa > 0.01f) drawStatus(c, dateEnd, clockStart, 32 * d, sa)
         // Settings gear under the clock
         gearRect.set(w - 50 * d, 40 * d, w - 14 * d, 76 * d)
-        drawGear(c, gearRect.centerX(), gearRect.centerY(), 8 * d, Color.argb((150 * a).toInt(), 180, 205, 245))
+        drawGear(c, gearRect.centerX(), gearRect.centerY(), 8 * d, Color.argb((150 * a).toInt(), if (terminal) 55 else 180, if (terminal) 220 else 205, if (terminal) 100 else 245))
         line.strokeWidth = 1f * d; line.color = Color.argb((70 * a).toInt(), 140, 190, 255)
 
 
@@ -1329,10 +1332,22 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.textSize = 10.5f * d; text.letterSpacing = 0.12f
         text.color = Color.argb((110 * a).toInt(), 160, 185, 230)
         // Bottom bar: ADD APP · ALL APPS (Recent Apps is the square button)
+        if (terminal) {
+            text.textAlign = Paint.Align.LEFT; text.typeface = Typeface.create("monospace", Typeface.NORMAL)
+            text.textSize = 10 * d; text.letterSpacing = 0.01f; text.color = Color.argb((190 * a).toInt(), 65, 220, 110)
+            c.drawText("NEXUS // COMMAND INTERFACE", 20 * d, listTop - 24 * d, text)
+            text.typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+        }
         val gapB = 12 * d
         val pw = min(142 * d, (w - 48 * d - gapB) / 2f)
         val bx0 = w / 2 - (pw * 2 + gapB) / 2
         val barTop = h - 54 * d - navInset; val barBottom = h - 18 * d - navInset
+        if (terminal) {
+            text.textAlign = Paint.Align.LEFT; text.typeface = Typeface.create("monospace", Typeface.NORMAL)
+            text.textSize = 10 * d; text.letterSpacing = 0.01f; text.color = Color.argb((190 * a).toInt(), 65, 220, 110)
+            c.drawText("> SELECT PROGRAM", 20 * d, barTop - 10 * d, text)
+            text.typeface = Typeface.create("sans-serif-light", Typeface.NORMAL); text.textAlign = Paint.Align.CENTER
+        }
         recentRect.setEmpty()
         systemRect.setEmpty()
         if (desktop) drawTaskbar(c, w, h, a)
