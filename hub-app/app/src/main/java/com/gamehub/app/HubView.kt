@@ -1049,7 +1049,8 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val dim = Color.rgb(52, 142, 76)
         val left = 22f * d
         val right = w - 22f * d
-        val top = 112f * d
+        // Keep the first app row clear of the status/header block, even on compact screens.
+        val top = 148f * d
         val bottom = h - 154f * d - navInset
         listTop = top
         listBottom = bottom
