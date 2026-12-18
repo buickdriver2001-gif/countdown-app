@@ -1027,6 +1027,8 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
      * (All apps), Add app, and the time and date.
      */
     var desktop = false
+    /** Monochrome phosphor-green command-console home screen. */
+    var terminal = false
     /** PS2 menu: room above the first line and below the last, so each can sit in the middle. */
     private var listPad = 0f
     /** PS2 menu: the distance from one line to the next. */
@@ -1041,12 +1043,104 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
 
     /** The style was switched: back to the top, laid out afresh. */
     fun styleChanged() { scroll = 0f; scrollVel = 0f; selected = -1; packSig = -1; homing = false; invalidate() }
+
+    private fun drawTerminalMenu(c: Canvas, w: Float, h: Float, a: Float, dt: Float) {
+        val green = Color.rgb(112, 255, 142)
+        val dim = Color.rgb(52, 142, 76)
+        val left = 22f * d
+        val right = w - 22f * d
+        val top = 94f * d
+        val bottom = h - 82f * d - navInset
+        fill.color = Color.BLACK
+        c.drawRect(0f, 0f, w, h, fill)
+        line.strokeWidth = 1f * d
+        line.color = Color.argb((150 * a).toInt(), 52, 190, 88)
+        c.drawRect(10f * d, 10f * d, w - 10f * d, h - 10f * d - navInset, line)
+        updateClock()
+        text.typeface = Typeface.create("monospace", Typeface.NORMAL)
+        text.letterSpacing = 0.02f
+        text.textAlign = Paint.Align.LEFT
+        text.textSize = 10f * d
+        text.color = Color.argb((190 * a).toInt(), 74, 188, 100)
+        c.drawText("NEXUS // PERSONAL SYSTEM TERMINAL", left, 31f * d, text)
+        text.textSize = 10f * d
+        text.textAlign = Paint.Align.RIGHT
+        c.drawText(clockText, right, 31f * d, text)
+        line.color = Color.argb((100 * a).toInt(), 64, 180, 90)
+        c.drawLine(left, 43f * d, right, 43f * d, line)
+        text.textAlign = Paint.Align.LEFT
+        text.textSize = 9f * d
+        text.color = Color.argb((170 * a).toInt(), 70, 185, 100)
+        c.drawText("SYSTEM READY  /  LOCAL APPLICATION INDEX", left, 62f * d, text)
+        text.textSize = 9f * d
+        text.color = Color.argb((120 * a).toInt(), 70, 150, 85)
+        c.drawText("----------------------------------------------", left, 78f * d, text)
+        val rowH = 43f * d
+        val visible = max(1, ((bottom - top) / rowH).toInt())
+        val maxOffset = max(0, games.size - visible)
+        val offset = scroll.toInt().coerceIn(0, maxOffset)
+        val end = min(games.size, offset + visible)
+        rows.clear()
+        for (idx in offset until end) {
+            val y = top + (idx - offset) * rowH
+            val r = RectF(left - 7f * d, y - 22f * d, right + 5f * d, y + 13f * d)
+            rows.add(r)
+            val chosen = idx == selected
+            if (chosen) {
+                fill.color = Color.argb((42 * a).toInt(), 60, 255, 110)
+                c.drawRect(r, fill)
+                line.color = Color.argb((220 * a).toInt(), 90, 255, 130)
+                c.drawRect(r, line)
+            }
+            text.textAlign = Paint.Align.LEFT
+            text.textSize = 13f * d
+            text.color = Color.argb(((if (chosen) 255 else 185) * a).toInt(), if (chosen) 150 else 82, 255, if (chosen) 172 else 118)
+            val prefix = if (chosen) ">" else "[ ]"
+            val name = android.text.TextUtils.ellipsize(games[idx].name, text, right - left - 56f * d, android.text.TextUtils.TruncateAt.END).toString()
+            c.drawText("$prefix  ${name.uppercase(Locale.getDefault())}", left, y, text)
+            text.textAlign = Paint.Align.RIGHT
+            text.textSize = 8f * d
+            text.color = Color.argb((130 * a).toInt(), 66, 175, 88)
+            c.drawText(if (games[idx].installed) "READY" else "MISSING", right - 3f * d, y, text)
+        }
+        if (games.isEmpty()) {
+            text.textAlign = Paint.Align.LEFT; text.textSize = 12f * d; text.color = Color.argb((210 * a).toInt(), 112, 255, 142)
+            c.drawText("NO APPLICATIONS INDEXED", left, top + 18f * d, text)
+            text.textSize = 10f * d; c.drawText("Use ADD APP to add applications.", left, top + 40f * d, text)
+        }
+        line.color = Color.argb((110 * a).toInt(), 60, 190, 90)
+        c.drawLine(left, bottom + 5f * d, right, bottom + 5f * d, line)
+        text.textAlign = Paint.Align.LEFT; text.textSize = 9f * d
+        text.color = Color.argb((180 * a).toInt(), 76, 190, 98)
+        c.drawText("${games.size} ENTRIES  /  SCROLL TO BROWSE", left, bottom + 23f * d, text)
+        val gapB = 12f * d
+        val pw = min(142f * d, (w - 48f * d - gapB) / 2f)
+        val bx = w / 2f - (pw * 2f + gapB) / 2f
+        val barTop = h - 54f * d - navInset; val barBottom = h - 18f * d - navInset
+        addRect.set(bx, barTop, bx + pw, barBottom)
+        allAppsRect.set(bx + pw + gapB, barTop, bx + pw * 2f + gapB, barBottom)
+        fill.color = Color.argb((28 * a).toInt(), 60, 255, 100)
+        c.drawRect(addRect, fill); c.drawRect(allAppsRect, fill)
+        line.color = Color.argb((170 * a).toInt(), 70, 225, 110)
+        c.drawRect(addRect, line); c.drawRect(allAppsRect, line)
+        text.textAlign = Paint.Align.CENTER; text.textSize = 10f * d; text.color = Color.argb((235 * a).toInt(), 120, 255, 145)
+        c.drawText("+ ADD APP", addRect.centerX(), addRect.centerY() + 3f * d, text)
+        c.drawText("[ ALL APPS ]", allAppsRect.centerX(), allAppsRect.centerY() + 3f * d, text)
+        text.textAlign = Paint.Align.LEFT
+        // Subtle scan lines: static and inexpensive, not a full-screen animation layer.
+        fill.color = Color.argb((9 * a).toInt(), 70, 255, 120)
+        var y = 0f
+        while (y < h) { c.drawRect(0f, y, w, y + 1f * d, fill); y += 4f * d }
+        text.typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+        text.letterSpacing = 0.01f; text.textAlign = Paint.Align.CENTER
+    }
     private val dateFmt = SimpleDateFormat("EEE d MMM", Locale.getDefault())
 
     private fun drawMenu(c: Canvas, intro: Float, dt: Float) {
         val w = width.toFloat(); val h = height.toFloat()
         val a = ((intro - 0.4f) / 0.6f).coerceIn(0f, 1f) * (1f - 0.8f * crystalK)
         if (a <= 0f) return
+        if (terminal) { drawTerminalMenu(c, w, h, a, dt); return }
         // (No title: the apps start right under the status row)
         // The phone's own status bar showing over it for a moment (a swipe down from the top): NEXUS's steps aside
         if (phoneBarsUntil != 0L && android.os.SystemClock.uptimeMillis() >= phoneBarsUntil) { phoneBarsUntil = 0L; onPhoneBars(false) }
