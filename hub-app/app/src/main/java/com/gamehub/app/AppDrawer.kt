@@ -343,7 +343,9 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
         val n = picked.size
         addBar.text = if (n == 1) "ADD 1 APP" else "ADD $n APPS"
         addBar.visibility = if (addMode && n > 0) VISIBLE else GONE
-        title.text = if (addMode) (if (n > 0) "ADD TO NEXUS · $n SELECTED" else "ADD TO NEXUS") else "ALL APPS"
+        title.text = if (terminal) {
+            if (addMode) "ADD TO NEXUS // ${n.toString().padStart(2, '0')} SELECTED" else "APP INDEX // ALL APPS"
+        } else if (addMode) (if (n > 0) "ADD TO NEXUS · $n SELECTED" else "ADD TO NEXUS") else "ALL APPS"
         modeButton.text = if (addMode) "CANCEL" else "ADD APP"
         statusLine.text = if (terminal) "SYS://APP_INDEX  •  ${apps.size.toString().padStart(3, '0')} DETECTED  •  ${picked.size.toString().padStart(2, '0')} SELECTED" else ""
         modeButton.setTextColor(accent)
