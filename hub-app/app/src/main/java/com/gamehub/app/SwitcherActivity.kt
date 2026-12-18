@@ -25,6 +25,9 @@ import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * What NEXUS Recent Apps needs from whatever is showing it: NEXUS's own layer over the app you're in
@@ -357,10 +360,21 @@ class SwitcherView(private val a: SwitcherHost, private val sfx: Sfx) : View(a.c
 
         // Title, with a soft blue glow
         text.textAlign = Paint.Align.CENTER
-        text.textSize = 20 * d; text.letterSpacing = 0.4f
+        text.textSize = if (terminalStyle) 18 * d else 20 * d; text.letterSpacing = if (terminalStyle) 0.12f else 0.4f
+        text.typeface = if (terminalStyle) Typeface.create("monospace", Typeface.BOLD) else Typeface.create("sans-serif", Typeface.NORMAL)
         text.color = if (terminalStyle) Color.argb((255 * enter).toInt(), 112, 255, 142) else Color.argb((255 * enter).toInt(), 235, 242, 255)
         if (!terminalStyle) titleGlow.draw(c, TITLE, w / 2 - text.measureText(TITLE) / 2, 64 * d, 20 * d, 10 * d, Color.argb((150 * enter * vis).toInt(), 70, 140, 255))
         c.drawText(TITLE, w / 2, 64 * d, text)
+        if (terminalStyle) {
+            text.textSize = 9f * d
+            text.typeface = Typeface.create("monospace", Typeface.NORMAL)
+            text.color = Color.argb((190 * enter).toInt(), 72, 190, 100)
+            c.drawText("NEXUS://SYSTEM/TASKS  •  ${live().size.toString().padStart(2, '0')} ACTIVE", w / 2, 94 * d, text)
+            text.textSize = 19f * d
+            text.typeface = Typeface.create("monospace", Typeface.BOLD)
+            text.color = Color.argb((245 * enter).toInt(), 112, 255, 142)
+            c.drawText(terminalClock.format(Date()), w / 2, 120 * d, text)
+        }
         if (ruleW != width) {
             ruleW = width
             ruleShader = LinearGradient(w * 0.3f, 0f, w * 0.7f, 0f, intArrayOf(Color.TRANSPARENT, Color.argb(180, if (terminalStyle) 70 else 130, if (terminalStyle) 220 else 180, if (terminalStyle) 100 else 255), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
@@ -393,9 +407,9 @@ class SwitcherView(private val a: SwitcherHost, private val sfx: Sfx) : View(a.c
                 emptyHandled = true
                 if (cards.isEmpty()) HubView.noteNothingOpen()
             }
-            text.textSize = 16 * d; text.letterSpacing = 0.05f; text.color = if (terminalStyle) Color.argb(220, 112, 255, 142) else Color.argb(220, 200, 220, 250)
+            text.textSize = if (terminalStyle) 15 * d else 16 * d; text.letterSpacing = if (terminalStyle) 0.1f else 0.05f; text.typeface = if (terminalStyle) Typeface.create("monospace", Typeface.BOLD) else Typeface.DEFAULT; text.color = if (terminalStyle) Color.argb(220, 112, 255, 142) else Color.argb(220, 200, 220, 250)
             c.drawText(if (on) "No recent apps yet" else "The NEXUS helper is off", w / 2, h * 0.36f, text)
-            text.textSize = 12.5f * d; text.color = if (terminalStyle) Color.argb(170, 70, 180, 95) else Color.argb(170, 170, 195, 235)
+            text.textSize = 10.5f * d; text.typeface = if (terminalStyle) Typeface.create("monospace", Typeface.NORMAL) else Typeface.DEFAULT; text.color = if (terminalStyle) Color.argb(170, 70, 180, 95) else Color.argb(170, 170, 195, 235)
             val lines = if (on) listOf("Open a few apps for a few seconds each,", "then come back here.")
                 else listOf("NEXUS needs its helper switched on to see", "which apps you've used.", "",
                     "1. Tap TURN ON HELPER below.", "2. Choose NEXUS Recent Apps and switch it on.",
@@ -531,7 +545,8 @@ class SwitcherView(private val a: SwitcherHost, private val sfx: Sfx) : View(a.c
     }
 
     private val world = Ps2World(context)
-    private val TITLE = "RECENT APPS"
+    private val TITLE = if (terminalStyle) "PROCESS MONITOR" else "RECENT APPS"
+    private val terminalClock = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
     private val titleGlow by lazy { TextGlow(text.typeface ?: Typeface.DEFAULT, 20 * d, 0.4f, max = 2) }
 
     private fun drawCard(c: Canvas, card: Card, rr: RectF, fade: Float, centre: Boolean) {
