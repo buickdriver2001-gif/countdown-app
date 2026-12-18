@@ -22,7 +22,7 @@ import kotlin.math.max
 object StyleBackdrop {
     /** Which background the home style in Settings goes with. */
     fun kind(c: Context): String = when (c.getSharedPreferences("hub", Context.MODE_PRIVATE).getString("homeStyle", "ps2")) {
-        "archive" -> "archive"; "dash" -> "dash"; "desk" -> "desk"; else -> "nexus"
+        "archive" -> "archive"; "dash" -> "dash"; "desk" -> "desk"; "terminal" -> "terminal"; else -> "nexus"
     }
 
     /** True for the light background (white words on it need a little shade behind them to read well). */
@@ -38,6 +38,7 @@ object StyleBackdrop {
     fun draw(c: Canvas, w: Float, h: Float, d: Float, kind: String) {
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         when (kind) {
+            "terminal" -> { p.color = Color.BLACK; c.drawRect(0f, 0f, w, h, p) }
             "archive" -> grayRoom(c, w, h, d, p)
             "dash" -> slateRoom(c, w, h, p)
             "desk" -> deskWallpaper(c, w, h, p)
