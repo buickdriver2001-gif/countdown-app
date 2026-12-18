@@ -1049,8 +1049,8 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val dim = Color.rgb(52, 142, 76)
         val left = 22f * d
         val right = w - 22f * d
-        val top = 94f * d
-        val bottom = h - 124f * d - navInset
+        val top = 112f * d
+        val bottom = h - 154f * d - navInset
         listTop = top
         listBottom = bottom
         val rowH = 43f * d
@@ -1078,7 +1078,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.textAlign = Paint.Align.LEFT
         text.textSize = 9f * d
         text.color = Color.argb((170 * a).toInt(), 70, 185, 100)
-        c.drawText("SYSTEM READY  /  LOCAL APPLICATION INDEX", left, 62f * d, text)
+        c.drawText("SYSTEM READY  /  APP INDEX", left, 62f * d, text)
         gearRect.set(right - 76f * d, 47f * d, right, 73f * d)
         line.color = Color.argb((145 * a).toInt(), 70, 220, 110)
         c.drawRect(gearRect, line)
