@@ -3224,9 +3224,8 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                         if (r != selected) {
                             selected = r
                             snapTo = target // (it ticks as each app passes the middle on the way)
-                            if (kotlin.math.abs(target - scroll) <= listStep * 0.45f) {
-                                sfx.tick(); performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                            }
+                            sfx.tick()
+                            performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                         } else {
                             snapTo = target
                             sfx.open()
