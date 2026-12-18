@@ -1217,7 +1217,7 @@ class MainActivity : Activity(), NexusUi.NavHost {
             "• While NEXUS is open, Home brings you back to NEXUS. Pressing Home on NEXUS goes back to the top of the list.\n" +
                 "• Tap an app once to choose it, and again to open it. Hold an app for its shortcuts, App info, Remove and Uninstall; hold and drag to move it.\n" +
                 "• Tap ALL APPS to see every app. Type to search; Enter opens the top match.\n" +
-                "• Tap ADD APP to add apps to NEXUS: tick as many as you like, then tap ADD.\n" +
+                "• Tap ALL APPS, choose ADD APP at the top, tick as many as you like, then tap ADD to confirm.\n" +
                 "• Swipe down from the top (or tap the top bar) for your phone's notification panel. With Notification access, the top bar shows which apps have notifications and the newest show as boxes at the top of the home screen: tap to open, swipe sideways to clear (Settings → Notifications).\n" +
                 "• Settings → Home style: List (one app per line), Data grid (glass blocks with spinning icons), Archive (3D blocks in a gray room), Dashboard (big sliding panels), Desktop (icons and a taskbar) or Tiles. Settings → App order: A–Z or your own.\n" +
                 "• Settings → Sounds & music: pick the scrolling, tapping and opening sounds and the home screen music, and how loud each is.\n" +
@@ -1456,7 +1456,7 @@ class MainActivity : Activity(), NexusUi.NavHost {
                 "want back with ADD APP.", listOf(
                 NexusUi.Option("Remove all", danger = true) {
                     clearHomeList(); refresh()
-                    NexusUi.note(this, "Home screen cleared. Tap ADD APP to add apps")
+                    NexusUi.note(this, "Home screen cleared. Tap ALL APPS, then ADD APP, to add apps")
                 }
             ), cancel = "Back", back = { homeScreenSettings() })
     }
