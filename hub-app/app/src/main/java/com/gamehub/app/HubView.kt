@@ -1050,7 +1050,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val left = 22f * d
         val right = w - 22f * d
         val top = 94f * d
-        val bottom = h - 82f * d - navInset
+        val bottom = h - 124f * d - navInset
         listTop = top
         listBottom = bottom
         val rowH = 43f * d
@@ -1118,7 +1118,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         if (games.isEmpty()) {
             text.textAlign = Paint.Align.LEFT; text.textSize = 12f * d; text.color = Color.argb((210 * a).toInt(), 112, 255, 142)
             c.drawText("NO APPLICATIONS INDEXED", left, top + 18f * d, text)
-            text.textSize = 10f * d; c.drawText("Use ADD APP to add applications.", left, top + 40f * d, text)
+            text.textSize = 10f * d; c.drawText("Choose ADD APP or ALL APPS below to browse installed apps.", left, top + 40f * d, text)
         }
         line.color = Color.argb((110 * a).toInt(), 60, 190, 90)
         c.drawLine(left, bottom + 5f * d, right, bottom + 5f * d, line)
@@ -1126,9 +1126,9 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.color = Color.argb((180 * a).toInt(), 76, 190, 98)
         c.drawText("${games.size} ENTRIES  /  SCROLL TO BROWSE", left, bottom + 23f * d, text)
         val gapB = 12f * d
-        val pw = min(142f * d, (w - 48f * d - gapB) / 2f)
+        val pw = min(160f * d, (w - 48f * d - gapB) / 2f)
         val bx = w / 2f - (pw * 2f + gapB) / 2f
-        val barTop = h - 54f * d - navInset; val barBottom = h - 18f * d - navInset
+        val barTop = h - 108f * d - navInset; val barBottom = h - 64f * d - navInset
         addRect.set(bx, barTop, bx + pw, barBottom)
         allAppsRect.set(bx + pw + gapB, barTop, bx + pw * 2f + gapB, barBottom)
         fill.color = Color.argb((28 * a).toInt(), 60, 255, 100)
