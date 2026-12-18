@@ -765,6 +765,33 @@ public final class SoundBank {
         }
     }
 
+    /** Quiet original system-console ambience: restrained synth bed, sequenced tones and filtered signal noise. */
+    private static void terminalConsole(float[] out, int n) {
+        double[] chord = {q(110.0), q(164.81), q(220.0), q(329.63)};
+        float[] amp = {0.20f, 0.16f, 0.13f, 0.08f};
+        float[] nz = noise(n, 811);
+        float lp = 0, lp2 = 0;
+        for (int i = 0; i < out.length; i++) {
+            double t = (double) i / RATE, p = ph(t);
+            float bed = 0;
+            for (int k = 0; k < chord.length; k++) {
+                double wobble = 1.0 + 0.002 * Math.sin(TAU * p * (k + 1));
+                bed += padNote(chord[k] * wobble, t, k * 0.23) * amp[k];
+            }
+            double beat = t % 4.0;
+            float ping = 0;
+            if (beat < 0.22) {
+                float env = (float) Math.exp(-beat * 18.0) * Math.min(1f, (float) beat / 0.008f);
+                ping = (sn(q(880.0) * beat) + 0.35f * sn(q(1320.0) * beat)) * env * 0.055f;
+            }
+            float a = 0.035f;
+            lp += a * (nz[i % n] - lp);
+            lp2 += 0.08f * (lp - lp2);
+            float sweep = (float) (0.65 + 0.35 * Math.sin(TAU * p));
+            out[i] = bed + ping + lp2 * sweep * 0.22f;
+        }
+    }
+
     /** Bright and airy for the Dashboard style: a wide major chord breathing slowly, with glints drifting over it. */
     private static void dashboard(float[] out, int n) {
         double[] ch = {261.63, 392, 587.33, 659.25, 783.99, 1174.66};
