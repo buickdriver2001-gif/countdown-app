@@ -47,6 +47,35 @@ object StyleBackdrop {
         p.shader = null
     }
 
+    /** Subtle falling phosphor glyphs over a near-black green field. */
+    private fun matrixRain(c: Canvas, w: Float, h: Float, d: Float, p: Paint) {
+        p.shader = LinearGradient(0f, 0f, 0f, h,
+            intArrayOf(Color.rgb(0, 5, 2), Color.rgb(0, 12, 4), Color.BLACK), null, Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, w, h, p)
+        p.shader = RadialGradient(w * 0.5f, h * 0.42f, max(w, h) * 0.72f,
+            intArrayOf(Color.argb(30, 0, 110, 38), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, w, h, p)
+        p.shader = null
+        p.typeface = android.graphics.Typeface.create("monospace", android.graphics.Typeface.NORMAL)
+        p.textSize = 9f * d
+        p.textAlign = Paint.Align.CENTER
+        val glyphs = "01アイウエオカキクケコ<>[]{}"
+        var x = 13f * d
+        var col = 0
+        while (x < w) {
+            var y = -((col * 37) % 91) * d
+            p.color = Color.argb(24 + (col * 7 % 20), 45, 205, 88)
+            while (y < h) {
+                val index = kotlin.math.abs(col * 11 + (y / (17f * d)).toInt() * 7) % glyphs.length
+                c.drawText(glyphs[index].toString(), x, y, p)
+                y += (17f + (col % 3) * 4f) * d
+            }
+            x += 27f * d
+            col++
+        }
+        p.textAlign = Paint.Align.LEFT
+    }
+
     /** NEXUS's own: deep blue, a soft glow in the middle, darker round the edges. */
     private fun nexusBlue(c: Canvas, w: Float, h: Float, p: Paint) {
         p.shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(Color.rgb(2, 3, 10), Color.rgb(6, 12, 34), Color.rgb(1, 2, 6)), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
