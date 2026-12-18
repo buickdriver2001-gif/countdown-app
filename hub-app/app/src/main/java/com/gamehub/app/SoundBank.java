@@ -257,7 +257,7 @@ public final class SoundBank {
             float sq = (phase % 1.0) < 0.5 ? 1f : -1f; lp += 0.22f * (sq - lp);
             y[i] = ((float)Math.sin(TAU * phase) * 0.62f + lp * 0.18f) * env;
         }
-        return finish(y, len, 0.025f, 0.12f);
+        return finish(y, len, 0.025f, key ? 0.20f : 0.12f);
     }
     // ------------------------------------------------------------------ opening an app
 
