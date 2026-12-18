@@ -1233,7 +1233,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val boxY = boxTop - scroll
         val boxClip = if (list) 46 * d else listTop - 8 * d
         boxesVis = if (boxesH > 0.5f) ((boxY + boxesH - boxClip) / boxesH).coerceIn(0f, 1f) else 0f
-        // Pack tiles in order (first free spot that fits, like a phone home screen). (Adding apps is ADD APP at the bottom.)
+        // Pack tiles in order (first free spot that fits, like a phone home screen). (Adding apps is handled inside All Apps.)
         var target = -1
         val order: ArrayList<Int>
         val pos: Array<IntArray>
@@ -1386,7 +1386,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             val my = (listTop + listBottom) / 2
             c.drawText("No apps here yet", w / 2, my - 6 * d, text)
             text.textSize = 12 * d; text.color = Color.argb((160 * a).toInt(), 170, 195, 235)
-            c.drawText("Tap ADD APP below to add some", w / 2, my + 18 * d, text)
+            c.drawText("Tap ALL APPS below to browse or add apps", w / 2, my + 18 * d, text)
         }
         // The tile being moved floats above everything, a little bigger and glowing
         if (moveIndex in games.indices) {
