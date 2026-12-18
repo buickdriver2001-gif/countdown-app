@@ -1087,23 +1087,6 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         }
         return pair[if (chosen) 1 else 0]
     }
-    private val termScanPaint = Paint()
-    private var termScan: Shader? = null
-    private var termScanD = 0f
-    /** The scan lines' pattern: a faint green line every 4 dp, 1 dp thick, repeated down the screen. */
-    private fun termScanShader(): Shader {
-        val cur = termScan
-        if (cur != null && termScanD == d) return cur
-        val period = max(2, kotlin.math.round(4f * d).toInt())
-        val thick = kotlin.math.round(d).toInt().coerceIn(1, period - 1)
-        val b = android.graphics.Bitmap.createBitmap(8, period, android.graphics.Bitmap.Config.ARGB_8888)
-        val lineCol = Color.argb(9, 70, 255, 120)
-        for (yy in 0 until thick) for (xx in 0 until 8) b.setPixel(xx, yy, lineCol)
-        val sh = android.graphics.BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
-        termScan = sh; termScanD = d
-        return sh
-    }
-
     /**
      * Terminal style's scrolling (the other styles do theirs as they draw): a flick glides on and slows down, the
      * list springs back if pulled past an end, "back to the top" glides there, and an app chosen with a tap slides
@@ -1284,10 +1267,13 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         allAppsRect.set(w * 0.2f, barTop, w * 0.8f, barBottom)
         bottomPill(c, allAppsRect, "ALL APPS", 2, a)
         text.textAlign = Paint.Align.LEFT
-        // Subtle scan lines: static and inexpensive, not a full-screen animation layer (one rectangle, patterned)
-        termScanPaint.shader = termScanShader()
-        termScanPaint.alpha = (255 * a).toInt().coerceIn(0, 255)
-        c.drawRect(0f, 0f, w, h, termScanPaint)
+        // Subtle scan lines: static and inexpensive, not a full-screen animation layer. (Plain thin rectangles, which
+        // the phone draws together in one go and which cover only a quarter of the screen: a patterned rectangle over
+        // all of it measured slower on the virtual phone)
+        fill.color = Color.argb((9 * a).toInt(), 70, 255, 120)
+        var sy = 0f
+        val step = 4f * d; val thick = 1f * d
+        while (sy < h) { c.drawRect(0f, sy, w, sy + thick, fill); sy += step }
         text.typeface = termLight
         text.letterSpacing = 0.01f; text.textAlign = Paint.Align.CENTER
     }
