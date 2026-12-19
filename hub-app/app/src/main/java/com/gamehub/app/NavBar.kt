@@ -44,6 +44,10 @@ class NavBar(c: Context, private val onBack: () -> Unit, private val onHome: () 
         private val sLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
         private val sTri = Path()
 
+        // NEXUS navigation uses the same green accent in every theme and in every-app mode.
+        private val navGreen = Color.rgb(112, 255, 142)
+        private val navGreenLine = Color.argb(150, 45, 210, 85)
+
         /**
          * Draws the buttons (as a picture) along the bottom of [c], exactly where the real ones sit: used on the
          * cover while Recent Apps opens, so the buttons stay put instead of disappearing for a moment.
@@ -51,9 +55,12 @@ class NavBar(c: Context, private val onBack: () -> Unit, private val onHome: () 
         fun drawPicture(c: Canvas, w: Float, h: Float, order: String, d: Float, bh: Float = HEIGHT_DP * d, terminal: Boolean = false) {
             if (order == "off") return
             val top = h - bh
-            sPaint.color = if (terminal) Color.argb(235, 0, 12, 4) else Color.argb(120, 4, 8, 22); c.drawRect(0f, top, w, h, sPaint)
-            sPaint.color = if (terminal) Color.argb(150, 45, 210, 85) else Color.argb(60, 140, 190, 255); c.drawRect(0f, top, w, top + 1f * d, sPaint)
-            sLine.strokeWidth = 1.8f * d; sLine.color = if (terminal) Color.argb(230, 112, 255, 142) else Color.argb(200, 200, 222, 255)
+            sPaint.color = if (terminal) Color.argb(235, 0, 12, 4) else Color.argb(150, 4, 12, 8)
+            c.drawRect(0f, top, w, h, sPaint)
+            sPaint.color = navGreenLine
+            c.drawRect(0f, top, w, top + 1f * d, sPaint)
+            sLine.strokeWidth = 1.8f * d
+            sLine.color = navGreen
             val keys = if (order == "rhb") "rhb" else "bhr"
             for ((i, k) in keys.withIndex()) {
                 val cx = w * (i * 2 + 1) / 6f; val cy = top + bh / 2
@@ -110,15 +117,15 @@ class NavBar(c: Context, private val onBack: () -> Unit, private val onHome: () 
     }
 
     override fun onDraw(c: Canvas) {
-        // A faint glass strip with a fine glowing line on top, in the NEXUS style
-        strip.color = if (terminal) Color.rgb(0, 10, 3) else if (solid) Color.rgb(5, 9, 24) else Color.argb(120, 4, 8, 22)
+        // A faint glass strip with a fine glowing green line on top, consistent across every theme
+        strip.color = if (terminal) Color.rgb(0, 10, 3) else if (solid) Color.rgb(5, 12, 8) else Color.argb(145, 4, 12, 8)
         c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), strip)
         if (terminal) TerminalFx.drawScanlines(c, width.toFloat(), height.toFloat(), d, 14)
-        strip.color = if (terminal) Color.argb(150, 45, 210, 85) else Color.argb(60, 140, 190, 255)
+        strip.color = Color.argb(150, 45, 210, 85)
         c.drawRect(0f, 0f, width.toFloat(), 1f * d, strip)
     }
 
-    /** One button: its symbol drawn in light blue, with a soft glow while pressed. */
+    /** One button: its symbol uses the NEXUS green accent in every theme, with a soft green glow while pressed. */
     private inner class Button(c: Context, val key: Char) : View(c) {
         private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.8f * d; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
         private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -138,8 +145,8 @@ class NavBar(c: Context, private val onBack: () -> Unit, private val onHome: () 
 
         override fun onDraw(c: Canvas) {
             val cx = width / 2f; val cy = height / 2f
-            if (isPressed) { glow.color = if (terminal) Color.argb(80, 60, 255, 110) else Color.argb(70, 90, 150, 255); c.drawCircle(cx, cy, 20 * d, glow) }
-            line.color = if (terminal) Color.argb(if (isPressed) 255 else 225, 112, 255, 142) else Color.argb(if (isPressed) 255 else 200, 200, 222, 255)
+            if (isPressed) { glow.color = Color.argb(80, 60, 255, 110); c.drawCircle(cx, cy, 20 * d, glow) }
+            line.color = Color.argb(if (isPressed) 255 else 225, 112, 255, 142)
             glyph(c, if (key == 'b' && ime) 'v' else key, cx, cy, d, line, tri)
         }
     }
