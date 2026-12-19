@@ -480,6 +480,7 @@ class SwitcherView(private val a: SwitcherHost, private val sfx: Sfx) : View(a.c
             phoneRect.set(w / 2 - tw, ly - 24 * d, w / 2 + tw, ly + 12 * d)
         } else phoneRect.setEmpty()
         drawOpening(c, dt)
+        if (terminalStyle) TerminalFx.drawScanlines(c, w, h, d, 20)
         postInvalidateOnAnimation()
     }
 
