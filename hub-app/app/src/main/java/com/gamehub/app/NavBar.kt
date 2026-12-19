@@ -113,6 +113,7 @@ class NavBar(c: Context, private val onBack: () -> Unit, private val onHome: () 
         // A faint glass strip with a fine glowing line on top, in the NEXUS style
         strip.color = if (terminal) Color.rgb(0, 10, 3) else if (solid) Color.rgb(5, 9, 24) else Color.argb(120, 4, 8, 22)
         c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), strip)
+        if (terminal) TerminalFx.drawScanlines(c, width.toFloat(), height.toFloat(), d, 14)
         strip.color = if (terminal) Color.argb(150, 45, 210, 85) else Color.argb(60, 140, 190, 255)
         c.drawRect(0f, 0f, width.toFloat(), 1f * d, strip)
     }
