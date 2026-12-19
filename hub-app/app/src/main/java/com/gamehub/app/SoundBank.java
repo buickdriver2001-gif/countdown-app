@@ -503,18 +503,25 @@ public final class SoundBank {
         return finish(space(y, 0.6f, 0.45f, 0.22f), len, 0.25f, 0.15f);
     }
 
-    /** Console launch handshake: low pulse, rising carrier and a crisp lock-in tone. */
+    /** A compact terminal app-entry cue: a muted tactile knock followed by a settled two-tone confirmation.
+     * No rising carrier, pitch sweep, or long whirring tail. */
     private static short[] terminalBoot() {
-        float len = 1.25f; int n = (int)(RATE * len); float[] y = new float[n]; double phase = 0;
+        float len = 0.48f; int n = (int)(RATE * len); float[] y = new float[n];
         for (int i = 0; i < n; i++) {
-            float t = (float)i / RATE; double f = 180 + 980 * Math.min(1.0, t / 0.72); phase += f / RATE;
-            float rise = (float)Math.pow(Math.min(1f, t / 0.16f), 1.3);
-            float body = (float)Math.sin(TAU * phase) * (float)Math.exp(-t * 1.65f);
-            float overtone = (float)Math.sin(TAU * phase * 2.01) * (float)Math.exp(-t * 4.5f) * 0.22f;
-            float lock = t > 0.72f ? (float)Math.sin(TAU * 1760 * (t - 0.72f)) * (float)Math.exp(-(t - 0.72f) * 9f) * 0.16f : 0f;
-            y[i] = (body * 0.65f + overtone + lock) * rise;
+            float t = (float)i / RATE;
+            float clickEnv = (float)Math.exp(-t * 95f);
+            float knock = ((float)Math.sin(TAU * 145 * t) * 0.52f
+                + (float)Math.sin(TAU * 290 * t) * 0.18f) * clickEnv;
+            float firstT = t - 0.075f;
+            float secondT = t - 0.155f;
+            float first = firstT >= 0
+                ? (float)Math.sin(TAU * 740 * firstT) * (float)Math.exp(-firstT * 18f) * 0.22f : 0f;
+            float second = secondT >= 0
+                ? ((float)Math.sin(TAU * 988 * secondT) + 0.18f * (float)Math.sin(TAU * 1976 * secondT))
+                    * (float)Math.exp(-secondT * 15f) * 0.16f : 0f;
+            y[i] = knock * 0.42f + first + second;
         }
-        return finish(space(y, 0.35f, 0.5f, 0.22f), len, 0.10f, 0.13f);
+        return finish(space(y, 0.28f, 0.55f, 0.12f), len, 0.08f, 0.12f);
     }
     // ------------------------------------------------------------------ background music
 
