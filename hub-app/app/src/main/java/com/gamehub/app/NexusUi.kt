@@ -22,6 +22,7 @@ object NexusUi {
     val TEXT = Color.rgb(235, 242, 255)
     val MUTED = Color.rgb(160, 185, 230)
     val light: Typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+    private val terminalMono: Typeface = Typeface.create("monospace", Typeface.NORMAL)
 
     fun terminal(a: Activity) = a.getSharedPreferences("hub", android.content.Context.MODE_PRIVATE).getString("homeStyle", "ps2") == "terminal"
 
@@ -92,7 +93,7 @@ object NexusUi {
             setPadding((22 * d).toInt(), (20 * d).toInt(), (22 * d).toInt(), (14 * d).toInt())
         }
         col.addView(TextView(a).apply {
-            text = title.uppercase(); setTextColor(primaryText); textSize = 16f; letterSpacing = 0.18f; typeface = light
+            text = title.uppercase(); setTextColor(primaryText); textSize = 16f; letterSpacing = 0.18f; typeface = if (terminal) terminalMono else light
         })
         col.addView(View(a).apply { setBackgroundColor(if (terminal) Color.argb(190, 48, 180, 78) else Color.argb(150, 140, 190, 255)) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (1 * d).toInt().coerceAtLeast(1)).apply { topMargin = (10 * d).toInt(); bottomMargin = (12 * d).toInt() })
@@ -159,6 +160,7 @@ object NexusUi {
                 if (nav.visibility != v) nav.visibility = v
             }
         }
+        if (terminal) root.addView(TerminalFx.Overlay(a), android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         dialog.setContentView(root)
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         dialog.window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
@@ -409,6 +411,7 @@ object NexusUi {
             return
         }
         val d = a.resources.displayMetrics.density
+        val terminal = terminal(a)
         // On the panel on top if one is open (a note on the screen underneath would be hidden behind it)
         // (Over a strip of cards: near the top, clear of the cards)
         val sheet = if (topPanel(a) == null) sheets.firstOrNull { it.ownerActivity === a && it.isShowing } else null
@@ -451,9 +454,10 @@ object NexusUi {
     /** A group heading: small, spaced-out capitals in a soft blue, with a little room above it. */
     private fun header(a: Activity, title: String): View {
         val d = a.resources.displayMetrics.density
+        val terminal = terminal(a)
         return TextView(a).apply {
             text = title.uppercase(); textSize = 11f; typeface = light; letterSpacing = 0.22f
-            setTextColor(Color.argb(200, 140, 190, 255))
+            setTextColor(if (terminal) Color.argb(210, 82, 205, 112) else Color.argb(200, 140, 190, 255))
             setPadding((4 * d).toInt(), (14 * d).toInt(), 0, (2 * d).toInt())
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
             if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
