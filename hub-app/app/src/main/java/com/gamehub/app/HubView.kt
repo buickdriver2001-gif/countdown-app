@@ -291,6 +291,24 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             if (archive) fill.color = Color.argb((235 * (k * k)).toInt().coerceIn(0, 255), 40, 42, 47)
             else fill.color = Color.argb((255 * (k * k)).toInt().coerceIn(0, 255), 2, 4, 14)
             c.drawRect(0f, 0f, w, h, fill)
+            if (terminal && terminalDotX > 0f) {
+                // The selected phosphor dot flashes, then breaks into a short-lived spray of green pixels.
+                if (k < 0.12f) {
+                    fill.color = Color.argb((255 * (1f - k / 0.12f)).toInt(), 155, 255, 175)
+                    c.drawCircle(terminalDotX, terminalDotY, (3.2f * (1f - k / 0.12f) + 0.5f) * d, fill)
+                }
+                for (i in 0 until 12) {
+                    val angle = i * (Math.PI.toFloat() / 6f)
+                    val travel = (5f + 27f * k) * d
+                    val x = terminalDotX + cos(angle) * travel
+                    val y = terminalDotY + sin(angle) * travel + k * k * 10f * d
+                    val alpha = (220f * (1f - k)).toInt().coerceIn(0, 220)
+                    if (alpha > 0) {
+                        fill.color = Color.argb(alpha, 90 + (i % 3) * 18, 255, 125 + (i % 2) * 22)
+                        c.drawCircle(x, y, (1.8f - 0.8f * k) * d, fill)
+                    }
+                }
+            }
             // The app starts opening just after the glow begins (no waiting for the animation to finish);
             // the rest of the animation plays underneath as the app rises in over it. (Archive: it grows out of the
             // block where it's flown to.)
@@ -1078,12 +1096,14 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
     /** Each app's line, fitted to the width ("[ ]  NAME" and ">  NAME"), by name; made again if the width changes. */
     private val termLabels = HashMap<String, Array<String>>()
     private var termLabelsW = -1f
+    private var terminalDotX = 0f
+    private var terminalDotY = 0f
     private fun termLabel(name: String, width: Float, chosen: Boolean): String {
         val pair = termLabels.getOrPut(name) {
             termMeasure.set(text)
             val fitted = android.text.TextUtils.ellipsize(name, termMeasure, width, android.text.TextUtils.TruncateAt.END)
                 .toString().uppercase(Locale.getDefault())
-            arrayOf("[ ]  $fitted", ">  $fitted")
+            arrayOf("[ ]  $fitted", "[ ]  $fitted")
         }
         return pair[if (chosen) 1 else 0]
     }
@@ -1132,6 +1152,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
 
     private fun drawTerminalMenu(c: Canvas, w: Float, h: Float, a: Float, dt: Float) {
         bottomPulse = max(0f, bottomPulse - dt * 5f)
+        terminalDotX = 0f; terminalDotY = 0f
         val green = Color.rgb(112, 255, 142)
         val dim = Color.rgb(52, 142, 76)
         val left = 22f * d
@@ -1246,6 +1267,16 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             text.textSize = 15f * d
             text.color = Color.argb(((if (chosen) 255 else 185) * a).toInt(), if (chosen) 150 else 82, 255, if (chosen) 172 else 118)
             c.drawText(termLabel(games[idx].name, nameW, chosen), nameLeft, y, text)
+            if (chosen) {
+                terminalDotX = nameLeft + 13.5f * d
+                terminalDotY = y - 5f * d
+                if (launchFlash <= 0f) {
+                    fill.color = Color.argb((42 * a).toInt(), 112, 255, 142)
+                    c.drawCircle(terminalDotX, terminalDotY, 6f * d, fill)
+                    fill.color = Color.argb((255 * a).toInt(), 150, 255, 170)
+                    c.drawCircle(terminalDotX, terminalDotY, 2.2f * d, fill)
+                }
+            }
             text.textAlign = Paint.Align.RIGHT
             text.textSize = 8f * d
             text.color = if (games[idx].installed) Color.argb((170 * a).toInt(), 80, 220, 115) else Color.argb((170 * a).toInt(), 220, 150, 70)
@@ -3245,7 +3276,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                         if (r != selected) {
                             selected = r
                             snapTo = target // (it ticks as each app passes the middle on the way)
-                            sfx.tick()
+                            if (!terminal) sfx.tick()
                             performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                         } else {
                             snapTo = target
@@ -3255,7 +3286,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                         }
                         performClick()
                     } else if (r >= 0 && r == downRow) {
-                        if (r != selected) { selected = r; sfx.tick(); performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) }
+                        if (r != selected) { selected = r; if (!terminal) sfx.tick(); performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) }
                         else {
                             sfx.open()
                             performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.CONFIRM else android.view.HapticFeedbackConstants.VIRTUAL_KEY)
