@@ -1219,6 +1219,7 @@ class NexusAccessibility : AccessibilityService() {
         // screens (activities) count, so showing the buttons never looks like you've left the app you're in
         if (pkg == packageName && !cls.startsWith("$packageName.")) { queueButtons(); return }
         if (pkg != "com.android.systemui" && pkg != "android" && "inputmethod" !in pkg && "keyboard" !in pkg) { frontPkg = pkg; frontCls = cls }
+        if (pkg == packageName && cls == MainActivity::class.java.name) beginHomeButtonsTransition()
         queueButtons()
         // Recent Apps (NEXUS's layer) steps aside for a call, an alarm or any app that comes in front, and for the
         // phone's screenshot preview
@@ -1377,6 +1378,7 @@ class NexusAccessibility : AccessibilityService() {
      */
     fun homeSettled() {
         recents.homeSettled()
+        finishHomeButtonsTransition()
         if (veilKind != FADE_HOME || !veilHomePic || homeSettledAt != 0L) return
         homeSettledAt = SystemClock.uptimeMillis()
         h.removeCallbacks(veilRun); h.post(veilRun)
@@ -1485,7 +1487,11 @@ class NexusAccessibility : AccessibilityService() {
     private var appBarShown = false
     private var buttonsOn = false
     private var buttonsQueued = false
-    private val buttonsRun = Runnable { buttonsQueued = false; safe { updateButtons() } }
+    private val buttonsRun = Runnable { buttonsQueued = false; if (!buttonsHomeTransition) safe { updateButtons() } }
+    /** Keep the app overlay out of the way while Android is bringing NEXUS Home to the front. */
+    private var buttonsHomeTransition = false
+    private var buttonsHomeToken = 0
+    private val buttonsHomeFallback = Runnable { finishHomeButtonsTransition() }
     /** The app whose screen is in front (NEXUS and the phone's own launcher included). */
     private var frontPkg: String? = null
     private var frontCls = ""
@@ -1519,9 +1525,29 @@ class NexusAccessibility : AccessibilityService() {
 
     /** Checks again shortly (many window changes in a row are handled together). */
     private fun queueButtons(delay: Long = 30L) {
-        if (!buttonsOn || buttonsQueued) return
+        if (!buttonsOn || buttonsHomeTransition || buttonsQueued) return
         buttonsQueued = true
         h.postDelayed(buttonsRun, delay)
+    }
+
+    /** Suppress stale visibility checks until the launcher has finished its Home transition. */
+    private fun beginHomeButtonsTransition() {
+        buttonsHomeTransition = true
+        buttonsHomeToken++
+        h.removeCallbacks(buttonsRun)
+        buttonsQueued = false
+        h.removeCallbacks(buttonsHomeFallback)
+        h.postDelayed(buttonsHomeFallback, 1200L)
+        hideButtons("NEXUS Home transition")
+    }
+
+    /** Resume normal shared navigation-bar checks once NEXUS Home is settled. */
+    private fun finishHomeButtonsTransition() {
+        if (!buttonsHomeTransition) return
+        buttonsHomeTransition = false
+        buttonsHomeToken++
+        h.removeCallbacks(buttonsHomeFallback)
+        queueButtons(80L)
     }
 
     private fun updateButtons() {
@@ -1655,6 +1681,10 @@ class NexusAccessibility : AccessibilityService() {
     }
 
     private fun dropButtons() {
+        buttonsHomeTransition = false
+        h.removeCallbacks(buttonsHomeFallback)
+        h.removeCallbacks(buttonsRun)
+        buttonsQueued = false
         val v = appBar ?: return
         appBar = null; appBarLp = null; appBarShown = false
         try { getSystemService(android.view.WindowManager::class.java)?.removeView(v) } catch (_: Throwable) {}
@@ -1728,7 +1758,7 @@ class NexusAccessibility : AccessibilityService() {
         if (recents.showing) { recents.goNexus(); return }
         // The app overlay and NEXUS's own home bar are separate views. Hide the app overlay
         // before Android brings the launcher forward, so the two sets never overlap or swap visibly.
-        hideButtons("Home pressed")
+        beginHomeButtonsTransition()
         goHome()
     }
 
