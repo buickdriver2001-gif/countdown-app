@@ -1141,7 +1141,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val bottom = h - 154f * d - navInset
         listTop = top
         listBottom = bottom
-        val rowH = 43f * d
+        val rowH = 54f * d
         listStep = rowH
         maxScroll = max(0f, games.size * rowH - (bottom - top))
         terminalScroll(dt, rowH, bottom - top)
@@ -1222,14 +1222,14 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         c.clipRect(0f, top - 24f * d, w, bottom + 4f * d)
         val first = max(0, (scroll / rowH).toInt() - 1)
         val end = min(games.size, ((scroll + (bottom - top)) / rowH).toInt() + 2)
-        text.textSize = 13f * d
+        text.textSize = 15f * d
         val nameLeft = left + 31f * d
         val nameW = right - nameLeft - 55f * d
         if (termLabelsW != nameW || termLabels.size > games.size * 2 + 64) { termLabels.clear(); termLabelsW = nameW }
         for (idx in first until end) {
             val y = top + idx * rowH - scroll
             val r = rows[idx]
-            r.set(left - 7f * d, y - 22f * d, right + 5f * d, y + 13f * d)
+            r.set(left - 7f * d, y - 26f * d, right + 5f * d, y + 22f * d)
             val chosen = idx == selected
             if (chosen) {
                 fill.color = Color.argb((48 * a).toInt(), 60, 255, 110)
@@ -1237,13 +1237,13 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                 line.color = Color.argb((220 * a).toInt(), 90, 255, 130)
                 c.drawRect(r, line)
                 fill.color = Color.argb((245 * a).toInt(), 95, 255, 135)
-                c.drawRect(left - 7f * d, y - 22f * d, left - 4f * d, y + 13f * d, fill)
+                c.drawRect(left - 7f * d, y - 26f * d, left - 4f * d, y + 22f * d, fill)
             }
             text.textAlign = Paint.Align.LEFT
             text.textSize = 8f * d
             text.color = Color.argb(((if (chosen) 245 else 125) * a).toInt(), 70, if (chosen) 230 else 165, 95)
             c.drawText((idx + 1).toString().padStart(2, '0'), left + 2f * d, y, text)
-            text.textSize = 13f * d
+            text.textSize = 15f * d
             text.color = Color.argb(((if (chosen) 255 else 185) * a).toInt(), if (chosen) 150 else 82, 255, if (chosen) 172 else 118)
             c.drawText(termLabel(games[idx].name, nameW, chosen), nameLeft, y, text)
             text.textAlign = Paint.Align.RIGHT
