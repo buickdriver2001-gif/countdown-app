@@ -59,7 +59,7 @@ object StyleBackdrop {
         p.typeface = android.graphics.Typeface.create("monospace", android.graphics.Typeface.NORMAL)
         p.textSize = 9f * d
         p.textAlign = Paint.Align.CENTER
-        val glyphs = "01アイウエオカキクケコ<>[]{}"
+        val glyphs = "01"
         var x = 13f * d
         var col = 0
         while (x < w) {
