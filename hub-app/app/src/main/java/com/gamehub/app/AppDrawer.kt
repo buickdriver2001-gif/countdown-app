@@ -170,6 +170,7 @@ class AppDrawer(private val a: Activity, private val sfx: Sfx,
             }
         }
         addView(addBar, LayoutParams((240 * d).toInt(), (52 * d).toInt(), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = (28 * d).toInt() })
+        if (terminal) addView(TerminalFx.Overlay(a), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
     private var loadedAt = 0L
