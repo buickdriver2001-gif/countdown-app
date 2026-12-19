@@ -107,6 +107,7 @@ class TutorialView(private val a: Activity, private val sfx: Sfx, private val ac
         panel.addView(nav)
         val m = (18 * d).toInt()
         addView(panel, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply { setMargins(m, (48 * d).toInt(), m, (36 * d).toInt()) })
+        if (terminal) addView(TerminalFx.Overlay(a), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         show()
     }
 
