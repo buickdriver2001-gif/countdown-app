@@ -100,12 +100,12 @@ object NexusUi {
         // Everything under the title scrolls together, so a long page never pushes its choices out of reach
         val body = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
         if (message != null) body.addView(TextView(a).apply {
-            text = message; setTextColor(mutedText); textSize = 14f; typeface = light; setLineSpacing(0f, 1.2f)
+            text = message; setTextColor(mutedText); textSize = 14f; typeface = if (terminal) terminalMono else light; setLineSpacing(0f, 1.2f)
             setPadding(0, 0, 0, (12 * d).toInt())
         })
         val field = if (input != null) EditText(a).apply {
             setText(input); setSelection(text.length); setSingleLine(); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            setTextColor(primaryText); setHintTextColor(mutedText); textSize = 16f; typeface = light
+            setTextColor(primaryText); setHintTextColor(mutedText); textSize = 16f; typeface = if (terminal) terminalMono else light
             background = glass(d, 6f, terminal = terminal)
             setPadding((12 * d).toInt(), (10 * d).toInt(), (12 * d).toInt(), (10 * d).toInt())
         } else null
@@ -160,6 +160,7 @@ object NexusUi {
                 if (nav.visibility != v) nav.visibility = v
             }
         }
+        if (terminal) root.addView(TerminalFx.Overlay(a), android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         if (terminal) root.addView(TerminalFx.Overlay(a), android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         dialog.setContentView(root)
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -235,10 +236,10 @@ object NexusUi {
         val close = { host?.navTick(); dialog.dismiss(); done() }
         // Header: the title, and Done
         val head = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding((18 * d).toInt(), 0, (8 * d).toInt(), 0) }
-        head.addView(TextView(a).apply { text = title.uppercase(); setTextColor(primaryText); textSize = 14f; letterSpacing = 0.18f; typeface = light },
+        head.addView(TextView(a).apply { text = title.uppercase(); setTextColor(primaryText); textSize = 14f; letterSpacing = 0.18f; typeface = if (terminal) terminalMono else light },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         head.addView(TextView(a).apply {
-            text = "Done"; setTextColor(accent); textSize = 15f; typeface = light
+            text = "Done"; setTextColor(accent); textSize = 15f; typeface = if (terminal) terminalMono else light
             setPadding((16 * d).toInt(), (8 * d).toInt(), (12 * d).toInt(), (8 * d).toInt())
             setOnClickListener { close() }
         })
@@ -275,11 +276,11 @@ object NexusUi {
                     card.picture.invoke(this)
                 }, LinearLayout.LayoutParams((56 * d).toInt(), (56 * d).toInt()))
                 c.addView(TextView(a).apply {
-                    text = card.label; setTextColor(primaryText); textSize = 13f; typeface = light; gravity = Gravity.CENTER; maxLines = 2
+                    text = card.label; setTextColor(primaryText); textSize = 13f; typeface = if (terminal) terminalMono else light; gravity = Gravity.CENTER; maxLines = 2
                     setPadding(0, ((if (card.picture != null) 4 else 6) * d).toInt(), 0, 0); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 })
                 if (!card.sub.isNullOrEmpty()) c.addView(TextView(a).apply {
-                    text = card.sub; setTextColor(mutedText); textSize = 11f; typeface = light; gravity = Gravity.CENTER; maxLines = 2
+                    text = card.sub; setTextColor(mutedText); textSize = 11f; typeface = if (terminal) terminalMono else light; gravity = Gravity.CENTER; maxLines = 2
                     setPadding(0, (2 * d).toInt(), 0, 0); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 })
                 cardsRow.addView(c, LinearLayout.LayoutParams((108 * d).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = (8 * d).toInt() })
@@ -295,7 +296,7 @@ object NexusUi {
             }
             buttonRow.removeAllViews()
             for (o in tabs[current].buttons) buttonRow.addView(TextView(a).apply {
-                text = o.label + if (o.value != null) ":  ${o.value}" else ""; textSize = 13.5f; typeface = light
+                text = o.label + if (o.value != null) ":  ${o.value}" else ""; textSize = 13.5f; typeface = if (terminal) terminalMono else light
                 setPadding((14 * d).toInt(), (9 * d).toInt(), (14 * d).toInt(), (9 * d).toInt())
                 chip(this, o.primary)
                 setOnClickListener { host?.navTick(); o.action() }
@@ -313,7 +314,7 @@ object NexusUi {
         if (tabs.size > 1) {
             for ((i, t) in tabs.withIndex()) {
                 val v = TextView(a).apply {
-                    text = t.name; textSize = 13f; typeface = light; letterSpacing = 0.04f
+                    text = t.name; textSize = 13f; typeface = if (terminal) terminalMono else light; letterSpacing = 0.04f
                     setPadding((14 * d).toInt(), (7 * d).toInt(), (14 * d).toInt(), (7 * d).toInt())
                     setOnClickListener { host?.navTick(); current = i; fill() }
                 }
@@ -334,6 +335,7 @@ object NexusUi {
             if (code == android.view.KeyEvent.KEYCODE_BACK && e.action == android.view.KeyEvent.ACTION_UP) { close(); true }
             else code == android.view.KeyEvent.KEYCODE_BACK
         }
+        if (terminal) root.addView(TerminalFx.Overlay(a), android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         dialog.setContentView(root)
         dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         dialog.window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
@@ -419,7 +421,7 @@ object NexusUi {
         noteView?.get()?.let { old -> old.animate().cancel(); (old.parent as? ViewGroup)?.removeView(old) }
         val maxW = minOf(a.resources.displayMetrics.widthPixels - (48 * d).toInt(), (420 * d).toInt())
         val tv = TextView(a).apply {
-            this.text = text; setTextColor(TEXT); textSize = 14f; typeface = light; letterSpacing = 0.02f
+            this.text = text; setTextColor(TEXT); textSize = 14f; typeface = if (terminal) terminalMono else light; letterSpacing = 0.02f
             gravity = Gravity.CENTER; setLineSpacing(0f, 1.15f); maxWidth = maxW
             background = glass(d, 20f, strong = true)
             setPadding((18 * d).toInt(), (11 * d).toInt(), (18 * d).toInt(), (11 * d).toInt())
@@ -456,7 +458,7 @@ object NexusUi {
         val d = a.resources.displayMetrics.density
         val terminal = terminal(a)
         return TextView(a).apply {
-            text = title.uppercase(); textSize = 11f; typeface = light; letterSpacing = 0.22f
+            text = title.uppercase(); textSize = 11f; typeface = if (terminal) terminalMono else light; letterSpacing = 0.22f
             setTextColor(if (terminal) Color.argb(210, 82, 205, 112) else Color.argb(200, 140, 190, 255))
             setPadding((4 * d).toInt(), (14 * d).toInt(), 0, (2 * d).toInt())
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -493,20 +495,20 @@ object NexusUi {
         }
         left.addView(TextView(a).apply {
             text = name
-            textSize = 15f; typeface = light; letterSpacing = 0.06f
+            textSize = 15f; typeface = if (terminal) terminalMono else light; letterSpacing = 0.06f
             setTextColor(when { o.danger -> Color.rgb(255, 150, 130); quiet -> mutedText; else -> primaryText })
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
         if (!o.sub.isNullOrEmpty()) left.addView(TextView(a).apply {
             text = o.sub
-            textSize = 12.5f; typeface = light; letterSpacing = 0.02f; setLineSpacing(0f, 1.1f)
+            textSize = 12.5f; typeface = if (terminal) terminalMono else light; letterSpacing = 0.02f; setLineSpacing(0f, 1.1f)
             setTextColor(mutedText); setPadding(0, (3 * d).toInt(), 0, 0)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
         box.addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val v = TextView(a).apply {
             text = value ?: ""
-            textSize = 14f; typeface = light; letterSpacing = 0.04f
+            textSize = 14f; typeface = if (terminal) terminalMono else light; letterSpacing = 0.04f
             setTextColor(accent); gravity = Gravity.END
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
             // (Never so wide that the name beside it has to break in the middle of a word)
@@ -519,7 +521,7 @@ object NexusUi {
             width = ViewGroup.LayoutParams.WRAP_CONTENT
         })
         if (o.more) box.addView(TextView(a).apply {
-            text = "›"; textSize = 20f; typeface = light; setTextColor(MUTED)
+            text = "›"; textSize = 20f; typeface = if (terminal) terminalMono else light; setTextColor(MUTED)
             setPadding((10 * d).toInt(), 0, 0, (2 * d).toInt())
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         })
