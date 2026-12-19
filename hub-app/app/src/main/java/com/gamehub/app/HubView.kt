@@ -1158,11 +1158,11 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val left = 22f * d
         val right = w - 22f * d
         // Keep the first app row clear of the status/header block, even on compact screens.
-        val top = 158f * d
+        val top = 164f * d
         val bottom = h - 154f * d - navInset
         listTop = top
         listBottom = bottom
-        val rowH = 54f * d
+        val rowH = 64f * d
         listStep = rowH
         maxScroll = max(0f, games.size * rowH - (bottom - top))
         terminalScroll(dt, rowH, bottom - top)
@@ -1223,7 +1223,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         c.drawText("root@nexus:~$ app-index --list", left, 84f * d, text)
         text.textSize = 8f * d
         text.color = Color.argb((150 * a).toInt(), 65, 170, 90)
-        c.drawText("INDEX READY  /  ${games.size} OBJECTS DETECTED", left, 101f * d, text)
+        c.drawText("APPLICATION INDEX", left, 101f * d, text)
         line.color = Color.argb((105 * a).toInt(), 55, 180, 85)
         c.drawLine(left, 111f * d, right, 111f * d, line)
 
@@ -1240,7 +1240,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.textAlign = Paint.Align.LEFT
         // (Rows slide in and out of view under the header and above the bottom line, rather than popping)
         c.save()
-        c.clipRect(0f, top - 24f * d, w, bottom + 4f * d)
+        c.clipRect(0f, top, w, bottom)
         val first = max(0, (scroll / rowH).toInt() - 1)
         val end = min(games.size, ((scroll + (bottom - top)) / rowH).toInt() + 2)
         text.textSize = 15f * d
@@ -1248,17 +1248,19 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val nameW = right - nameLeft - 55f * d
         if (termLabelsW != nameW || termLabels.size > games.size * 2 + 64) { termLabels.clear(); termLabelsW = nameW }
         for (idx in first until end) {
-            val y = top + idx * rowH - scroll
+            val y = top + idx * rowH + rowH * 0.5f - scroll
             val r = rows[idx]
-            r.set(left - 7f * d, y - 26f * d, right + 5f * d, y + 22f * d)
+            // Every visible row is one large, full-width touch target.
+            r.set(0f, y - rowH * 0.5f, w, y + rowH * 0.5f)
             val chosen = idx == selected
             if (chosen) {
-                fill.color = Color.argb((48 * a).toInt(), 60, 255, 110)
+                fill.color = Color.argb((35 * a).toInt(), 60, 255, 110)
                 c.drawRect(r, fill)
-                line.color = Color.argb((220 * a).toInt(), 90, 255, 130)
-                c.drawRect(r, line)
+                line.color = Color.argb((170 * a).toInt(), 90, 255, 130)
+                line.strokeWidth = 1f * d
+                c.drawLine(left, r.bottom, right, r.bottom, line)
                 fill.color = Color.argb((245 * a).toInt(), 95, 255, 135)
-                c.drawRect(left - 7f * d, y - 26f * d, left - 4f * d, y + 22f * d, fill)
+                c.drawRect(left - 7f * d, r.top + 7f * d, left - 4f * d, r.bottom - 7f * d, fill)
             }
             text.textAlign = Paint.Align.LEFT
             text.textSize = 8f * d
@@ -1292,7 +1294,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         c.drawLine(left, bottom + 5f * d, right, bottom + 5f * d, line)
         text.textAlign = Paint.Align.LEFT; text.textSize = 9f * d
         text.color = Color.argb((180 * a).toInt(), 76, 190, 98)
-        c.drawText("${games.size} ENTRIES  /  SCROLL TO BROWSE", left, bottom + 23f * d, text)
+        c.drawText("TAP TO SELECT  /  TAP AGAIN TO OPEN", left, bottom + 23f * d, text)
         val barTop = h - 108f * d - navInset; val barBottom = h - 64f * d - navInset
         addRect.setEmpty()
         allAppsRect.set(w * 0.2f, barTop, w * 0.8f, barBottom)
@@ -2875,8 +2877,8 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
     }
 
     private fun rowAt(x: Float, y: Float): Int {
-        if (y < listTop - 6 * d || y > listBottom + 6 * d) return -1
-        return rows.indexOfFirst { it.contains(x, y) }
+        if (y < listTop || y > listBottom || x < 0f || x > width.toFloat()) return -1
+        return rows.indexOfFirst { !it.isEmpty && it.contains(x, y) }
     }
 
     @SuppressLint("ClickableViewAccessibility")
