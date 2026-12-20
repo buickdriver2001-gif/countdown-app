@@ -1300,13 +1300,16 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         allAppsRect.set(w * 0.2f, barTop, w * 0.8f, barBottom)
         bottomPill(c, allAppsRect, "ALL APPS", 2, a)
         text.textAlign = Paint.Align.LEFT
-        // Subtle scan lines: static and inexpensive, not a full-screen animation layer. (Plain thin rectangles, which
-        // the phone draws together in one go and which cover only a quarter of the screen: a patterned rectangle over
-        // all of it measured slower on the virtual phone)
-        fill.color = Color.argb((9 * a).toInt(), 70, 255, 120)
+        // Fine CRT scan lines. Keep the pass deliberately sparse: this screen is often redrawn
+        // during a finger scroll, so hundreds of individual Canvas calls add avoidable work.
+        fill.color = Color.argb((8 * a).toInt(), 70, 255, 120)
+        val step = 8f * d
+        val thick = 0.7f * d
         var sy = 0f
-        val step = 4f * d; val thick = 1f * d
-        while (sy < h) { c.drawRect(0f, sy, w, sy + thick, fill); sy += step }
+        while (sy < h) {
+            c.drawRect(0f, sy, w, sy + thick, fill)
+            sy += step
+        }
         text.typeface = termLight
         text.letterSpacing = 0.01f; text.textAlign = Paint.Align.CENTER
     }
