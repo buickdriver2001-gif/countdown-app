@@ -1179,62 +1179,75 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         fill.color = Color.BLACK
         c.drawRect(0f, 0f, w, h, fill)
         line.strokeWidth = 1f * d
-        // Framed console shell and a compact system header.
-        fill.color = Color.rgb(2, 12, 6)
-        c.drawRect(11f * d, 11f * d, w - 11f * d, 119f * d, fill)
-        line.color = Color.argb((170 * a).toInt(), 48, 190, 82)
+        // Desktop terminal window: title bar, menu strip, shell prompt and process table.
+        fill.color = Color.rgb(3, 10, 7)
+        c.drawRect(11f * d, 11f * d, w - 11f * d, 145f * d, fill)
+        line.color = Color.argb((180 * a).toInt(), 42, 150, 78)
         c.drawRect(10f * d, 10f * d, w - 10f * d, h - 10f * d - navInset, line)
-        fill.color = Color.argb((210 * a).toInt(), 65, 255, 120)
-        c.drawRect(10f * d, 10f * d, 13f * d, 119f * d, fill)
-        updateClock()
+        fill.color = Color.argb((220 * a).toInt(), 45, 220, 100)
+        c.drawRect(10f * d, 10f * d, 13f * d, 145f * d, fill)
+
+        // Window title bar and familiar desktop controls.
+        fill.color = Color.rgb(8, 28, 16)
+        c.drawRect(11f * d, 11f * d, w - 11f * d, 43f * d, fill)
         text.typeface = termMono
-        text.letterSpacing = 0.035f
+        text.letterSpacing = 0.02f
+        text.textAlign = Paint.Align.LEFT
+        text.textSize = 9f * d
+        text.color = Color.argb((245 * a).toInt(), 125, 255, 155)
+        c.drawText("NEXUS TERMINAL", left + 3f * d, 31f * d, text)
+        text.textAlign = Paint.Align.RIGHT
+        text.textSize = 8f * d
+        text.color = Color.argb((170 * a).toInt(), 75, 180, 105)
+        c.drawText("TTY-01  |  LOCAL SESSION", right - 66f * d, 30f * d, text)
+        val controlY = 26f * d
+        val controlX = right - 12f * d
+        fill.color = Color.argb((190 * a).toInt(), 80, 210, 110)
+        c.drawCircle(controlX, controlY, 3f * d, fill)
+        fill.color = Color.argb((150 * a).toInt(), 160, 190, 90)
+        c.drawCircle(controlX - 12f * d, controlY, 3f * d, fill)
+        fill.color = Color.argb((150 * a).toInt(), 190, 90, 75)
+        c.drawCircle(controlX - 24f * d, controlY, 3f * d, fill)
+
+        // Desktop menu strip.
+        fill.color = Color.rgb(5, 18, 10)
+        c.drawRect(11f * d, 44f * d, w - 11f * d, 65f * d, fill)
+        text.textAlign = Paint.Align.LEFT
+        text.textSize = 8f * d
+        text.color = Color.argb((170 * a).toInt(), 90, 190, 115)
+        c.drawText("FILE     EDIT     VIEW     TERMINAL     HELP", left + 3f * d, 58f * d, text)
+        line.color = Color.argb((100 * a).toInt(), 45, 150, 75)
+        c.drawLine(left, 65f * d, right, 65f * d, line)
+
+        updateClock()
+        text.textSize = 8f * d
+        text.color = Color.argb((160 * a).toInt(), 75, 185, 105)
+        c.drawText("SESSION  LOCAL     USER  ROOT     HOST  NEXUS", left + 3f * d, 79f * d, text)
+        text.textAlign = Paint.Align.RIGHT
+        c.drawText(dateText + "  " + clockText, right - 3f * d, 79f * d, text)
+
+        // Shell command and compact command result.
         text.textAlign = Paint.Align.LEFT
         text.textSize = 10f * d
-        text.color = Color.argb((245 * a).toInt(), 105, 255, 145)
-        c.drawText("NEXUS OS  /  TTY-01", left, 31f * d, text)
-        text.textSize = 9f * d
+        text.color = Color.argb((250 * a).toInt(), 135, 255, 160)
+        c.drawText("root@nexus:~$ ps --apps", left + 3f * d, 101f * d, text)
+        text.textSize = 8f * d
+        text.color = Color.argb((165 * a).toInt(), 75, 185, 105)
+        c.drawText("PROCESS TABLE  /  APPLICATION INDEX", left + 3f * d, 119f * d, text)
         text.textAlign = Paint.Align.RIGHT
-        text.color = Color.argb((205 * a).toInt(), 80, 195, 110)
-        c.drawText("${dateText}  ${clockText}", right, 31f * d, text)
-        line.color = Color.argb((115 * a).toInt(), 55, 180, 85)
-        c.drawLine(left, 43f * d, right, 43f * d, line)
+        text.color = Color.argb((220 * a).toInt(), 100, 230, 130)
+        c.drawText("● SYSTEM READY", right - 3f * d, 119f * d, text)
 
-        // Live-looking terminal status readout, kept static so the idle screen stays asleep.
+        // Terminal command output column headings.
         text.textAlign = Paint.Align.LEFT
         text.textSize = 8f * d
-        text.color = Color.argb((185 * a).toInt(), 75, 180, 100)
-        c.drawText("SESSION: LOCAL  /  MODE: INTERACTIVE", left, 59f * d, text)
+        text.color = Color.argb((185 * a).toInt(), 75, 190, 105)
+        c.drawText("PID", left + 3f * d, 139f * d, text)
+        c.drawText("PROCESS / APPLICATION", left + 31f * d, 139f * d, text)
         text.textAlign = Paint.Align.RIGHT
-        text.color = Color.argb((235 * a).toInt(), 110, 255, 145)
-        c.drawText("● ONLINE", right, 59f * d, text)
-
-        gearRect.set(right - 76f * d, 67f * d, right, 91f * d)
-        line.color = Color.argb((170 * a).toInt(), 70, 220, 110)
-        c.drawRect(gearRect, line)
-        text.textAlign = Paint.Align.CENTER
-        text.textSize = 8f * d
-        text.color = Color.argb((235 * a).toInt(), 115, 255, 145)
-        c.drawText("CONFIG", gearRect.centerX(), gearRect.centerY() + 3f * d, text)
-
-        text.textAlign = Paint.Align.LEFT
-        text.textSize = 9f * d
-        text.color = Color.argb((245 * a).toInt(), 135, 255, 155)
-        c.drawText("root@nexus:~$ app-index --list", left, 84f * d, text)
-        text.textSize = 8f * d
-        text.color = Color.argb((150 * a).toInt(), 65, 170, 90)
-        c.drawText("APPLICATION INDEX", left, 101f * d, text)
-        line.color = Color.argb((105 * a).toInt(), 55, 180, 85)
-        c.drawLine(left, 111f * d, right, 111f * d, line)
-
-        text.textSize = 8f * d
-        text.color = Color.argb((165 * a).toInt(), 70, 190, 100)
-        c.drawText("ID", left + 2f * d, 130f * d, text)
-        c.drawText("APPLICATION / EXECUTABLE", left + 31f * d, 130f * d, text)
-        text.textAlign = Paint.Align.RIGHT
-        c.drawText("STATE", right, 130f * d, text)
-        line.color = Color.argb((95 * a).toInt(), 55, 180, 85)
-        c.drawLine(left, 135f * d, right, 135f * d, line)
+        c.drawText("STATUS", right - 3f * d, 139f * d, text)
+        line.color = Color.argb((115 * a).toInt(), 55, 175, 85)
+        c.drawLine(left, 145f * d, right, 145f * d, line)
 
         text.typeface = termMono
         text.textAlign = Paint.Align.LEFT
