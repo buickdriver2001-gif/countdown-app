@@ -133,13 +133,23 @@ object NexusUi {
         val switching = System.currentTimeMillis() - lastClosedAt < 450
         val root = android.widget.FrameLayout(a)
         dialog.setCanceledOnTouchOutside(false)
-        root.addView(CrystalBackdrop(a, if (switching) 1f else 0f) {
+        val nudgePanel = {
             col.animate().cancel()
             col.animate().scaleX(1.025f).scaleY(1.025f).setDuration(90).withEndAction {
                 col.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
             }.start()
-        },
-            android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        // Terminal settings use a clean phosphor-black field. The floating glass objects belong to the
+        // other NEXUS styles and must not appear behind Terminal panels.
+        if (terminal) {
+            root.addView(View(a).apply {
+                setBackgroundColor(Color.argb(232, 0, 5, 2))
+                setOnClickListener { nudgePanel() }
+            }, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        } else {
+            root.addView(CrystalBackdrop(a, if (switching) 1f else 0f) { nudgePanel() },
+                android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
         val pw = minOf(a.resources.displayMetrics.widthPixels - (40 * d).toInt(), (420 * d).toInt())
         // NEXUS's Back / Home / Recent buttons stay along the bottom, over the panel's backdrop
         val host = a as? NavHost
