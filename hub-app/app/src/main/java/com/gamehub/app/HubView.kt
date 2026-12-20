@@ -1882,24 +1882,77 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
     }
 
     /** Lets go of the tile pictures to free memory (they're read again next time NEXUS comes back). */
-    fun releasePictures() { liveShots.clear(); liveStamp.clear(); nameGlow.clear() }
+    fun releasePictures() {
+        liveShotGeneration++
+        liveShotLoadPending = false
+        liveShots.values.forEach { if (!it.isRecycled) it.recycle() }
+        liveShots.clear()
+        liveStamp.clear()
+        nameGlow.clear()
+    }
 
     // The menu's soft glows and dark outlines, blurred once and reused (see TextGlow)
     private val nameGlow by lazy { TextGlow(text.typeface ?: Typeface.DEFAULT, 24 * d, 0.14f) }
 
+    // Only one screenshot loader runs at a time. A newer request supersedes an older one, rather than
+    // starting another decoder for the same files while the launcher is returning to the foreground.
+    @Volatile private var liveShotGeneration = 0
+    @Volatile private var liveShotLoadRunning = false
+    @Volatile private var liveShotLoadPending = false
+
     fun loadLiveShots() {
         val pkgs = games.filter { it.tileH >= 2 }.map { it.pkg }
-        if (pkgs.isEmpty()) return
+        if (pkgs.isEmpty()) {
+            liveShotGeneration++
+            liveShotLoadPending = false
+            liveShots.values.forEach { if (!it.isRecycled) it.recycle() }
+            liveShots.clear()
+            liveStamp.clear()
+            return
+        }
+
+        val generation = ++liveShotGeneration
+        if (liveShotLoadRunning) {
+            liveShotLoadPending = true
+            return
+        }
+        liveShotLoadRunning = true
         val known = HashMap(liveStamp)
         Bg.thread {
-            for (p in pkgs) {
-                val f = NexusAccessibility.snapFile(context, p)
-                if (!f.exists()) { post { liveShots.remove(p); liveStamp.remove(p) }; continue }
-                val stamp = f.lastModified()
-                if (known[p] == stamp) continue
-                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 }
-                val b = try { android.graphics.BitmapFactory.decodeFile(f.absolutePath, opts) } catch (_: Exception) { null } ?: continue
-                post { liveShots[p] = b; liveStamp[p] = stamp }
+            try {
+                for (p in pkgs) {
+                    if (generation != liveShotGeneration) break
+                    val f = NexusAccessibility.snapFile(context, p)
+                    if (!f.exists()) {
+                        post {
+                            if (generation == liveShotGeneration) {
+                                liveShots.remove(p)?.let { if (!it.isRecycled) it.recycle() }
+                                liveStamp.remove(p)
+                            }
+                        }
+                        continue
+                    }
+                    val stamp = f.lastModified()
+                    if (known[p] == stamp) continue
+                    val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 }
+                    val b = try { android.graphics.BitmapFactory.decodeFile(f.absolutePath, opts) } catch (_: Exception) { null } ?: continue
+                    post {
+                        if (generation == liveShotGeneration) {
+                            liveShots.put(p, b)?.let { old -> if (old !== b && !old.isRecycled) old.recycle() }
+                            liveStamp[p] = stamp
+                        } else if (!b.isRecycled) {
+                            b.recycle()
+                        }
+                    }
+                }
+            } finally {
+                post {
+                    liveShotLoadRunning = false
+                    if (liveShotLoadPending) {
+                        liveShotLoadPending = false
+                        loadLiveShots()
+                    }
+                }
             }
         }.start()
     }
