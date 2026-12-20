@@ -270,7 +270,14 @@ def open_settings():
         tap_xy(n["x"], n["y"], 1.5)
     else:
         log("  (gear not found by name; tapping where it is drawn)")
+        # Standard home styles place the gear near 58dp. Terminal has its own
+        # wider CONFIG target, centred at 79dp; try that actual hit target too.
         tap_xy(W - 32 * D, 58 * D, 1.5)
+    if not find("Settings"):
+        # Terminal CONFIG is centred at (width - 60dp, 79dp), not the standard
+        # gear position above. Retrying here tests the real Terminal navigation
+        # target instead of recording a false failure from the generic tap.
+        tap_xy(W - 60 * D, 79 * D, 1.5)
     if not find("Settings"):
         log("  !! Settings didn't open")
 
