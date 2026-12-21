@@ -2911,19 +2911,28 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
     private var tracker: android.view.VelocityTracker? = null
     private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     /** Hold: the app lifts up and can be dragged to a new spot (or, if you let go without moving, options). */
+    private var terminalHoldMenuOpened = false
     private val longPress = Runnable {
         val r = downRow
         if (!dragging && r in games.indices) {
             longFired = true
-            moveIndex = r
-            moveY = lastY
-            val rr = rows.getOrNull(r)
-            if (rr != null && rr.width() > 0f) { grabFx = ((lastX - rr.left) / rr.width()).coerceIn(0f, 1f); grabFy = ((lastY - rr.top) / rr.height()).coerceIn(0f, 1f) }
-            movedWhileHeld = false
-            lastTarget = r
-            selected = -1
             performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
             sfx.tick()
+            if (terminal) {
+                // In Terminal, show the app's hold menu as soon as Android's long-press
+                // timeout expires, rather than waiting for the finger to be lifted.
+                terminalHoldMenuOpened = true
+                selected = r
+                onRemove(games[r])
+            } else {
+                moveIndex = r
+                moveY = lastY
+                val rr = rows.getOrNull(r)
+                if (rr != null && rr.width() > 0f) { grabFx = ((lastX - rr.left) / rr.width()).coerceIn(0f, 1f); grabFy = ((lastY - rr.top) / rr.height()).coerceIn(0f, 1f) }
+                movedWhileHeld = false
+                lastTarget = r
+                selected = -1
+            }
         }
     }
 
@@ -3182,7 +3191,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                 scrollVel = 0f
                 downRow = if (fromBar || boxDown != BOX_NONE) -1 else rowAt(e.x, e.y)
                 swipedUp = false
-                if (downRow in games.indices && !caught) postDelayed(longPress, 600)
+                if (downRow in games.indices && !caught) postDelayed(longPress, android.view.ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_MOVE -> {
                 lastX = e.x
@@ -3256,6 +3265,13 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                 // A flick, however short, is a swipe, not a tap
                 val flick = kotlin.math.hypot(vx, vy) > 350 * d
                 val tap = !dragging && !flick && maxTravel <= slop * 0.75f
+                if (terminalHoldMenuOpened) {
+                    terminalHoldMenuOpened = false
+                    downRow = -1
+                    dragging = false
+                    tracker?.recycle(); tracker = null
+                    return true
+                }
                 if (moveIndex >= 0) {
                     val from = moveIndex
                     moveIndexForDrop = from
@@ -3353,7 +3369,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                 tracker?.recycle(); tracker = null
             }
             MotionEvent.ACTION_CANCEL -> {
-                removeCallbacks(longPress); moveIndex = -1; dragging = false; downRow = -1
+                removeCallbacks(longPress); terminalHoldMenuOpened = false; moveIndex = -1; dragging = false; downRow = -1
                 fromBar = false
                 if (offMode == OFF_HELD) offMode = OFF_BACK
                 boxDown = BOX_NONE; boxSwiping = false; boxVertical = false; boxInner = false
