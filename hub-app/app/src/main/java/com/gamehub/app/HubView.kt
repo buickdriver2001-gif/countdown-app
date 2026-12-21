@@ -1159,7 +1159,8 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val right = w - 22f * d
         // Keep the first app row clear of the status/header block, even on compact screens.
         val top = 164f * d
-        val bottom = h - 154f * d - navInset
+        // Use the removed instruction line's space for a taller app list, keeping a clear gap above ALL APPS.
+        val bottom = h - 128f * d - navInset
         listTop = top
         listBottom = bottom
         val rowH = 64f * d
@@ -1292,9 +1293,6 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         }
         line.color = Color.argb((110 * a).toInt(), 60, 190, 90)
         c.drawLine(left, bottom + 5f * d, right, bottom + 5f * d, line)
-        text.textAlign = Paint.Align.LEFT; text.textSize = 9f * d
-        text.color = Color.argb((180 * a).toInt(), 76, 190, 98)
-        c.drawText("TAP TO SELECT  /  TAP AGAIN TO OPEN", left, bottom + 23f * d, text)
         val barTop = h - 108f * d - navInset; val barBottom = h - 64f * d - navInset
         addRect.setEmpty()
         allAppsRect.set(w * 0.2f, barTop, w * 0.8f, barBottom)
