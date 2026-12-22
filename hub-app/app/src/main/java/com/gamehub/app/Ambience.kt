@@ -55,8 +55,10 @@ class Ambience(private val c: Context) {
             note("waiting: other sound playing")
             h.postDelayed(retry, retryDelay()); return
         }
-        val terminal = c.getSharedPreferences("hub", Context.MODE_PRIVATE).getString("homeStyle", "ps2") == "terminal"
-        val want = if (terminal) "terminal" else style(c)
+        // The selected soundtrack is independent of the visual home theme.
+        // Terminal used to force its own loop here, which made Settings → Sounds & music
+        // appear to accept a choice while continuing to play the Terminal soundtrack.
+        val want = style(c)
         val data = pcm?.takeIf { pcmStyle == want }
         if (data == null) {
             if (!building) {
