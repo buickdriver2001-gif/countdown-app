@@ -117,10 +117,11 @@ class Sfx {
         fun load(c: Context) {
             val p = prefs(c)
             on = p.getBoolean("menuSounds", true)
-            val terminal = p.getString("homeStyle", "ps2") == "terminal"
-            scrollId = if (terminal) "terminal_tick" else (p.getString("sfxScroll", "glass") ?: "glass")
-            tapId = if (terminal) "terminal_tap" else (p.getString("sfxTap", "glass") ?: "glass")
-            openId = if (terminal) "terminal_boot" else (p.getString("sfxOpen", "rise") ?: "rise")
+            // Home style presets are applied once when the style is selected. After that,
+            // Settings → Sounds & music must remain authoritative, including in Terminal.
+            scrollId = p.getString("sfxScroll", "glass") ?: "glass"
+            tapId = p.getString("sfxTap", "glass") ?: "glass"
+            openId = p.getString("sfxOpen", "rise") ?: "rise"
             volume = p.getFloat("sfxVol", 1f).coerceIn(0.1f, 1f)
             version++
         }
