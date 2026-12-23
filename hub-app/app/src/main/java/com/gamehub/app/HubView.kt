@@ -1158,7 +1158,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val left = 22f * d
         val right = w - 22f * d
         // Keep the first app row clear of the status/header block, even on compact screens.
-        val top = 164f * d
+        val top = 194f * d
         val bottom = h - 154f * d - navInset
         listTop = top
         listBottom = bottom
@@ -1181,11 +1181,11 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         line.strokeWidth = 1f * d
         // Desktop terminal window: title bar, menu strip, shell prompt and process table.
         fill.color = Color.rgb(3, 10, 7)
-        c.drawRect(11f * d, 11f * d, w - 11f * d, 145f * d, fill)
+        c.drawRect(11f * d, 11f * d, w - 11f * d, 176f * d, fill)
         line.color = Color.argb((180 * a).toInt(), 42, 150, 78)
         c.drawRect(10f * d, 10f * d, w - 10f * d, h - 10f * d - navInset, line)
         fill.color = Color.argb((220 * a).toInt(), 45, 220, 100)
-        c.drawRect(10f * d, 10f * d, 13f * d, 145f * d, fill)
+        c.drawRect(10f * d, 10f * d, 13f * d, 176f * d, fill)
 
         // Window title bar and familiar desktop controls.
         fill.color = Color.rgb(8, 28, 16)
@@ -1222,32 +1222,32 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         updateClock()
         text.textSize = 8f * d
         text.color = Color.argb((160 * a).toInt(), 75, 185, 105)
-        c.drawText("SESSION  LOCAL     USER  ROOT     HOST  NEXUS", left + 3f * d, 79f * d, text)
+        c.drawText("SESSION  LOCAL     USER  ROOT     HOST  NEXUS", left + 3f * d, 82f * d, text)
         text.textAlign = Paint.Align.RIGHT
-        c.drawText(dateText + "  " + clockText, right - 3f * d, 79f * d, text)
+        c.drawText(dateText + "  " + clockText, right - 3f * d, 82f * d, text)
 
         // Shell command and compact command result.
         text.textAlign = Paint.Align.LEFT
         text.textSize = 10f * d
         text.color = Color.argb((250 * a).toInt(), 135, 255, 160)
-        c.drawText("root@nexus:~$ ps --apps", left + 3f * d, 101f * d, text)
+        c.drawText("root@nexus:~$ ps --apps", left + 3f * d, 108f * d, text)
         text.textSize = 8f * d
         text.color = Color.argb((165 * a).toInt(), 75, 185, 105)
-        c.drawText("PROCESS TABLE  /  APPLICATION INDEX", left + 3f * d, 119f * d, text)
+        c.drawText("PROCESS TABLE  /  APPLICATION INDEX", left + 3f * d, 132f * d, text)
         text.textAlign = Paint.Align.RIGHT
         text.color = Color.argb((220 * a).toInt(), 100, 230, 130)
-        c.drawText("● SYSTEM READY", right - 3f * d, 119f * d, text)
+        c.drawText("● SYSTEM READY", right - 3f * d, 132f * d, text)
 
         // Terminal command output column headings.
         text.textAlign = Paint.Align.LEFT
         text.textSize = 8f * d
         text.color = Color.argb((185 * a).toInt(), 75, 190, 105)
-        c.drawText("PID", left + 3f * d, 139f * d, text)
-        c.drawText("PROCESS / APPLICATION", left + 31f * d, 139f * d, text)
+        c.drawText("PID", left + 3f * d, 164f * d, text)
+        c.drawText("PROCESS / APPLICATION", left + 31f * d, 164f * d, text)
         text.textAlign = Paint.Align.RIGHT
-        c.drawText("STATUS", right - 3f * d, 139f * d, text)
+        c.drawText("STATUS", right - 3f * d, 164f * d, text)
         line.color = Color.argb((115 * a).toInt(), 55, 175, 85)
-        c.drawLine(left, 145f * d, right, 145f * d, line)
+        c.drawLine(left, 176f * d, right, 176f * d, line)
 
         text.typeface = termMono
         text.textAlign = Paint.Align.LEFT
