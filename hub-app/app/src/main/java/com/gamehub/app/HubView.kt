@@ -1229,7 +1229,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.color = Color.argb((190 * a).toInt(), 95, 205, 115)
         c.drawText("BUILD 01.06", right, 108f * d, text)
 
-        gearRect.set(right - 76f * d, 116f * d, right, 138f * d)
+        gearRect.set(right - 76f * d, 76f * d, right, 98f * d)
         line.color = Color.argb((185 * a).toInt(), 70, 220, 110)
         c.drawRect(gearRect, line)
         text.textAlign = Paint.Align.CENTER
@@ -1239,6 +1239,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         line.color = Color.argb((110 * a).toInt(), 55, 180, 85)
         c.drawLine(left, 145f * d, right, 145f * d, line)
 
+        text.textAlign = Paint.Align.LEFT
         text.textSize = 8f * d
         text.color = Color.argb((165 * a).toInt(), 70, 190, 100)
         c.drawText("ID", left + 2f * d, 130f * d, text)
