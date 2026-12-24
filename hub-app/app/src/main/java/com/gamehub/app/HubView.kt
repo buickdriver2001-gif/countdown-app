@@ -1290,6 +1290,12 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             val iconSize = 25f * d
             val iconLeft = nameLeft + 13f * d
             iconR.set(iconLeft, y - iconSize * 0.5f, iconLeft + iconSize, y + iconSize * 0.5f)
+            fill.color = Color.argb(((if (chosen) 42 else 18) * a).toInt(), 30, 150, 65)
+            c.drawRoundRect(iconR, 4f * d, 4f * d, fill)
+            line.color = Color.argb(((if (chosen) 230 else 120) * a).toInt(), 72, 235, 115)
+            line.strokeWidth = 0.9f * d
+            c.drawRoundRect(iconR, 4f * d, 4f * d, line)
+            iconR.inset(3f * d, 3f * d)
             text.textAlign = Paint.Align.LEFT
             text.textSize = 23f * d
             text.color = Color.argb(((if (chosen) 255 else 205) * a).toInt().coerceIn(0, 255), 112, 255, 142)
