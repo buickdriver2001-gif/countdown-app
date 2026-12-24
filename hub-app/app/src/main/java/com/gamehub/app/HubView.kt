@@ -2511,7 +2511,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
     private fun drawTerminalAppIcon(c: Canvas, g: GameEntry, r: RectF, a: Float) {
         val dr = g.drawable
         if (dr != null) {
-            val oldBounds = Rect(dr.bounds)
+            val oldBounds = android.graphics.Rect(dr.bounds)
             val oldAlpha = dr.alpha
             val oldFilter = dr.colorFilter
             dr.setBounds(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt())
