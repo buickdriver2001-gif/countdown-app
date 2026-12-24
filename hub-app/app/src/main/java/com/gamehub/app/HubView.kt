@@ -1267,6 +1267,41 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         fill.color = Color.argb((210 * a).toInt(), 90, 235, 125)
         if (readyRatio > 0f) c.drawRoundRect(meterLeft, meterTop, meterLeft + meterW * readyRatio, meterTop + meterH, 2f * d, 2f * d, fill)
 
+        // Compact waveform display: a terminal scope trace with a faint grid and signal peaks.
+        val waveLeft = left + 4f * d
+        val waveTop = 140f * d
+        val waveW = 86f * d
+        val waveH = 15f * d
+        line.color = Color.argb((45 * a).toInt(), 55, 170, 85)
+        line.strokeWidth = 0.6f * d
+        for (g in 1..3) c.drawLine(waveLeft, waveTop + g * waveH / 4f, waveLeft + waveW, waveTop + g * waveH / 4f, line)
+        val wave = Path()
+        for (i in 0..32) {
+            val x = waveLeft + waveW * i / 32f
+            val pulse = sin(i * 0.72f + t * 1.8f) * 2.2f +
+                (if (i % 8 == 4) -5.5f else 0f) + (if (i % 8 == 5) 3f else 0f)
+            val y = waveTop + waveH * 0.52f + pulse * d
+            if (i == 0) wave.moveTo(x, y) else wave.lineTo(x, y)
+        }
+        line.color = Color.argb((150 * a).toInt(), 80, 235, 125)
+        line.strokeWidth = 1f * d
+        c.drawPath(wave, line)
+
+        // Tiny circuit trace and terminal nodes balance the opposite side of the header.
+        val traceX = right - 91f * d
+        val traceY = 145f * d
+        line.color = Color.argb((105 * a).toInt(), 55, 175, 90)
+        line.strokeWidth = 0.8f * d
+        c.drawLine(traceX, traceY, traceX + 15f * d, traceY, line)
+        c.drawLine(traceX + 15f * d, traceY, traceX + 23f * d, traceY - 5f * d, line)
+        c.drawLine(traceX + 23f * d, traceY - 5f * d, traceX + 39f * d, traceY - 5f * d, line)
+        c.drawLine(traceX + 39f * d, traceY - 5f * d, traceX + 47f * d, traceY + 3f * d, line)
+        c.drawLine(traceX + 47f * d, traceY + 3f * d, traceX + 62f * d, traceY + 3f * d, line)
+        fill.color = Color.argb((190 * a).toInt(), 95, 245, 130)
+        c.drawCircle(traceX + 15f * d, traceY, 1.4f * d, fill)
+        c.drawCircle(traceX + 39f * d, traceY - 5f * d, 1.4f * d, fill)
+        c.drawCircle(traceX + 62f * d, traceY + 3f * d, 1.4f * d, fill)
+
         // Fine activity rail and small calibration ticks.
         line.color = Color.argb((55 * a).toInt(), 45, 150, 75)
         line.strokeWidth = 0.7f * d
@@ -1314,6 +1349,18 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                 c.drawLine(left, r.bottom, right, r.bottom, line)
                 fill.color = Color.argb((245 * a).toInt(), 95, 255, 135)
                 c.drawRect(left - 7f * d, r.top + 7f * d, left - 4f * d, r.bottom - 7f * d, fill)
+                // HUD-style corner brackets make the focused process feel like a terminal selection frame.
+                line.color = Color.argb((205 * a).toInt(), 85, 245, 125)
+                line.strokeWidth = 1.2f * d
+                val corner = 10f * d
+                c.drawLine(left + 1f * d, r.top + 7f * d, left + corner, r.top + 7f * d, line)
+                c.drawLine(left + 1f * d, r.top + 7f * d, left + 1f * d, r.top + 7f * d + corner, line)
+                c.drawLine(right - corner, r.top + 7f * d, right - 1f * d, r.top + 7f * d, line)
+                c.drawLine(right - 1f * d, r.top + 7f * d, right - 1f * d, r.top + 7f * d + corner, line)
+                c.drawLine(left + 1f * d, r.bottom - 7f * d, left + corner, r.bottom - 7f * d, line)
+                c.drawLine(left + 1f * d, r.bottom - 7f * d - corner, left + 1f * d, r.bottom - 7f * d, line)
+                c.drawLine(right - corner, r.bottom - 7f * d, right - 1f * d, r.bottom - 7f * d, line)
+                c.drawLine(right - 1f * d, r.bottom - 7f * d - corner, right - 1f * d, r.bottom - 7f * d, line)
             }
             text.textAlign = Paint.Align.LEFT
             text.textSize = 8f * d
@@ -1352,6 +1399,14 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             text.textAlign = Paint.Align.RIGHT
             text.textSize = 8f * d
             text.color = if (games[idx].installed) Color.argb((170 * a).toInt(), 80, 220, 115) else Color.argb((170 * a).toInt(), 220, 150, 70)
+            // Four tiny signal bars give each app a compact process/status graphic.
+            val signalX = right - 45f * d
+            for (bar in 0 until 4) {
+                val bh = (3f + bar * 2f) * d
+                fill.color = Color.argb(((if (games[idx].installed) 165 else 85) * a).toInt(),
+                    if (games[idx].installed) 85 else 205, if (games[idx].installed) 235 else 150, 105)
+                c.drawRect(signalX + bar * 4f * d, y + 3f * d - bh, signalX + (bar * 4f + 2f) * d, y + 3f * d, fill)
+            }
             c.drawText(if (games[idx].installed) "READY" else "MISSING", right - 3f * d, y, text)
         }
         c.restore()
