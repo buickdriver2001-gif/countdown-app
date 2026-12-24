@@ -295,7 +295,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                 // The selected phosphor dot flashes, then breaks into a short-lived spray of green pixels.
                 if (k < 0.12f) {
                     fill.color = Color.argb((255 * (1f - k / 0.12f)).toInt(), 155, 255, 175)
-                    c.drawCircle(terminalDotX, terminalDotY, (3.2f * (1f - k / 0.12f) + 0.5f) * d, fill)
+                    drawTerminalMark(c, terminalDotX, terminalDotY, (3.2f * (1f - k / 0.12f) + 0.5f) * d, fill.color)
                 }
                 for (i in 0 until 12) {
                     val angle = i * (Math.PI.toFloat() / 6f)
@@ -1292,19 +1292,23 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             text.color = Color.argb(((if (chosen) 255 else 205) * a).toInt().coerceIn(0, 255), 112, 255, 142)
             c.drawText("[", nameLeft, y + 7f * d, text)
             c.drawText("]", nameLeft + 39f * d, y + 7f * d, text)
-            fill.color = Color.argb(((if (chosen) 255 else 175) * a).toInt().coerceIn(0, 255), 112, 255, 142)
-            c.drawCircle(nameLeft + 26f * d, y - 1f * d, (if (chosen) 7f else 5.5f) * d, fill)
+            // A small phosphor diamond replaces the oversized circular marker.
+            val markX = nameLeft + 26f * d
+            val markY = y - 1f * d
+            drawTerminalMark(c, markX, markY, (if (chosen) 7f else 5.5f) * d,
+                Color.argb(((if (chosen) 255 else 175) * a).toInt().coerceIn(0, 255), 112, 255, 142))
             text.textSize = 15f * d
             text.color = Color.argb(((if (chosen) 255 else 185) * a).toInt(), if (chosen) 150 else 82, 255, if (chosen) 172 else 118)
-            c.drawText(termLabel(games[idx].name, nameW, chosen), nameLeft + 54f * d, y, text)
+            // Raise the label slightly so its visual center aligns with the bracket glyphs.
+            c.drawText(termLabel(games[idx].name, nameW, chosen), nameLeft + 54f * d, y + 5f * d, text)
             if (chosen) {
                 terminalDotX = nameLeft + 26f * d
                 terminalDotY = y - 1f * d
                 if (launchFlash <= 0f) {
-                    fill.color = Color.argb((42 * a).toInt(), 112, 255, 142)
-                    c.drawCircle(terminalDotX, terminalDotY, 6f * d, fill)
-                    fill.color = Color.argb((255 * a).toInt(), 150, 255, 170)
-                    c.drawCircle(terminalDotX, terminalDotY, 2.2f * d, fill)
+                    fill.color = Color.argb((48 * a).toInt(), 112, 255, 142)
+                    drawTerminalMark(c, terminalDotX, terminalDotY, 9f * d, fill.color)
+                    fill.color = Color.argb((255 * a).toInt(), 190, 255, 205)
+                    drawTerminalMark(c, terminalDotX, terminalDotY, 3f * d, fill.color)
                 }
             }
             text.textAlign = Paint.Align.RIGHT
@@ -2497,6 +2501,19 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         iconR.set(cx - f + ins, cy - f + ins, cx + f - ins, cy + f - ins)
         drawSpinIcon(c, g, iconR, a)
         c.restore()
+    }
+
+    /** Draw a compact filled diamond used as the Terminal app selector. */
+    private fun drawTerminalMark(c: Canvas, cx: Float, cy: Float, radius: Float, color: Int) {
+        val p = android.graphics.Path().apply {
+            moveTo(cx, cy - radius)
+            lineTo(cx + radius, cy)
+            lineTo(cx, cy + radius)
+            lineTo(cx - radius, cy)
+            close()
+        }
+        fill.color = color
+        c.drawPath(p, fill)
     }
 
     /** Draw a launcher icon in the Terminal phosphor palette, keeping its recognizable silhouette. */
