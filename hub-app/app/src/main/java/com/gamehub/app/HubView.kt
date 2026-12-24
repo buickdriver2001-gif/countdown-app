@@ -355,7 +355,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         var wait = 60_000L - System.currentTimeMillis() % 60_000L + 40L
         val bars = phoneBarsUntil
         if (bars != 0L && bars != Long.MAX_VALUE) wait = min(wait, bars - android.os.SystemClock.uptimeMillis() + 20L)
-        // Terminal has a few slow ambient effects (scope trace, scan sweep and status LEDs).
+        // Terminal uses restrained ambient effects (scope trace and status LEDs).
         // Pace these at a light 8 FPS while idle rather than keeping the display at full refresh.
         if (terminal) wait = 120L
         wait = wait.coerceIn(16L, 60_040L)
@@ -1187,15 +1187,6 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         c.drawRect(11f * d, 11f * d, w - 11f * d, 198f * d, fill)
         line.color = Color.argb((180 * a).toInt(), 42, 150, 78)
         c.drawRect(10f * d, 10f * d, w - 10f * d, h - 10f * d - navInset, line)
-
-        // Ambient CRT scan sweep: a very soft phosphor pass that travels down the whole display.
-        // It is deliberately faint so text and app artwork remain easy to read.
-        val sweepY = ((t * 24f) % (h + 34f * d)) - 17f * d
-        fill.color = Color.argb((7f * a).toInt(), 105, 255, 145)
-        c.drawRect(14f * d, sweepY - 5f * d, w - 14f * d, sweepY + 5f * d, fill)
-        line.color = Color.argb((18f * a).toInt(), 105, 255, 145)
-        line.strokeWidth = 1f * d
-        c.drawLine(14f * d, sweepY, w - 14f * d, sweepY, line)
 
         // Fine side rails and slowly breathing diagnostic nodes add detail beyond the header.
         val railTop = 218f * d
