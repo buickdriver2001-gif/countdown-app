@@ -1477,10 +1477,10 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.textSize = 9f * d
         val batteryColor = if (batLevel in 0..15) Color.rgb(255, 170, 115) else Color.rgb(90, 220, 115)
         text.color = Color.argb((185 * a).toInt(), Color.red(batteryColor), Color.green(batteryColor), Color.blue(batteryColor))
-        c.drawText(batteryText, right, bottom + 23f * d, text)
+        c.drawText(batteryText, right, bottom + 31f * d, text)
         val batteryTextW = text.measureText(batteryText)
         val batteryX = right - batteryTextW - 17f * d
-        val batteryY = bottom + 14f * d
+        val batteryY = bottom + 22f * d
         line.color = Color.argb((190 * a).toInt(), 90, 225, 120)
         line.strokeWidth = 1f * d
         c.drawRoundRect(batteryX, batteryY, batteryX + 12f * d, batteryY + 8f * d, 1.5f * d, 1.5f * d, line)
@@ -1493,7 +1493,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             text.textAlign = Paint.Align.LEFT
             text.textSize = 8f * d
             text.color = Color.argb((210 * a).toInt(), 125, 255, 150)
-            c.drawText("+", batteryX - 7f * d, bottom + 22f * d, text)
+            c.drawText("+", batteryX - 7f * d, bottom + 30f * d, text)
         }
         val barTop = h - 108f * d - navInset; val barBottom = h - 64f * d - navInset
         addRect.setEmpty()
