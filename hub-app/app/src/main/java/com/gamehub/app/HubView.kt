@@ -1292,7 +1292,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             iconR.set(iconLeft, y - iconSize * 0.5f, iconLeft + iconSize, y + iconSize * 0.5f)
             text.textAlign = Paint.Align.LEFT
             text.textSize = 23f * d
-            text.color = Color.argb((if (chosen) 255 else 205) * a.toInt().coerceIn(0, 255), 112, 255, 142)
+            text.color = Color.argb(((if (chosen) 255 else 205) * a).toInt().coerceIn(0, 255), 112, 255, 142)
             c.drawText("[", nameLeft, y + 7f * d, text)
             c.drawText("]", nameLeft + 39f * d, y + 7f * d, text)
             drawSpinIcon(c, games[idx], iconR, a)
