@@ -1158,7 +1158,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val left = 22f * d
         val right = w - 22f * d
         // Keep the first app row clear of the status/header block, even on compact screens.
-        val top = 194f * d
+        val top = 214f * d
         val bottom = h - 154f * d - navInset
         listTop = top
         listBottom = bottom
@@ -1181,11 +1181,11 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         line.strokeWidth = 1f * d
         // Desktop terminal window: title bar, menu strip, shell prompt and process table.
         fill.color = Color.rgb(3, 10, 7)
-        c.drawRect(11f * d, 11f * d, w - 11f * d, 176f * d, fill)
+        c.drawRect(11f * d, 11f * d, w - 11f * d, 198f * d, fill)
         line.color = Color.argb((180 * a).toInt(), 42, 150, 78)
         c.drawRect(10f * d, 10f * d, w - 10f * d, h - 10f * d - navInset, line)
         fill.color = Color.argb((220 * a).toInt(), 45, 220, 100)
-        c.drawRect(10f * d, 10f * d, 13f * d, 176f * d, fill)
+        c.drawRect(10f * d, 10f * d, 13f * d, 198f * d, fill)
 
         // Window title bar and familiar desktop controls.
         fill.color = Color.rgb(8, 28, 16)
@@ -1217,10 +1217,6 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.color = Color.argb((170 * a).toInt(), 90, 190, 115)
         c.drawText("FILE     EDIT     VIEW     TERMINAL     HELP", left + 3f * d, 58f * d, text)
 
-        // Keep Settings fully visible inside the menu strip; draw after the strip background.
-        gearRect.set(w - 43f * d, 44f * d, w - 9f * d, 64f * d)
-        drawGear(c, gearRect.centerX(), 54f * d, 7.2f * d,
-            Color.argb((245 * a).toInt(), 112, 255, 142))
         line.color = Color.argb((100 * a).toInt(), 45, 150, 75)
         c.drawLine(left, 65f * d, right, 65f * d, line)
 
@@ -1231,7 +1227,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.textAlign = Paint.Align.RIGHT
         c.drawText(dateText + "  " + clockText, right - 3f * d, 82f * d, text)
 
-        // Shell command and compact command result.
+        // Shell command, status, and a compact system telemetry readout.
         text.textAlign = Paint.Align.LEFT
         text.textSize = 10f * d
         text.color = Color.argb((250 * a).toInt(), 135, 255, 160)
@@ -1241,18 +1237,34 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         c.drawText("PROCESS TABLE  /  APPLICATION INDEX", left + 3f * d, 132f * d, text)
         text.textAlign = Paint.Align.RIGHT
         text.color = Color.argb((220 * a).toInt(), 100, 230, 130)
-        c.drawText("● SYSTEM READY", right - 3f * d, 132f * d, text)
+        c.drawText("● SYSTEM READY", right - 48f * d, 132f * d, text)
+
+        // Settings gets its own larger control, lower in the header and well above the app list.
+        val gearCx = right - 17f * d
+        val gearCy = 109f * d
+        gearRect.set(gearCx - 22f * d, gearCy - 22f * d, gearCx + 22f * d, gearCy + 22f * d)
+        fill.color = Color.argb((34 * a).toInt(), 55, 210, 95)
+        c.drawRoundRect(gearRect, 8f * d, 8f * d, fill)
+        line.color = Color.argb((155 * a).toInt(), 60, 195, 95)
+        line.strokeWidth = 1f * d
+        c.drawRoundRect(gearRect, 8f * d, 8f * d, line)
+        drawGear(c, gearCx, gearCy, 12f * d, Color.argb((255 * a).toInt(), 112, 255, 142))
+
+        text.textAlign = Paint.Align.LEFT
+        text.textSize = 7f * d
+        text.color = Color.argb((145 * a).toInt(), 65, 165, 90)
+        c.drawText("KERNEL 6.2  /  MEM 42%  /  CPU 08%  /  NET LOCAL", left + 3f * d, 164f * d, text)
 
         // Terminal command output column headings.
         text.textAlign = Paint.Align.LEFT
         text.textSize = 8f * d
         text.color = Color.argb((185 * a).toInt(), 75, 190, 105)
-        c.drawText("PID", left + 3f * d, 164f * d, text)
-        c.drawText("PROCESS / APPLICATION", left + 31f * d, 164f * d, text)
+        c.drawText("PID", left + 3f * d, 188f * d, text)
+        c.drawText("PROCESS / APPLICATION", left + 31f * d, 188f * d, text)
         text.textAlign = Paint.Align.RIGHT
-        c.drawText("STATUS", right - 3f * d, 164f * d, text)
+        c.drawText("STATUS", right - 3f * d, 188f * d, text)
         line.color = Color.argb((115 * a).toInt(), 55, 175, 85)
-        c.drawLine(left, 176f * d, right, 176f * d, line)
+        c.drawLine(left, 198f * d, right, 198f * d, line)
 
         text.typeface = termMono
         text.textAlign = Paint.Align.LEFT
