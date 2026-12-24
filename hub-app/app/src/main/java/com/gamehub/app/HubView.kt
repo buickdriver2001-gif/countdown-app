@@ -1469,10 +1469,6 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         fill.color = Color.argb((165f * a).toInt(), 125, 255, 155)
         c.drawCircle(markerX, stripY, 2f * d, fill)
 
-        text.textAlign = Paint.Align.LEFT; text.textSize = 9f * d
-        text.color = Color.argb((180 * a).toInt(), 76, 190, 98)
-        c.drawText("TAP TO SELECT  /  TAP AGAIN TO OPEN", left, bottom + 23f * d, text)
-
         // Live battery readout in the terminal footer. The existing battery receiver updates
         // immediately on charge changes; readStatus also refreshes the level periodically.
         readStatus()
