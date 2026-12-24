@@ -1103,7 +1103,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             termMeasure.set(text)
             val fitted = android.text.TextUtils.ellipsize(name, termMeasure, width, android.text.TextUtils.TruncateAt.END)
                 .toString().uppercase(Locale.getDefault())
-            arrayOf("[ ]  $fitted", "[ ]  $fitted")
+            arrayOf(fitted, fitted)
         }
         return pair[if (chosen) 1 else 0]
     }
@@ -1209,6 +1209,11 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         fill.color = Color.argb((150 * a).toInt(), 190, 90, 75)
         c.drawCircle(controlX - 24f * d, controlY, 3f * d, fill)
 
+        // Settings stays available in Terminal: a dedicated gear in the menu strip.
+        gearRect.set(w - 54f * d, 45f * d, w - 12f * d, 83f * d)
+        drawGear(c, gearRect.centerX(), gearRect.centerY(), 7.5f * d,
+            Color.argb((220 * a).toInt(), 112, 255, 142))
+
         // Desktop menu strip.
         fill.color = Color.rgb(5, 18, 10)
         c.drawRect(11f * d, 44f * d, w - 11f * d, 65f * d, fill)
@@ -1258,7 +1263,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val end = min(games.size, ((scroll + (bottom - top)) / rowH).toInt() + 2)
         text.textSize = 15f * d
         val nameLeft = left + 31f * d
-        val nameW = right - nameLeft - 55f * d
+        val nameW = right - nameLeft - 105f * d
         if (termLabelsW != nameW || termLabels.size > games.size * 2 + 64) { termLabels.clear(); termLabelsW = nameW }
         for (idx in first until end) {
             val y = top + idx * rowH + rowH * 0.5f - scroll
@@ -1281,7 +1286,19 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             c.drawText((idx + 1).toString().padStart(2, '0'), left + 2f * d, y, text)
             text.textSize = 15f * d
             text.color = Color.argb(((if (chosen) 255 else 185) * a).toInt(), if (chosen) 150 else 82, 255, if (chosen) 172 else 118)
-            c.drawText(termLabel(games[idx].name, nameW, chosen), nameLeft, y, text)
+            // The app's real launcher icon sits inside the terminal selection brackets.
+            val iconSize = 25f * d
+            val iconLeft = nameLeft + 13f * d
+            iconR.set(iconLeft, y - iconSize * 0.5f, iconLeft + iconSize, y + iconSize * 0.5f)
+            text.textAlign = Paint.Align.LEFT
+            text.textSize = 23f * d
+            text.color = Color.argb((if (chosen) 255 else 205) * a.toInt().coerceIn(0, 255), 112, 255, 142)
+            c.drawText("[", nameLeft, y + 7f * d, text)
+            c.drawText("]", nameLeft + 39f * d, y + 7f * d, text)
+            drawSpinIcon(c, games[idx], iconR, a)
+            text.textSize = 15f * d
+            text.color = Color.argb(((if (chosen) 255 else 185) * a).toInt(), if (chosen) 150 else 82, 255, if (chosen) 172 else 118)
+            c.drawText(termLabel(games[idx].name, nameW, chosen), nameLeft + 54f * d, y, text)
             if (chosen) {
                 terminalDotX = nameLeft + 13.5f * d
                 terminalDotY = y - 5f * d
