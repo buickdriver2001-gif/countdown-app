@@ -1472,6 +1472,33 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.textAlign = Paint.Align.LEFT; text.textSize = 9f * d
         text.color = Color.argb((180 * a).toInt(), 76, 190, 98)
         c.drawText("TAP TO SELECT  /  TAP AGAIN TO OPEN", left, bottom + 23f * d, text)
+
+        // Live battery readout in the terminal footer. The existing battery receiver updates
+        // immediately on charge changes; readStatus also refreshes the level periodically.
+        readStatus()
+        val batteryText = if (batLevel >= 0) "BAT ${batLevel}%" else "BAT --%"
+        text.textAlign = Paint.Align.RIGHT
+        text.textSize = 9f * d
+        val batteryColor = if (batLevel in 0..15) Color.rgb(255, 170, 115) else Color.rgb(90, 220, 115)
+        text.color = Color.argb((185 * a).toInt(), Color.red(batteryColor), Color.green(batteryColor), Color.blue(batteryColor))
+        c.drawText(batteryText, right, bottom + 23f * d, text)
+        val batteryTextW = text.measureText(batteryText)
+        val batteryX = right - batteryTextW - 17f * d
+        val batteryY = bottom + 14f * d
+        line.color = Color.argb((190 * a).toInt(), 90, 225, 120)
+        line.strokeWidth = 1f * d
+        c.drawRoundRect(batteryX, batteryY, batteryX + 12f * d, batteryY + 8f * d, 1.5f * d, 1.5f * d, line)
+        fill.color = line.color
+        c.drawRect(batteryX + 12f * d, batteryY + 2.5f * d, batteryX + 14f * d, batteryY + 5.5f * d, fill)
+        val batteryFill = if (batLevel >= 0) batLevel / 100f else 0f
+        fill.color = Color.argb((175 * a).toInt(), Color.red(batteryColor), Color.green(batteryColor), Color.blue(batteryColor))
+        if (batteryFill > 0f) c.drawRect(batteryX + 1.5f * d, batteryY + 1.5f * d, batteryX + 1.5f * d + 9f * d * batteryFill, batteryY + 6.5f * d, fill)
+        if (batCharging) {
+            text.textAlign = Paint.Align.LEFT
+            text.textSize = 8f * d
+            text.color = Color.argb((210 * a).toInt(), 125, 255, 150)
+            c.drawText("+", batteryX - 7f * d, bottom + 22f * d, text)
+        }
         val barTop = h - 108f * d - navInset; val barBottom = h - 64f * d - navInset
         addRect.setEmpty()
         allAppsRect.set(w * 0.2f, barTop, w * 0.8f, barBottom)
