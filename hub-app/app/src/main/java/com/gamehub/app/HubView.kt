@@ -1231,7 +1231,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.textAlign = Paint.Align.LEFT
         text.textSize = 10f * d
         text.color = Color.argb((250 * a).toInt(), 135, 255, 160)
-        c.drawText("root@nexus:~$ ps --apps", left + 3f * d, 108f * d, text)
+        c.drawText("root@nexus:~$ ps --apps  ▌", left + 3f * d, 108f * d, text)
         text.textSize = 8f * d
         text.color = Color.argb((165 * a).toInt(), 75, 185, 105)
         c.drawText("PROCESS TABLE  /  APPLICATION INDEX", left + 3f * d, 132f * d, text)
@@ -1253,7 +1253,30 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.textAlign = Paint.Align.LEFT
         text.textSize = 7f * d
         text.color = Color.argb((145 * a).toInt(), 65, 165, 90)
-        c.drawText("KERNEL 6.2  /  MEM 42%  /  CPU 08%  /  NET LOCAL", left + 3f * d, 164f * d, text)
+        val installedCount = games.count { it.installed }
+        c.drawText("INDEXED ${games.size.toString().padStart(2, '0')}  /  READY ${installedCount.toString().padStart(2, '0')}  /  SESSION LOCAL", left + 3f * d, 164f * d, text)
+
+        // Segmented index meter reflects the actual installed-app count.
+        val meterLeft = right - 66f * d
+        val meterTop = 158f * d
+        val meterW = 62f * d
+        val meterH = 5f * d
+        fill.color = Color.argb((48 * a).toInt(), 55, 145, 80)
+        c.drawRoundRect(meterLeft, meterTop, meterLeft + meterW, meterTop + meterH, 2f * d, 2f * d, fill)
+        val readyRatio = if (games.isEmpty()) 0f else installedCount.toFloat() / games.size
+        fill.color = Color.argb((210 * a).toInt(), 90, 235, 125)
+        if (readyRatio > 0f) c.drawRoundRect(meterLeft, meterTop, meterLeft + meterW * readyRatio, meterTop + meterH, 2f * d, 2f * d, fill)
+
+        // Fine activity rail and small calibration ticks.
+        line.color = Color.argb((55 * a).toInt(), 45, 150, 75)
+        line.strokeWidth = 0.7f * d
+        c.drawLine(left, 174f * d, right, 174f * d, line)
+        for (i in 0 until 24) {
+            val x = left + i * ((right - left) / 23f)
+            val tickH = if (i % 4 == 0) 4f else 2f
+            fill.color = Color.argb(((if (i % 4 == 0) 95 else 45) * a).toInt(), 70, 190, 100)
+            c.drawRect(x, 171f * d, x + 0.7f * d, (171f + tickH) * d, fill)
+        }
 
         // Terminal command output column headings.
         text.textAlign = Paint.Align.LEFT
