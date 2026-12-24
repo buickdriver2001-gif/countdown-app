@@ -1462,7 +1462,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         for (tick in 0..30) {
             val tx = stripLeft + (stripRight - stripLeft) * tick / 30f
             val th = if (tick % 5 == 0) 4f else 2f
-            fill.color = Color.argb((if (tick % 5 == 0) 85 else 38) * a.toInt(), 75, 205, 110)
+            fill.color = Color.argb(((if (tick % 5 == 0) 85f else 38f) * a).toInt(), 75, 205, 110)
             c.drawRect(tx, stripY - th * d * 0.5f, tx + 0.7f * d, stripY + th * d * 0.5f, fill)
         }
         val markerX = stripLeft + (stripRight - stripLeft) * ((t * 0.075f) % 1f)
