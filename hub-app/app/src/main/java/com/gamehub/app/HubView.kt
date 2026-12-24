@@ -1298,8 +1298,8 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             text.color = Color.argb(((if (chosen) 255 else 185) * a).toInt(), if (chosen) 150 else 82, 255, if (chosen) 172 else 118)
             c.drawText(termLabel(games[idx].name, nameW, chosen), nameLeft + 54f * d, y, text)
             if (chosen) {
-                terminalDotX = nameLeft + 13.5f * d
-                terminalDotY = y - 5f * d
+                terminalDotX = nameLeft + 26f * d
+                terminalDotY = y - 1f * d
                 if (launchFlash <= 0f) {
                     fill.color = Color.argb((42 * a).toInt(), 112, 255, 142)
                     c.drawCircle(terminalDotX, terminalDotY, 6f * d, fill)
