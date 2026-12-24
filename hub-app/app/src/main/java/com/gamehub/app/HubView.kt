@@ -355,6 +355,9 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         var wait = 60_000L - System.currentTimeMillis() % 60_000L + 40L
         val bars = phoneBarsUntil
         if (bars != 0L && bars != Long.MAX_VALUE) wait = min(wait, bars - android.os.SystemClock.uptimeMillis() + 20L)
+        // Terminal has a few slow ambient effects (scope trace, scan sweep and status LEDs).
+        // Pace these at a light 8 FPS while idle rather than keeping the display at full refresh.
+        if (terminal) wait = 120L
         wait = wait.coerceIn(16L, 60_040L)
         framePosted = true; framePostedAt = android.os.SystemClock.uptimeMillis(); pacedFrame = true
         resting = true
@@ -1184,6 +1187,31 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         c.drawRect(11f * d, 11f * d, w - 11f * d, 198f * d, fill)
         line.color = Color.argb((180 * a).toInt(), 42, 150, 78)
         c.drawRect(10f * d, 10f * d, w - 10f * d, h - 10f * d - navInset, line)
+
+        // Ambient CRT scan sweep: a very soft phosphor pass that travels down the whole display.
+        // It is deliberately faint so text and app artwork remain easy to read.
+        val sweepY = ((t * 24f) % (h + 34f * d)) - 17f * d
+        fill.color = Color.argb((7f * a).toInt(), 105, 255, 145)
+        c.drawRect(14f * d, sweepY - 5f * d, w - 14f * d, sweepY + 5f * d, fill)
+        line.color = Color.argb((18f * a).toInt(), 105, 255, 145)
+        line.strokeWidth = 1f * d
+        c.drawLine(14f * d, sweepY, w - 14f * d, sweepY, line)
+
+        // Fine side rails and slowly breathing diagnostic nodes add detail beyond the header.
+        val railTop = 218f * d
+        val railBottom = h - 166f * d - navInset
+        line.color = Color.argb((34f * a).toInt(), 55, 170, 88)
+        line.strokeWidth = 0.7f * d
+        c.drawLine(15f * d, railTop, 15f * d, railBottom, line)
+        c.drawLine(w - 15f * d, railTop, w - 15f * d, railBottom, line)
+        for (node in 0..5) {
+            val ny = railTop + (railBottom - railTop) * node / 5f
+            val pulse = (0.5f + 0.5f * sin(t * 1.15f + node * 1.4f)).coerceIn(0f, 1f)
+            fill.color = Color.argb(((24f + pulse * 42f) * a).toInt(), 90, 235, 125)
+            c.drawCircle(15f * d, ny, (1.1f + pulse * 0.7f) * d, fill)
+            c.drawCircle(w - 15f * d, ny, (1.1f + pulse * 0.7f) * d, fill)
+        }
+
         fill.color = Color.argb((220 * a).toInt(), 45, 220, 100)
         c.drawRect(10f * d, 10f * d, 13f * d, 198f * d, fill)
 
@@ -1231,6 +1259,8 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.textAlign = Paint.Align.LEFT
         text.textSize = 10f * d
         text.color = Color.argb((250 * a).toInt(), 135, 255, 160)
+        val cursorAlpha = (115f + 140f * (0.5f + 0.5f * sin(t * 3.2f))).toInt()
+        text.color = Color.argb((cursorAlpha * a).toInt(), 135, 255, 160)
         c.drawText("root@nexus:~$ ps --apps  ▌", left + 3f * d, 108f * d, text)
         text.textSize = 8f * d
         text.color = Color.argb((165 * a).toInt(), 75, 185, 105)
@@ -1238,6 +1268,8 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.textAlign = Paint.Align.RIGHT
         text.color = Color.argb((220 * a).toInt(), 100, 230, 130)
         c.drawText("● SYSTEM READY", right - 48f * d, 132f * d, text)
+        fill.color = Color.argb(((105f + 100f * (0.5f + 0.5f * sin(t * 2.1f))) * a).toInt(), 95, 255, 135)
+        c.drawCircle(right - 8f * d, 128.5f * d, (2.1f + 0.6f * sin(t * 2.1f)) * d, fill)
 
         // Settings gets its own larger control, lower in the header and well above the app list.
         val gearCx = right - 17f * d
@@ -1342,7 +1374,8 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             r.set(0f, y - rowH * 0.5f, w, y + rowH * 0.5f)
             val chosen = idx == selected
             if (chosen) {
-                fill.color = Color.argb((35 * a).toInt(), 60, 255, 110)
+                val focusPulse = 0.5f + 0.5f * sin(t * 2.4f)
+                fill.color = Color.argb(((25f + 15f * focusPulse) * a).toInt(), 60, 255, 110)
                 c.drawRect(r, fill)
                 line.color = Color.argb((170 * a).toInt(), 90, 255, 130)
                 line.strokeWidth = 1f * d
@@ -1417,6 +1450,25 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         }
         line.color = Color.argb((110 * a).toInt(), 60, 190, 90)
         c.drawLine(left, bottom + 5f * d, right, bottom + 5f * d, line)
+
+        // A compact activity strip lives in the lower console margin; its marker glides
+        // gently across the ticks like a terminal bus monitor.
+        val stripY = bottom + 15f * d
+        val stripLeft = left + 3f * d
+        val stripRight = right - 3f * d
+        line.color = Color.argb((48f * a).toInt(), 50, 165, 82)
+        line.strokeWidth = 0.7f * d
+        c.drawLine(stripLeft, stripY, stripRight, stripY, line)
+        for (tick in 0..30) {
+            val tx = stripLeft + (stripRight - stripLeft) * tick / 30f
+            val th = if (tick % 5 == 0) 4f else 2f
+            fill.color = Color.argb((if (tick % 5 == 0) 85 else 38) * a.toInt(), 75, 205, 110)
+            c.drawRect(tx, stripY - th * d * 0.5f, tx + 0.7f * d, stripY + th * d * 0.5f, fill)
+        }
+        val markerX = stripLeft + (stripRight - stripLeft) * ((t * 0.075f) % 1f)
+        fill.color = Color.argb((165f * a).toInt(), 125, 255, 155)
+        c.drawCircle(markerX, stripY, 2f * d, fill)
+
         text.textAlign = Paint.Align.LEFT; text.textSize = 9f * d
         text.color = Color.argb((180 * a).toInt(), 76, 190, 98)
         c.drawText("TAP TO SELECT  /  TAP AGAIN TO OPEN", left, bottom + 23f * d, text)
