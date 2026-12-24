@@ -1286,17 +1286,20 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             c.drawText((idx + 1).toString().padStart(2, '0'), left + 2f * d, y, text)
             text.textSize = 15f * d
             text.color = Color.argb(((if (chosen) 255 else 185) * a).toInt(), if (chosen) 150 else 82, 255, if (chosen) 172 else 118)
-            // Minimal terminal selector: no app artwork, just a phosphor dot inside brackets.
+            // Use the app's original full-colour launcher artwork, centered between the brackets.
             text.textAlign = Paint.Align.LEFT
             text.textSize = 23f * d
             text.color = Color.argb(((if (chosen) 255 else 205) * a).toInt().coerceIn(0, 255), 112, 255, 142)
             c.drawText("[", nameLeft, y + 7f * d, text)
             c.drawText("]", nameLeft + 39f * d, y + 7f * d, text)
-            // A small phosphor diamond replaces the oversized circular marker.
-            val markX = nameLeft + 26f * d
-            val markY = y - 1f * d
-            drawTerminalMark(c, markX, markY, (if (chosen) 7f else 5.5f) * d,
-                Color.argb(((if (chosen) 255 else 175) * a).toInt().coerceIn(0, 255), 112, 255, 142))
+            val appIconSize = 22f * d
+            iconR.set(nameLeft + 26f * d - appIconSize * 0.5f, y - appIconSize * 0.5f,
+                nameLeft + 26f * d + appIconSize * 0.5f, y + appIconSize * 0.5f)
+            if (chosen) {
+                fill.color = Color.argb((38 * a).toInt(), 95, 255, 135)
+                c.drawCircle(iconR.centerX(), iconR.centerY(), 15f * d, fill)
+            }
+            drawTerminalAppIcon(c, games[idx], iconR, a)
             text.textSize = 15f * d
             text.color = Color.argb(((if (chosen) 255 else 185) * a).toInt(), if (chosen) 150 else 82, 255, if (chosen) 172 else 118)
             // Raise the label slightly so its visual center aligns with the bracket glyphs.
@@ -2516,7 +2519,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         c.drawPath(p, fill)
     }
 
-    /** Draw a launcher icon in the Terminal phosphor palette, keeping its recognizable silhouette. */
+    /** Draw the app's actual launcher artwork without recolouring it. */
     private fun drawTerminalAppIcon(c: Canvas, g: GameEntry, r: RectF, a: Float) {
         val dr = g.drawable
         if (dr != null) {
@@ -2524,20 +2527,14 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             val oldAlpha = dr.alpha
             val oldFilter = dr.colorFilter
             dr.setBounds(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt())
-            dr.alpha = (235 * a).toInt().coerceIn(0, 255)
-            dr.setColorFilter(android.graphics.PorterDuffColorFilter(Color.rgb(112, 255, 142), android.graphics.PorterDuff.Mode.SRC_IN))
+            dr.alpha = (255 * a).toInt().coerceIn(0, 255)
+            dr.colorFilter = null
             dr.draw(c)
             dr.colorFilter = oldFilter
             dr.alpha = oldAlpha
             dr.bounds = oldBounds
         } else {
-            val save = c.saveLayer(r, null)
             drawIcon(c, g, r, a)
-            fill.color = Color.rgb(112, 255, 142)
-            fill.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_IN)
-            c.drawRect(r, fill)
-            fill.xfermode = null
-            c.restoreToCount(save)
         }
     }
 
