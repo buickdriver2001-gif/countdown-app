@@ -1209,11 +1209,6 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         fill.color = Color.argb((150 * a).toInt(), 190, 90, 75)
         c.drawCircle(controlX - 24f * d, controlY, 3f * d, fill)
 
-        // Settings stays available in Terminal: a dedicated gear in the menu strip.
-        gearRect.set(w - 54f * d, 45f * d, w - 12f * d, 83f * d)
-        drawGear(c, gearRect.centerX(), gearRect.centerY(), 7.5f * d,
-            Color.argb((220 * a).toInt(), 112, 255, 142))
-
         // Desktop menu strip.
         fill.color = Color.rgb(5, 18, 10)
         c.drawRect(11f * d, 44f * d, w - 11f * d, 65f * d, fill)
@@ -1221,6 +1216,11 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         text.textSize = 8f * d
         text.color = Color.argb((170 * a).toInt(), 90, 190, 115)
         c.drawText("FILE     EDIT     VIEW     TERMINAL     HELP", left + 3f * d, 58f * d, text)
+
+        // Keep Settings fully visible inside the menu strip; draw after the strip background.
+        gearRect.set(w - 43f * d, 44f * d, w - 9f * d, 64f * d)
+        drawGear(c, gearRect.centerX(), 54f * d, 7.2f * d,
+            Color.argb((245 * a).toInt(), 112, 255, 142))
         line.color = Color.argb((100 * a).toInt(), 45, 150, 75)
         c.drawLine(left, 65f * d, right, 65f * d, line)
 
@@ -1286,22 +1286,14 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             c.drawText((idx + 1).toString().padStart(2, '0'), left + 2f * d, y, text)
             text.textSize = 15f * d
             text.color = Color.argb(((if (chosen) 255 else 185) * a).toInt(), if (chosen) 150 else 82, 255, if (chosen) 172 else 118)
-            // The app's real launcher icon sits inside the terminal selection brackets.
-            val iconSize = 25f * d
-            val iconLeft = nameLeft + 13f * d
-            iconR.set(iconLeft, y - iconSize * 0.5f, iconLeft + iconSize, y + iconSize * 0.5f)
-            fill.color = Color.argb(((if (chosen) 42 else 18) * a).toInt(), 30, 150, 65)
-            c.drawRoundRect(iconR, 4f * d, 4f * d, fill)
-            line.color = Color.argb(((if (chosen) 230 else 120) * a).toInt(), 72, 235, 115)
-            line.strokeWidth = 0.9f * d
-            c.drawRoundRect(iconR, 4f * d, 4f * d, line)
-            iconR.inset(3f * d, 3f * d)
+            // Minimal terminal selector: no app artwork, just a phosphor dot inside brackets.
             text.textAlign = Paint.Align.LEFT
             text.textSize = 23f * d
             text.color = Color.argb(((if (chosen) 255 else 205) * a).toInt().coerceIn(0, 255), 112, 255, 142)
             c.drawText("[", nameLeft, y + 7f * d, text)
             c.drawText("]", nameLeft + 39f * d, y + 7f * d, text)
-            drawTerminalAppIcon(c, games[idx], iconR, a)
+            fill.color = Color.argb(((if (chosen) 255 else 175) * a).toInt().coerceIn(0, 255), 112, 255, 142)
+            c.drawCircle(nameLeft + 26f * d, y - 1f * d, (if (chosen) 7f else 5.5f) * d, fill)
             text.textSize = 15f * d
             text.color = Color.argb(((if (chosen) 255 else 185) * a).toInt(), if (chosen) 150 else 82, 255, if (chosen) 172 else 118)
             c.drawText(termLabel(games[idx].name, nameW, chosen), nameLeft + 54f * d, y, text)
