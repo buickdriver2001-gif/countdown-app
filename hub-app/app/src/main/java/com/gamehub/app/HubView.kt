@@ -1491,16 +1491,6 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         allAppsRect.set(w * 0.2f, barTop, w * 0.8f, barBottom)
         bottomPill(c, allAppsRect, "ALL APPS", 2, a)
         text.textAlign = Paint.Align.LEFT
-        // Fine CRT scan lines. Keep the pass deliberately sparse: this screen is often redrawn
-        // during a finger scroll, so hundreds of individual Canvas calls add avoidable work.
-        fill.color = Color.argb((8 * a).toInt(), 70, 255, 120)
-        val step = 8f * d
-        val thick = 0.7f * d
-        var sy = 0f
-        while (sy < h) {
-            c.drawRect(0f, sy, w, sy + thick, fill)
-            sy += step
-        }
         text.typeface = termLight
         text.letterSpacing = 0.01f; text.textAlign = Paint.Align.CENTER
     }
