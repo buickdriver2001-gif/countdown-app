@@ -1295,7 +1295,7 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             text.color = Color.argb(((if (chosen) 255 else 205) * a).toInt().coerceIn(0, 255), 112, 255, 142)
             c.drawText("[", nameLeft, y + 7f * d, text)
             c.drawText("]", nameLeft + 39f * d, y + 7f * d, text)
-            drawSpinIcon(c, games[idx], iconR, a)
+            drawTerminalAppIcon(c, games[idx], iconR, a)
             text.textSize = 15f * d
             text.color = Color.argb(((if (chosen) 255 else 185) * a).toInt(), if (chosen) 150 else 82, 255, if (chosen) 172 else 118)
             c.drawText(termLabel(games[idx].name, nameW, chosen), nameLeft + 54f * d, y, text)
@@ -2499,6 +2499,31 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         iconR.set(cx - f + ins, cy - f + ins, cx + f - ins, cy + f - ins)
         drawSpinIcon(c, g, iconR, a)
         c.restore()
+    }
+
+    /** Draw a launcher icon in the Terminal phosphor palette, keeping its recognizable silhouette. */
+    private fun drawTerminalAppIcon(c: Canvas, g: GameEntry, r: RectF, a: Float) {
+        val dr = g.drawable
+        if (dr != null) {
+            val oldBounds = Rect(dr.bounds)
+            val oldAlpha = dr.alpha
+            val oldFilter = dr.colorFilter
+            dr.setBounds(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt())
+            dr.alpha = (235 * a).toInt().coerceIn(0, 255)
+            dr.setColorFilter(android.graphics.PorterDuffColorFilter(Color.rgb(112, 255, 142), android.graphics.PorterDuff.Mode.SRC_IN))
+            dr.draw(c)
+            dr.colorFilter = oldFilter
+            dr.alpha = oldAlpha
+            dr.bounds = oldBounds
+        } else {
+            val save = c.saveLayer(r, null)
+            drawIcon(c, g, r, a)
+            fill.color = Color.rgb(112, 255, 142)
+            fill.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_IN)
+            c.drawRect(r, fill)
+            fill.xfermode = null
+            c.restoreToCount(save)
+        }
     }
 
     /** An app's icon on its own (built-in apps' icons on their little card). */
