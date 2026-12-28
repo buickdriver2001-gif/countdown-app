@@ -1037,7 +1037,7 @@ class MainActivity : Activity(), NexusUi.NavHost {
 
     private fun onOff(b: Boolean) = if (b) "On" else "Off"
 
-    /** The gear: NEXUS settings, in a few plain sections (each opens its own page; Back returns here). */
+    /** Main Settings page: a short, familiar list of clear categories. */
     private fun homeSettings() {
         val isHome = HomeMode.isDefault(this)
         val version = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" }
@@ -1046,36 +1046,67 @@ class MainActivity : Activity(), NexusUi.NavHost {
             Recents.serviceOn(this) -> "Stopped"
             else -> "Off"
         }
-        val back = { homeSettings() }
-        NexusUi.panel(this, "Settings", "NEXUS $version", listOfNotNull(
-            if (!isHome) NexusUi.Option("Make NEXUS my home screen", primary = true) { openHomeSettings() } else null,
-            NexusUi.Option.header("Home screen"),
-            NexusUi.Option("Spinning objects", value = ObjectDesign.summary(), more = true) { objectSettings() },
-            NexusUi.Option("Layout & wallpaper", more = true) { homeScreenSettings() },
-            NexusUi.Option("App order", value = if (alphabetical()) "A–Z" else "Your own") { toggleAlphabetical(back = back) },
-            NexusUi.Option("Notifications", value = notifSummary(), more = true) { notificationSettings(back = back) },
-            NexusUi.Option.header("Sound"),
-            NexusUi.Option("Sounds & music", value = soundSummary(), more = true) { soundSettings() },
-            NexusUi.Option.header("Phone"),
-            NexusUi.Option("Home app", value = homeAppName(), more = true) { homeAppSettings() },
-            NexusUi.Option("Lock screen", value = onOff(LockActivity.enabled(this)), more = true) { lockSettings() },
-            NexusUi.Option("Recent Apps helper", value = helper, more = true) { openAppsSettings() },
-            NexusUi.Option("Buttons in apps", value = onOff(NexusAccessibility.appButtonsOn(this)), more = true) { buttonSettings() },
-            NexusUi.Option.header("More"),
-            NexusUi.Option("Help & guide", more = true) { helpSettings() },
-            NexusUi.Option("Device info & tests", more = true) { openSystem() },
-            NexusUi.Option("Close NEXUS", danger = true) { askClose() }
+        NexusUi.panel(this, "Settings", "NEXUS" + if (version.isNullOrBlank()) "" else "  $version", listOfNotNull(
+            if (!isHome) NexusUi.Option("Set as default home app", primary = true, sub = "Use NEXUS when you press Home") { openHomeSettings() } else null,
+            NexusUi.Option.header("Preferences"),
+            NexusUi.Option("Home screen", more = true, sub = "Appearance, app order and notifications") { personalizationSettings() },
+            NexusUi.Option("Sound & music", value = soundSummary(), more = true, sub = "Interface sounds and background music") { soundSettings() },
+            NexusUi.Option.header("Device"),
+            NexusUi.Option("System features", more = true, sub = "Home app, lock screen and navigation") { systemSettings(helper) },
+            NexusUi.Option.header("Support"),
+            NexusUi.Option("Help & device information", more = true, sub = "Guide, diagnostics and version details") { supportSettings() },
+            NexusUi.Option.header(""),
+            NexusUi.Option("Close NEXUS", danger = true, sub = "Return to your previous home screen") { askClose() }
         ), cancel = "Done")
     }
 
-    /** Settings → Layout & wallpaper (the style itself is Settings → Home style). */
-    private fun homeScreenSettings() {
-        val isHome = HomeMode.isDefault(this)
-        NexusUi.panel(this, "Layout & wallpaper", null, listOfNotNull(
-            if (isHome) null else NexusUi.Option("Make NEXUS my home screen", primary = true) { openHomeSettings() },
-            NexusUi.Option("Match wallpaper to NEXUS", more = true, sub = "Sets your phone's wallpaper to NEXUS's") { askWallpaper() },
-            if (hub.games.isEmpty()) null else NexusUi.Option("Remove all apps from home screen", danger = true) { askClearHome() }
+    /** Settings → Home screen. Related launcher preferences live together on one page. */
+    private fun personalizationSettings() {
+        val back = { homeSettings() }
+        NexusUi.panel(this, "Home screen", "Choose how your launcher looks and behaves.", listOf(
+            NexusUi.Option("Spinning objects", value = ObjectDesign.summary(), more = true,
+                sub = "Background shapes, colours and motion") { objectSettings() },
+            NexusUi.Option("App order", value = if (alphabetical()) "A–Z" else "Custom",
+                sub = "Sort apps by name or keep your own arrangement") { toggleAlphabetical(back = { personalizationSettings() }) },
+            NexusUi.Option("Notifications", value = notifSummary(), more = true,
+                sub = "Choose what appears on the home screen") { notificationSettings(back = { personalizationSettings() }) },
+            NexusUi.Option("Wallpaper", more = true,
+                sub = "Match your phone wallpaper to NEXUS") { askWallpaper() },
+            if (hub.games.isEmpty()) NexusUi.Option.header("Your app list is empty")
+            else NexusUi.Option("Remove all apps", danger = true,
+                sub = "Remove shortcuts from the NEXUS home screen") { askClearHome() }
+        ), cancel = "Back", back = back)
+    }
+
+    /** Settings → System features. These options control Android integration, not appearance. */
+    private fun systemSettings(helper: String = when {
+        Recents.serviceOn(this) && helperRunning() -> "On"
+        Recents.serviceOn(this) -> "Stopped"
+        else -> "Off"
+    }) {
+        NexusUi.panel(this, "System features", "How NEXUS works with Android.", listOf(
+            NexusUi.Option("Default home app", value = homeAppName(), more = true,
+                sub = "Choose which launcher opens when you press Home") { homeAppSettings() },
+            NexusUi.Option("Lock screen", value = onOff(LockActivity.enabled(this)), more = true,
+                sub = "NEXUS lock screen and its options") { lockSettings() },
+            NexusUi.Option("Recent Apps helper", value = helper, more = true,
+                sub = "Enable NEXUS controls in the recent-apps screen") { openAppsSettings() },
+            NexusUi.Option("Navigation buttons in apps", value = onOff(NexusAccessibility.appButtonsOn(this)), more = true,
+                sub = "Show NEXUS Back, Home and Recent buttons") { buttonSettings() }
         ), cancel = "Back", back = { homeSettings() })
+    }
+
+    /** Settings → Help and device information. */
+    private fun supportSettings() {
+        NexusUi.panel(this, "Help & information", null, listOf(
+            NexusUi.Option("Help & guide", more = true, sub = "Learn how to use NEXUS") { helpSettings() },
+            NexusUi.Option("Device info & tests", more = true, sub = "Check Android features and diagnostics") { openSystem() }
+        ), cancel = "Back", back = { homeSettings() })
+    }
+
+    /** Older wallpaper entry point, retained for existing callers. */
+    private fun homeScreenSettings() {
+        personalizationSettings()
     }
 
     /** What NEXUS shows of your notifications on the home screen, in a word or two (for the Settings lists). */
