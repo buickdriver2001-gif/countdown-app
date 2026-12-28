@@ -1050,7 +1050,7 @@ class MainActivity : Activity(), NexusUi.NavHost {
             if (!isHome) NexusUi.Option("Set as default home app", primary = true, sub = "Use NEXUS when you press Home") { openHomeSettings() } else null,
             NexusUi.Option.header("Preferences"),
             NexusUi.Option("Home screen", more = true, sub = "Appearance, app order and notifications") { personalizationSettings() },
-            NexusUi.Option("Sound & music", value = soundSummary(), more = true, sub = "Interface sounds and background music") { soundSettings() },
+            NexusUi.Option("Sound & music", more = true, sub = "Interface sounds and background music") { soundSettings() },
             NexusUi.Option.header("Device"),
             NexusUi.Option("System features", more = true, sub = "Home app, lock screen and navigation") { systemSettings(helper) },
             NexusUi.Option.header("Support"),
