@@ -2783,14 +2783,13 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
     private fun drawListItem(c: Canvas, g: GameEntry, r: RectF, pressed: Boolean, a0: Float, launching: Float, chosen: Boolean) {
         val k = if (launching >= 0f || chosen) 1f else listFocus(r)
         val a = a0 * listFade(r)
-        // Selected (tapped once - tap again to open): a frame of light that breathes around the line
+        // Selected: a restrained rectangular highlight, not a capsule/oval around the app.
         if (chosen && launching < 0f) {
             val p = 0.5f + 0.5f * sin(t * 4.5f)
-            glow(c, r.centerX(), r.centerY(), r.width() * 0.42f, ((70 + 60 * p) * a0).toInt())
-            line.strokeWidth = 1.4f * d
-            line.color = Color.argb(((120 + 100 * p) * a0).toInt(), 170, 210, 255)
-            tmpRect.set(r.left + r.width() * 0.08f, r.top + 1 * d, r.right - r.width() * 0.08f, r.bottom - 1 * d)
-            c.drawRoundRect(tmpRect, r.height() / 2, r.height() / 2, line)
+            line.strokeWidth = 1.2f * d
+            line.color = Color.argb(((95 + 45 * p) * a0).toInt(), 150, 195, 225)
+            tmpRect.set(r.left + r.width() * 0.08f, r.top + 2 * d, r.right - r.width() * 0.08f, r.bottom - 2 * d)
+            c.drawRoundRect(tmpRect, 5 * d, 5 * d, line)
         }
         // Finger down: the line presses in a little. Chosen: it flashes white, grows, and a ring of light bursts out.
         val scale = when { launching >= 0f -> 1f + 0.08f * launching; pressed -> 0.95f; else -> 1f }
@@ -2798,12 +2797,13 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         if (scale != 1f) c.scale(scale, scale, r.centerX(), r.centerY())
         if (launching >= 0f) {
             val p = launching
-            glow(c, r.centerX(), r.centerY(), r.width() * (0.35f + 0.4f * p), (200 * (1f - p * 0.6f) * a0).toInt())
-            line.strokeWidth = 2f * d * (1f - p * 0.5f)
-            line.color = Color.argb((210 * (1f - p) * a0).toInt(), 220, 235, 255)
-            tmpRect.set(r.centerX() - r.width() * (0.3f + 0.25f * p), r.centerY() - r.height() * (0.45f + 0.6f * p),
-                r.centerX() + r.width() * (0.3f + 0.25f * p), r.centerY() + r.height() * (0.45f + 0.6f * p))
-            c.drawOval(tmpRect, line)
+            // A quick, soft rectangular flash replaces the expanding oval selection ring.
+            fill.color = Color.argb((24 * (1f - p) * a0).toInt(), 190, 225, 255)
+            tmpRect.set(r.left + r.width() * 0.08f, r.top + 2 * d, r.right - r.width() * 0.08f, r.bottom - 2 * d)
+            c.drawRoundRect(tmpRect, 5 * d, 5 * d, fill)
+            line.strokeWidth = 1.4f * d * (1f - p * 0.5f)
+            line.color = Color.argb((150 * (1f - p) * a0).toInt(), 220, 235, 255)
+            c.drawRoundRect(tmpRect, 5 * d, 5 * d, line)
         }
         if (k > 0.02f) {
             c.save(); c.scale(3.2f, 0.55f, r.centerX(), r.centerY())
