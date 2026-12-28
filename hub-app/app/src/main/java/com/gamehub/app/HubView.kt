@@ -1244,7 +1244,10 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
         val first = max(0, (scroll / rowH).toInt() - 1)
         val end = min(games.size, ((scroll + (bottom - top)) / rowH).toInt() + 2)
         text.textSize = 15f * d
-        val nameLeft = left + 31f * d
+        // Reserve a dedicated slot for each Android application icon.
+        val iconLeft = left + 30f * d
+        val iconSize = 22f * d
+        val nameLeft = left + 62f * d
         val nameW = right - nameLeft - 55f * d
         if (termLabelsW != nameW || termLabels.size > games.size * 2 + 64) { termLabels.clear(); termLabelsW = nameW }
         for (idx in first until end) {
@@ -1273,6 +1276,10 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             text.textSize = 8f * d
             text.color = Color.argb(((if (chosen) 245 else 125) * a).toInt(), 70, if (chosen) 230 else 165, 95)
             c.drawText((idx + 1).toString().padStart(2, '0'), left + 2f * d, y, text)
+            // Use the real launcher icon for installed Android apps; built-in NEXUS games
+            // keep their own illustrated icon from drawIcon().
+            iconR.set(iconLeft, y - iconSize * 0.5f, iconLeft + iconSize, y + iconSize * 0.5f)
+            drawIcon(c, games[idx], iconR, a * (if (chosen) 1f else 0.9f))
             text.textSize = 15f * d
             text.color = Color.argb(((if (chosen) 255 else 185) * a).toInt(), if (chosen) 150 else 82, 255, if (chosen) 172 else 118)
             c.drawText(termLabel(games[idx].name, nameW, chosen), nameLeft, y, text)
@@ -1306,6 +1313,8 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                 line.color = Color.argb((245 * a).toInt(), 110, 255, 145)
                 c.drawRect(left, fy - rowH * 0.42f, right, fy + rowH * 0.42f, line)
                 text.textAlign = Paint.Align.LEFT
+                iconR.set(iconLeft, fy - iconSize * 0.5f, iconLeft + iconSize, fy + iconSize * 0.5f)
+                drawIcon(c, dragged, iconR, a)
                 text.textSize = 15f * d
                 text.color = Color.argb((255 * a).toInt(), 150, 255, 170)
                 c.drawText(termLabel(dragged.name, nameW, true), nameLeft, fy + 4f * d, text)
