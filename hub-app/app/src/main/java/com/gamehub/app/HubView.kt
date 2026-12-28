@@ -1253,6 +1253,13 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             // Every visible row is one large, full-width touch target.
             r.set(0f, y - rowH * 0.5f, w, y + rowH * 0.5f)
             val chosen = idx == selected
+            val held = idx == moveIndex
+            if (held) {
+                fill.color = Color.argb((22 * a).toInt(), 90, 255, 130)
+                c.drawRect(r, fill)
+                line.color = Color.argb((75 * a).toInt(), 70, 210, 105)
+                c.drawLine(left, r.centerY(), right, r.centerY(), line)
+            }
             if (chosen) {
                 fill.color = Color.argb((35 * a).toInt(), 60, 255, 110)
                 c.drawRect(r, fill)
@@ -1283,6 +1290,30 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
             text.textSize = 8f * d
             text.color = if (games[idx].installed) Color.argb((170 * a).toInt(), 80, 220, 115) else Color.argb((170 * a).toInt(), 220, 150, 70)
             c.drawText(if (games[idx].installed) "READY" else "MISSING", right - 3f * d, y, text)
+        }
+        if (moveIndex >= 0 && movedWhileHeld && canReorder && lastTarget in games.indices) {
+            val markerY = top + lastTarget * rowH + rowH * 0.5f - scroll
+            line.color = Color.argb((245 * a).toInt(), 135, 255, 155)
+            line.strokeWidth = 2f * d
+            c.drawLine(left, markerY - rowH * 0.5f + 3f * d, right, markerY - rowH * 0.5f + 3f * d, line)
+            fill.color = Color.argb((230 * a).toInt(), 135, 255, 155)
+            c.drawCircle(left + 4f * d, markerY - rowH * 0.5f + 3f * d, 3f * d, fill)
+            val dragged = games.getOrNull(moveIndex)
+            if (dragged != null) {
+                val fy = moveY.coerceIn(top + rowH * 0.5f, bottom - rowH * 0.5f)
+                fill.color = Color.argb((235 * a).toInt(), 4, 25, 10)
+                c.drawRect(left, fy - rowH * 0.42f, right, fy + rowH * 0.42f, fill)
+                line.color = Color.argb((245 * a).toInt(), 110, 255, 145)
+                c.drawRect(left, fy - rowH * 0.42f, right, fy + rowH * 0.42f, line)
+                text.textAlign = Paint.Align.LEFT
+                text.textSize = 15f * d
+                text.color = Color.argb((255 * a).toInt(), 150, 255, 170)
+                c.drawText(termLabel(dragged.name, nameW, true), nameLeft, fy + 4f * d, text)
+                text.textAlign = Paint.Align.RIGHT
+                text.textSize = 8f * d
+                text.color = Color.argb((230 * a).toInt(), 110, 255, 145)
+                c.drawText("MOVING", right - 3f * d, fy, text)
+            }
         }
         c.restore()
         if (games.isEmpty()) {
@@ -3233,6 +3264,13 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                 if (moveIndex >= 0) {
                     moveY = e.y
                     if (kotlin.math.abs(e.y - downY) > slop) movedWhileHeld = true
+                    if (terminal && canReorder) {
+                        val over = rowAt(e.x, e.y)
+                        if (over >= 0) {
+                            val row = rows.getOrNull(over)
+                            if (row != null) lastTarget = if (e.y >= row.centerY()) over else over
+                        }
+                    }
                     lastY = e.y
                     return true
                 }
