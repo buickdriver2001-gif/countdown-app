@@ -1233,98 +1233,15 @@ class MainActivity : Activity(), NexusUi.NavHost {
     /** NEXUS has one home screen layout: List. Older saved style preferences are ignored. */
     private fun homeStyle(): String = "ps2"
 
-    private fun styleName(s: String = homeStyle()) = when (s) {
-        "grid" -> "Data grid"; "tiles" -> "Tiles"; "archive" -> "Archive"; "dash" -> "Dashboard"; "desk" -> "Desktop"; "terminal" -> "Terminal"; else -> "List"
-    }
-
-    /** How the home screen draws each style (the dashboard scrolls like the list; the archive and desktop tap like the data grid). */
-    private fun styleFlags(s: String) {
+    /** List is the only home screen layout. Keep old installations on List regardless of saved preferences. */
+    private fun styleFlags(s: String = "ps2") {
         hub.objectsOnHome = prefs.getBoolean("objHome", true)
-        // List is the only supported home screen layout.
         hub.ps2Menu = true
         hub.dataGrid = false
         hub.archive = false
         hub.dashboard = false
         hub.desktop = false
         hub.terminal = false
-    }
-
-    /**
-     * The sounds made for a style (the dashboard's airy blips and swoosh and its bright music; the desktop's clicks,
-     * ding and soft chords), switched on with it. Null: the style keeps whatever sounds are chosen.
-     */
-    private fun styleSounds(s: String): Array<String>? = when (s) {
-        "dash" -> arrayOf("airy", "airy", "swoosh", "dash")
-        "desk" -> arrayOf("soft", "mouse", "ding", "desk")
-        "terminal" -> arrayOf("terminal_tick", "terminal_tap", "terminal_boot", "terminal")
-        else -> null
-    }
-
-    /** Settings → Home style: the list, the data grid, the archive or tiles (switches as you tap). */
-    /**
-     * Settings → Home style: a strip of picture cards along the bottom of the screen, with the home screen in plain
-     * view above it, so each style shows the moment it's tapped.
-     */
-    private fun chooseHomeStyle(back: () -> Unit = { homeScreenSettings() }) {
-        val keys = listOf("ps2", "grid", "archive", "dash", "desk", "tiles", "terminal")
-        val about = mapOf(
-            "ps2" to "One app per line",
-            "grid" to "Glass blocks",
-            "archive" to "3D blocks, gray room",
-            "dash" to "Big sliding panels",
-            "desk" to "Icons and a taskbar",
-            "tiles" to "Tiles in sizes you pick",
-            "terminal" to "Green phosphor command console")
-        NexusUi.sheet(this, "Home style", listOf(NexusUi.Tab("Styles", {
-            keys.map { k -> NexusUi.Card(styleName(k), about[k], picture = { iv -> iv.setImageBitmap(stylePicture(k)) }, chosen = { homeStyle() == k }) {
-                if (homeStyle() != k) applyHomeStyle(k)
-            } }
-        })), done = back)
-    }
-
-    /** A little picture of a home style (its background and the shape of its layout), for the Home style cards. */
-    private val stylePics = HashMap<String, android.graphics.Bitmap>()
-    private fun stylePicture(k: String): android.graphics.Bitmap = stylePics.getOrPut(k) {
-        val d = resources.displayMetrics.density
-        val w = (40 * d); val h = (56 * d)
-        val b = android.graphics.Bitmap.createBitmap(w.toInt(), h.toInt(), android.graphics.Bitmap.Config.ARGB_8888)
-        val c = android.graphics.Canvas(b)
-        c.clipPath(android.graphics.Path().apply { addRoundRect(android.graphics.RectF(0f, 0f, w, h), 6 * d, 6 * d, android.graphics.Path.Direction.CW) })
-        StyleBackdrop.draw(c, w, h, d, when (k) { "archive" -> "archive"; "dash" -> "dash"; "desk" -> "desk"; else -> "nexus" })
-        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-        val r = android.graphics.RectF()
-        fun box(l: Float, t: Float, rr: Float, bb: Float, col: Int, rad: Float = 2f) { p.color = col; r.set(l * w, t * h, rr * w, bb * h); c.drawRoundRect(r, rad * d, rad * d, p) }
-        val glass = Color.argb(90, 150, 200, 255); val lit = Color.argb(200, 170, 215, 255)
-        when (k) {
-            "ps2" -> for (i in 0 until 5) box(0.14f, 0.24f + i * 0.12f, 0.86f, 0.31f + i * 0.12f, if (i == 2) lit else glass)
-            "grid" -> for (y in 0 until 3) for (x in 0 until 3) box(0.12f + x * 0.27f, 0.22f + y * 0.2f, 0.32f + x * 0.27f, 0.36f + y * 0.2f, if (x == 1 && y == 1) lit else glass)
-            "archive" -> for (y in 0 until 2) for (x in 0 until 2) {
-                val l = 0.18f + x * 0.38f; val t = 0.3f + y * 0.26f
-                box(l, t, l + 0.26f, t + 0.16f, Color.argb(220, 150, 156, 166), 1f)
-                box(l + 0.04f, t - 0.05f, l + 0.3f, t, Color.argb(220, 200, 205, 214), 1f)
-            }
-            "dash" -> { box(0.1f, 0.2f, 0.9f, 0.48f, Color.argb(200, 150, 220, 130), 4f); box(0.1f, 0.54f, 0.9f, 0.8f, Color.argb(110, 210, 240, 220), 4f) }
-            "desk" -> { for (y in 0 until 3) for (x in 0 until 3) box(0.14f + x * 0.26f, 0.14f + y * 0.2f, 0.3f + x * 0.26f, 0.26f + y * 0.2f, Color.argb(200, 220, 235, 255), 2.5f)
-                box(0f, 0.9f, 1f, 1f, Color.argb(200, 10, 20, 40), 0f) }
-            "terminal" -> { box(0.08f, 0.12f, 0.92f, 0.88f, Color.BLACK, 1f); for (i in 0 until 4) box(0.18f, 0.28f + i * 0.13f, if (i == 1) 0.78f else 0.66f, 0.31f + i * 0.13f, Color.rgb(80, 235, 115), 0f) }
-            else -> { box(0.1f, 0.2f, 0.9f, 0.4f, glass, 3f); box(0.1f, 0.44f, 0.48f, 0.66f, lit, 3f); box(0.52f, 0.44f, 0.9f, 0.66f, glass, 3f); box(0.1f, 0.7f, 0.9f, 0.85f, glass, 3f) }
-        }
-        b
-    }
-
-    private fun applyHomeStyle(s: String) {
-        prefs.edit().putString("homeStyle", s).apply()
-        styleFlags(s)
-        hub.styleChanged()
-        if (::navBar.isInitialized) navBar.invalidate()
-        NexusAccessibility.instance?.refreshAppButtons()
-        // Its own sounds come with it (they can still be changed in Sounds & music)
-        styleSounds(s)?.let { set ->
-            Sfx.setChoice(this, Sfx.SCROLL, set[0]); Sfx.setChoice(this, Sfx.TAP, set[1]); Sfx.setChoice(this, Sfx.OPEN, set[2])
-            if (Ambience.style(this) != set[3]) { Ambience.setStyle(this, set[3]); if (Ambience.enabled(this)) ambience.restyle() }
-            sfx.preview(Sfx.OPEN, set[2])
-            NexusUi.note(this, styleName(s) + " sounds on. Change them any time in Sounds & music")
-        }
     }
 
     /** NEXUS buttons in all apps: on or off. It needs the helper, and the phone's 3-button navigation. */
