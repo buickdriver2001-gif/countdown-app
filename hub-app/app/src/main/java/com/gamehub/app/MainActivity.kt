@@ -1050,7 +1050,6 @@ class MainActivity : Activity(), NexusUi.NavHost {
         NexusUi.panel(this, "Settings", "NEXUS $version", listOfNotNull(
             if (!isHome) NexusUi.Option("Make NEXUS my home screen", primary = true) { openHomeSettings() } else null,
             NexusUi.Option.header("Home screen"),
-            NexusUi.Option("Home style", value = styleName(), more = true) { chooseHomeStyle(back = back) },
             NexusUi.Option("Spinning objects", value = ObjectDesign.summary(), more = true) { objectSettings() },
             NexusUi.Option("Layout & wallpaper", more = true) { homeScreenSettings() },
             NexusUi.Option("App order", value = if (alphabetical()) "A–Z" else "Your own") { toggleAlphabetical(back = back) },
@@ -1074,8 +1073,6 @@ class MainActivity : Activity(), NexusUi.NavHost {
         val isHome = HomeMode.isDefault(this)
         NexusUi.panel(this, "Layout & wallpaper", null, listOfNotNull(
             if (isHome) null else NexusUi.Option("Make NEXUS my home screen", primary = true) { openHomeSettings() },
-            NexusUi.Option("Style", value = styleName(), more = true) { chooseHomeStyle() },
-            if (homeStyle() != "tiles") null else NexusUi.Option("Grid size", value = prefs.getString("grid", "4x6")!!.replace("x", " × "), more = true) { chooseGrid() },
             NexusUi.Option("Match wallpaper to NEXUS", more = true, sub = "Sets your phone's wallpaper to NEXUS's") { askWallpaper() },
             if (hub.games.isEmpty()) null else NexusUi.Option("Remove all apps from home screen", danger = true) { askClearHome() }
         ), cancel = "Back", back = { homeSettings() })
@@ -1223,7 +1220,7 @@ class MainActivity : Activity(), NexusUi.NavHost {
                 "• Tap ALL APPS to see every app. Type to search; Enter opens the top match.\n" +
                 "• Tap ALL APPS, choose ADD APP at the top, tick as many as you like, then tap ADD to confirm.\n" +
                 "• Swipe down from the top (or tap the top bar) for your phone's notification panel. With Notification access, the top bar shows which apps have notifications and the newest show as boxes at the top of the home screen: tap to open, swipe sideways to clear (Settings → Notifications).\n" +
-                "• Settings → Home style: List (one app per line), Data grid (glass blocks with spinning icons), Archive (3D blocks in a gray room), Dashboard (big sliding panels), Desktop (icons and a taskbar) or Tiles. Settings → App order: A–Z or your own.\n" +
+                "• The home screen uses the List layout, with one app per line. Settings → App order lets you choose A–Z or your own order.\n" +
                 "• Settings → Sounds & music: pick the scrolling, tapping and opening sounds and the home screen music, and how loud each is.\n" +
                 "• Recent Apps (the square button, once the helper is on): tap a card to switch to that app, swipe it up to close the app, or tap beside the cards to go home. With no apps open, it takes you to the home screen. Android only lets its own recent apps screen fully close apps, so NEXUS opens that screen behind Recent Apps and presses Close for you, right away (switch this off under Recent Apps helper).\n" +
                 "• Buttons in apps: NEXUS's Back, Home and Recent buttons in place of the phone's own (needs 3-button navigation).\n" +
@@ -1233,8 +1230,8 @@ class MainActivity : Activity(), NexusUi.NavHost {
             emptyList(), cancel = "Back", back = { helpSettings() })
     }
 
-    /** The home screen's style: "ps2" (the List style), "grid" (the data grid), "archive", "dash" (Dashboard), "desk" (Desktop) or "tiles". */
-    private fun homeStyle(): String = prefs.getString("homeStyle", "ps2").let { if (it != null && it in listOf("grid", "tiles", "archive", "dash", "desk", "terminal")) it else "ps2" }
+    /** NEXUS has one home screen layout: List. Older saved style preferences are ignored. */
+    private fun homeStyle(): String = "ps2"
 
     private fun styleName(s: String = homeStyle()) = when (s) {
         "grid" -> "Data grid"; "tiles" -> "Tiles"; "archive" -> "Archive"; "dash" -> "Dashboard"; "desk" -> "Desktop"; "terminal" -> "Terminal"; else -> "List"
@@ -1243,9 +1240,13 @@ class MainActivity : Activity(), NexusUi.NavHost {
     /** How the home screen draws each style (the dashboard scrolls like the list; the archive and desktop tap like the data grid). */
     private fun styleFlags(s: String) {
         hub.objectsOnHome = prefs.getBoolean("objHome", true)
-        hub.ps2Menu = s == "ps2" || s == "dash" || s == "terminal"
-        hub.dataGrid = s == "grid" || s == "archive" || s == "desk"
-        hub.archive = s == "archive"; hub.dashboard = s == "dash"; hub.desktop = s == "desk"; hub.terminal = s == "terminal"
+        // List is the only supported home screen layout.
+        hub.ps2Menu = true
+        hub.dataGrid = false
+        hub.archive = false
+        hub.dashboard = false
+        hub.desktop = false
+        hub.terminal = false
     }
 
     /**
