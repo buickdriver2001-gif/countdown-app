@@ -37,6 +37,9 @@ class MainActivity : Activity(), NexusUi.NavHost {
     private fun hiddenGames(): Set<String> = prefs.getString("hiddenGames", "")!!.split(",").filter { it.isNotBlank() }.toSet()
     private fun isOwnGame(pkg: String) = builtIn.any { it.pkg == pkg }
 
+    /** A display name changed inside NEXUS; the installed app keeps its real Android name. */
+    private fun appName(pkg: String, original: String): String = prefs.getString("name_$pkg", null)?.takeIf { it.isNotBlank() } ?: original
+
     /**
      * Added apps' tiles (name and icon), read from Android once and kept: coming back to NEXUS doesn't
      * ask Android again. An app's tile is read afresh when it's installed, updated or removed.
@@ -53,14 +56,14 @@ class MainActivity : Activity(), NexusUi.NavHost {
         val hidden = hiddenGames()
         val list = ArrayList(builtIn.filter { g ->
             g.pkg !in hidden && installed.getOrPut(g.pkg) { packageManager.getLaunchIntentForPackage(g.pkg) != null }
-        })
+        }.map { g -> GameEntry(appName(g.pkg, g.name), g.pkg, g.accent, g.icon) })
         for (pkg in customPkgs()) {
             if (isOwnGame(pkg)) continue
             val known = entries[pkg]
             if (known != null) { list.add(known); continue }
             try {
                 val info = packageManager.getApplicationInfo(pkg, 0)
-                val label = packageManager.getApplicationLabel(info).toString()
+                val label = appName(pkg, packageManager.getApplicationLabel(info).toString())
                 val g = GameEntry(label, pkg, Color.rgb(170, 200, 255), -1, custom = true,
                     drawable = packageManager.getApplicationIcon(pkg))
                 entries[pkg] = g
@@ -84,6 +87,7 @@ class MainActivity : Activity(), NexusUi.NavHost {
         if (homeStyle() == "tiles") opts.add(NexusUi.Option("Tile size:  ${sizeName(g.tileW, g.tileH)}", primary = true) { chooseTileSize(g) })
         opts.add(NexusUi.Option("Open") { open(g) })
         if (g.installed) opts.add(AppActions.infoOption(this, g.pkg))
+        opts.add(NexusUi.Option("Rename") { renameGame(g) })
         opts.add(NexusUi.Option("Remove from NEXUS", danger = true) { removeGame(g) })
         if (g.installed) AppActions.uninstallOption(this, g.pkg)?.let { opts.add(it) }
         NexusUi.panel(this, g.name, null, opts)
@@ -203,6 +207,39 @@ class MainActivity : Activity(), NexusUi.NavHost {
         val veiled = NexusAccessibility.instance?.veilForLaunch(item.pkg, null, 90L) == true
         if (AppActions.open(this, item.pkg, item.component, opts)) leftForApp = true
         else if (veiled) NexusAccessibility.instance?.cancelVeil()
+    }
+
+    /** Rename an app in NEXUS only; Android's installed app name is unchanged. */
+    private fun renameGame(g: GameEntry) {
+        val field = android.widget.EditText(this).apply {
+            setSingleLine(true)
+            setText(g.name)
+            setSelection(text.length)
+            hint = "App name"
+            setPadding((20 * resources.displayMetrics.density).toInt(), (12 * resources.displayMetrics.density).toInt(),
+                (20 * resources.displayMetrics.density).toInt(), (12 * resources.displayMetrics.density).toInt())
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Rename ${g.name}")
+            .setView(field)
+            .setPositiveButton("Save") { _, _ ->
+                val name = field.text.toString().trim()
+                if (name.isEmpty()) {
+                    NexusUi.note(this, "Enter an app name")
+                } else {
+                    prefs.edit().putString("name_${g.pkg}", name).apply()
+                    forgetApp(g.pkg)
+                    refresh()
+                    NexusUi.note(this, "${g.name} renamed to $name")
+                }
+            }
+            .setNeutralButton("Reset name") { _, _ ->
+                prefs.edit().remove("name_${g.pkg}").apply()
+                forgetApp(g.pkg)
+                refresh()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun removeGame(g: GameEntry) {
