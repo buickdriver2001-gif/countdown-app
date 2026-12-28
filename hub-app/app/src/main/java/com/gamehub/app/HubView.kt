@@ -3313,14 +3313,25 @@ class HubView(context: Context, var games: List<GameEntry>, private val onPick: 
                     if (!movedWhileHeld) onRemove(games[from])
                     else if (!canReorder) { settling = true; settleT = 0.4f; anim.getOrNull(from)?.set(floatingRect()); onReorderBlocked() }
                     else if (to != from) {
-                        // Keep the slide smooth: carry the animated positions over to the new order
-                        val list = anim.toMutableList(); val v = list.removeAt(from)
-                        v.set(floatingRect()); list.add(to, v)
-                        anim = list.toTypedArray()
-                        settling = true; settleT = 0.4f
+                        // Terminal rows are drawn directly and do not have the animated tile array.
+                        // Other layouts can animate only when that array matches the current app list.
+                        if (!terminal && anim.size == games.size && from in anim.indices) {
+                            val list = anim.toMutableList()
+                            val moving = list.removeAt(from)
+                            moving.set(floatingRect())
+                            list.add(to.coerceIn(0, list.size), moving)
+                            anim = list.toTypedArray()
+                            settling = true
+                            settleT = 0.4f
+                        } else {
+                            settling = false
+                        }
                         onReorder(from, to)
                         sfx.confirm()
-                    } else { settling = true; settleT = 0.4f; anim.getOrNull(from)?.set(floatingRect()) }
+                    } else {
+                        settling = !terminal && anim.size == games.size
+                        if (settling) { settleT = 0.4f; anim.getOrNull(from)?.set(floatingRect()) }
+                    }
                     downRow = -1; dragging = false
                     tracker?.recycle(); tracker = null
                     return true
